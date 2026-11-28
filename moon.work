@@ -10,4 +10,7 @@ members = [
   "adapters/baha",
   "adapters/dplayer",
   "adapters/artplayer",
+  "adapters/iqiyi-common",
+  "adapters/iqiyi-xml",
+  "adapters/iqiyi-pb",
 ]

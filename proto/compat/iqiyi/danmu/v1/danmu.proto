@@ -1,0 +1,192 @@
+syntax = "proto3";
+
+// 爱奇艺弹幕 PB 契约（iqiyi.pb）。
+//
+// == 来源（2026-11-29 从官方 APK 原样提取，未经改写）==
+// - 文件：`Danmu.proto`，位于爱奇艺 Android 安装包根目录
+//   * `https://mbdapp.iqiyi.com/j/ot/universal_iqiyi.apk`
+//   * `https://mbdapp.iqiyi.com/j/iqiyi_gpad/iqiyi_10698.apk`
+//   两份 APK 内的 Danmu.proto **字节完全相同**（md5 7132b1351f2bf46b0ec8f58470b22a47，
+//   2907 字节，文件时间 2026-11-26 07:23）。
+// - 字段名/字段号/顺序/`option java_*` 全部照抄官方文件，未增删任何官方字段。
+// - 该定义与 PC 播放器内嵌的 protobufjs 描述符（`barrage.17.114.js`，
+//   java_outer_classname 同为 DanMuProto）逐字段一致，互为交叉印证。
+//
+// == 与官方文件的差异（仅两处，均为结构性、可审计）==
+// 1. 官方文件**没有 package**。protoc-gen-mbt 按 package 决定生成目录，无 package 会落到
+//    生成根目录与其它包冲突，故取官方文件自带的 `java_package` 值作为 proto package
+//    （`com.danmaku.sdk.fetch.model`）——不是新造名字，只是把文件里已有的串提到 proto 层。
+// 2. 追加 2 个 dan-any 私有字段（1000/1001，见 BulletInfo 尾部注释），与 bili 兼容契约的
+//    `dan_any_ext=28` / `dan_any_client=7` 同构。1000 段远高于官方已用字段号（最大 73），
+//    不会与官方后续加字段冲突；上游与旧客户端按 proto3 未知字段规则忽略它们。
+//
+// == 使用注意 ==
+// - **所有字段（含数值型）官方都声明为 `string`**：数值必须按十进制字符串解析，
+//   不要当 varint 读。线上实测 37 个出现字段全部落在本定义内，无一例外（零未知字段号）。
+// - 顶层 `code` 恒 `A00000` 表示成功；与旧 `.z` XML 的 `<code>` 同源。
+// - 线上原始载体是 brotli 压缩（`.br`）。**解压与格式判别不在适配器内**（由外部统一
+//   解析器负责）：iqiyi-pb 适配器接收**已解压**的 protobuf 字节，detect 依据首字段
+//   `1="A00000"` 这一 iqiyi 专有签名（同时把它与 bili 的 DmSegMobileReply 区分开）。
+// - 未在本契约内解码的原始字节靠 ImportBatch.attachments（整包）与记录级 ByteRange
+//   兜底；decode 只做语义投影。
+//
+// == 字段语义锚点（官方外证据，见仓库外 iqiyi-research/iqiyi-api-research.md）==
+// - `contentType` 是**渲染定位**依据（0/2/9/305 滚动、100/108 顶部、200/208 底部）；
+//   `position` 是旧发送字段，实测与 contentType 不一致 34/2099，不作定位依据。
+// - `font` 不是字号（官方渲染完全不读它，实为样式组合 ID，与 color/opacity 强相关）。
+// - `opacity` 取值域 0-10（不是 0-100 百分比）。
+// - `specialEffectType` ∈ {1,2,3} 时官方才做特效渲染（BarrageEffectView）。
+// - `addTime`（60）是发送时间：13 位毫秒时间戳，实测 326/326 与 `contentId` 前 13 位相等
+//   （contentId 本身 = 毫秒时间戳 + 9 位序列的雪花 ID）。
+// - `colorInfo`（63）是渐变/描边 JSON：`{"details":"[\"rrggbb\",…]","type":1|0,
+//   "orientation":"90deg","stroke":"rrggbb"}`，`type=1` 表示渐变。
+package com.danmaku.sdk.fetch.model;
+
+// 弹幕段（一个 .br 分片解压后的顶层消息）。
+message Danmu {
+  // 恒 "A00000" 表示成功
+  string code = 1;
+  // 总弹幕数
+  string sum = 2;
+  // 有效弹幕数
+  string validSum = 3;
+  // 视频时长（秒）
+  string duration = 4;
+  // 服务端生成时间（"YYYY-MM-DD HH:MM:SS"，非弹幕发送时间）
+  string ts = 5;
+  repeated Entry entry = 6;
+  // 服务端数据版本号（实测旧 XML 为 "106"）
+  string makeVersion = 7;
+
+  // 按 60 秒分桶
+  message Entry {
+    // 桶编号（秒）
+    string int = 1;
+    repeated BulletInfo bulletInfo = 2;
+
+    // 单条弹幕。
+    message BulletInfo {
+      // 弹幕 ID：19 位雪花 ID = 毫秒时间戳(13) + 序列(9)
+      string contentId = 1;
+      string content = 2;
+      // 回复目标弹幕 contentId；"0" = 非回复
+      string parentId = 3;
+      // 屏蔽事件/资源（线上样本未出现）
+      string gagEventId = 4;
+      string gagResources = 5;
+      // 视频内出现时间（秒，整数字符串）
+      string showTime = 6;
+      // 样式组合 ID（**不是字号**；官方渲染不读此字段）
+      string font = 7;
+      // 颜色：6 位十六进制 RRGGBB（无 #，大小写混用）
+      string color = 8;
+      // 不透明度：取值域 0-10（非 0-100 百分比）
+      string opacity = 9;
+      // 旧发送定位字段（渲染不读；定位见 contentType）
+      string position = 10;
+      string background = 11;
+      // 渲染定位类型：0/2/9/305 滚动、100/108 顶部、200/208 底部（另有 8/10 角色/明星家族）
+      string contentType = 12;
+      // 字符串 "null" / 实测恒 "null"
+      string isReply = 13;
+      string likeCount = 14;
+      string plusCount = 15;
+      string dissCount = 16;
+      UserInfo userInfo = 17;
+      // "true"/"false"
+      string isShowLike = 18;
+      MinVersion minVersion = 20;
+      // 关联视频（话题/提及）
+      string mentionedTvid = 21;
+      string mentionedTitle = 22;
+      // 子类型（官方枚举 0/218/222/230/234/236/238/240；实测出现枚举外的 "21"）
+      string subType = 23;
+      string src = 26;
+      // 剧透弹幕 "true"/"false"
+      string spoiler = 27;
+      string halfScreenShow = 28;
+      // 主题（皮肤）头/中/尾
+      string themeId = 29;
+      string themeHead = 30;
+      string themeMiddle = 31;
+      string themeTail = 32;
+      // 评分档位 1/2/3（v2 weight 算法的分档依据）
+      string scoreLevel = 33;
+      string songId = 34;
+      string isFirstWaterFall = 35;
+      // 明星/投票/礼物/星标配图
+      string votePicture = 36;
+      string giftPicture = 37;
+      string starPicture = 38;
+      string starNickname = 39;
+      string grossType = 40;
+      // 情绪类型 0/1/2（实测分布 0:1169 1:912 2:18）
+      string emotionType = 41;
+      string rhymeHits = 42;
+      // 展示窗口（实测恒 "0"）
+      string window = 43;
+      string legendaryWord = 44;
+      string legendaryEvent = 45;
+      // 特效类型：仅 1/2/3 会被官方渲染成特效（其余按 0 处理）
+      string specialEffectType = 46;
+      string isShowLikeTest = 47;
+      string rhymeInfo = 48;
+      // 官方前端用于"首条评论"排序的分数
+      string score = 49;
+      string plantGrassInfo = 50;
+      string extMap = 51;
+      string activityId = 52;
+      // 深度剧透（官方另有深度防剧透过滤）
+      string spoilerGuess = 53;
+      string hitMaskWord = 54;
+      string isShowReplyFlag = 55;
+      // 回复数
+      string replyCnt = 56;
+      // AB 实验标记 JSON（实测如 {"start_low":1} / {"style_enhance_color_set":"20fff3"}）
+      string abTestList = 57;
+      string btnType = 58;
+      string btnExtJson = 59;
+      // **发送时间**：13 位毫秒 Unix 时间戳（实测 326/326 等于 contentId 前 13 位）
+      string addTime = 60;
+      string isDirty = 61;
+      string variableEffectId = 62;
+      // 渐变/描边颜色 JSON：{"details":"[\"rrggbb\",…]","type":1|0,"orientation":"90deg","stroke":"rrggbb"}
+      string colorInfo = 63;
+      string totalCommentCount = 67;
+      string commentCount = 68;
+      string randomOffset = 69;
+      string clientExt = 70;
+      string wJDuplicateGroupName = 71;
+      string bulletPictureJson = 72;
+      string imageEmotionType = 73;
+
+      // ---- dan-any 私有扩展（additive，2026-11-29 反向转换器定案）----
+      // 上游与旧客户端按 proto3 未知字段规则忽略；1000 段远高于官方已用最大号 73。
+      // 序列化的 dan_any.v3.DanmakuRecord（标准语义无损内嵌；语义转换导出时携带，
+      // 重导入经 content_digest 校验后无损还原）或 "lossy" 有损标记，见 core/dan_any。
+      optional bytes dan_any_ext = 1000;
+      // 产物客户端信息 JSON（§27 结构化六字段）；仅导入时作 preservation note 注记
+      optional string dan_any_client = 1001;
+
+      message UserInfo {
+        string senderAvatar = 1;
+        string uid = 2;
+        string udid = 3;
+        string avatarVipLevel = 4;
+        string avatarId = 5;
+        string name = 6;
+        string picL = 7;
+        string desc = 8;
+        string nameColor = 9;
+        string vipLevel = 10;
+      }
+
+      message MinVersion {
+        string iPhone = 1;
+        string iPad = 2;
+        string GPhone = 3;
+        string GPad = 4;
+      }
+    }
+  }
+}

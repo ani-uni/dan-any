@@ -1,0 +1,613 @@
+// iQiyi（爱奇艺）弹幕 XML 适配器。
+//
+// v2 参照：git show main:src/adapters/iqiyi.ts（IqiyiAdapter）。
+// 官方参照（2026-11-29）：PC 播放器 `barrage.17.114.js`（BarrageType 枚举 /
+// contentType 定位 / validateAndFormatColor / normalizeEffect / parseBarrageColor）
+// + Android APK `Danmu.proto`（字段名与编号唯一权威来源）。
+//
+// 输入：`.z` 段经 zlib 解压后的明文 XML（`<danmu><code/><data><entry><int/><list/>
+// <bulletInfo>…</bulletInfo></list></entry></data><sum/><validSum/><duration/><ts/>
+// <makeVersion/></danmu>`）。**解压与格式判别不在本适配器内**（外部统一解析器负责）。
+// 字段语义与去向见 ../common（adapters/iqiyi-common/src/sem/sem.mbt）头注释的字段去向总表。
+//
+// 保真：
+// - 原始字节整块内嵌 BlobAttachment（EXACT_BYTE），记录级 ByteRange 定位。
+// - 全部原始字段值（实体解码前后各一份）进扩展载荷 → EXACT_SEMANTIC。
+// - `font` 不是字号 → 不发 size_px（官方渲染不读该字段）；`opacity`(0-10) 无官方语义
+//   → 不进 FontStyle.opacity（v3 尺度为 0-100）。两者原值都保留在扩展里。
+// - `contentType` 越界（305/10/未知）→ PLACEMENT_UNSPECIFIED + FieldLoss（不静默折叠）。
+// - 空文本弹幕跳过（validate_record 拒绝 EMPTY_TEXT）→ FieldLoss + PARTIAL。
+// - send_time：旧 XML 无 `addTime` 字段，用 contentId 前 13 位（毫秒时间戳）推导，
+//   并在 note 注明来源；contentId 不可解析时置空，绝不用导入时刻伪造。
+//
+// 反向转换器（语义对齐计划 §22/§23/§27）：每条 <bulletInfo> 内的 <danAny> 子元素为
+// 载体（官方解析器只按名取已知元素，未知元素被忽略）——"lossy" 或 hex(DanmakuRecord)。
+
+///|
+pub const IQIYI_XML_ID : String = "dan_any.adapter.iqiyi-xml"
+
+///|
+const IQIYI_XML_ADAPTER_VERSION : String = "0.1.0"
+
+///|
+/// iQiyi 弹幕 XML 适配器
+#derive(Eq)
+pub struct IqiyiXmlAdapter {
+  /// 媒体编号（v2 IqiyiAdapter 第二参数 tvid，可空；文件不携带）
+  tvid : String
+}
+
+///|
+pub fn IqiyiXmlAdapter::new() -> Self {
+  { tvid: "", }
+}
+
+///|
+/// 指定媒体编号（tvid）——对齐 v2 `IqiyiAdapter(xml, tvid)` 入参，
+/// 参与 origin_id_v1 的媒体身份材料。
+pub fn IqiyiXmlAdapter::with_media_id(tvid : String) -> Self {
+  { tvid, }
+}
+
+///|
+fn bytes_to_string(b : Bytes) -> String raise {
+  @utf8.decode(b.clamped_view())
+}
+
+///|
+fn utf8(s : String) -> Bytes {
+  @utf8.encode(s)
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  { id: IQIYI_XML_ID, version: IQIYI_XML_ADAPTER_VERSION, format: "iqiyi.xml", }
+}
+
+///|
+/// 检测：已解压明文里同时出现 <danmu 与 bulletInfo（提示性；仍以解析为准）
+pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn detect(
+  self,
+  bytes : Bytes,
+) -> Bool {
+  let r : Result[Bool, Error] = Ok(
+    match bytes_to_string(bytes) {
+      s => {
+        let head = if s.length() > 4096 {
+          s.substring(start=0, end=4096).to_string()
+        } else {
+          s
+        }
+        contains_sub(head, "<danmu") && contains_sub(head, "bulletInfo")
+      }
+    },
+  ) catch {
+    _ => Ok(false)
+  }
+  match r {
+    Ok(v) => v
+    Err(_) => false
+  }
+}
+
+///|
+/// 朴素子串包含判断（不依赖 String::find 的签名差异）
+fn contains_sub(hay : String, needle : String) -> Bool {
+  let hn = hay.length()
+  let nn = needle.length()
+  if nn == 0 {
+    return true
+  }
+  if nn > hn {
+    return false
+  }
+  let mut i = 0
+  while i + nn <= hn {
+    let mut k = 0
+    let mut ok = true
+    while k < nn {
+      match hay.get_char(i + k) {
+        Some(a) =>
+          match needle.get_char(k) {
+            Some(b) =>
+              if a != b {
+                ok = false
+                break
+              }
+            None => {
+              ok = false
+              break
+            }
+          }
+        None => {
+          ok = false
+          break
+        }
+      }
+      k += 1
+    }
+    if ok {
+      return true
+    }
+    i += 1
+  }
+  false
+}
+
+///|
+/// 扩展载荷构建
+fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  { platform, payload_type, version: 1U, data: utf8(data), }
+}
+
+///|
+/// JSON 对象构建辅助
+fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
+  let m : Map[String, @json.Json] = Map::new()
+  for pair in fields {
+    m[pair.0] = pair.1
+  }
+  @json.Json::object(m)
+}
+
+///|
+/// 取 bullet 字段文本（缺失 → ""）
+fn f(b : IqiyiXmlBullet, name : String) -> String {
+  match b.fields.get(name) {
+    Some(v) => v
+    None => ""
+  }
+}
+
+///|
+/// 取 user 子元素文本（缺失 → ""）
+fn fu(b : IqiyiXmlBullet, name : String) -> String {
+  match b.user.get(name) {
+    Some(v) => v
+    None => ""
+  }
+}
+
+///|
+/// 全部原始字段 → JSON（实体解码后的值；未单独建模的字段全在此）
+fn raw_fields_json(b : IqiyiXmlBullet) -> @json.Json {
+  let pairs : Array[(String, @json.Json)] = []
+  for k in b.fields.keys() {
+    match b.fields.get(k) {
+      Some(v) => pairs.push((k, @json.Json::string(v)))
+      None => ()
+    }
+  }
+  jobj(pairs)
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  let doc = parse_iqiyi_xml(bytes)
+  if doc.code != "" && doc.code != "A00000" {
+    raise @adapter_api.AdapterError::MalformedInput(
+      "iQiyi 响应 code=\{doc.code}（官方要求 A00000）",
+    )
+  }
+  let records : Array[@v3.DanmakuRecord] = []
+  let origins : Array[@v3.OriginRecord] = []
+  let links : Array[@v3.OriginLink] = []
+  let signals : Array[@v3.WeightSignal] = []
+  let losses : Array[@v3.FieldLoss] = []
+  let notes : Array[String] = []
+  notes.push(
+    "XML 源无 addTime 字段：send_time 由 contentId 前 13 位（毫秒时间戳）推导；不可解析时置空，绝不用导入时刻伪造",
+  )
+  notes.push(
+    "font 不是字号（官方渲染不读该字段，实为样式组合 ID）→ 不发 size_px；opacity 取值域 0-10 无官方语义 → 不进 FontStyle.opacity",
+  )
+  notes.push(
+    "定位依据是 contentType（官方 fixedPosition），不是 position；两者不一致时记 FieldLoss",
+  )
+  // ---- 产物标记 / 升级标记 ----
+  if doc.client_tag is Some(tag) {
+    notes.push(
+      "检测到 dan_any 产物标记（<dan_any>）：client=\{tag.client} impl=\{tag.impl_} version=\{tag.version} transformer=\{tag.transformer} \{tag.transformer_version}",
+    )
+  }
+  let upgrade_tip_ext : @v3.ExtensionPayload? = match doc.danuni_tip {
+    Some(tip) => {
+      notes.push(
+        "检测到 dan-any v1/v2 版本标记（danuni tip）：version=\{tip.version} data=\{tip.data}；运行时检出有损的记录反向导出将带显式有损标记",
+      )
+      Some(
+        ext(
+          "danuni",
+          @sem.IQIYI_UPGRADE_TIP_TYPE,
+          jobj([
+            ("meassage", @json.Json::string(tip.meassage)),
+            ("version", @json.Json::string(tip.version)),
+            ("data", @json.Json::string(tip.data)),
+          ])
+          .stringify(),
+        ),
+      )
+    }
+    None => None
+  }
+  // ---- 段级文档元数据 ----
+  let doc_ext : @v3.ExtensionPayload = ext(
+    @sem.IQIYI_PLATFORM,
+    @sem.IQIYI_EXT_DOC,
+    jobj([
+      ("code", @json.Json::string(doc.code)),
+      ("sum", @json.Json::string(doc.sum)),
+      ("valid_sum", @json.Json::string(doc.valid_sum)),
+      ("duration", @json.Json::string(doc.duration)),
+      ("ts", @json.Json::string(doc.ts)),
+      ("make_version", @json.Json::string(doc.make_version)),
+    ])
+    .stringify(),
+  )
+  // ---- 媒体标识 ----
+  let source_media : @v3.MediaIdentifier = {
+    platform: @sem.IQIYI_PLATFORM,
+    media_id: self.tvid,
+  }
+  // ---- 第一遍：收集各 scoreLevel 档的 like/diss 净分（v2 百分位阈值需要全量）----
+  let s1 : Array[Int] = []
+  let s2 : Array[Int] = []
+  let s3 : Array[Int] = []
+  for b in doc.bullets {
+    let score = @sem.like_diss_score(
+      int_or(f(b, "likeCount"), 0),
+      int_or(f(b, "plusCount"), 0),
+      int_or(f(b, "dissCount"), 0),
+    )
+    match int_or(f(b, "scoreLevel"), 0) {
+      1 => s1.push(score)
+      2 => s2.push(score)
+      3 => s3.push(score)
+      _ => ()
+    }
+  }
+  let p1 = @sem.percentile_950(sort_ints(s1))
+  let p2 = @sem.percentile_950(sort_ints(s2))
+  let p3 = @sem.percentile_950(sort_ints(s3))
+  // ---- 第二遍：逐条映射 ----
+  let mut index = 0
+  for b in doc.bullets {
+    let tag = "[\{index}]"
+    let content_id = f(b, "contentId")
+    // ---- 反向转换器载体 ----
+    let dan_any_str = match b.fields.get("danAny") {
+      Some(s) => s
+      None => ""
+    }
+    let uid = fu(b, "uid")
+    let author_id_str = if uid == "" { "anonymous" } else { uid }
+    let origin_id = @identity.origin_id_v1(
+      @sem.IQIYI_PLATFORM,
+      media_id=self.tvid,
+      danmaku_id=content_id,
+      author_id=author_id_str,
+    )
+    let base_extensions : Array[@v3.ExtensionPayload] = []
+    base_extensions.push(doc_ext)
+    match upgrade_tip_ext {
+      Some(t) => base_extensions.push(t)
+      None => ()
+    }
+    match @sem.decode_dan_any(dan_any_str) {
+      @sem.DanAnyDecodeResult::Lossy =>
+        raise @adapter_api.AdapterError::LossyReimportRejected(
+          "iqiyi \{tag} 有损转换产物不允许反向还原（contentId=\{content_id}）",
+        )
+      @sem.DanAnyDecodeResult::Invalid(reason) =>
+        raise @adapter_api.AdapterError::MalformedInput("iqiyi \{tag} \{reason}")
+      @sem.DanAnyDecodeResult::Restored(restored) => {
+        records.push(restored)
+        let origin_extensions = restore_origin_extensions(b, base_extensions)
+        origins.push({
+          id: origin_id,
+          platform: @sem.IQIYI_PLATFORM,
+          format: "iqiyi.xml",
+          source_media: Some(source_media),
+          source_danmaku: Some({ domain: @sem.IQIYI_PLATFORM, id: content_id, }),
+          source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
+          adapter_id: IQIYI_XML_ID,
+          adapter_version: IQIYI_XML_ADAPTER_VERSION,
+          fidelity: Some({
+            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
+          }),
+          imported_at_ms: None,
+          extensions: origin_extensions,
+        })
+        links.push({
+          record_id: restored.id,
+          origins: [
+            {
+              origin_id,
+              locator: Some({
+                locator: @v3.RecordLocator_Locator::ByteRange({
+                  offset: b.byte_offset.to_uint64(),
+                  length: b.byte_length.to_uint64(),
+                }),
+              }),
+              raw: None,
+            },
+          ],
+        })
+        index += 1
+        continue
+      }
+      @sem.DanAnyDecodeResult::Empty => ()
+    }
+    // ---- 内容 ----
+    let content = f(b, "content")
+    if content == "" {
+      losses.push({
+        field_path: "\{tag}.content",
+        reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留",
+      })
+      index += 1
+      continue
+    }
+    // ---- 时间（showTime 整数秒 → 毫秒）----
+    let position_ms : UInt32? = match @sem.seconds_to_ms(f(b, "showTime")) {
+      Some(ms) => Some(ms)
+      None => {
+        losses.push({
+          field_path: "\{tag}.showTime",
+          reason: "showTime 缺失或非法（\{f(b, "showTime")}），time 置空",
+        })
+        None
+      }
+    }
+    // ---- 发送时间（contentId 前 13 位）----
+    let send_time : @protobuf.Timestamp? = match @sem.timestamp_from_content_id(
+      content_id,
+    ) {
+      Some(ms) => Some(@sem.ms_to_timestamp(ms))
+      None => {
+        losses.push({
+          field_path: "\{tag}.contentId",
+          reason: "contentId 无法推导发送时间，send_time 置空",
+        })
+        None
+      }
+    }
+    // ---- 定位（contentType 为准）----
+    let ct_raw = int_or(f(b, "contentType"), 0)
+    let placement = @sem.content_type_to_placement(ct_raw)
+    if !@sem.is_known_content_type(ct_raw) {
+      losses.push({
+        field_path: "\{tag}.contentType",
+        reason: "contentType=\{ct_raw}（\{@sem.content_type_family(ct_raw)}）无 v3 对应位置，置 UNSPECIFIED，原始值保留于 iqiyi.extra",
+      })
+    }
+    // position 与 contentType 不一致（官方渲染读 contentType）
+    let pos_raw = int_or(f(b, "position"), 0)
+    if @sem.placement_to_content_type(placement) != pos_raw && placement !=
+      @v3.PLACEMENT_UNSPECIFIED {
+      losses.push({
+        field_path: "\{tag}.position",
+        reason: "position=\{pos_raw} 与 contentType=\{ct_raw} 不一致；v3 以 contentType 为准，原值保留于 iqiyi.position",
+      })
+    }
+    // ---- 颜色（严格 6 位 hex；非法回退 0xFFFFFF）----
+    let color : UInt32 = match @sem.parse_color_argb(f(b, "color")) {
+      Some(c) => c
+      None => {
+        losses.push({
+          field_path: "\{tag}.color",
+          reason: "颜色非法（\{f(b, "color")}），回退 #FFFFFF（官方 validateAndFormatColor 同行为）",
+        })
+        @sem.IQIYI_DEF_COLOR
+      }
+    }
+    // ---- 高级/特效（specialEffectType ∈ 1/2/3）----
+    let effect_raw = int_or(f(b, "specialEffectType"), 0)
+    let is_effect = @sem.is_effect_type(effect_raw)
+    let tags : Array[@v3.Tag] = []
+    if is_effect {
+      tags.push(@v3.Tag::TAG_ADVANCED)
+    }
+    // 回复关系：parentId ≠ 0 → 交互弹幕（关系由 Processing 建，adapter 只打 tag）
+    let parent_id = f(b, "parentId")
+    if parent_id != "" && parent_id != "0" {
+      tags.push(@v3.Tag::TAG_INTERACTIVE)
+    }
+    let content_body : @v3.DanmakuContent_Body = if is_effect {
+      // 高级弹幕：原始文本进 Native（自带渲染语义），同时保留原文可读
+      @v3.DanmakuContent_Body::Native(utf8(content))
+    } else {
+      @v3.DanmakuContent_Body::Text(content)
+    }
+    // ---- 语义体 ----
+    let data_sem : @v3.Danmaku = {
+      time: match position_ms {
+        Some(ms) => Some({ position_ms: ms, duration_ms: None, })
+        None => None
+      },
+      author: Some({ id: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }), }),
+      classification: Some({ tags, }),
+      appearance: Some({
+        placement,
+        font: Some({
+          // 格式的 font 不是字号；官方字号来自用户设置 → 不发 size_px
+          size_px: None,
+          color_argb: Some(color),
+          // opacity 0-10 无官方语义，v3 尺度是 0-100 → 不发
+          opacity: None,
+          bold: None,
+        }),
+      }),
+      content: Some({ body: content_body, }),
+      send_time,
+    }
+    let record_id = idp.new_record_id()
+    records.push({
+      id: record_id,
+      data: Some(data_sem),
+      content_digest: Some(@digest.semantic_digest(data_sem)),
+    })
+    // ---- weight（v2 阈值表）----
+    let like_count = int_or(f(b, "likeCount"), 0)
+    let plus_count = int_or(f(b, "plusCount"), 0)
+    let diss_count = int_or(f(b, "dissCount"), 0)
+    let score_level = int_or(f(b, "scoreLevel"), 0)
+    let weight = @sem.level_to_weight(
+      score_level,
+      @sem.like_diss_score(like_count, plus_count, diss_count),
+      p1,
+      p2,
+      p3,
+    )
+    if score_level >= 1 && score_level <= 3 {
+      signals.push({
+        target_record_id: record_id,
+        value: weight.to_uint(),
+        algorithm_id: @sem.IQIYI_WEIGHT_ALGO,
+        algorithm_version: @sem.IQIYI_WEIGHT_ALGO_VERSION,
+        computed_at_ms: None,
+      })
+    }
+    // ---- 扩展 ----
+    let extensions = restore_origin_extensions(b, base_extensions)
+    // tag 形如 "[7]"；必须带上分隔点，否则 "[7]" 会误命中 "[70].x" 这类前缀
+    let tag_prefix = tag + "."
+    let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag_prefix)) {
+      @v3.FIDELITY_PARTIAL
+    } else {
+      @v3.FIDELITY_EXACT_SEMANTIC
+    }
+    origins.push({
+      id: origin_id,
+      platform: @sem.IQIYI_PLATFORM,
+      format: "iqiyi.xml",
+      source_media: Some(source_media),
+      source_danmaku: Some({ domain: @sem.IQIYI_PLATFORM, id: content_id, }),
+      source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
+      adapter_id: IQIYI_XML_ID,
+      adapter_version: IQIYI_XML_ADAPTER_VERSION,
+      fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      }),
+      imported_at_ms: None,
+      extensions,
+    })
+    links.push({
+      record_id,
+      origins: [
+        {
+          origin_id,
+          locator: Some({
+            locator: @v3.RecordLocator_Locator::ByteRange({
+              offset: b.byte_offset.to_uint64(),
+              length: b.byte_length.to_uint64(),
+            }),
+          }),
+          raw: None,
+        },
+      ],
+    })
+    index += 1
+  }
+  {
+    records,
+    origins,
+    origin_links: links,
+    attachments: [
+      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+    ],
+    preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
+    weight_signals: signals,
+  }
+}
+
+///|
+/// 十进制串 → Int（缺失/非法 → dflt）
+fn int_or(s : String, dflt : Int) -> Int {
+  match @sem.parse_int_str(s) {
+    Some(v) => v
+    None => dflt
+  }
+}
+
+///|
+/// 升序排序（插入排序：条目量小，避免引入排序依赖）
+fn sort_ints(a : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  for v in a {
+    let mut i = 0
+    let n = out.length()
+    while i < n && out[i] <= v {
+      i += 1
+    }
+    out.insert(i, v)
+  }
+  out
+}
+
+///|
+/// 构建 origin 扩展（原始字段全量保留）
+fn restore_origin_extensions(
+  b : IqiyiXmlBullet,
+  base : Array[@v3.ExtensionPayload],
+) -> Array[@v3.ExtensionPayload] {
+  let out : Array[@v3.ExtensionPayload] = []
+  for e in base {
+    out.push(e)
+  }
+  // 全部原始字段（含未建模字段 + danAny 载体除外）
+  let raw_pairs : Array[(String, @json.Json)] = []
+  for k in b.fields.keys() {
+    if k == "danAny" {
+      continue
+    }
+    match b.fields.get(k) {
+      Some(v) => raw_pairs.push((k, @json.Json::string(v)))
+      None => ()
+    }
+  }
+  out.push(
+    ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_RAW, jobj(raw_pairs).stringify()),
+  )
+  // userInfo 全量
+  let user_pairs : Array[(String, @json.Json)] = []
+  for k in b.user.keys() {
+    match b.user.get(k) {
+      Some(v) => user_pairs.push((k, @json.Json::string(v)))
+      None => ()
+    }
+  }
+  if user_pairs.length() > 0 {
+    out.push(
+      ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_USER, jobj(user_pairs).stringify()),
+    )
+  }
+  // minVersion（结构化子元素，必须单独持久化，否则往返丢失）
+  let mv_pairs : Array[(String, @json.Json)] = []
+  for k in b.min_version.keys().to_array() {
+    match b.min_version.get(k) {
+      Some(v) => mv_pairs.push((k, @json.Json::string(v)))
+      None => ()
+    }
+  }
+  if mv_pairs.length() > 0 {
+    out.push(
+      ext(
+        @sem.IQIYI_PLATFORM,
+        @sem.IQIYI_EXT_MIN_VERSION,
+        jobj(mv_pairs).stringify(),
+      ),
+    )
+  }
+  out
+}
