@@ -103,27 +103,27 @@ test "内嵌记录编解码与摘要复核" {
     data: Some(data),
     content_digest: Some(@digest.semantic_digest(data)),
   }
-  let encoded = @common.encode_danany_record(rec)
+  let encoded = @common.encode_dan_any(rec)
   assert_true(encoded.length() > 20)
-  match @common.decode_danany_record(encoded) {
-    @common.DananyDecodeResult::Restored(r) => {
+  match @common.decode_dan_any(encoded) {
+    @common.DanAnyDecodeResult::Restored(r) => {
       assert_eq(r.id, "r1")
       assert_eq(r.content_digest.unwrap(), rec.content_digest.unwrap())
     }
     _ => fail("应无损还原")
   }
   // 空串 → Empty；"lossy" → Lossy
-  match @common.decode_danany_record("") {
-    @common.DananyDecodeResult::Empty => ()
+  match @common.decode_dan_any("") {
+    @common.DanAnyDecodeResult::Empty => ()
     _ => fail("空串应为 Empty")
   }
-  match @common.decode_danany_record("lossy") {
-    @common.DananyDecodeResult::Lossy => ()
+  match @common.decode_dan_any("lossy") {
+    @common.DanAnyDecodeResult::Lossy => ()
     _ => fail("lossy 应为 Lossy")
   }
   // 非 hex → Invalid
-  match @common.decode_danany_record("zz") {
-    @common.DananyDecodeResult::Invalid(_) => ()
+  match @common.decode_dan_any("zz") {
+    @common.DanAnyDecodeResult::Invalid(_) => ()
     _ => fail("非法 hex 应为 Invalid")
   }
 }
@@ -148,7 +148,7 @@ test "is_upgrade_lossy：升级标记 ∧ 语义有损" {
     extensions: [
       {
         platform: "danuni",
-        payload_type: @common.DANANY_UPGRADE_TIP_TYPE,
+        payload_type: @common.DAN_ANY_UPGRADE_TIP_TYPE,
         version: 1U,
         data: @utf8.encode("{}"),
       },

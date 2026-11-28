@@ -76,7 +76,7 @@ test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
   // weight 信号
   assert_eq(batch.weight_signals.length(), 6)
   assert_eq(batch.weight_signals[0].value, 10U)
-  assert_eq(batch.weight_signals[0].algorithm_id, "dan-any.bili.convert")
+  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.bili.convert")
   assert_eq(batch.weight_signals[0].target_record_id, "4210753616")
   // 扩展：origin_mode（原始 mode/pool）
   let ext_types0 : Array[String] = batch.origins[0].extensions
@@ -267,9 +267,9 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let text = @utf8.decode(out.clamped_view())
   // 语义转换结果：placement TOP → mode 5、SUBTITLE → pool 1、作者/时间写入 p
   assert_true(text.contains("1.23400,5,18,255,1672574400,1,sn123,foreign-1,0"))
-  // 内嵌 danany attr 存在（非 lossy）
-  assert_true(text.contains("danany=\""))
-  assert_true(!text.contains("danany=\"lossy\""))
+  // 内嵌 dan_any attr 存在（非 lossy）
+  assert_true(text.contains("dan_any=\""))
+  assert_true(!text.contains("dan_any=\"lossy\""))
   // 重导入 → 无损还原
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -308,7 +308,7 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
   )
   let out = transformer.export_bytes(foreign_batch())
   let text = @utf8.decode(out.clamped_view())
-  assert_true(text.contains("danany=\"lossy\""))
+  assert_true(text.contains("dan_any=\"lossy\""))
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -340,9 +340,9 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out_bytes = transformer.export_bytes(foreign_batch())
   let text = @utf8.decode(out_bytes.clamped_view())
-  // 篡改 danany hex 的首位有效字符（保持 hex 合法 → 解码成功 → 摘要不匹配）
-  let start = find_sub(text, "danany=\"").unwrap() + "danany=\"".length()
-  // danany hex 以 'a' 开头（DanmakuRecord 字段号 1 的 tag 字节 0x0a）→ 改成 'b'
+  // 篡改 dan_any hex 的首位有效字符（保持 hex 合法 → 解码成功 → 摘要不匹配）
+  let start = find_sub(text, "dan_any=\"").unwrap() + "dan_any=\"".length()
+  // dan_any hex 以 'a' 开头（DanmakuRecord 字段号 1 的 tag 字节 0x0a）→ 改成 'b'
   let tampered = text.substring(start=0, end=start).to_string() + "b" + text.substring(start=start + 1).to_string()
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -367,7 +367,7 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   }
   let _ = r
   assert_true(raised.val)
-  assert_true(reason.val.contains("danany"))
+  assert_true(reason.val.contains("dan_any"))
 }
 
 ///|
@@ -380,7 +380,7 @@ fn upgrade_sample() -> String {
 }
 
 ///|
-test "v1/v2 升级标记：导入挂 danany.upgrade.tip 扩展 + 运行时有损检测" {
+test "v1/v2 升级标记：导入挂 dan_any.upgrade.tip 扩展 + 运行时有损检测" {
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -390,13 +390,13 @@ test "v1/v2 升级标记：导入挂 danany.upgrade.tip 扩展 + 运行时有损
   // 每条 origin 携带升级标记扩展
   for o in batch.origins {
     assert_true(
-      o.extensions.iter().any(e => e.payload_type == "danany.upgrade.tip"),
+      o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"),
     )
   }
   // tip 内容原样保留
   let tip_ext = batch.origins[0].extensions
     .iter()
-    .filter(e => e.payload_type == "danany.upgrade.tip")
+    .filter(e => e.payload_type == "dan_any.upgrade.tip")
     .collect()
   let tip_json = @utf8.decode(tip_ext[0].data.clamped_view())
   assert_true(tip_json.contains("JS/TS dan-any (v2.0.0)"))
@@ -425,10 +425,10 @@ test "v1/v2 升级标记：导出时仅运行时检出有损的记录带显式 l
   let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
   // 干净行（EXACT_SEMANTIC）→ 直接还原，无标记
   assert_true(out.contains("5.50000,1,25,16777215,1584268892,0,abc,111,5"))
-  assert_true(!out.contains("abc,111,5\" danany"))
-  // 有损行（PARTIAL）→ danany="lossy" 显式标记
-  assert_true(out.contains("danany=\"lossy\""))
-  assert_true(out.contains("222\" danany=\"lossy\"") || out.contains("danany=\"lossy\""))
+  assert_true(!out.contains("abc,111,5\" dan_any"))
+  // 有损行（PARTIAL）→ dan_any="lossy" 显式标记
+  assert_true(out.contains("dan_any=\"lossy\""))
+  assert_true(out.contains("222\" dan_any=\"lossy\"") || out.contains("dan_any=\"lossy\""))
 }
 
 ///|
@@ -470,15 +470,15 @@ test "原生 bili 行（无版本标记）运行时检出有损 → 导出不带
     @v3.FIDELITY_PARTIAL,
   )
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "danany.upgrade.tip"),
+    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
-  assert_true(!out.contains("danany=\"lossy\""))
+  assert_true(!out.contains("dan_any=\"lossy\""))
 }
 
 ///|
-test "产品标记：导出写 <danany> 元素（客户端信息），重导入识别且往返持久" {
+test "产品标记：导出写 <dan_any ... /> 元素（结构化客户端信息），重导入识别且往返持久" {
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -486,22 +486,25 @@ test "产品标记：导出写 <danany> 元素（客户端信息），重导入�
   let batch = adapter.import_bytes(@utf8.encode(xml_sample()), idp)
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out_text = @utf8.decode(transformer.export_bytes(batch).clamped_view())
-  // 产品标记元素存在且含客户端信息（对齐 v2 tip 结构）
-  assert_true(out_text.contains("<danany>"))
-  assert_true(out_text.contains("Converted by dan-any!"))
-  assert_true(out_text.contains("moonbit dan-any v3 (dan-any.transformer.bili-xml/"))
-  assert_true(out_text.contains("<data>1176840</data>"))
-  // 重导入识别为 dan-any 产品并注记
+  // 产物客户端信息元素：结构化属性（client/impl/version/transformer/transformer_version/data）
+  assert_true(out_text.contains("<dan_any "))
+  assert_true(out_text.contains("client=\"dan-any\""))
+  assert_true(out_text.contains("impl=\"mbt\""))
+  assert_true(out_text.contains("version=\"0.1.0\""))
+  assert_true(out_text.contains("transformer=\"dan_any.transformer.bili-xml\""))
+  assert_true(out_text.contains("transformer_version=\"0.1.0\""))
+  assert_true(out_text.contains("data=\"1176840\""))
+  // 重导入识别为 dan_any 产物并注记
   let batch2 = adapter.import_bytes(@utf8.encode(out_text), idp)
   assert_true(
     batch2.preservation
       .unwrap()
       .note
       .unwrap()
-      .contains("dan-any v3 产品标记"),
+      .contains("dan_any 产物标记"),
   )
   // 二次导出标记持久
   let t2 : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out2 = @utf8.decode(t2.export_bytes(batch2).clamped_view())
-  assert_true(out2.contains("<danany>"))
+  assert_true(out2.contains("<dan_any "))
 }

@@ -3,7 +3,7 @@
 // 保真：原始 binpb 字节内嵌附件（EXACT_BYTE）；extra JSON 原样进扩展载荷。
 
 ///|
-pub const DANUNI_V2_PB_ID : String = "dan-any.adapter.danuni-v2-pb"
+pub const DANUNI_V2_PB_ID : String = "dan_any.adapter.danuni-v2-pb"
 
 ///|
 const DANUNI_PB_IMPORT_ALGO : String = "danuni.v2.import"

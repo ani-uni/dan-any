@@ -6,7 +6,7 @@
 // mode/pool/attr 原始值进扩展载荷（EXACT_SEMANTIC）；Reply 级元数据进 bili.seg.meta。
 
 ///|
-pub const BILI_PB_ID : String = "dan-any.adapter.bili-pb"
+pub const BILI_PB_ID : String = "dan_any.adapter.bili-pb"
 
 ///|
 const PB_ADAPTER_VERSION : String = "0.1.0"
@@ -97,9 +97,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
   notes.push("bili PB 发送时间 ctime 为秒级源：send_time 归一 nanos=0")
   notes.push("proto3 runtime 丢弃未知字段——原始响应字节已整块内嵌附件兜底（EXACT_BYTE）")
   notes.push("like_count(field 15) 为 APP 端读法；web 播放器实际走 x/v2/dm/thumbup API")
-  match reply.danany_client {
+  match reply.dan_any_client {
     Some(v) if v != "" =>
-      notes.push("检测到 dan-any v3 产品标记（danany_client）：\{v}")
+      notes.push("检测到 dan_any 产物标记（dan_any_client）：\{v}")
     _ => ()
   }
   // ---- Reply 级元数据扩展（批内共享同一份内容）----
@@ -146,15 +146,15 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
   for e in reply.elems {
     let tag = "[\{index}]"
     // ---- 反向转换器：dan-any 私有扩展处理 ----
-    if e.danany_lossy == Some(true) {
+    if e.dan_any_lossy == Some(true) {
       raise @adapter_api.AdapterError::LossyReimportRejected(
         "PB \{tag} 有损转换产物不允许反向还原（dmid=\{e.id_str}）",
       )
     }
-    match e.danany_ext {
+    match e.dan_any_ext {
       Some(bytes) =>
-        match @sem.decode_danany_bytes(bytes) {
-          @sem.DananyDecodeResult::Restored(restored) => {
+        match @sem.decode_dan_any_bytes(bytes) {
+          @sem.DanAnyDecodeResult::Restored(restored) => {
             // 无损还原：内嵌记录为权威；行字段供来源定位
             let record_id = restored.id
             let origin_id = @identity.origin_id_v1(
@@ -227,7 +227,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
             index += 1
             continue
           }
-          @sem.DananyDecodeResult::Invalid(reason) =>
+          @sem.DanAnyDecodeResult::Invalid(reason) =>
             raise @adapter_api.AdapterError::MalformedInput("PB \{tag} \{reason}")
           _ => () // Empty / lossy 位并存畸形：按原生行继续（防御）
         }

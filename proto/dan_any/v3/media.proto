@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
-import "danany/v3/common.proto";
+import "dan_any/v3/common.proto";
 
 // 媒体标识：平台 + 媒体 ID。
 message MediaIdentifier {

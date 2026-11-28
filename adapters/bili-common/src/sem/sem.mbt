@@ -15,7 +15,7 @@
 // | ctime（PB/up 秒、command 东八区字符串、XML p4 秒） | send_time Timestamp（秒级源 nanos=0） |
 // | midHash / mid(明文)        | Author.id{domain="bili"} |
 // | dmid/id/idStr             | DanmakuRecord.id + origin_id_v1 材料 |
-// | weight(PB/XML p8)          | WeightSignal(algorithm_id="dan-any.bili.convert") |
+// | weight(PB/XML p8)          | WeightSignal(algorithm_id="dan_any.bili.convert") |
 // | like_count(PB15/up)        | seg/up 扩展载荷（v2 无换算公式，不发明）；web 端实际走 thumbup API |
 // | command 全量数据           | content Native + TAG_ADVANCED + bili.command 扩展（关系归 Processing） |
 // | up JSON 整行               | bili.up 扩展（原样保留） |
@@ -28,7 +28,7 @@ pub const BILI_PLATFORM : String = "bili"
 
 ///|
 /// v2 对齐权重算法 id
-pub const BILI_WEIGHT_ALGO : String = "dan-any.bili.convert"
+pub const BILI_WEIGHT_ALGO : String = "dan_any.bili.convert"
 
 ///|
 /// bili mode（wire 数值）→ v3 Placement。
@@ -276,170 +276,73 @@ pub(all) enum BiliEmbedMode {
 }
 
 ///|
-/// Bytes → 小写 hex（内嵌标准弹幕用）
+/// Bytes → 小写 hex（内嵌标准弹幕用）。
+/// 实现已收拢至 core `dan_any` 包（唯一归属处），此处保留薄转发以免调用点大改。
 pub fn hex_encode(b : Bytes) -> String {
-  let mut out = ""
-  let n = b.length()
-  let digits : Array[Char] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
-  for i in 0..<n {
-    let v = b[i].to_int()
-    out = out + digits[v >> 4].to_string()
-    out = out + digits[v & 0xF].to_string()
-  }
-  out
+  @dan_any.hex_encode(b)
 }
 
 ///|
 /// hex（大小写兼容）→ Bytes；长度奇数或含非 hex 字符返回 None
 pub fn hex_decode(s : String) -> Bytes? {
-  let t = s.trim().to_string()
-  let n = t.length()
-  if n % 2 != 0 {
-    return None
-  }
-  let arr : FixedArray[Byte] = FixedArray::make(n / 2, (0).to_byte())
-  let mut i = 0
-  while i < n {
-    let hi = hex_val_of(t.get_char(i))
-    let lo = hex_val_of(t.get_char(i + 1))
-    match (hi, lo) {
-      (Some(h), Some(l)) => arr[i / 2] = ((h << 4) | l).to_byte()
-      _ => return None
-    }
-    i += 2
-  }
-  Some(Bytes::from_fixedarray(arr))
+  @dan_any.hex_decode(s)
 }
 
 ///|
-fn hex_val_of(c : Char?) -> Int? {
-  match c {
-    Some(ch) => {
-      let v = ch.to_int()
-      if v >= 48 && v <= 57 {
-        Some(v - 48)
-      } else if v >= 97 && v <= 102 {
-        Some(v - 87)
-      } else if v >= 65 && v <= 70 {
-        Some(v - 55)
-      } else {
-        None
-      }
-    }
-    None => None
-  }
-}
+/// dan-any 内嵌解析结果（转发 core `dan_any` 的同名类型；三处适配器同构）
+pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-/// dan-any 内嵌解析结果（反向转换器共享）
-pub(all) enum DananyDecodeResult {
-  /// 空串：原生弹幕（无内嵌）
-  Empty
-  /// "lossy"：有损转换标记——重导入必须被拒绝（LossyReimportRejected）
-  Lossy
-  /// 校验通过的内嵌标准弹幕（content_digest 已复核）
-  Restored(@v3.DanmakuRecord)
-  /// hex/protobuf 解码或摘要校验失败（输入存在但损坏）
-  Invalid(String)
-}
-
-///|
-/// 解析 XML danany 属性 / PB danany_ext（hex(DanmakuRecord protobuf)）。
+/// 解析 XML dan_any 属性 / PB dan_any_ext（hex(DanmakuRecord protobuf)）。
 /// Restored 结果已复核 semantic_digest(data) == content_digest。
-pub fn decode_danany_record(input : String) -> DananyDecodeResult raise {
-  if input == "" {
-    return Empty
-  }
-  if input == "lossy" {
-    return Lossy
-  }
-  let bytes = match hex_decode(input) {
-    Some(b) => b
-    None => return Invalid("danany hex 解码失败")
-  }
-  decode_danany_bytes(bytes)
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+  @dan_any.decode_embedded(input)
 }
 
 ///|
-/// bytes 版解码（PB danany_ext 直接携带 protobuf 字节）
-pub fn decode_danany_bytes(bytes : Bytes) -> DananyDecodeResult raise {
-  if bytes.length() == 0 {
-    return Empty
-  }
-  let record : @v3.DanmakuRecord = try {
-    @v3.DanmakuRecord::read(@libpb.BytesReader::from_bytes(bytes))
-  } catch {
-    _ => return Invalid("danany protobuf 解码失败")
-  }
-  let d = match record.data {
-    Some(d) => d
-    None => return Invalid("内嵌 DanmakuRecord 缺少 data")
-  }
-  let computed : @v3.Digest = try {
-    @digest.semantic_digest(d)
-  } catch {
-    _ => return Invalid("内嵌数据 semantic_digest 计算失败")
-  }
-  match record.content_digest {
-    Some(stored) =>
-      if stored == computed {
-        Restored(record)
-      } else {
-        Invalid("content_digest 校验失败（内嵌数据被篡改或损坏）")
-      }
-    None => Invalid("内嵌 DanmakuRecord 缺少 content_digest")
-  }
+/// bytes 版解码（PB dan_any_ext 直接携带 protobuf 字节）
+pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
+  @dan_any.decode_embedded_bytes(bytes)
 }
 
 ///|
 /// 序列化标准弹幕记录为内嵌串（hex(DanmakuRecord protobuf)）
-pub fn encode_danany_record(r : @v3.DanmakuRecord) -> String raise {
-  let buf : @buffer.Buffer = Buffer()
-  r.write(buf)
-  hex_encode(buf.to_bytes())
+pub fn encode_dan_any(r : @v3.DanmakuRecord) -> String raise {
+  @dan_any.encode_embedded(r)
 }
 
 ///|
 /// dan-any v1/v2 升级标记扩展（OriginRecord.extensions；data=v2 DanUniConvertTip JSON）
-pub const DANANY_UPGRADE_TIP_TYPE : String = "danany.upgrade.tip"
+pub const DAN_ANY_UPGRADE_TIP_TYPE : String = @dan_any.UPGRADE_TIP_TYPE
 
 ///|
 /// v1/v2 升级产物 + 运行时检出有损（语义 PARTIAL/UNKNOWN）：
-/// 反向导出时该记录必须携带显式有损标记（danany="lossy" / danany_lossy=true），
+/// 反向导出时该记录必须携带显式有损标记（dan_any="lossy" / dan_any_lossy=true），
 /// 不得作为原生 bili 行直转输出（2026-11-28 用户定案，标记经 v2 danuni tip 检测）。
 pub fn is_upgrade_lossy(o : @v3.OriginRecord) -> Bool {
-  let sem_lossy = match o.fidelity {
-    Some(f) =>
-      f.semantic_fidelity == @v3.FIDELITY_PARTIAL ||
-      f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
-    None => false
-  }
-  sem_lossy && o.extensions.iter().any(e => e.payload_type == DANANY_UPGRADE_TIP_TYPE)
+  @dan_any.is_upgrade_lossy(o)
 }
 
 ///|
-/// dan-any v3 产品标记（反向导出加注，便于后续自动迁移等）。
-/// 结构对齐 v2 DanUniConvertTip（子元素/字段名一致，含 v2 的 meassage 拼写），
-/// 迁移工具可用同一套解析处理 v2 <danuni> 与 v3 <danany>/danany_client。
-pub const DANANY_TIP_MESSAGE : String = "Converted by dan-any!"
+/// 产物客户端信息（转发 core `dan_any.ClientInfo`；XML/PB 两种载体共用）
+pub type ClientInfo = @dan_any.ClientInfo
 
 ///|
-/// 客户端版本串："moonbit dan-any v3 (<transformer_id>/<version>)"
-pub fn danany_client_version(transformer_id : String, transformer_version : String) -> String {
-  "moonbit dan-any v3 (\{transformer_id}/\{transformer_version})"
+/// 当前实现的 transformer → 客户端信息
+pub fn client_info(
+  transformer : String,
+  transformer_version : String,
+  data : String,
+) -> ClientInfo {
+  @dan_any.ClientInfo::for_transformer(transformer, transformer_version, data)
 }
 
 ///|
-/// 产品标记 JSON（PB danany_client 载体；XML 直接写元素）
-pub fn danany_client_json(transformer_id : String, transformer_version : String, data : String) -> String raise {
-  let fields : Array[(String, @json.Json)] = [
-    ("meassage", @json.Json::string(DANANY_TIP_MESSAGE)),
-    ("version", @json.Json::string(danany_client_version(transformer_id, transformer_version))),
-    ("data", @json.Json::string(data)),
-  ]
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m).stringify()
+/// 客户端信息 → JSON（PB `dan_any_client` 载体）
+pub fn client_json(
+  transformer : String,
+  transformer_version : String,
+  data : String,
+) -> String raise {
+  @dan_any.client_json(transformer, transformer_version, data)
 }

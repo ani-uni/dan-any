@@ -16,7 +16,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(
   self,
 ) {
   {
-    id: "dan-any.transformer.danuni-v2-pb",
+    id: "dan_any.transformer.danuni-v2-pb",
     version: PB_ADAPTER_VERSION,
     format: "danuni.v2.binpb",
   }

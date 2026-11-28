@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
 // 位置（2026-11-28 定案 D6：方向显式化）。
 // v2 映射：Normal→SCROLL_RTL、Reverse→SCROLL_LTR、Top→TOP、Bottom→BOTTOM。

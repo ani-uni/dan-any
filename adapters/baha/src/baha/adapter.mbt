@@ -15,13 +15,13 @@
 // - 非法 size/position/color/time 不静默折叠：FieldLoss + 原始值仍进扩展。
 //
 // 反向转换器导入语义（2026-11-28 定案，对齐 §22/§23）：
-// - danmu.danany="lossy"（有损转换标记）→ AdapterError::LossyReimportRejected
-// - danmu.danany=HEX（内嵌标准 DanmakuRecord，content_digest 复核通过）→
+// - danmu.dan_any="lossy"（有损转换标记）→ AdapterError::LossyReimportRejected
+// - danmu.dan_any=HEX（内嵌标准 DanmakuRecord，content_digest 复核通过）→
 //   无损还原：记录 id/语义取内嵌值；sn/userid 仍作来源定位（origin/扩展照常）
-// - 无 danany 字段：原生路径
+// - 无 dan_any 字段：原生路径
 
 ///|
-pub const BAHA_JSON_ID : String = "dan-any.adapter.baha-json"
+pub const BAHA_JSON_ID : String = "dan_any.adapter.baha-json"
 
 ///|
 const BAHA_ADAPTER_VERSION : String = "0.1.0"
@@ -164,15 +164,21 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
   notes.push("time 单位为 100ms（接口注释 time/10=秒），position_ms = time*100（v2 同算法）")
   notes.push("格式无发送时间字段：v2 会填导入时刻，v3 不伪造 send_time")
   notes.push("格式无 weight/pool/attr 概念：v3 不发 WeightSignal、不打 tag（不伪造）")
-  // ---- dan-any 版本/产品标记（根级 danuni，v2 BahaTransformer 与 v3 导出同键）----
-  // 计划 §23 vs §24 的区分：键相同，靠 version 串判别——
-  // * v1/v2 升级产物（version 非 "moonbit dan-any v3" 前缀）→ 每条 origin 挂
-  //   danany.upgrade.tip 扩展，运行时检出有损则反向导出强制 lossy（§23）
-  // * v3 自身产品标记（version 以 "moonbit dan-any v3" 开头）→ 仅 preservation
-  //   note 注记，不挂升级扩展、不触发 lossy 强制（§24 产品标记口径）
+  // ---- 版本/产物标记：两个键各司其职（不再靠 version 串前缀猜测）----
+  // * 根级 danuni：v1/v2 升级产物（v2 DanUniConvertTip 原样）→ 每条 origin 挂
+  //   dan_any.upgrade.tip 扩展，运行时检出有损则反向导出强制 lossy（§23）
+  // * 根级 dan_any：v3 自身产物客户端信息（结构化）→ 仅 preservation note 注记，
+  //   不挂升级扩展、不触发 lossy 强制（§24 产品标记口径）
   let mut upgrade_tip_ext : @v3.ExtensionPayload? = None
   // 输入是否 dan-any 自身产物（v2 升级产物或 v3 导出）：决定 3001 上限告警是否适用
-  let mut from_danany : Bool = false
+  let mut from_dan_any : Bool = false
+  match root_map.get("dan_any") {
+    Some(@json.Json::Object(_)) => {
+      from_dan_any = true
+      notes.push("检测到 dan_any 产物标记（根级 dan_any 键）：不改变导入行为")
+    }
+    _ => ()
+  }
   match root_map.get("danuni") {
     Some(@json.Json::Object(tip)) => {
       let tip_message = match tip.get("meassage") {
@@ -187,24 +193,18 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
         Some(@json.Json::String(s)) => s
         _ => ""
       }
-      from_danany = true
+      from_dan_any = true
       let tip_json = jobj([
         ("meassage", @json.Json::string(tip_message)),
         ("version", @json.Json::string(tip_version)),
         ("data", @json.Json::string(tip_data)),
       ])
-      if tip_version.has_prefix("moonbit dan-any v3") {
-        notes.push(
-          "检测到 dan-any v3 产品标记（不改变导入行为）：version=\{tip_version} data=\{tip_data}",
-        )
-      } else {
-        notes.push(
-          "检测到 dan-any v1/v2 版本标记（danuni tip）：version=\{tip_version} data=\{tip_data}",
-        )
-        upgrade_tip_ext = Some(
-          ext("danuni", @common.DANANY_UPGRADE_TIP_TYPE, tip_json.stringify()),
-        )
-      }
+      notes.push(
+        "检测到 v1/v2 版本标记（danuni tip）：version=\{tip_version} data=\{tip_data}；运行时检出有损的记录反向导出将带显式有损标记",
+      )
+      upgrade_tip_ext = Some(
+        ext("danuni", @common.DAN_ANY_UPGRADE_TIP_TYPE, tip_json.stringify()),
+      )
     }
     _ => ()
   }
@@ -228,7 +228,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           "data.totalCount=\{v} 与 danmu 实际条数 \{danmu.length()} 不一致（v2 不校验，v3 仅记 note）",
         )
       }
-      if !from_danany && v >= @common.BAHA_SERVER_DANMU_CAP {
+      if !from_dan_any && v >= @common.BAHA_SERVER_DANMU_CAP {
         notes.push(
           "totalCount=\{v} 达到官方服务端 \{@common.BAHA_SERVER_DANMU_CAP} 条硬上限：本集弹幕可能被截断（热门集数按采样凑满上限），totalCount 不可当作真实总数，请勿据此判断数据完整性",
         )
@@ -261,23 +261,23 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
     } else {
       sn_str
     }
-    // ---- 反向转换器：danany 内嵌字段分发（§22/§23，内嵌记录为权威）----
-    let danany_str = match map.get(@common.BAHA_DANANY_FIELD) {
+    // ---- 反向转换器：dan_any 内嵌字段分发（§22/§23，内嵌记录为权威）----
+    let dan_any_str = match map.get(@common.BAHA_DAN_ANY_FIELD) {
       Some(@json.Json::String(s)) => s
       Some(_) =>
         raise @adapter_api.AdapterError::MalformedInput(
-          "baha \{tag} danany 字段非字符串（dan-any 内嵌载体已损坏）",
+          "baha \{tag} dan_any 字段非字符串（dan-any 内嵌载体已损坏）",
         )
       None => ""
     }
-    match @common.decode_danany_record(danany_str) {
-      @common.DananyDecodeResult::Lossy =>
+    match @common.decode_dan_any(dan_any_str) {
+      @common.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
           "baha \{tag} 有损转换产物不允许反向还原（sn=\{sn_str}）",
         )
-      @common.DananyDecodeResult::Invalid(reason) =>
+      @common.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("baha \{tag} \{reason}")
-      @common.DananyDecodeResult::Restored(restored) => {
+      @common.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）
         let restore_userid = match map.get("userid") {
           Some(@json.Json::String(s)) => s
@@ -370,7 +370,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
         index += 1
         continue
       }
-      @common.DananyDecodeResult::Empty => ()
+      @common.DanAnyDecodeResult::Empty => ()
     }
     // ---- 内容 ----
     let content = match map.get("text") {

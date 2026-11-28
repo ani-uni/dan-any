@@ -11,7 +11,7 @@
 // - ctime 为东八区字符串 "YYYY-MM-DD HH:mm:ss"，显式 +08:00 解析；缺失不伪造
 
 ///|
-pub const BILI_COMMAND_ID : String = "dan-any.adapter.bili-command"
+pub const BILI_COMMAND_ID : String = "dan_any.adapter.bili-command"
 
 ///|
 const CMD_ADAPTER_VERSION : String = "0.1.0"

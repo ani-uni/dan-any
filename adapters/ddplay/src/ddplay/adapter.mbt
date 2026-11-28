@@ -17,16 +17,16 @@
 // - 空文本弹幕跳过（validate_record 会拒绝 EMPTY_TEXT）→ FieldLoss + 记录级 PARTIAL。
 //
 // 反向转换器导入语义（2026-11-28 定案，对齐 §22/§23）：
-// - comment.danany="lossy"（有损转换标记）→ AdapterError::LossyReimportRejected
+// - comment.dan_any="lossy"（有损转换标记）→ AdapterError::LossyReimportRejected
 //   （有损产物不允许反向还原，专门错误码）
-// - comment.danany="HEX"（内嵌标准 DanmakuRecord，content_digest 复核通过）→
+// - comment.dan_any="HEX"（内嵌标准 DanmakuRecord，content_digest 复核通过）→
 //   无损还原：记录 id/语义取内嵌值；p/cid/uid 仍作来源定位（origin/扩展照常）
-// - 无 danany 字段：原生路径
-// - danany 字段为非官方扩展载体（官方 schema additionalProperties:false，但生态
-//   先例证明主流客户端宽容未知字段；与 bili XML danany 属性 / PB danany_ext 同策略）
+// - 无 dan_any 字段：原生路径
+// - dan_any 字段为非官方扩展载体（官方 schema additionalProperties:false，但生态
+//   先例证明主流客户端宽容未知字段；与 bili XML dan_any 属性 / PB dan_any_ext 同策略）
 
 ///|
-pub const DDPLAY_JSON_ID : String = "dan-any.adapter.ddplay-json"
+pub const DDPLAY_JSON_ID : String = "dan_any.adapter.ddplay-json"
 
 ///|
 const DDPLAY_ADAPTER_VERSION : String = "0.1.0"
@@ -180,9 +180,13 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       }
     _ => ()
   }
-  // ---- danany v1/v2 版本标记（danuni tip，v2 DdplayTransformer 导出附带）----
+  // ---- v1/v2 升级标记（danuni tip，v2 DdplayTransformer 导出附带）----
   // → 每条 origin 挂升级扩展（§23 原则）；升级产物 + 运行时检出有损的记录在
-  //   反向导出时带显式 danany="lossy" 标记（见 transformer）。
+  //   反向导出时带显式 dan_any="lossy" 标记（见 transformer）。
+  //   v3 产物客户端信息走根级 dan_any 键（键名分开，无需 version 前缀判别）。
+  if root_map.get("dan_any") is Some(_) {
+    notes.push("检测到 dan_any 产物标记（根级 dan_any 键）：不改变导入行为")
+  }
   let upgrade_tip_ext : @v3.ExtensionPayload? = match root_map.get("danuni") {
     Some(@json.Json::Object(tip)) => {
       let tip_message = match tip.get("meassage") {
@@ -198,12 +202,12 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         _ => ""
       }
       notes.push(
-        "检测到 dan-any v1/v2 版本标记（danuni tip）：version=\{tip_version} data=\{tip_data}",
+        "检测到 v1/v2 版本标记（danuni tip）：version=\{tip_version} data=\{tip_data}",
       )
       Some(
         ext(
           "danuni",
-          "danany.upgrade.tip",
+          @common.DAN_ANY_UPGRADE_TIP_TYPE,
           jobj([
             ("meassage", @json.Json::string(tip_message)),
             ("version", @json.Json::string(tip_version)),
@@ -284,23 +288,23 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         ""
       }
     }
-    // ---- 反向转换器：danany 内嵌字段分发（§22/§23，内嵌记录为权威）----
-    let danany_str = match map.get(@common.DDPLAY_DANANY_FIELD) {
+    // ---- 反向转换器：dan_any 内嵌字段分发（§22/§23，内嵌记录为权威）----
+    let dan_any_str = match map.get(@common.DDPLAY_DAN_ANY_FIELD) {
       Some(@json.Json::String(s)) => s
       Some(_) =>
         raise @adapter_api.AdapterError::MalformedInput(
-          "ddplay \{tag} danany 字段非字符串（dan-any 内嵌载体已损坏）",
+          "ddplay \{tag} dan_any 字段非字符串（dan_any 内嵌载体已损坏）",
         )
       None => ""
     }
-    match @common.decode_danany_record(danany_str) {
-      @common.DananyDecodeResult::Lossy =>
+    match @common.decode_dan_any(dan_any_str) {
+      @common.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
           "ddplay \{tag} 有损转换产物不允许反向还原（cid=\{cid_str}）",
         )
-      @common.DananyDecodeResult::Invalid(reason) =>
+      @common.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("ddplay \{tag} \{reason}")
-      @common.DananyDecodeResult::Restored(restored) => {
+      @common.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）；p/cid/uid 供来源定位
         let restore_uid = if seg_len >= 4 {
           seg_at(3)
@@ -378,7 +382,7 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         index += 1
         continue
       }
-      @common.DananyDecodeResult::Empty => ()
+      @common.DanAnyDecodeResult::Empty => ()
     }
     // ---- 出现时间 ----
     let position_ms : UInt32? = match @common.parse_decimal_seconds_ms(seg_at(0)) {

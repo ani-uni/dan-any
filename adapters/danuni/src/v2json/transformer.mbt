@@ -19,7 +19,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn inf
   self,
 ) -> @adapter_api.AdapterInfo {
   {
-    id: "dan-any.transformer.danuni-v2-json",
+    id: "dan_any.transformer.danuni-v2-json",
     version: ADAPTER_VERSION,
     format: "danuni.v2.json",
   }

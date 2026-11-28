@@ -11,7 +11,7 @@ import {
 import {
   TestRecordSchema,
   TestKind,
-} from "./gen/danany/v3/poc_pb.js";
+} from "./gen/dan_any/v3/poc_pb.js";
 
 // ---- 加载 MoonBit wasm ABI ----
 const wasmBytes = await readFile(

@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
-import "danany/v3/common.proto";
-import "danany/v3/media.proto";
+import "dan_any/v3/common.proto";
+import "dan_any/v3/media.proto";
 
 // 不可变原始字节引用（SHA-256 内容寻址，计划 §5.5）。
 message RawBlobRef {

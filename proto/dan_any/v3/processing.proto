@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
 // 关系类型（计划 §6.5；2026-11-28 定案增加 INTERACTIVE）。
 enum RelationKind {
@@ -31,7 +31,7 @@ message DanmakuRelation {
 message WeightSignal {
   string target_record_id = 1;
   uint32 value = 2;                   // 文档化尺度（v1 沿用 bili 参照 0-12，高=更显著）
-  string algorithm_id = 3;            // 如 "dan-any.bili-convert" / "danuni.feedback" / "danuni.ml"
+  string algorithm_id = 3;            // 如 "dan_any.bili-convert" / "danuni.feedback" / "danuni.ml"
   string algorithm_version = 4;
   optional uint64 computed_at_ms = 5; // 过程元数据
 }

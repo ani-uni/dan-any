@@ -3,7 +3,7 @@ syntax = "proto3";
 // dan-any v3 核心契约。禁止 proto extensions 与 custom options（工具链会忽略）；
 // 消息/枚举命名避开 MoonBit prelude（Option/Result/Error 等）。
 // 字段号一经发布不可复用；删除字段必须 reserved。
-package danany.v3;
+package dan_any.v3;
 
 // 内容寻址摘要。用途前缀规约见实现计划 §5.4（如 "dan-any:content:v1"）。
 message Digest {

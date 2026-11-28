@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
-import "danany/v3/common.proto";
+import "dan_any/v3/common.proto";
 
 // 弹幕内容：普通文本 / 富文本 / 平台原生高级弹幕。
 // TAG_ADVANCED 弹幕的载体；高级弹幕自带坐标系与渲染指令。

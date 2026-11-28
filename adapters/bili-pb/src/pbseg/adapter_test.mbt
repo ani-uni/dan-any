@@ -40,8 +40,8 @@ fn seg_sample_bytes() -> Bytes raise {
       type_: 1,
       oid: 1176840,
       dm_from: @bilidm.DmFromType::from_enum(@lib.Enum(dm_from_val)),
-      danany_ext: None,
-      danany_lossy: None,
+      dan_any_ext: None,
+      dan_any_lossy: None,
     }
   }
   let reply : @bilidm.DmSegMobileReply = {
@@ -127,7 +127,7 @@ fn seg_sample_bytes() -> Bytes raise {
     segment_rules: [0L, 360000L],
     colorful_src: [],
     context_src: "",
-    danany_client: None,
+    dan_any_client: None,
   }
   let buf : @buffer.Buffer = Buffer()
   reply.write(buf)
@@ -301,7 +301,7 @@ test "detect：seg 与 command/view 响应区分" {
   registry.register(@pbseg.BiliPbAdapter::new())
   let hit = registry.detect(seg_sample_bytes())
   assert_true(hit is Some(_))
-  assert_eq(hit.unwrap().info().id, "dan-any.adapter.bili-pb")
+  assert_eq(hit.unwrap().info().id, "dan_any.adapter.bili-pb")
 }
 
 ///|
@@ -340,7 +340,7 @@ fn foreign_batch() -> @v3.ImportBatch raise {
 }
 
 ///|
-test "反向转换器：无来源记录 danany_ext 内嵌 → 重导入无损还原" {
+test "反向转换器：无来源记录 dan_any_ext 内嵌 → 重导入无损还原" {
   let transformer : &@adapter_api.DanmakuTransformer = @pbseg.BiliPbTransformer::new()
   let out = transformer.export_bytes(foreign_batch())
   // 语义转换：TOP → mode 5、SUBTITLE → pool 1
@@ -414,7 +414,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
     source_media: None,
     source_danmaku: Some({ domain: "bili", id: "42087546390839299", }),
     source_author: None,
-    adapter_id: "dan-any.adapter.bili-command",
+    adapter_id: "dan_any.adapter.bili-command",
     adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
@@ -465,11 +465,11 @@ test "反向转换器：command 来源记录导出默认跳过" {
   let out2 = t2.export_bytes(batch)
   let reply2 = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(out2))
   assert_eq(reply2.elems.length(), 1)
-  assert_true(reply2.elems[0].danany_ext is Some(_))
+  assert_true(reply2.elems[0].dan_any_ext is Some(_))
 }
 
 ///|
-test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 danany_lossy=true 并拒绝重导入" {
+test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_lossy=true 并拒绝重导入" {
   // 手工构造升级有损 origin（XML 侧导入产物的等价形态；模块间不互依赖）
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 100U, duration_ms: None, }),
@@ -486,7 +486,7 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 danany_lo
     source_media: None,
     source_danmaku: Some({ domain: "bili", id: "222", }),
     source_author: None,
-    adapter_id: "dan-any.adapter.bili-xml",
+    adapter_id: "dan_any.adapter.bili-xml",
     adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
@@ -497,7 +497,7 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 danany_lo
     extensions: [
       {
         platform: "danuni",
-        payload_type: "danany.upgrade.tip",
+        payload_type: "dan_any.upgrade.tip",
         version: 1U,
         data: @utf8.encode("{\"version\":\"JS/TS dan-any (v2.0.0)\"}"),
       },
@@ -522,13 +522,13 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 danany_lo
     preservation: None,
     weight_signals: [],
   }
-  // 导出：升级+有损 → danany_lossy=true
+  // 导出：升级+有损 → dan_any_lossy=true
   let transformer : &@adapter_api.DanmakuTransformer = @pbseg.BiliPbTransformer::new()
   let out = transformer.export_bytes(batch)
   let reply = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(out))
   assert_eq(reply.elems.length(), 1)
-  assert_eq(reply.elems[0].danany_lossy, Some(true))
-  assert_true(reply.elems[0].danany_ext is None)
+  assert_eq(reply.elems[0].dan_any_lossy, Some(true))
+  assert_true(reply.elems[0].dan_any_ext is None)
   // 重导入被拒绝
   let adapter : &@adapter_api.DanmakuAdapter = @pbseg.BiliPbAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -567,7 +567,7 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     source_media: None,
     source_danmaku: Some({ domain: "bili", id: "333", }),
     source_author: None,
-    adapter_id: "dan-any.adapter.bili-xml",
+    adapter_id: "dan_any.adapter.bili-xml",
     adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
@@ -578,7 +578,7 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     extensions: [
       {
         platform: "danuni",
-        payload_type: "danany.upgrade.tip",
+        payload_type: "dan_any.upgrade.tip",
         version: 1U,
         data: @utf8.encode("{}"),
       },
@@ -606,12 +606,12 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
   let transformer : &@adapter_api.DanmakuTransformer = @pbseg.BiliPbTransformer::new()
   let out = transformer.export_bytes(batch)
   let reply = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(out))
-  assert_eq(reply.elems[0].danany_lossy, None)
-  assert_true(reply.elems[0].danany_ext is None)
+  assert_eq(reply.elems[0].dan_any_lossy, None)
+  assert_true(reply.elems[0].dan_any_ext is None)
 }
 
 ///|
-test "产品标记：PB 导出写 danany_client，重导入识别" {
+test "产品标记：PB 导出写 dan_any_client（结构化 JSON），重导入识别" {
   let adapter : &@adapter_api.DanmakuAdapter = @pbseg.BiliPbAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -620,11 +620,16 @@ test "产品标记：PB 导出写 danany_client，重导入识别" {
   let transformer : &@adapter_api.DanmakuTransformer = @pbseg.BiliPbTransformer::new()
   let out = transformer.export_bytes(batch)
   let reply = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(out))
-  // 产品标记字段存在且含客户端信息
-  match reply.danany_client {
+  // 产物客户端信息字段存在且为结构化 JSON（与 XML <dan_any> 同一口径）
+  match reply.dan_any_client {
     Some(v) => {
-      assert_true(v.contains("Converted by dan-any!"))
-      assert_true(v.contains("moonbit dan-any v3 (dan-any.transformer.bili-pb/"))
+      guard @json.parse(v) is @json.Json::Object(m)
+      guard m.get("client") is Some(@json.Json::String(client))
+      assert_eq(client, "dan-any")
+      guard m.get("impl") is Some(@json.Json::String(impl_))
+      assert_eq(impl_, "mbt")
+      guard m.get("transformer") is Some(@json.Json::String(tr))
+      assert_true(tr.contains("bili-pb"))
     }
     None => assert_true(false)
   }
@@ -635,6 +640,6 @@ test "产品标记：PB 导出写 danany_client，重导入识别" {
       .unwrap()
       .note
       .unwrap()
-      .contains("dan-any v3 产品标记"),
+      .contains("dan_any 产物标记"),
   )
 }

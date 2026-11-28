@@ -18,8 +18,8 @@ pub(all) struct BiliXmlDanmaku {
   /// 原始 p 属性值
   p : String
   /// dan-any 反向转换器属性：""=原生；"lossy"=有损标记（重导入被拒绝）；
-  /// 其余=hex(danany.v3.DanmakuRecord protobuf)，语义转换无损内嵌
-  danany : String
+  /// 其余=hex(dan_any.v3.DanmakuRecord protobuf)，语义转换无损内嵌
+  dan_any : String
   /// 正文（实体解码后）
   text : String
   /// '<d' 起始字节偏移（在 import_bytes 输入字节内）
@@ -29,12 +29,25 @@ pub(all) struct BiliXmlDanmaku {
 }
 
 ///|
-/// dan-any v1/v2 版本标记（v2 DanUniConvertTip，元素 <danuni>）。
-/// v2 导出的 bili XML 携带此元素标识"本文件是 dan-any 转换产物"；
+/// v1/v2 升级标记（v2 DanUniConvertTip，元素 <danuni>）。
+/// v2 导出的 bili XML 携带此元素标识"本文件是 v2 转换产物"；
 /// version 形如 "JS/TS dan-any (v2.x.x)"，data 为 v2 SOID。
 pub(all) struct BiliXmlDanuniTip {
   mut meassage : String
   mut version : String
+  mut data : String
+}
+
+///|
+/// 产物客户端信息（v3 标记，元素 <dan_any ... />，属性与 JSON 键同名同义）。
+/// 内容定义见 core/dan-any-core/src/dan_any/client.mbt。
+pub(all) struct BiliXmlClientTag {
+  mut client : String
+  /// 字段名避开 MoonBit 关键字 impl（XML 属性仍写 "impl"）
+  mut impl_ : String
+  mut version : String
+  mut transformer : String
+  mut transformer_version : String
   mut data : String
 }
 
@@ -48,10 +61,10 @@ pub(all) struct BiliXmlDoc {
   mut state : String
   mut real_name : String
   mut source : String
-  /// dan-any v1/v2 版本标记（原生 bilibili XML 无此元素）
+  /// v1/v2 升级标记（原生 bilibili XML 无此元素）
   mut danuni_tip : BiliXmlDanuniTip?
-  /// dan-any v3 产品标记（<danany>，反向导出加注；便于后续自动迁移）
-  mut danany_tip : BiliXmlDanuniTip?
+  /// dan_any 产物客户端信息（<dan_any ... />，反向导出加注；便于后续自动迁移）
+  mut client_tag : BiliXmlClientTag?
   danmakus : Array[BiliXmlDanmaku]
 }
 
@@ -165,7 +178,7 @@ pub fn parse_bili_xml_str(text : String) -> BiliXmlDoc raise {
     real_name: "",
     source: "",
     danuni_tip: None,
-    danany_tip: None,
+    client_tag: None,
     danmakus: [],
   })
   let dans : Array[BiliXmlDanmaku] = []
@@ -201,7 +214,7 @@ pub fn parse_bili_xml_str(text : String) -> BiliXmlDoc raise {
       "chatserver" | "chatid" | "mission" | "maxlimit" | "state" | "real_name" | "source" =>
         read_header_element(cur, name, header)
       "danuni" => read_tip_element(cur, header, "danuni")
-      "danany" => read_tip_element(cur, header, "danany")
+      "dan_any" => read_client_tag_element(cur, header)
       _ => skip_unknown_element(cur, name)
     }
   }
@@ -265,7 +278,7 @@ fn parse_d_element(cur : Cursor, dans : Array[BiliXmlDanmaku]) -> Unit raise {
   let byte_length = close.bi + 4 - d_offset // 含 "</d>"
   dans.push({
     p: extract_p_attr(attr),
-    danany: extract_attr(attr, "danany"),
+    dan_any: extract_attr(attr, "dan_any"),
     text: unescape_xml(raw_text),
     byte_offset: d_offset,
     byte_length,
@@ -318,8 +331,7 @@ fn read_header_element(
 }
 
 ///|
-/// 读取 dan-any 产品标记元素（<danuni> v1/v2 / <danany> v3）：
-/// 子元素 meassage/version/data（缺失为空串），写入对应 tip 字段
+/// 读取 v1/v2 升级标记元素（<danuni>）：子元素 meassage/version/data（缺失为空串）
 fn read_tip_element(
   cur : Cursor,
   header : Ref[BiliXmlDoc],
@@ -372,11 +384,57 @@ fn read_tip_element(
     cur.skip(close)
   }
   let d = header.val
-  if element == "danany" {
-    d.danany_tip = Some(tip)
-  } else {
-    d.danuni_tip = Some(tip)
+  d.danuni_tip = Some(tip)
+  header.val = d
+}
+
+///|
+/// 读取产物客户端信息元素 `<dan_any client=".." impl=".." version=".."
+/// transformer=".." transformer_version=".." data=".." />`（自闭合或空配对均可）。
+/// 属性缺失按空串；元素不存在则 client_tag 保持 None。
+fn read_client_tag_element(cur : Cursor, header : Ref[BiliXmlDoc]) -> Unit raise {
+  let gt = match cur.find(">") {
+    Some(c) => c
+    None => raise @adapter_api.AdapterError::MalformedInput("<dan_any> 标签未闭合")
   }
+  // 属性区：cur 当前位于 '<'，跳过 "<dan_any"
+  cur.skip("<dan_any")
+  let mut attr = ""
+  while cur.ci < gt.ci {
+    match cur.peek() {
+      Some(c) => {
+        attr = attr + c.to_string()
+        cur.advance()
+      }
+      None => break
+    }
+  }
+  cur.ci = gt.ci
+  cur.bi = gt.bi
+  cur.skip(">")
+  // 自闭合：属性区以 '/' 结尾
+  let self_closing = attr.trim().to_string().has_suffix("/")
+  if !self_closing {
+    // 兼容 <dan_any ...></dan_any> 形态：跳过闭合标签
+    match cur.find("</dan_any>") {
+      Some(c) => {
+        cur.ci = c.ci
+        cur.bi = c.bi
+        cur.skip("</dan_any>")
+      }
+      None => ()
+    }
+  }
+  let tag : BiliXmlClientTag = {
+    client: extract_attr(attr, "client"),
+    impl_: extract_attr(attr, "impl"),
+    version: extract_attr(attr, "version"),
+    transformer: extract_attr(attr, "transformer"),
+    transformer_version: extract_attr(attr, "transformer_version"),
+    data: extract_attr(attr, "data"),
+  }
+  let d = header.val
+  d.client_tag = Some(tag)
   header.val = d
 }
 

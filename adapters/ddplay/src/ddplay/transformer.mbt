@@ -1,8 +1,9 @@
 // DanDanPlay 注释弹幕 JSON 导出 Transformer（v2 DdplayTransformer 字段序对齐）。
 //
 // 输出：
-//   {"danuni":{"meassage":"Converted by dan-any!","version":"moonbit dan-any v3 (<id>/<ver>)","data":"<episodeId>"},
-//    "count":N,"comments":[{"cid":C,"p":"时间秒,模式,颜色,用户ID"[,"danany":"..."],"m":"正文"}...]}
+//   {"dan_any":{"client":"dan-any","impl":"mbt","version":"0.1.0",
+//               "transformer":"dan_any.transformer.ddplay-json","transformer_version":"0.1.0","data":"<episodeId>"},
+//    "count":N,"comments":[{"cid":C,"p":"时间秒,模式,颜色,用户ID"[,"dan_any":"..."],"m":"正文"}...]}
 //
 // 规则：
 // - p 恒 4 段（官方格式定论，v2 DdplayTransformer 对齐："progress/1000,mode,color,uid"）。
@@ -14,29 +15,28 @@
 //   否则 0（v2 的 0x hex DMID 回退产生溢出垃圾值，v3 不复刻，差异已记录）。
 // - uid：优先 ddplay.extra 扩展原始值；否则 Author.id（v3 身份无 @domain 后缀）；
 //   空时回退 "0"（官方 uid 为"不含特殊字符的字符串"，Infuse 兼容先例）。
-// - 产品标记：结构对齐 v2 danuni tip（含 meassage 拼写），消息文案与版本串
-//   按计划 §24 用 dan-any v3 品牌口径。
+// - 产物客户端信息：根级 dan_any 键，结构化字段（定义见 core/dan-any-core/src/dan_any/client.mbt）。
 // - count：导出条数（对齐 v2 udanmakus.length）。
 //
 // 反向转换器（2026-11-28 定案，对齐 §22/§23）：
 // - 带 ddplay 来源元信息（OriginRecord.format="ddplay.json"）→ 直接还原
-//   （无 danany 字段，原生行形态）；其中 v1/v2 升级产物 + 运行时检出有损
-//   （is_upgrade_lossy）→ 强制显式有损标记 danany="lossy"，不作原生行直转
+//   （无 dan_any 字段，原生行形态）；其中 v1/v2 升级产物 + 运行时检出有损
+//   （is_upgrade_lossy）→ 强制显式有损标记 dan_any="lossy"，不作原生行直转
 // - 无来源记录 → 语义转换：
-//   * Embed（默认）：comment.danany = hex(序列化 DanmakuRecord)，重导入经
+//   * Embed（默认）：comment.dan_any = hex(序列化 DanmakuRecord)，重导入经
 //     content_digest 复核无损还原（记录 id/作者/语义全取内嵌值）
-//   * Lossy：有损转换，danany="lossy" 显式标记；重导入被
+//   * Lossy：有损转换，dan_any="lossy" 显式标记；重导入被
 //     AdapterError::LossyReimportRejected 拒绝
 //   * 有损产物必须带标记——无标记无法与原生行区分，重导入拒绝无法执行
 
 ///|
-pub const DDPLAY_JSON_TRANSFORMER_ID : String = "dan-any.transformer.ddplay-json"
+pub const DDPLAY_JSON_TRANSFORMER_ID : String = "dan_any.transformer.ddplay-json"
 
 ///|
 #derive(Eq, Show)
 pub struct DdplayJsonTransformer {
   /// 无 ddplay 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
-  /// Lossy=有损转换，产物带 danany="lossy" 标记，重导入被拒绝）
+  /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
   embed : @common.DdplayEmbedMode
 }
 
@@ -251,7 +251,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
       },
       uid_final,
     ]
-    // ---- 反向转换器 danany 字段 ----
+    // ---- 反向转换器 dan_any 字段 ----
     // 带 ddplay 来源 → 直接还原（无字段）；升级产物+运行时有损 → "lossy"；
     // 无来源 → Embed 内嵌 / Lossy 带标记
     let has_ddplay_origin = match origin {
@@ -259,7 +259,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
         o.platform == @common.DDPLAY_PLATFORM && o.format == "ddplay.json"
       None => false
     }
-    let danany_value : @json.Json? = if has_ddplay_origin {
+    let dan_any_value : @json.Json? = if has_ddplay_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) =>
           Some(@json.Json::string("lossy"))
@@ -268,7 +268,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
     } else {
       match self.embed {
         @common.DdplayEmbedMode::Embed =>
-          Some(@json.Json::string(@common.encode_danany_record(r)))
+          Some(@json.Json::string(@common.encode_dan_any(r)))
         @common.DdplayEmbedMode::Lossy => Some(@json.Json::string("lossy"))
       }
     }
@@ -277,25 +277,24 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
       ("p", @json.Json::string(p.join(","))),
       ("m", @json.Json::string(content)),
     ]
-    match danany_value {
-      Some(v) => fields.push((@common.DDPLAY_DANANY_FIELD, v))
+    match dan_any_value {
+      Some(v) => fields.push((@common.DDPLAY_DAN_ANY_FIELD, v))
       None => ()
     }
     comments.push(jobj(fields))
   }
-  // ---- dan-any v3 产品标记（结构对齐 v2 danuni tip，便于后续自动迁移）----
-  let tip = jobj([
-    ("meassage", @json.Json::string("Converted by dan-any!")),
-    (
-      "version",
-      @json.Json::string(
-        "moonbit dan-any v3 (\{DDPLAY_JSON_TRANSFORMER_ID}/\{DDPLAY_ADAPTER_VERSION})",
-      ),
-    ),
-    ("data", @json.Json::string(episode_id)),
-  ])
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    DDPLAY_JSON_TRANSFORMER_ID,
+    DDPLAY_ADAPTER_VERSION,
+    episode_id,
+  )
+  let info_fields : Array[(String, @json.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @json.Json::string(pair.1)))
+  }
   let root = jobj([
-    ("danuni", tip),
+    (@dan_any.DAN_ANY_KEY, jobj(info_fields)),
     ("count", @json.Json::number(comments.length().to_double())),
     ("comments", @json.Json::array(comments)),
   ])

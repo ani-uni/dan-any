@@ -77,11 +77,13 @@ message DmSegMobileReply {
   repeated DmColorful colorful_src = 5;
   // 上下文来源（2025 web 提取版出现；语义未确认）
   string context_src = 6;
-  // ---- dan-any 私有扩展（additive，2026-11-28）----
-  // 产品标记（便于后续自动迁移等）：dan-any 客户端信息 JSON
-  // {"meassage":"Converted by dan-any!","version":"moonbit dan-any v3 (...)", "data":...}
+  // ---- dan_any 私有扩展（additive，2026-11-28）----
+  // 产物客户端信息（便于后续自动迁移等）：产生本文件的客户端及其版本，JSON
+  // {"client":"dan-any","impl":"mbt","version":"3",
+  //  "transformer":"dan_any.transformer.bili-pb","transformer_version":"0.1.0","data":...}
+  // 字段定义见 core/dan-any-core/src/dan_any/client.mbt（唯一归属处）。
   // 上游按未知字段忽略；若上游未来占用 7 需迁移。
-  optional string danany_client = 7;
+  optional string dan_any_client = 7;
 }
 
 // 弹幕条目（web 端命名差异：progress=stime、fontsize=size、midHash=uhash、
@@ -156,14 +158,14 @@ message DanmakuElem {
   //   21: string（同上，与 20 成对出现）
   // 不要复用这些字段号；语义确认前 v3 走原始字节保真。
   reserved 14, 18, 20, 21;
-  // ---- dan-any 私有扩展（additive，2026-11-28 反向转换器定案）----
+  // ---- dan_any 私有扩展（additive，2026-11-28 反向转换器定案）----
   // 上游与旧客户端按 proto3 未知字段规则忽略；若上游未来占用 28/29 需迁移本扩展。
-  // 序列化的 danany.v3.DanmakuRecord（标准语义无损内嵌；语义转换导出时携带，
+  // 序列化的 dan_any.v3.DanmakuRecord（标准语义无损内嵌；语义转换导出时携带，
   // 重导入经 content_digest 校验后无损还原）
-  optional bytes danany_ext = 28;
+  optional bytes dan_any_ext = 28;
   // true = 有损转换产物（未携带标准信息）；重导入将被拒绝
   // （AdapterError::LossyReimportRejected，有损弹幕不允许反向还原）
-  optional bool danany_lossy = 29;
+  optional bool dan_any_lossy = 29;
 }
 
 // 弹幕来源类型

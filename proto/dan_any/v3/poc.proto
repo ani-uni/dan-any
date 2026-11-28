@@ -2,7 +2,7 @@ syntax = "proto3";
 
 // P0 PoC 最小测试 Schema（见 docs 计划 §10）。
 // 仅用于验证工具链与类型映射，不作为 v3 正式契约；P1 冻结完整 Schema 时会替换。
-package danany.v3.poc;
+package dan_any.v3.poc;
 
 import "google/protobuf/timestamp.proto";
 

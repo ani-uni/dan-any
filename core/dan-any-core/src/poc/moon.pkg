@@ -1,6 +1,6 @@
 import {
   // 显式别名不可省：默认别名 poc 会与当前包名冲突（黑盒测试里 @poc 指向当前包）
-  "ani-uni/dan-any-proto/danany/v3/poc" @poc,
+  "ani-uni/dan-any-proto/dan_any/v3/poc" @poc,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/protobuf/google/protobuf",
   "moonbitlang/core/buffer",

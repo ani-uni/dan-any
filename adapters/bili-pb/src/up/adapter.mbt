@@ -13,7 +13,7 @@
 // - state/self_seen 等治理语义不进标准 tags（计划 §13.11），仅扩展承载
 
 ///|
-pub const BILI_UP_ID : String = "dan-any.adapter.bili-up"
+pub const BILI_UP_ID : String = "dan_any.adapter.bili-up"
 
 ///|
 const UP_ADAPTER_VERSION : String = "0.1.0"

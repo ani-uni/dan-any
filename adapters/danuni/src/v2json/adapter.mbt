@@ -9,7 +9,7 @@
 
 ///|
 /// 适配器常量
-pub const DANUNI_V2_JSON_ID : String = "dan-any.adapter.danuni-v2-json"
+pub const DANUNI_V2_JSON_ID : String = "dan_any.adapter.danuni-v2-json"
 
 ///|
 const DANUNI_IMPORT_ALGO : String = "danuni.v2.import"

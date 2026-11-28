@@ -211,14 +211,16 @@ test "导出往返（官方 4 段）：无损还原 + 产品标记" {
   let batch1 = adapter.import_bytes(@utf8.encode(sample_main()), idp)
   let transformer : &@adapter_api.DanmakuTransformer = @ddplay.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch1)
-  // 结构：danuni 产品标记 + count + 4 段 p
+  // 结构：根级 dan_any 客户端信息 + count + 4 段 p
   let root = @json.parse(@utf8.decode(out.clamped_view()))
   guard root is @json.Json::Object(m)
-  guard m.get("danuni") is Some(@json.Json::Object(tip))
-  guard tip.get("meassage") is Some(@json.Json::String(msg))
-  assert_eq(msg, "Converted by dan-any!")
-  guard tip.get("version") is Some(@json.Json::String(ver))
-  assert_true(ver.contains("dan-any v3"))
+  guard m.get("dan_any") is Some(@json.Json::Object(tip))
+  guard tip.get("client") is Some(@json.Json::String(client))
+  assert_eq(client, "dan-any")
+  guard tip.get("impl") is Some(@json.Json::String(impl_))
+  assert_eq(impl_, "mbt")
+  guard tip.get("transformer") is Some(@json.Json::String(tr))
+  assert_true(tr.contains("ddplay-json"))
   guard tip.get("data") is Some(@json.Json::String(data))
   assert_eq(data, "183980001")
   guard m.get("comments") is Some(@json.Json::Array(arr))
@@ -234,8 +236,8 @@ test "导出往返（官方 4 段）：无损还原 + 产品标记" {
   // cid 还原为原始 number 形态
   guard c0.get("cid") is Some(@json.Json::Number(cid0, ..))
   assert_eq(cid0, 1000000001.0)
-  // 直接还原路径：原生行形态，无 danany 内嵌字段
-  assert_true(c0.get("danany") is None)
+  // 直接还原路径：原生行形态，无 dan_any 内嵌字段
+  assert_true(c0.get("dan_any") is None)
   // 重导入：记录 id 与语义 digest 完全一致（无损往返）
   let batch2 = adapter.import_bytes(out, idp)
   assert_eq(batch2.records.length(), 4)
@@ -292,8 +294,8 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
   assert_eq(cid2, 12345.0)
   guard m.get("count") is Some(@json.Json::Number(cnt, ..))
   assert_eq(cnt, 1.0)
-  // 产品标记 data：无来源媒体 → 缺省 "0"
-  guard m.get("danuni") is Some(@json.Json::Object(tip2))
+  // 客户端信息 data：无来源媒体 → 缺省 "0"
+  guard m.get("dan_any") is Some(@json.Json::Object(tip2))
   guard tip2.get("data") is Some(@json.Json::String(data2))
   assert_eq(data2, "0")
 }
@@ -377,8 +379,8 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   guard root is @json.Json::Object(m)
   guard m.get("comments") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  // 内嵌 danany 字段存在（hex，非 lossy）
-  guard c0.get("danany") is Some(@json.Json::String(embedded))
+  // 内嵌 dan_any 字段存在（hex，非 lossy）
+  guard c0.get("dan_any") is Some(@json.Json::String(embedded))
   assert_true(embedded != "lossy")
   assert_true(embedded.length() > 20)
   // 重导入：无损还原（记录 id/作者 domain/发送时间/语义全取内嵌值）
@@ -413,7 +415,7 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
   guard root is @json.Json::Object(m)
   guard m.get("comments") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  guard c0.get("danany") is Some(@json.Json::String(dv))
+  guard c0.get("dan_any") is Some(@json.Json::String(dv))
   assert_eq(dv, "lossy")
   let adapter : &@adapter_api.DanmakuAdapter = @ddplay.DdplayJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -445,8 +447,8 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
 test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   let transformer : &@adapter_api.DanmakuTransformer = @ddplay.DdplayJsonTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(foreign_batch()).clamped_view())
-  // 篡改 danany hex 的首字符（保持 hex 合法 → 解码/摘要必然失败）
-  let needle = "\"danany\":\""
+  // 篡改 dan_any hex 的首字符（保持 hex 合法 → 解码/摘要必然失败）
+  let needle = "\"dan_any\":\""
   let start = find_sub(out, needle).unwrap() + needle.length()
   let tampered = out.substring(start=0, end=start).to_string() + "b" + out.substring(
     start=start + 1,
@@ -474,12 +476,12 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   }
   let _ = r
   assert_true(raised.val)
-  assert_true(reason.val.contains("danany"))
+  assert_true(reason.val.contains("dan_any"))
 }
 
 ///|
-test "反向转换器：danany 字段非字符串 → MalformedInput" {
-  let sample = "{\"comments\":[{\"cid\":8001,\"p\":\"5.5,1,16777215,abc\",\"m\":\"文本\",\"danany\":123}]}"
+test "反向转换器：dan_any 字段非字符串 → MalformedInput" {
+  let sample = "{\"comments\":[{\"cid\":8001,\"p\":\"5.5,1,16777215,abc\",\"m\":\"文本\",\"dan_any\":123}]}"
   let adapter : &@adapter_api.DanmakuAdapter = @ddplay.DdplayJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -516,7 +518,7 @@ test "v1/v2 升级标记：导出仅运行时检出有损的记录带显式 loss
   assert_eq(batch.records.length(), 2)
   // 每条 origin 携带升级标记扩展
   for o in batch.origins {
-    assert_true(o.extensions.iter().any(e => e.payload_type == "danany.upgrade.tip"))
+    assert_true(o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"))
   }
   assert_eq(
     batch.origins[0].fidelity.unwrap().semantic_fidelity,
@@ -530,10 +532,10 @@ test "v1/v2 升级标记：导出仅运行时检出有损的记录带显式 loss
   guard m.get("comments") is Some(@json.Json::Array(arr))
   // 干净行（EXACT_SEMANTIC）→ 直接还原，无标记
   guard arr[0] is @json.Json::Object(c0)
-  assert_true(c0.get("danany") is None)
-  // 有损行（PARTIAL）→ danany="lossy" 显式标记（不作为原生行直转）
+  assert_true(c0.get("dan_any") is None)
+  // 有损行（PARTIAL）→ dan_any="lossy" 显式标记（不作为原生行直转）
   guard arr[1] is @json.Json::Object(c1)
-  guard c1.get("danany") is Some(@json.Json::String(dv))
+  guard c1.get("dan_any") is Some(@json.Json::String(dv))
   assert_eq(dv, "lossy")
   // 带显式标记的产物重导入被拒绝
   let raised = Ref(false)
@@ -563,7 +565,7 @@ test "原生 ddplay 行（无版本标记）运行时检出有损 → 导出不�
   let batch = adapter.import_bytes(@utf8.encode(native), idp)
   assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "danany.upgrade.tip"),
+    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
   let transformer : &@adapter_api.DanmakuTransformer = @ddplay.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch)
@@ -572,7 +574,7 @@ test "原生 ddplay 行（无版本标记）运行时检出有损 → 导出不�
   guard m.get("comments") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
   // 行本身是原始证据（EXACT_BYTE 兜底）→ 不带标记
-  assert_true(c0.get("danany") is None)
+  assert_true(c0.get("dan_any") is None)
 }
 
 ///|

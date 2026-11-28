@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
 import "google/protobuf/timestamp.proto";
-import "danany/v3/common.proto";
-import "danany/v3/content.proto";
-import "danany/v3/appearance.proto";
+import "dan_any/v3/common.proto";
+import "dan_any/v3/content.proto";
+import "dan_any/v3/appearance.proto";
 
 // 时间轴位置（计划 §5.2）。单位毫秒；uint32 上限约 49.7 天，超出显式报错不截断。
 message DanmakuTime {

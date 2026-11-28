@@ -1,7 +1,7 @@
 // bili PB 导出 Transformer：records → DmSegMobileReply → binpb。
 // 反向转换器（2026-11-28 定案）：带 bili 来源元数据的记录直接还原；无来源记录走
-// 语义转换——Embed 模式经 danany_ext(field 28) 内嵌标准 DanmakuRecord（重导入经
-// content_digest 校验无损还原）；Lossy 模式 danany_lossy(field 29)=true（重导入被
+// 语义转换——Embed 模式经 dan_any_ext(field 28) 内嵌标准 DanmakuRecord（重导入经
+// content_digest 校验无损还原）；Lossy 模式 dan_any_lossy(field 29)=true（重导入被
 // LossyReimportRejected 拒绝）。command 弹幕默认跳过。
 // 对齐 v2 BiliGrpcTransformer 导出行为（普通弹幕往返；mode/pool/attr 从扩展还原）。
 
@@ -11,7 +11,7 @@ pub struct BiliPbTransformer {
   /// 跳过 command 弹幕（默认 true；command 卡片不可映射进 seg 格式）
   skip_command : Bool
   /// 无 bili 来源记录的语义转换模式（默认 Embed=内嵌标准 DanmakuRecord 无损还原；
-  /// Lossy=有损转换，danany_lossy=true 标记，重导入被拒绝）
+  /// Lossy=有损转换，dan_any_lossy=true 标记，重导入被拒绝）
   embed : @sem.BiliEmbedMode
 }
 
@@ -33,7 +33,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   {
-    id: "dan-any.transformer.bili-pb",
+    id: "dan_any.transformer.bili-pb",
     version: PB_ADAPTER_VERSION,
     format: "bili.pb",
   }
@@ -120,7 +120,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let (danany_ext, danany_lossy) : (Bytes?, Bool?) = if has_bili_origin {
+    let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = if has_bili_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => (None, Some(true))
         _ => (None, None)
@@ -291,8 +291,8 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
       type_: 1,
       oid,
       dm_from,
-      danany_ext,
-      danany_lossy,
+      dan_any_ext,
+      dan_any_lossy,
     })
   }
   // dan-any v3 产品标记（对齐 v2 tip 结构，便于后续自动迁移）
@@ -314,12 +314,8 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
     segment_rules: [],
     colorful_src: [],
     context_src: "",
-    danany_client: Some(
-      @sem.danany_client_json(
-        "dan-any.transformer.bili-pb",
-        PB_ADAPTER_VERSION,
-        chatid,
-      ),
+    dan_any_client: Some(
+      @sem.client_json("dan_any.transformer.bili-pb", PB_ADAPTER_VERSION, chatid),
     ),
   }
   let buf : @buffer.Buffer = Buffer()

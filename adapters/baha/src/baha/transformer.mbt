@@ -4,7 +4,7 @@
 //   {"danuni":{"meassage":"Converted by dan-any!","version":"moonbit dan-any v3 (<id>/<ver>)",
 //              "data":"<media_id>"},
 //    "data":{"danmu":[{"sn":S,"text":"..","time":T,"color":"#RRGGBB","size":0|1|2,
-//                      "position":0|1|2,"userid":".."[,"danany":".."]}],
+//                      "position":0|1|2,"userid":".."[,"dan_any":".."]}],
 //            "totalCount":N}}
 //
 // 规则（对齐 v2 BahaTransformer，差异见下）：
@@ -24,27 +24,27 @@
 // - totalCount：**恒为本次导出的真实条数**（`danmu` 数组长度，对齐 v2
 //   udanmakus.length）。官方源的 3001 条硬上限只描述官方服务端行为，dan-any
 //   产物不受其约束——导出多少条就报多少条（用户 2026-11-28 定案）。
-// - 产品标记：根级 danuni（结构对齐 v2 tip，含 meassage 拼写），data=媒体编号
+// - 产物客户端信息：根级 dan_any 键，结构化字段（定义见 core/dan-any-core/src/dan_any/client.mbt）
 //   （plan §24 dan-any 品牌口径）。
 // - 格式边界（不可表达，非静默）：send_time 不进导出；SCROLL_LTR 折叠为 0
 //   （Baha 无逆向弹幕）；TAG_ADVANCED/Native 内容按文本原样发（Baha 无高级弹幕表示）。
 //
 // 反向转换器（2026-11-28 定案，对齐 §22/§23）：
-// - 带 baha 来源元信息（OriginRecord.format="baha.json"）→ 直接还原（无 danany 字段）；
-//   其中 v1/v2 升级产物 + 运行时检出有损（is_upgrade_lossy）→ 强制 danany="lossy"
+// - 带 baha 来源元信息（OriginRecord.format="baha.json"）→ 直接还原（无 dan_any 字段）；
+//   其中 v1/v2 升级产物 + 运行时检出有损（is_upgrade_lossy）→ 强制 dan_any="lossy"
 // - 无来源记录 → 语义转换：
-//   * Embed（默认）：danmu.danany = hex(序列化 DanmakuRecord)，重导入经
+//   * Embed（默认）：danmu.dan_any = hex(序列化 DanmakuRecord)，重导入经
 //     content_digest 复核无损还原
-//   * Lossy：有损转换，danany="lossy" 显式标记；重导入被 LossyReimportRejected 拒绝
+//   * Lossy：有损转换，dan_any="lossy" 显式标记；重导入被 LossyReimportRejected 拒绝
 
 ///|
-pub const BAHA_JSON_TRANSFORMER_ID : String = "dan-any.transformer.baha-json"
+pub const BAHA_JSON_TRANSFORMER_ID : String = "dan_any.transformer.baha-json"
 
 ///|
 #derive(Eq, Show)
 pub struct BahaJsonTransformer {
   /// 无 baha 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
-  /// Lossy=有损转换，产物带 danany="lossy" 标记，重导入被拒绝）
+  /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
   embed : @common.BahaEmbedMode
 }
 
@@ -252,19 +252,19 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
           None => ""
         }
     }
-    // ---- 反向转换器 danany 字段 ----
+    // ---- 反向转换器 dan_any 字段 ----
     let has_baha_origin = match origin {
       Some(o) => o.platform == @common.BAHA_PLATFORM && o.format == "baha.json"
       None => false
     }
-    let danany_value : @json.Json? = if has_baha_origin {
+    let dan_any_value : @json.Json? = if has_baha_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) => Some(@json.Json::string("lossy"))
         _ => None
       }
     } else {
       match self.embed {
-        @common.BahaEmbedMode::Embed => Some(@json.Json::string(@common.encode_danany_record(r)))
+        @common.BahaEmbedMode::Embed => Some(@json.Json::string(@common.encode_dan_any(r)))
         @common.BahaEmbedMode::Lossy => Some(@json.Json::string("lossy"))
       }
     }
@@ -277,28 +277,27 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
       ("position", @json.Json::number(position.to_double())),
       ("userid", @json.Json::string(userid)),
     ]
-    match danany_value {
-      Some(v) => fields.push((@common.BAHA_DANANY_FIELD, v))
+    match dan_any_value {
+      Some(v) => fields.push((@common.BAHA_DAN_ANY_FIELD, v))
       None => ()
     }
     danmu.push(jobj(fields))
   }
-  // ---- dan-any v3 产品标记（结构对齐 v2 danuni tip，便于后续自动迁移）----
-  let tip = jobj([
-    ("meassage", @json.Json::string("Converted by dan-any!")),
-    (
-      "version",
-      @json.Json::string(
-        "moonbit dan-any v3 (\{BAHA_JSON_TRANSFORMER_ID}/\{BAHA_ADAPTER_VERSION})",
-      ),
-    ),
-    ("data", @json.Json::string(media_id)),
-  ])
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    BAHA_JSON_TRANSFORMER_ID,
+    BAHA_ADAPTER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @json.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @json.Json::string(pair.1)))
+  }
   let data = jobj([
     ("danmu", @json.Json::array(danmu)),
     ("totalCount", @json.Json::number(danmu.length().to_double())),
   ])
-  let root = jobj([("danuni", tip), ("data", data)])
+  let root = jobj([(@dan_any.DAN_ANY_KEY, jobj(info_fields)), ("data", data)])
   utf8(root.stringify())
 }
 

@@ -11,7 +11,7 @@
 /// 适配器元信息
 #derive(Eq, Show)
 pub(all) struct AdapterInfo {
-  id : String // 如 "dan-any.adapter.danuni-v2-json"
+  id : String // 如 "dan_any.adapter.danuni-v2-json"
   version : String // 适配器实现版本
   format : String // 格式标识，如 "danuni.v2.json"
 }

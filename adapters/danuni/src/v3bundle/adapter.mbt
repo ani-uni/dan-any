@@ -1,8 +1,8 @@
 // DanUni v3 原生适配器：DanmakuBundle ↔ ImportBatch 直通。
-// v3 bundle 即 danany.v3 交换容器；导入时逐条语义验证（计划 §6.1）。
+// v3 bundle 即 dan_any.v3 交换容器；导入时逐条语义验证（计划 §6.1）。
 
 ///|
-pub const DANUNI_V3_ID : String = "dan-any.adapter.danuni-v3-bundle"
+pub const DANUNI_V3_ID : String = "dan_any.adapter.danuni-v3-bundle"
 
 ///|
 const V3_ADAPTER_VERSION : String = "0.1.0"
@@ -89,7 +89,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn i
   self,
 ) {
   {
-    id: "dan-any.transformer.danuni-v3-bundle",
+    id: "dan_any.transformer.danuni-v3-bundle",
     version: V3_ADAPTER_VERSION,
     format: "danuni.v3.bundle",
   }

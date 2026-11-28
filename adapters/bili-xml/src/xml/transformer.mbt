@@ -13,16 +13,17 @@
 // - 发送者：Author.id 原样（v3 身份不含 @domain 后缀）。
 // - weight：取首个匹配 WeightSignal；缺失写 0。
 // - send_time 缺失写 0（不伪造当前时刻，与 v2 行为差异记录在案）。
-// - 产品标记：doc 级 <danany> 元素（meassage/version/data=chatid，结构对齐 v2
-//   <danuni> tip），标识导出产物来源便于后续自动迁移。
+// - 产物客户端信息：doc 级 `<dan_any client=".." impl=".." version=".."
+//   transformer=".." transformer_version=".." data="chatid" />` 自闭合元素，
+//   字段定义见 core/dan-any-core/src/dan_any/client.mbt（唯一归属处）。
 // - v1/v2 升级产物（danuni tip 检测）+ 运行时检出有损 → 显式有损标记，不直转。
 // - 反向转换器（2026-11-28 定案）：带 bili 来源元数据的记录直接还原（无内嵌）；
-//   无来源记录走语义转换——Embed 模式内嵌标准 DanmakuRecord（danany="HEX"，重导入
-//   经 content_digest 校验无损还原）；Lossy 模式有损转换（danany="lossy"，重导入被
+//   无来源记录走语义转换——Embed 模式内嵌标准 DanmakuRecord（dan_any="HEX"，重导入
+//   经 content_digest 校验无损还原）；Lossy 模式有损转换（dan_any="lossy"，重导入被
 //   LossyReimportRejected 拒绝）。
 
 ///|
-pub const BILI_XML_TRANSFORMER_ID : String = "dan-any.transformer.bili-xml"
+pub const BILI_XML_TRANSFORMER_ID : String = "dan_any.transformer.bili-xml"
 
 ///|
 #derive(Eq, Show)
@@ -30,7 +31,7 @@ pub struct BiliXmlTransformer {
   /// 跳过 command 弹幕（默认 true，v2 skipBiliCommand 对齐）
   skip_command : Bool
   /// 无 bili 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
-  /// Lossy=有损转换，产物带 danany="lossy" 标记，重导入被拒绝）
+  /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
   embed : @sem.BiliEmbedMode
 }
 
@@ -265,23 +266,32 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let danany_attr = if has_bili_origin {
+    let dan_any_attr = if has_bili_origin {
       match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => " danany=\"lossy\""
+        Some(o) if @sem.is_upgrade_lossy(o) => " dan_any=\"lossy\""
         _ => ""
       }
     } else {
       match self.embed {
         @sem.BiliEmbedMode::Embed =>
-          " danany=\"\{@sem.encode_danany_record(r)}\""
-        @sem.BiliEmbedMode::Lossy => " danany=\"lossy\""
+          " dan_any=\"\{@sem.encode_dan_any(r)}\""
+        @sem.BiliEmbedMode::Lossy => " dan_any=\"lossy\""
       }
     }
-    body = body + "<d p=\"\{p}\"\{danany_attr}>\{escape_xml(content)}</d>"
+    body = body + "<d p=\"\{p}\"\{dan_any_attr}>\{escape_xml(content)}</d>"
     count += 1
   }
-  // dan-any v3 产品标记（对齐 v2 <danuni> tip 结构，便于后续自动迁移）
-  let tip = "<danany><meassage>\{@sem.DANANY_TIP_MESSAGE}</meassage><version>\{@sem.danany_client_version(BILI_XML_TRANSFORMER_ID, XML_ADAPTER_VERSION)}</version><data>\{escape_xml(chatid)}</data></danany>"
-  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><i><chatserver>chat.bilibili.com</chatserver><chatid>\{chatid}</chatid><mission>0</mission><maxlimit>\{count}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>\{tip}\{body}</i>"
+  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
+  let info = @sem.client_info(
+    BILI_XML_TRANSFORMER_ID,
+    XML_ADAPTER_VERSION,
+    chatid,
+  )
+  let mut tag_attrs = ""
+  for pair in info.fields() {
+    tag_attrs = tag_attrs + " \{pair.0}=\"\{escape_xml(pair.1)}\""
+  }
+  let tag = "<dan_any\{tag_attrs} />"
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><i><chatserver>chat.bilibili.com</chatserver><chatid>\{chatid}</chatid><mission>0</mission><maxlimit>\{count}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>\{tag}\{body}</i>"
   @utf8.encode(xml)
 }

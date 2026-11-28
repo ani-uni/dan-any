@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package danany.v3;
+package dan_any.v3;
 
-import "danany/v3/media.proto";
-import "danany/v3/danmaku.proto";
-import "danany/v3/provenance.proto";
-import "danany/v3/processing.proto";
+import "dan_any/v3/media.proto";
+import "dan_any/v3/danmaku.proto";
+import "dan_any/v3/provenance.proto";
+import "dan_any/v3/processing.proto";
 
 // 交换容器头。
 message BundleHeader {

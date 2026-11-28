@@ -1,5 +1,5 @@
 import {
-  "ani-uni/dan-any-proto/danany/v3",
+  "ani-uni/dan-any-proto/dan_any/v3",
   "ani-uni/dan-any-core/digest",
   "moonbitlang/x/crypto",
 }

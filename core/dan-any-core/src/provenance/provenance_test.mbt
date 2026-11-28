@@ -10,7 +10,7 @@ fn origin_lossy(id : String) -> @v3.OriginRecord {
     source_media: Some({ platform: "bilibili", media_id: "BV1xx", }),
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan-any.bilibili-xml",
+    adapter_id: "dan_any.bilibili-xml",
     adapter_version: "1.0.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
@@ -31,7 +31,7 @@ fn origin_exact(id : String) -> @v3.OriginRecord {
     source_media: None,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan-any.danuni-json",
+    adapter_id: "dan_any.danuni-json",
     adapter_version: "1.0.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,

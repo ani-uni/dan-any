@@ -6,13 +6,15 @@
 // 时间/非法字段不伪造 → 记录级 semantic PARTIAL + FieldLoss。
 //
 // 反向转换器导入语义（2026-11-28 定案）：
-// - <d danany="lossy">：有损转换产物 → AdapterError::LossyReimportRejected（不允许反向还原）
-// - <d danany="HEX">：内嵌标准 DanmakuRecord（content_digest 复核通过）→ 无损还原，
+// - <d dan_any="lossy">：有损转换产物 → AdapterError::LossyReimportRejected（不允许反向还原）
+// - <d dan_any="HEX">：内嵌标准 DanmakuRecord（content_digest 复核通过）→ 无损还原，
 //   记录 id/语义取内嵌值；p 属性仍作来源定位（origin/locator/扩展照常）
-// - 无 danany 属性：原生路径
+// - 无 dan_any 属性：原生路径
+// - 文档级 <dan_any client=".." ... />：产物客户端信息（仅注记）；
+//   <danuni> 为 v1/v2 升级标记（键名与 dan_any 分开，无需版本串前缀判别）
 
 ///|
-pub const BILI_XML_ID : String = "dan-any.adapter.bili-xml"
+pub const BILI_XML_ID : String = "dan_any.adapter.bili-xml"
 
 ///|
 const XML_ADAPTER_VERSION : String = "0.1.0"
@@ -174,10 +176,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   notes.push("XML p[0] 为秒（6 位小数），毫秒按最近毫秒半值远离零精确舍入")
   notes.push("XML 发送时间 p[4] 为秒级源：send_time 归一 nanos=0")
   let media_id = doc.chatid
-  // ---- dan-any v1/v2 版本标记（danuni tip）→ 每条 origin 挂升级扩展 ----
-  if doc.danany_tip is Some(tip) {
+  // ---- v1/v2 升级标记（danuni tip）→ 每条 origin 挂升级扩展 ----
+  // v3 产物客户端信息用独立元素 <dan_any>（键名分开后无需 version 前缀猜测）
+  if doc.client_tag is Some(tag) {
     notes.push(
-      "检测到 dan-any v3 产品标记（danany tip）：version=\{tip.version}",
+      "检测到 dan_any 产物标记（<dan_any>）：client=\{tag.client} impl=\{tag.impl_} version=\{tag.version} transformer=\{tag.transformer} \{tag.transformer_version}",
     )
   }
   let upgrade_tip_ext : @v3.ExtensionPayload? = match doc.danuni_tip {
@@ -188,7 +191,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       Some(
         ext(
           "danuni",
-          @sem.DANANY_UPGRADE_TIP_TYPE,
+          @sem.DAN_ANY_UPGRADE_TIP_TYPE,
           jobj([
             ("meassage", @json.Json::string(tip.meassage)),
             ("version", @json.Json::string(tip.version)),
@@ -219,15 +222,15 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   for d in doc.danmakus {
     let pp = parse_p_attr(d.p)
     let tag = "[\{index}]"
-    // ---- 反向转换器：danany 属性处理 ----
-    match @sem.decode_danany_record(d.danany) {
-      @sem.DananyDecodeResult::Lossy =>
+    // ---- 反向转换器：dan_any 属性处理 ----
+    match @sem.decode_dan_any(d.dan_any) {
+      @sem.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
           "XML \{tag} 有损转换产物不允许反向还原（dmid=\{pp.dmid}）",
         )
-      @sem.DananyDecodeResult::Invalid(reason) =>
+      @sem.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("XML \{tag} \{reason}")
-      @sem.DananyDecodeResult::Restored(restored) => {
+      @sem.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威；p 供来源定位
         let record_id = restored.id
         let origin_id = @identity.origin_id_v1(
@@ -311,7 +314,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         index += 1
         continue
       }
-      @sem.DananyDecodeResult::Empty => ()
+      @sem.DanAnyDecodeResult::Empty => ()
     }
     // ---- 时间（未知/非法不伪造 → time None + PARTIAL）----
     let position_ms : UInt32? = match @sem.parse_decimal_seconds_ms(pp.progress_s) {

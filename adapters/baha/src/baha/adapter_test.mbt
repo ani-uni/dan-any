@@ -204,14 +204,16 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
   let out = transformer.export_bytes(batch)
   let root = @json.parse(@utf8.decode(out.clamped_view()))
   guard root is @json.Json::Object(m)
-  // 产品标记
-  guard m.get("danuni") is Some(@json.Json::Object(tip))
-  guard tip.get("meassage") is Some(@json.Json::String(msg))
-  assert_eq(msg, "Converted by dan-any!")
+  // 产物客户端信息（根级 dan_any，结构化）
+  guard m.get("dan_any") is Some(@json.Json::Object(tip))
+  guard tip.get("client") is Some(@json.Json::String(client))
+  assert_eq(client, "dan-any")
+  guard tip.get("impl") is Some(@json.Json::String(impl_))
+  assert_eq(impl_, "mbt")
   guard tip.get("data") is Some(@json.Json::String(tip_data))
   assert_eq(tip_data, "35412")
-  guard tip.get("version") is Some(@json.Json::String(ver))
-  assert_true(ver.contains("baha-json"))
+  guard tip.get("transformer") is Some(@json.Json::String(tr))
+  assert_true(tr.contains("baha-json"))
   guard m.get("data") is Some(@json.Json::Object(data))
   guard data.get("danmu") is Some(@json.Json::Array(arr))
   assert_eq(arr.length(), 4)
@@ -233,8 +235,8 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
   assert_eq(p0, 0.0)
   guard c0.get("userid") is Some(@json.Json::String(u0))
   assert_eq(u0, "alice")
-  // 带来源 → 无 danany 字段
-  assert_true(c0.get("danany") is None)
+  // 带来源 → 无 dan_any 字段
+  assert_true(c0.get("dan_any") is None)
   // 记录 3：userid 空（导入为 anonymous）→ 导出用扩展原始空串（v2 语义）
   guard arr[3] is @json.Json::Object(c3)
   guard c3.get("userid") is Some(@json.Json::String(u3))
@@ -256,12 +258,12 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
     assert_eq(batch2.records[i].content_digest.unwrap(), batch.records[i].content_digest.unwrap())
   }
   assert_eq(
-    batch2.origins[0].extensions.iter().any(e => e.payload_type == "danany.upgrade.tip"),
+    batch2.origins[0].extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"),
     false,
   )
   // 导出产品标记（v3 自身）被识别为产品标记 note，而非 v1/v2 升级标记（§24 口径）
   let note2 = batch2.preservation.unwrap().note.unwrap()
-  assert_true(note2.contains("dan-any v3 产品标记"))
+  assert_true(note2.contains("dan_any 产物标记"))
   assert_true(note2.contains("v1/v2 版本标记") == false)
 }
 
@@ -300,7 +302,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   guard m.get("data") is Some(@json.Json::Object(data))
   guard data.get("danmu") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  guard c0.get("danany") is Some(@json.Json::String(embedded))
+  guard c0.get("dan_any") is Some(@json.Json::String(embedded))
   assert_true(embedded != "lossy")
   assert_true(embedded.length() > 20)
   // 颜色补零验证
@@ -337,7 +339,7 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
   guard m.get("data") is Some(@json.Json::Object(data))
   guard data.get("danmu") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  guard c0.get("danany") is Some(@json.Json::String(dv))
+  guard c0.get("dan_any") is Some(@json.Json::String(dv))
   assert_eq(dv, "lossy")
   let adapter : &@adapter_api.DanmakuAdapter = @baha.BahaJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -369,7 +371,7 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
 test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   let transformer : &@adapter_api.DanmakuTransformer = @baha.BahaJsonTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(foreign_batch()).clamped_view())
-  let needle = "\"danany\":\""
+  let needle = "\"dan_any\":\""
   let start = find_sub(out, needle).unwrap() + needle.length()
   let tampered = out.substring(start=0, end=start).to_string() + "b" + out.substring(
     start=start + 1,
@@ -397,12 +399,12 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   }
   let _ = r
   assert_true(raised.val)
-  assert_true(reason.val.contains("danany"))
+  assert_true(reason.val.contains("dan_any"))
 }
 
 ///|
-test "反向转换器：danany 字段非字符串 → MalformedInput" {
-  let sample = "{\"data\":{\"danmu\":[{\"sn\":8001,\"text\":\"文本\",\"time\":55,\"color\":\"#FFFFFF\",\"size\":1,\"position\":0,\"userid\":\"abc\",\"danany\":123}]}}"
+test "反向转换器：dan_any 字段非字符串 → MalformedInput" {
+  let sample = "{\"data\":{\"danmu\":[{\"sn\":8001,\"text\":\"文本\",\"time\":55,\"color\":\"#FFFFFF\",\"size\":1,\"position\":0,\"userid\":\"abc\",\"dan_any\":123}]}}"
   let adapter : &@adapter_api.DanmakuAdapter = @baha.BahaJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -438,7 +440,7 @@ test "v1/v2 升级标记：仅运行时检出有损的记录带显式 lossy 标�
   let batch = adapter.import_bytes(@utf8.encode(upgrade_sample()), idp)
   assert_eq(batch.records.length(), 2)
   for o in batch.origins {
-    assert_true(o.extensions.iter().any(e => e.payload_type == "danany.upgrade.tip"))
+    assert_true(o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"))
   }
   assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
@@ -449,9 +451,9 @@ test "v1/v2 升级标记：仅运行时检出有损的记录带显式 lossy 标�
   guard m.get("data") is Some(@json.Json::Object(data))
   guard data.get("danmu") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  assert_true(c0.get("danany") is None)
+  assert_true(c0.get("dan_any") is None)
   guard arr[1] is @json.Json::Object(c1)
-  guard c1.get("danany") is Some(@json.Json::String(dv))
+  guard c1.get("dan_any") is Some(@json.Json::String(dv))
   assert_eq(dv, "lossy")
   let raised = Ref(false)
   let r : Result[Unit, Error] = try {
@@ -479,7 +481,7 @@ test "原生 baha 行（无版本标记）运行时检出有损 → 导出不带
   let batch = adapter.import_bytes(@utf8.encode(native), idp)
   assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "danany.upgrade.tip"),
+    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
   let transformer : &@adapter_api.DanmakuTransformer = @baha.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
@@ -488,7 +490,7 @@ test "原生 baha 行（无版本标记）运行时检出有损 → 导出不带
   guard m.get("data") is Some(@json.Json::Object(data))
   guard data.get("danmu") is Some(@json.Json::Array(arr))
   guard arr[0] is @json.Json::Object(c0)
-  assert_true(c0.get("danany") is None)
+  assert_true(c0.get("dan_any") is None)
 }
 
 ///|
@@ -558,7 +560,7 @@ test "导出 time 半值远离零舍入（v2 截断的修复点）" {
   guard c0.get("sn") is Some(@json.Json::Number(sn, ..))
   assert_eq(sn, 9.0)
   // 无来源 → Embed 内嵌
-  guard c0.get("danany") is Some(@json.Json::String(_))
+  guard c0.get("dan_any") is Some(@json.Json::String(_))
 }
 
 ///|
@@ -693,13 +695,13 @@ test "3001 硬上限：仅官方源导入时提示，不波及 dan-any 产物" {
   let batch2 = adapter.import_bytes(@utf8.encode(normal), idp)
   assert_true(batch2.preservation.unwrap().note.unwrap().contains("硬上限") == false)
   // (3) dan-any v3 自身产物：即使 totalCount 恰好 3001，也不受官方源限制
-  let v3_tip = "\"danuni\":{\"meassage\":\"Converted by dan-any!\",\"version\":\"moonbit dan-any v3 (dan-any.transformer.baha-json/0.1.0)\",\"data\":\"16125\"},"
+  let v3_tip = "\"dan_any\":{\"client\":\"dan-any\",\"impl\":\"mbt\",\"version\":\"0.1.0\",\"transformer\":\"dan_any.transformer.baha-json\",\"transformer_version\":\"0.1.0\",\"data\":\"16125\"},"
   let own = "{" + v3_tip + "\"data\":{\"danmu\":[" + row + "],\"totalCount\":3001}}"
   let batch3 = adapter.import_bytes(@utf8.encode(own), idp)
   let note3 = batch3.preservation.unwrap().note.unwrap()
   assert_true(note3.contains("硬上限") == false)
   assert_true(note3.contains("可能被截断") == false)
-  // (4) v2 升级产物（danuni 标记，version 非 v3 前缀）同样不受限
+  // (4) v2 升级产物（danuni 标记）同样不受限
   let v2_tip = "\"danuni\":{\"meassage\":\"Converted by DanUni!\",\"version\":\"JS/TS dan-any (v2.0.0)\",\"data\":\"16125\"},"
   let upgraded = "{" + v2_tip + "\"data\":{\"danmu\":[" + row + "],\"totalCount\":3001}}"
   let batch4 = adapter.import_bytes(@utf8.encode(upgraded), idp)
@@ -805,7 +807,7 @@ test "超长文本提示的适用范围：dan-any 产物同样不改变行为" {
     text = text + "長い弾幕"
   }
   assert_true(@common.utf8_byte_len(text) > 60)
-  let tip = "\"danuni\":{\"meassage\":\"Converted by dan-any!\",\"version\":\"moonbit dan-any v3 (x/0.1.0)\",\"data\":\"1\"},"
+  let tip = "\"dan_any\":{\"client\":\"dan-any\",\"impl\":\"mbt\",\"version\":\"0.1.0\",\"transformer\":\"dan_any.transformer.baha-json\",\"transformer_version\":\"0.1.0\",\"data\":\"1\"},"
   let sample = "{" + tip + "\"data\":{\"danmu\":[{\"text\":\"" + text + "\",\"color\":\"#FFFFFF\",\"size\":1,\"position\":0,\"time\":100,\"sn\":999,\"userid\":\"abc\"}],\"totalCount\":1}}"
   let adapter : &@adapter_api.DanmakuAdapter = @baha.BahaJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(

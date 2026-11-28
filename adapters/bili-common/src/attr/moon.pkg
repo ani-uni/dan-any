@@ -1,4 +1,4 @@
 import {
   // 显式别名不可省：与默认别名一致的写法防 moon fmt 误剥离后与其它包冲突
-  "ani-uni/dan-any-proto/danany/v3" @v3,
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
 }
