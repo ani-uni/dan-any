@@ -7,4 +7,5 @@ members = [
   "adapters/bili-xml",
   "adapters/bili-pb",
   "adapters/ddplay",
+  "adapters/baha",
 ]
