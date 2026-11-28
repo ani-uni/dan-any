@@ -41,7 +41,7 @@ pub struct IqiyiXmlTransformer {
 
 ///|
 pub fn IqiyiXmlTransformer::new() -> Self {
-  { embed: @sem.IqiyiEmbedMode::Embed }
+  { embed: @sem.IqiyiEmbedMode::Embed, }
 }
 
 ///|
@@ -74,7 +74,7 @@ fn read_ext_obj(
 ) -> Map[String, @json.Json]? raise {
   for e in o.extensions {
     if e.payload_type == payload_type {
-      let r : Result[Map[String, @json.Json]?, Error] = try Ok(
+      let r : Result[Map[String, @json.Json]?, Error] = Ok(
         match @json.parse(@utf8.decode(e.data.clamped_view())) {
           @json.Json::Object(m) => Some(m)
           _ => None
@@ -126,7 +126,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
   }
   let mut media_id = "0"
   let mut found_media = false
-  let mut body = ""
+  let rows : Array[BulletRow] = []
   let mut count = 0
   let mut seq = 0
   for r in batch.records {
@@ -167,7 +167,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
     // ---- 发送时间 → addTime（毫秒）----
     let add_time : String = match d.send_time {
       Some(ts) =>
-        (ts.seconds * 1000L + (ts.nanos.to_int64() / 1000000L)).to_string()
+        (ts.seconds * 1000L + ts.nanos.to_int64() / 1000000L).to_string()
       None => "0"
     }
     // ---- contentId ----
@@ -282,22 +282,22 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
         }
       None => Map::new()
     }
-    body = body + build_bullet(
+    rows.push({
       content_id,
       content,
-      raw_map,
-      user_map,
-      min_version_map,
+      raw: raw_map,
+      user: user_map,
+      min_version: min_version_map,
       show_time,
-      font_out,
-      color_out,
-      opacity_out,
-      pos_out,
-      ct_out,
-      uid_out,
+      font: font_out,
+      color: color_out,
+      opacity: opacity_out,
+      position: pos_out,
+      content_type: ct_out,
+      uid: uid_out,
       add_time,
-      dan_any_value,
-    )
+      dan_any: dan_any_value,
+    })
     count += 1
     seq += 1
   }
@@ -347,26 +347,63 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
     IQIYI_XML_ADAPTER_VERSION,
     media_id,
   )
-  let mut tag_attrs = ""
-  for pair in info.fields() {
-    tag_attrs = tag_attrs + " \{pair.0}=\"" + escape_xml(pair.1) + "\""
+  // ---- 写出（@x.Writer 负责转义与结构校验）----
+  let writer = @x.Writer::new()
+  writer.start_element("danmu", [])
+  el(writer, "code", head_extra_code)
+  writer.empty_element("dan_any", info.fields())
+  writer.start_element("data", [])
+  writer.start_element("entry", [])
+  el(writer, "int", "0")
+  writer.start_element("list", [])
+  for row in rows {
+    build_bullet(
+      writer,
+      row.content_id,
+      row.content,
+      row.raw,
+      row.user,
+      row.min_version,
+      row.show_time,
+      row.font,
+      row.color,
+      row.opacity,
+      row.position,
+      row.content_type,
+      row.uid,
+      row.add_time,
+      row.dan_any,
+    )
   }
-  let tag = "<dan_any\{tag_attrs} />"
-  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>\{head_extra_code}</code>\{tag}<data><entry><int>0</int><list>\{body}</list></entry></data><sum>\{head_sum}</sum><validSum>\{head_valid}</validSum><duration>\{head_duration}</duration><ts>\{head_ts}</ts><makeVersion>\{head_make_version}</makeVersion></danmu>"
+  writer.end_element("list")
+  writer.end_element("entry")
+  writer.end_element("data")
+  el(writer, "sum", head_sum)
+  el(writer, "validSum", head_valid)
+  el(writer, "duration", head_duration)
+  el(writer, "ts", head_ts)
+  el(writer, "makeVersion", head_make_version)
+  writer.end_element("danmu")
+  let body = writer.to_string() catch {
+    @x.WriterError::InvalidName(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidContent(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidStructure(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidDeclaration(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+  }
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
   @utf8.encode(xml)
 }
 
 ///|
 /// 构造 19 位雪花式 contentId（前 13 位毫秒时间戳 + 9 位序列）。
 /// addTime 为 "0"/非法时退化为 0 前缀（与官方异常数据同形态）。
-fn synth_content_id(add_time : String, seq : Int) -> String {
+fn synth_content_id(add_time : String, seq : Int32) -> String {
   let ts = match @sem.parse_int64_str(add_time) {
-    Some(v) =>
-      if v > 0L {
-        v.to_string()
-      } else {
-        "0"
-      }
+    Some(v) => if v > 0L { v.to_string() } else { "0" }
     None => "0"
   }
   let mut head = ts
@@ -381,8 +418,29 @@ fn synth_content_id(add_time : String, seq : Int) -> String {
 }
 
 ///|
-/// 单条 <bulletInfo>（元素顺序对齐官方 Danmu.proto BulletInfo 声明序）
+/// 待写出的 <bulletInfo> 行（先收集后写：Writer 需要先写头部再写正文）
+priv struct BulletRow {
+  content_id : String
+  content : String
+  raw : Map[String, @json.Json]
+  user : Map[String, @json.Json]
+  min_version : Map[String, @json.Json]
+  show_time : String
+  font : String
+  color : String
+  opacity : String
+  position : String
+  content_type : String
+  uid : String
+  add_time : String
+  dan_any : String
+}
+
+///|
+/// 单条 <bulletInfo>（元素顺序对齐官方 Danmu.proto BulletInfo 声明序）。
+/// 直接写入 Writer：转义与结构校验由库负责。
 fn build_bullet(
+  writer : @x.Writer,
   content_id : String,
   content : String,
   raw : Map[String, @json.Json],
@@ -397,75 +455,69 @@ fn build_bullet(
   uid : String,
   add_time : String,
   dan_any : String,
-) -> String {
-  let mut s = "<bulletInfo>"
-  s = s + el("contentId", content_id)
-  s = s + el("content", content)
-  s = s + el("parentId", raw_or(raw, "parentId", "0"))
-  s = s + el("gagEventId", raw_or(raw, "gagEventId", ""))
-  s = s + el("gagResources", raw_or(raw, "gagResources", ""))
-  s = s + el("showTime", show_time)
-  s = s + el("font", font)
-  s = s + el("color", color)
-  s = s + el("opacity", opacity)
-  s = s + el("position", position)
-  s = s + el("background", raw_or(raw, "background", "0"))
-  s = s + el("contentType", content_type)
-  s = s + el("isReply", raw_or(raw, "isReply", "null"))
-  s = s + el("likeCount", raw_or(raw, "likeCount", "0"))
-  s = s + el("plusCount", raw_or(raw, "plusCount", "0"))
-  s = s + el("dissCount", raw_or(raw, "dissCount", "0"))
+) -> Unit raise {
+  writer.start_element("bulletInfo", [])
+  el(writer, "contentId", content_id)
+  el(writer, "content", content)
+  el(writer, "parentId", raw_or(raw, "parentId", "0"))
+  el(writer, "gagEventId", raw_or(raw, "gagEventId", ""))
+  el(writer, "gagResources", raw_or(raw, "gagResources", ""))
+  el(writer, "showTime", show_time)
+  el(writer, "font", font)
+  el(writer, "color", color)
+  el(writer, "opacity", opacity)
+  el(writer, "position", position)
+  el(writer, "background", raw_or(raw, "background", "0"))
+  el(writer, "contentType", content_type)
+  el(writer, "isReply", raw_or(raw, "isReply", "null"))
+  el(writer, "likeCount", raw_or(raw, "likeCount", "0"))
+  el(writer, "plusCount", raw_or(raw, "plusCount", "0"))
+  el(writer, "dissCount", raw_or(raw, "dissCount", "0"))
   // userInfo（uid 以标准语义为准，其余从 iqiyi.user 扩展原样回放）
-  s = s + "<userInfo>"
-  s = s + el("senderAvatar", raw_or(user, "senderAvatar", ""))
-  s = s + el("uid", uid)
-  s = s + el("udid", raw_or(user, "udid", "null"))
-  s = s + el("name", raw_or(user, "name", ""))
+  writer.start_element("userInfo", [])
+  el(writer, "senderAvatar", raw_or(user, "senderAvatar", ""))
+  el(writer, "uid", uid)
+  el(writer, "udid", raw_or(user, "udid", "null"))
+  el(writer, "name", raw_or(user, "name", ""))
   // 其余 userInfo 叶子字段（avatarVipLevel/avatarId/picL/desc/nameColor/vipLevel 等）原样回放
   for k in user.keys().to_array() {
     if k == "senderAvatar" || k == "uid" || k == "udid" || k == "name" {
       continue
     }
     match user.get(k) {
-      Some(@json.Json::String(v)) => {
-        s = s + el(k, v)
-      }
+      Some(@json.Json::String(v)) => el(writer, k, v)
       _ => ()
     }
   }
-  s = s + "</userInfo>"
-  s = s + el("isShowLike", raw_or(raw, "isShowLike", "false"))
-  s = s + el("isShowLikeTest", raw_or(raw, "isShowLikeTest", "false"))
-  s = s + el("isShowReplyFlag", raw_or(raw, "isShowReplyFlag", "false"))
-  s = s + el("replyCnt", raw_or(raw, "replyCnt", "0"))
-  s = s + el("subType", raw_or(raw, "subType", "0"))
-  s = s + el("src", raw_or(raw, "src", "0"))
-  s = s + el("spoiler", raw_or(raw, "spoiler", "false"))
-  s = s + el("halfScreenShow", raw_or(raw, "halfScreenShow", "1"))
-  s = s + el("scoreLevel", raw_or(raw, "scoreLevel", "0"))
+  writer.end_element("userInfo")
+  el(writer, "isShowLike", raw_or(raw, "isShowLike", "false"))
+  el(writer, "isShowLikeTest", raw_or(raw, "isShowLikeTest", "false"))
+  el(writer, "isShowReplyFlag", raw_or(raw, "isShowReplyFlag", "false"))
+  el(writer, "replyCnt", raw_or(raw, "replyCnt", "0"))
+  el(writer, "subType", raw_or(raw, "subType", "0"))
+  el(writer, "src", raw_or(raw, "src", "0"))
+  el(writer, "spoiler", raw_or(raw, "spoiler", "false"))
+  el(writer, "halfScreenShow", raw_or(raw, "halfScreenShow", "1"))
+  el(writer, "scoreLevel", raw_or(raw, "scoreLevel", "0"))
   // specialEffectType 只在原始数据里有时写出（普通弹幕本就没有该元素）
   match raw_or_opt(raw, "specialEffectType") {
-    Some(v) => {
-      s = s + el("specialEffectType", v)
-    }
+    Some(v) => el(writer, "specialEffectType", v)
     None => ()
   }
-  s = s + el("emotionType", raw_or(raw, "emotionType", "0"))
-  s = s + el("imageEmotionType", raw_or(raw, "imageEmotionType", "0"))
-  s = s + el("variableEffectId", raw_or(raw, "variableEffectId", "0"))
-  s = s + el("addTime", add_time)
+  el(writer, "emotionType", raw_or(raw, "emotionType", "0"))
+  el(writer, "imageEmotionType", raw_or(raw, "imageEmotionType", "0"))
+  el(writer, "variableEffectId", raw_or(raw, "variableEffectId", "0"))
+  el(writer, "addTime", add_time)
   // minVersion（结构化子元素；有才写）
   if min_version.length() > 0 {
-    s = s + "<minVersion>"
+    writer.start_element("minVersion", [])
     for k in min_version.keys().to_array() {
       match min_version.get(k) {
-        Some(@json.Json::String(v)) => {
-          s = s + el(k, v)
-        }
+        Some(@json.Json::String(v)) => el(writer, k, v)
         _ => ()
       }
     }
-    s = s + "</minVersion>"
+    writer.end_element("minVersion")
   }
   // 其余未单独建模的原始叶子字段：整体回放，保证未来新字段不丢
   for k in raw.keys().to_array() {
@@ -473,22 +525,22 @@ fn build_bullet(
       continue
     }
     match raw.get(k) {
-      Some(@json.Json::String(v)) => {
-        s = s + el(k, v)
-      }
+      Some(@json.Json::String(v)) => el(writer, k, v)
       _ => ()
     }
   }
   if dan_any != "" {
-    s = s + el("danAny", dan_any)
+    el(writer, "danAny", dan_any)
   }
-  s + "</bulletInfo>"
+  writer.end_element("bulletInfo")
 }
 
 ///|
-/// `<name>escaped value</name>`（值为空也写出，保持元素存在性可预期）
-fn el(name : String, value : String) -> String {
-  "<\{name}>\{escape_xml(value)}</\{name}>"
+/// `<name>value</name>`（值为空也写出，保持元素存在性可预期）
+fn el(writer : @x.Writer, name : String, value : String) -> Unit raise {
+  writer.start_element(name, [])
+  writer.text(value)
+  writer.end_element(name)
 }
 
 ///|
@@ -520,11 +572,10 @@ fn already_emitted(raw : Map[String, @json.Json], k : String) -> Bool {
   let fixed = [
     "contentId", "content", "parentId", "gagEventId", "gagResources", "showTime",
     "font", "color", "opacity", "position", "background", "contentType", "isReply",
-    "likeCount", "plusCount", "dissCount", "isShowLike", "isShowLikeTest",
-    "isShowReplyFlag", "replyCnt", "subType", "src", "spoiler", "halfScreenShow",
-    "scoreLevel", "specialEffectType", "emotionType", "imageEmotionType",
-    "variableEffectId", "addTime", "danAny", "userInfo", "minVersion",
-    "senderAvatar", "uid", "udid", "name",
+    "likeCount", "plusCount", "dissCount", "isShowLike", "isShowLikeTest", "isShowReplyFlag",
+    "replyCnt", "subType", "src", "spoiler", "halfScreenShow", "scoreLevel", "specialEffectType",
+    "emotionType", "imageEmotionType", "variableEffectId", "addTime", "danAny", "userInfo",
+    "minVersion", "senderAvatar", "uid", "udid", "name",
   ]
   let _ = raw
   let mut found = false

@@ -69,7 +69,7 @@ fn parse_p_attr(p : String) -> BiliXmlP {
     i += 1
   }
   segs.push(cur)
-  let get = fn(idx : Int) -> String {
+  let get = fn(idx : Int32) -> String {
     if idx < segs.length() {
       segs[idx]
     } else {
@@ -85,13 +85,17 @@ fn parse_p_attr(p : String) -> BiliXmlP {
     pool_s: get(5),
     mid_hash: get(6),
     dmid: get(7),
-    weight_s: if segs.length() >= 9 { Some(get(8)) } else { None },
+    weight_s: if segs.length() >= 9 {
+      Some(get(8))
+    } else {
+      None
+    },
   }
 }
 
 ///|
 /// 数字段解析（空串返回 None；非法返回 None）
-fn seg_to_int(s : String) -> Int? {
+fn seg_to_int(s : String) -> Int32? {
   if s.trim() == "" {
     return None
   }
@@ -108,7 +112,7 @@ fn seg_to_int(s : String) -> Int? {
 
 ///|
 /// JSON 数字字段
-fn jnum(n : Int) -> @json.Json {
+fn jnum(n : Int32) -> @json.Json {
   @json.Json::number(n.to_double())
 }
 
@@ -124,20 +128,17 @@ fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
 
 ///|
 /// 扩展载荷构建
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  {
-    platform,
-    payload_type,
-    version: 1U,
-    data: @utf8.encode(data),
-  }
+fn ext(
+  platform : String,
+  payload_type : String,
+  data : String,
+) -> @v3.ExtensionPayload {
+  { platform, payload_type, version: 1U, data: @utf8.encode(data), }
 }
 
 ///|
 /// 元信息
-pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn info(
-  self,
-) -> @adapter_api.AdapterInfo {
+pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn info(self) -> @adapter_api.AdapterInfo {
   { id: BILI_XML_ID, version: XML_ADAPTER_VERSION, format: "bili.xml", }
 }
 
@@ -149,8 +150,10 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn detect(
 ) -> Bool {
   let r : Result[Bool, Error] = try {
     let text = @utf8.decode(bytes.clamped_view())
-    let cur : Cursor = { s: text, ci: 0, bi: 0 }
-    Ok(cur.find("<i>") is Some(_) && (cur.find("<d ") is Some(_) || cur.find("<d>") is Some(_)))
+    Ok(
+      text.contains("<i>") &&
+      (text.contains("<d ") || text.contains("<d>") || text.contains("<d\n")),
+    )
   } catch {
     _ => Ok(false)
   }
@@ -173,8 +176,16 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
-  notes.push("XML p[0] 为秒（6 位小数），毫秒按最近毫秒半值远离零精确舍入")
+  notes.push(
+    "XML p[0] 为秒（6 位小数），毫秒按最近毫秒半值远离零精确舍入",
+  )
   notes.push("XML 发送时间 p[4] 为秒级源：send_time 归一 nanos=0")
+  // ---- 词法归一化修复（非严格 XML 的输入）：不静默，逐项上报 ----
+  if doc.repair_note != "" {
+    notes.push(
+      "XML 词法归一化：\{doc.repair_note}（原始字节仍由 EXACT_BYTE 附件完整保留）",
+    )
+  }
   let media_id = doc.chatid
   // ---- v1/v2 升级标记（danuni tip）→ 每条 origin 挂升级扩展 ----
   // v3 产物客户端信息用独立元素 <dan_any>（键名分开后无需 version 前缀猜测）
@@ -196,8 +207,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
             ("meassage", @json.Json::string(tip.meassage)),
             ("version", @json.Json::string(tip.version)),
             ("data", @json.Json::string(tip.data)),
-          ])
-          .stringify(),
+          ]).stringify(),
         ),
       )
     }
@@ -210,14 +220,13 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   }
   // 头部扩展（批内各记录共享同一份内容）
   let header_ext_data = jobj([
-      ("chatserver", @json.Json::string(doc.chatserver)),
-      ("mission", @json.Json::string(doc.mission)),
-      ("maxlimit", @json.Json::string(doc.maxlimit)),
-      ("state", @json.Json::string(doc.state)),
-      ("real_name", @json.Json::string(doc.real_name)),
-      ("source", @json.Json::string(doc.source)),
-    ])
-    .stringify()
+    ("chatserver", @json.Json::string(doc.chatserver)),
+    ("mission", @json.Json::string(doc.mission)),
+    ("maxlimit", @json.Json::string(doc.maxlimit)),
+    ("state", @json.Json::string(doc.state)),
+    ("real_name", @json.Json::string(doc.real_name)),
+    ("source", @json.Json::string(doc.source)),
+  ]).stringify()
   let mut index = 0
   for d in doc.danmakus {
     let pp = parse_p_attr(d.p)
@@ -235,7 +244,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         let record_id = restored.id
         let origin_id = @identity.origin_id_v1(
           @sem.BILI_PLATFORM,
-          media_id=media_id,
+          media_id~,
           danmaku_id=pp.dmid,
           author_id=pp.mid_hash,
         )
@@ -248,8 +257,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
             jobj([
               ("mode", jnum(seg_to_int(pp.mode_s).unwrap_or(1))),
               ("pool", jnum(seg_to_int(pp.pool_s).unwrap_or(0))),
-            ])
-            .stringify(),
+            ]).stringify(),
           ),
         )
         extensions.push(
@@ -291,7 +299,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           fidelity: Some({
             byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
             semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
+            note: Some(
+              "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
+            ),
           }),
           imported_at_ms: None,
           extensions,
@@ -317,10 +327,14 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Empty => ()
     }
     // ---- 时间（未知/非法不伪造 → time None + PARTIAL）----
-    let position_ms : UInt32? = match @sem.parse_decimal_seconds_ms(pp.progress_s) {
+    let position_ms : UInt32? = match
+      @sem.parse_decimal_seconds_ms(pp.progress_s) {
       Some(ms) => Some(ms)
       None => {
-        losses.push({ field_path: "\{tag}.p[0]", reason: "出现时间缺失或非法，time 置空", })
+        losses.push({
+          field_path: "\{tag}.p[0]",
+          reason: "出现时间缺失或非法，time 置空",
+        })
         None
       }
     }
@@ -328,7 +342,10 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let mode = match seg_to_int(pp.mode_s) {
       Some(m) => m
       None => {
-        losses.push({ field_path: "\{tag}.p[1]", reason: "mode 缺失或非法，按 1（滚动）处理", })
+        losses.push({
+          field_path: "\{tag}.p[1]",
+          reason: "mode 缺失或非法，按 1（滚动）处理",
+        })
         1
       }
     }
@@ -337,22 +354,32 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let fontsize = match seg_to_int(pp.fontsize_s) {
       Some(v) => v.to_uint()
       None => {
-        losses.push({ field_path: "\{tag}.p[2]", reason: "字号缺失或非法，回退 25", })
+        losses.push({
+          field_path: "\{tag}.p[2]",
+          reason: "字号缺失或非法，回退 25",
+        })
         XML_DEF_FONTSIZE
       }
     }
     let color = match seg_to_int(pp.color_s) {
       Some(v) => v.to_uint()
       None => {
-        losses.push({ field_path: "\{tag}.p[3]", reason: "颜色缺失或非法，回退 0xffffff", })
+        losses.push({
+          field_path: "\{tag}.p[3]",
+          reason: "颜色缺失或非法，回退 0xffffff",
+        })
         XML_DEF_COLOR
       }
     }
     // ---- ctime（秒；0/空 视为未知）----
-    let send_time : @protobuf.Timestamp? = match @sem.parse_int64_str(pp.ctime_s) {
+    let send_time : @protobuf.Timestamp? = match
+      @sem.parse_int64_str(pp.ctime_s) {
       Some(sec) if sec != 0L => Some(@sem.ts_from_seconds(sec))
       _ => {
-        losses.push({ field_path: "\{tag}.p[4]", reason: "发送时间缺失/为 0，不伪造 send_time", })
+        losses.push({
+          field_path: "\{tag}.p[4]",
+          reason: "发送时间缺失/为 0，不伪造 send_time",
+        })
         None
       }
     }
@@ -360,7 +387,10 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let pool = match seg_to_int(pp.pool_s) {
       Some(p) => p
       None => {
-        losses.push({ field_path: "\{tag}.p[5]", reason: "pool 缺失或非法，按普通池处理", })
+        losses.push({
+          field_path: "\{tag}.p[5]",
+          reason: "pool 缺失或非法，按普通池处理",
+        })
         0
       }
     }
@@ -379,14 +409,10 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     }
     // ---- 身份 ----
     let dmid = pp.dmid
-    let record_id = if dmid == "" {
-      idp.new_record_id()
-    } else {
-      dmid
-    }
+    let record_id = if dmid == "" { idp.new_record_id() } else { dmid }
     let origin_id = @identity.origin_id_v1(
       @sem.BILI_PLATFORM,
-      media_id=media_id,
+      media_id~,
       danmaku_id=dmid,
       author_id=pp.mid_hash,
     )
@@ -395,17 +421,15 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let content_body : @v3.DanmakuContent_Body = if is_advanced {
       tags.push(@v3.Tag::TAG_ADVANCED)
       @v3.DanmakuContent_Body::Native(@utf8.encode(d.text))
+    } else if mode >= 1 && mode <= 6 {
+      @v3.DanmakuContent_Body::Text(d.text)
     } else {
-      if mode >= 1 && mode <= 6 {
-        @v3.DanmakuContent_Body::Text(d.text)
-      } else {
-        // 未知 mode：按普通弹幕处理并记录
-        losses.push({
-          field_path: "\{tag}.p[1]",
-          reason: "未知 mode=\{mode}，按滚动弹幕处理",
-        })
-        @v3.DanmakuContent_Body::Text(d.text)
-      }
+      // 未知 mode：按普通弹幕处理并记录
+      losses.push({
+        field_path: "\{tag}.p[1]",
+        reason: "未知 mode=\{mode}，按滚动弹幕处理",
+      })
+      @v3.DanmakuContent_Body::Text(d.text)
     }
     let data : @v3.Danmaku = {
       time: match position_ms {
@@ -443,9 +467,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         jobj([("mode", jnum(mode)), ("pool", jnum(pool))]).stringify(),
       ),
     )
-    extensions.push(
-      ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data),
-    )
+    extensions.push(ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data))
     match upgrade_tip_ext {
       Some(t) => extensions.push(t)
       None => ()
@@ -464,15 +486,23 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
                 computed_at_ms: None,
               })
             } else {
-              losses.push({ field_path: "\{tag}.p[8]", reason: "weight 为负，信号未生成", })
+              losses.push({
+                field_path: "\{tag}.p[8]",
+                reason: "weight 为负，信号未生成",
+              })
             }
           None =>
-            losses.push({ field_path: "\{tag}.p[8]", reason: "weight 非法，信号未生成", })
+            losses.push({
+              field_path: "\{tag}.p[8]",
+              reason: "weight 非法，信号未生成",
+            })
         }
       None => ()
     }
     // ---- 来源 ----
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
+    let semantic_fidelity = if losses
+      .iter()
+      .any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC

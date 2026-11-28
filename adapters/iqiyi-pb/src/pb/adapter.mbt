@@ -553,17 +553,13 @@ fn int_or(s : String, dflt : Int) -> Int {
 }
 
 ///|
-/// 升序排序（插入排序）
+/// 升序排序（标准库 Array::sort，不重复实现排序算法）
 fn sort_ints(a : Array[Int]) -> Array[Int] {
   let out : Array[Int] = []
   for v in a {
-    let mut i = 0
-    let n = out.length()
-    while i < n && out[i] <= v {
-      i += 1
-    }
-    out.insert(i, v)
+    out.push(v)
   }
+  out.sort()
   out
 }
 

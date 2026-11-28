@@ -37,7 +37,7 @@ pub struct BiliXmlTransformer {
 
 ///|
 pub fn BiliXmlTransformer::new() -> Self {
-  { skip_command: true, embed: @sem.BiliEmbedMode::Embed }
+  { skip_command: true, embed: @sem.BiliEmbedMode::Embed, }
 }
 
 ///|
@@ -45,7 +45,7 @@ pub fn BiliXmlTransformer::with_options(
   skip_command : Bool,
   embed : @sem.BiliEmbedMode,
 ) -> Self {
-  { skip_command, embed }
+  { skip_command, embed, }
 }
 
 ///|
@@ -57,6 +57,14 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn info(
     version: XML_ADAPTER_VERSION,
     format: "bili.xml",
   }
+}
+
+///|
+/// 待写出的 <d> 行（先收集后写：Writer 需要先写头部再写正文）
+priv struct ExportRow {
+  p : String
+  dan_any : String?
+  content : String
 }
 
 ///|
@@ -79,11 +87,9 @@ fn has_extension(o : @v3.OriginRecord, payload_type : String) -> Bool {
 
 ///|
 /// 读取 origin_mode 扩展 {"mode":M,"pool":P}
-fn read_origin_mode(
-  o : @v3.OriginRecord,
-) -> (Int?, Int?) {
-  let mut mode : Int? = None
-  let mut pool : Int? = None
+fn read_origin_mode(o : @v3.OriginRecord) -> (Int32?, Int32?) {
+  let mut mode : Int32? = None
+  let mut pool : Int32? = None
   for e in o.extensions {
     if e.payload_type == "bili.origin_mode" {
       let r : Result[Unit, Error] = try {
@@ -134,7 +140,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
     }
   }
   let mut chatid = "0"
-  let mut body = ""
+  let rows : Array[ExportRow] = []
   let mut count = 0
   for r in batch.records {
     let d = match r.data {
@@ -230,7 +236,8 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
       Some(c) =>
         match c.body {
           @v3.DanmakuContent_Body::Text(text) => text
-          @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
+          @v3.DanmakuContent_Body::Native(data) =>
+            @utf8.decode(data.clamped_view())
           _ => ""
         }
       None => ""
@@ -266,32 +273,72 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let dan_any_attr = if has_bili_origin {
+    let dan_any_value : String? = if has_bili_origin {
       match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => " dan_any=\"lossy\""
-        _ => ""
+        Some(o) if @sem.is_upgrade_lossy(o) => Some("lossy")
+        _ => None
       }
     } else {
       match self.embed {
-        @sem.BiliEmbedMode::Embed =>
-          " dan_any=\"\{@sem.encode_dan_any(r)}\""
-        @sem.BiliEmbedMode::Lossy => " dan_any=\"lossy\""
+        @sem.BiliEmbedMode::Embed => Some(@sem.encode_dan_any(r))
+        @sem.BiliEmbedMode::Lossy => Some("lossy")
       }
     }
-    body = body + "<d p=\"\{p}\"\{dan_any_attr}>\{escape_xml(content)}</d>"
+    rows.push({ p, dan_any: dan_any_value, content, })
     count += 1
   }
+  // ---- 写出（@x.Writer 负责转义与结构校验）----
+  let writer = @x.Writer::new()
+  writer.start_element("i", [])
+  writer.start_element("chatserver", [])
+  writer.text("chat.bilibili.com")
+  writer.end_element("chatserver")
+  writer.start_element("chatid", [])
+  writer.text(chatid)
+  writer.end_element("chatid")
+  writer.start_element("mission", [])
+  writer.text("0")
+  writer.end_element("mission")
+  writer.start_element("maxlimit", [])
+  writer.text(count.to_string())
+  writer.end_element("maxlimit")
+  writer.start_element("state", [])
+  writer.text("0")
+  writer.end_element("state")
+  writer.start_element("real_name", [])
+  writer.text("0")
+  writer.end_element("real_name")
+  writer.start_element("source", [])
+  writer.text("k-v")
+  writer.end_element("source")
   // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
   let info = @sem.client_info(
     BILI_XML_TRANSFORMER_ID,
     XML_ADAPTER_VERSION,
     chatid,
   )
-  let mut tag_attrs = ""
-  for pair in info.fields() {
-    tag_attrs = tag_attrs + " \{pair.0}=\"\{escape_xml(pair.1)}\""
+  writer.empty_element("dan_any", info.fields())
+  for row in rows {
+    let d_attrs : Array[(String, String)] = [("p", row.p)]
+    match row.dan_any {
+      Some(v) => d_attrs.push(("dan_any", v))
+      None => ()
+    }
+    writer.start_element("d", d_attrs)
+    writer.text(row.content)
+    writer.end_element("d")
   }
-  let tag = "<dan_any\{tag_attrs} />"
-  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><i><chatserver>chat.bilibili.com</chatserver><chatid>\{chatid}</chatid><mission>0</mission><maxlimit>\{count}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>\{tag}\{body}</i>"
+  writer.end_element("i")
+  let body = writer.to_string() catch {
+    @x.WriterError::InvalidName(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidContent(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidStructure(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidDeclaration(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+  }
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
   @utf8.encode(xml)
 }

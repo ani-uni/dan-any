@@ -60,9 +60,7 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn info(
-  self,
-) -> @adapter_api.AdapterInfo {
+pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn info(self) -> @adapter_api.AdapterInfo {
   { id: IQIYI_XML_ID, version: IQIYI_XML_ADAPTER_VERSION, format: "iqiyi.xml", }
 }
 
@@ -138,7 +136,11 @@ fn contains_sub(hay : String, needle : String) -> Bool {
 
 ///|
 /// 扩展载荷构建
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+fn ext(
+  platform : String,
+  payload_type : String,
+  data : String,
+) -> @v3.ExtensionPayload {
   { platform, payload_type, version: 1U, data: utf8(data), }
 }
 
@@ -210,6 +212,12 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
   notes.push(
     "定位依据是 contentType（官方 fixedPosition），不是 position；两者不一致时记 FieldLoss",
   )
+  // ---- 词法归一化修复（非严格 XML 的输入）：不静默，逐项上报 ----
+  if doc.repair_note != "" {
+    notes.push(
+      "XML 词法归一化：\{doc.repair_note}（原始字节仍由 EXACT_BYTE 附件完整保留）",
+    )
+  }
   // ---- 产物标记 / 升级标记 ----
   if doc.client_tag is Some(tag) {
     notes.push(
@@ -229,8 +237,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
             ("meassage", @json.Json::string(tip.meassage)),
             ("version", @json.Json::string(tip.version)),
             ("data", @json.Json::string(tip.data)),
-          ])
-          .stringify(),
+          ]).stringify(),
         ),
       )
     }
@@ -247,8 +254,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       ("duration", @json.Json::string(doc.duration)),
       ("ts", @json.Json::string(doc.ts)),
       ("make_version", @json.Json::string(doc.make_version)),
-    ])
-    .stringify(),
+    ]).stringify(),
   )
   // ---- 媒体标识 ----
   let source_media : @v3.MediaIdentifier = {
@@ -256,9 +262,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     media_id: self.tvid,
   }
   // ---- 第一遍：收集各 scoreLevel 档的 like/diss 净分（v2 百分位阈值需要全量）----
-  let s1 : Array[Int] = []
-  let s2 : Array[Int] = []
-  let s3 : Array[Int] = []
+  let s1 : Array[Int32] = []
+  let s2 : Array[Int32] = []
+  let s3 : Array[Int32] = []
   for b in doc.bullets {
     let score = @sem.like_diss_score(
       int_or(f(b, "likeCount"), 0),
@@ -305,7 +311,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
           "iqiyi \{tag} 有损转换产物不允许反向还原（contentId=\{content_id}）",
         )
       @sem.DanAnyDecodeResult::Invalid(reason) =>
-        raise @adapter_api.AdapterError::MalformedInput("iqiyi \{tag} \{reason}")
+        raise @adapter_api.AdapterError::MalformedInput(
+          "iqiyi \{tag} \{reason}",
+        )
       @sem.DanAnyDecodeResult::Restored(restored) => {
         records.push(restored)
         let origin_extensions = restore_origin_extensions(b, base_extensions)
@@ -315,13 +323,18 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
           format: "iqiyi.xml",
           source_media: Some(source_media),
           source_danmaku: Some({ domain: @sem.IQIYI_PLATFORM, id: content_id, }),
-          source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
+          source_author: Some({
+            domain: @sem.IQIYI_PLATFORM,
+            id: author_id_str,
+          }),
           adapter_id: IQIYI_XML_ID,
           adapter_version: IQIYI_XML_ADAPTER_VERSION,
           fidelity: Some({
             byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
             semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
+            note: Some(
+              "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
+            ),
           }),
           imported_at_ms: None,
           extensions: origin_extensions,
@@ -368,9 +381,8 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       }
     }
     // ---- 发送时间（contentId 前 13 位）----
-    let send_time : @protobuf.Timestamp? = match @sem.timestamp_from_content_id(
-      content_id,
-    ) {
+    let send_time : @protobuf.Timestamp? = match
+      @sem.timestamp_from_content_id(content_id) {
       Some(ms) => Some(@sem.ms_to_timestamp(ms))
       None => {
         losses.push({
@@ -391,8 +403,8 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     }
     // position 与 contentType 不一致（官方渲染读 contentType）
     let pos_raw = int_or(f(b, "position"), 0)
-    if @sem.placement_to_content_type(placement) != pos_raw && placement !=
-      @v3.PLACEMENT_UNSPECIFIED {
+    if @sem.placement_to_content_type(placement) != pos_raw &&
+      placement != @v3.PLACEMENT_UNSPECIFIED {
       losses.push({
         field_path: "\{tag}.position",
         reason: "position=\{pos_raw} 与 contentType=\{ct_raw} 不一致；v3 以 contentType 为准，原值保留于 iqiyi.position",
@@ -433,7 +445,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
         Some(ms) => Some({ position_ms: ms, duration_ms: None, })
         None => None
       },
-      author: Some({ id: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }), }),
+      author: Some({
+        id: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
+      }),
       classification: Some({ tags, }),
       appearance: Some({
         placement,
@@ -480,7 +494,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     let extensions = restore_origin_extensions(b, base_extensions)
     // tag 形如 "[7]"；必须带上分隔点，否则 "[7]" 会误命中 "[70].x" 这类前缀
     let tag_prefix = tag + "."
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag_prefix)) {
+    let semantic_fidelity = if losses
+      .iter()
+      .any(l => l.field_path.has_prefix(tag_prefix)) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -533,7 +549,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
 
 ///|
 /// 十进制串 → Int（缺失/非法 → dflt）
-fn int_or(s : String, dflt : Int) -> Int {
+fn int_or(s : String, dflt : Int32) -> Int32 {
   match @sem.parse_int_str(s) {
     Some(v) => v
     None => dflt
@@ -541,17 +557,13 @@ fn int_or(s : String, dflt : Int) -> Int {
 }
 
 ///|
-/// 升序排序（插入排序：条目量小，避免引入排序依赖）
-fn sort_ints(a : Array[Int]) -> Array[Int] {
-  let out : Array[Int] = []
+/// 升序排序（标准库 Array::sort，不重复实现排序算法）
+fn sort_ints(a : Array[Int32]) -> Array[Int32] {
+  let out : Array[Int32] = []
   for v in a {
-    let mut i = 0
-    let n = out.length()
-    while i < n && out[i] <= v {
-      i += 1
-    }
-    out.insert(i, v)
+    out.push(v)
   }
+  out.sort()
   out
 }
 
@@ -589,7 +601,11 @@ fn restore_origin_extensions(
   }
   if user_pairs.length() > 0 {
     out.push(
-      ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_USER, jobj(user_pairs).stringify()),
+      ext(
+        @sem.IQIYI_PLATFORM,
+        @sem.IQIYI_EXT_USER,
+        jobj(user_pairs).stringify(),
+      ),
     )
   }
   // minVersion（结构化子元素，必须单独持久化，否则往返丢失）

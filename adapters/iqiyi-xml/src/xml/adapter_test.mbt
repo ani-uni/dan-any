@@ -16,107 +16,107 @@ fn find_ext(
 /// 线上真实片段（tvid=1078946400 第 1 段，2026-11-29 抓取）：
 /// 特效弹幕（specialEffectType=2）+ 回复弹幕（parentId≠0）+ 含 emoji 数字实体的普通弹幕。
 const REAL_SNIPPET : String =
-#|<?xml version="1.0" encoding="UTF-8"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo>
-#|<contentId>1673267321416000169</contentId>
-#|<content>骨灰盒</content>
-#|<parentId>0</parentId>
-#|<showTime>3</showTime>
-#|<font>14</font>
-#|<color>d8b67e</color>
-#|<opacity>5</opacity>
-#|<position>0</position>
-#|<background>0</background>
-#|<variableEffectId>0</variableEffectId>
-#|<isReply>null</isReply>
-#|<likeCount>223</likeCount>
-#|<plusCount>0</plusCount>
-#|<dissCount>7</dissCount>
-#|<isShowLike>false</isShowLike>
-#|<isShowLikeTest>false</isShowLikeTest>
-#|<isShowReplyFlag>false</isShowReplyFlag>
-#|<replyCnt>1</replyCnt>
-#|<userInfo>
-#|<senderAvatar>https://img7.iqiyipic.com/passport/20180311/63/15/passport_1459943398_151904324173458_50_50.jpg</senderAvatar>
-#|<uid>1459943398</uid>
-#|<udid>null</udid>
-#|<name>爱吃甜食de相里嘉勋</name>
-#|</userInfo>
-#|<contentType>0</contentType>
-#|<subType>0</subType>
-#|<src>0</src>
-#|<spoiler>false</spoiler>
-#|<halfScreenShow>1</halfScreenShow>
-#|<scoreLevel>3</scoreLevel>
-#|<emotionType>1</emotionType>
-#|<specialEffectType>3</specialEffectType>
-#|<imageEmotionType>0</imageEmotionType>
-#|</bulletInfo><bulletInfo>
-#|<contentId>1634445501957002332</contentId>
-#|<content>哦明白蛇传奇</content>
-#|<parentId>1625811421404009979</parentId>
-#|<showTime>2</showTime>
-#|<font>0</font>
-#|<color>FFFFFF</color>
-#|<opacity>0</opacity>
-#|<position>0</position>
-#|<background>0</background>
-#|<variableEffectId>0</variableEffectId>
-#|<isReply>null</isReply>
-#|<likeCount>0</likeCount>
-#|<plusCount>0</plusCount>
-#|<dissCount>0</dissCount>
-#|<isShowLike>false</isShowLike>
-#|<isShowLikeTest>false</isShowLikeTest>
-#|<isShowReplyFlag>false</isShowReplyFlag>
-#|<replyCnt>0</replyCnt>
-#|<userInfo>
-#|<senderAvatar>https://img7.iqiyipic.com/passport/20181106/76/63/passport_1509834930_154147334514474_50_50.jpg</senderAvatar>
-#|<uid>1509834930</uid>
-#|<udid>null</udid>
-#|<name>牵着狗狗溜猪猪</name>
-#|</userInfo>
-#|<contentType>0</contentType>
-#|<subType>0</subType>
-#|<src>0</src>
-#|<spoiler>false</spoiler>
-#|<halfScreenShow>1</halfScreenShow>
-#|<scoreLevel>3</scoreLevel>
-#|<emotionType>0</emotionType>
-#|<imageEmotionType>0</imageEmotionType>
-#|</bulletInfo><bulletInfo>
-#|<contentId>1623406652533003088</contentId>
-#|<content>终于来了</content>
-#|<parentId>0</parentId>
-#|<showTime>4</showTime>
-#|<font>14</font>
-#|<color>ffffff</color>
-#|<opacity>5</opacity>
-#|<position>0</position>
-#|<background>0</background>
-#|<variableEffectId>0</variableEffectId>
-#|<isReply>null</isReply>
-#|<likeCount>1</likeCount>
-#|<plusCount>0</plusCount>
-#|<dissCount>0</dissCount>
-#|<isShowLike>false</isShowLike>
-#|<isShowLikeTest>false</isShowLikeTest>
-#|<isShowReplyFlag>false</isShowReplyFlag>
-#|<replyCnt>0</replyCnt>
-#|<userInfo>
-#|<senderAvatar>https://img7.iqiyipic.com/passport/20191104/69/13/passport_1644347410_157284338369497_50_50.jpg</senderAvatar>
-#|<uid>1644347410</uid>
-#|<udid>null</udid>
-#|<name>詹詹自喜&#128514;</name>
-#|</userInfo>
-#|<contentType>0</contentType>
-#|<subType>0</subType>
-#|<src>0</src>
-#|<spoiler>false</spoiler>
-#|<halfScreenShow>1</halfScreenShow>
-#|<scoreLevel>3</scoreLevel>
-#|<emotionType>0</emotionType>
-#|<imageEmotionType>0</imageEmotionType>
-#|</bulletInfo></list></entry></data><sum>3</sum><validSum>3</validSum><duration>6779</duration><ts>2026-10-24 19:23:01</ts><makeVersion>106</makeVersion></danmu>
+  #|<?xml version="1.0" encoding="UTF-8"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo>
+  #|<contentId>1673267321416000169</contentId>
+  #|<content>骨灰盒</content>
+  #|<parentId>0</parentId>
+  #|<showTime>3</showTime>
+  #|<font>14</font>
+  #|<color>d8b67e</color>
+  #|<opacity>5</opacity>
+  #|<position>0</position>
+  #|<background>0</background>
+  #|<variableEffectId>0</variableEffectId>
+  #|<isReply>null</isReply>
+  #|<likeCount>223</likeCount>
+  #|<plusCount>0</plusCount>
+  #|<dissCount>7</dissCount>
+  #|<isShowLike>false</isShowLike>
+  #|<isShowLikeTest>false</isShowLikeTest>
+  #|<isShowReplyFlag>false</isShowReplyFlag>
+  #|<replyCnt>1</replyCnt>
+  #|<userInfo>
+  #|<senderAvatar>https://img7.iqiyipic.com/passport/20180311/63/15/passport_1459943398_151904324173458_50_50.jpg</senderAvatar>
+  #|<uid>1459943398</uid>
+  #|<udid>null</udid>
+  #|<name>爱吃甜食de相里嘉勋</name>
+  #|</userInfo>
+  #|<contentType>0</contentType>
+  #|<subType>0</subType>
+  #|<src>0</src>
+  #|<spoiler>false</spoiler>
+  #|<halfScreenShow>1</halfScreenShow>
+  #|<scoreLevel>3</scoreLevel>
+  #|<emotionType>1</emotionType>
+  #|<specialEffectType>3</specialEffectType>
+  #|<imageEmotionType>0</imageEmotionType>
+  #|</bulletInfo><bulletInfo>
+  #|<contentId>1634445501957002332</contentId>
+  #|<content>哦明白蛇传奇</content>
+  #|<parentId>1625811421404009979</parentId>
+  #|<showTime>2</showTime>
+  #|<font>0</font>
+  #|<color>FFFFFF</color>
+  #|<opacity>0</opacity>
+  #|<position>0</position>
+  #|<background>0</background>
+  #|<variableEffectId>0</variableEffectId>
+  #|<isReply>null</isReply>
+  #|<likeCount>0</likeCount>
+  #|<plusCount>0</plusCount>
+  #|<dissCount>0</dissCount>
+  #|<isShowLike>false</isShowLike>
+  #|<isShowLikeTest>false</isShowLikeTest>
+  #|<isShowReplyFlag>false</isShowReplyFlag>
+  #|<replyCnt>0</replyCnt>
+  #|<userInfo>
+  #|<senderAvatar>https://img7.iqiyipic.com/passport/20181106/76/63/passport_1509834930_154147334514474_50_50.jpg</senderAvatar>
+  #|<uid>1509834930</uid>
+  #|<udid>null</udid>
+  #|<name>牵着狗狗溜猪猪</name>
+  #|</userInfo>
+  #|<contentType>0</contentType>
+  #|<subType>0</subType>
+  #|<src>0</src>
+  #|<spoiler>false</spoiler>
+  #|<halfScreenShow>1</halfScreenShow>
+  #|<scoreLevel>3</scoreLevel>
+  #|<emotionType>0</emotionType>
+  #|<imageEmotionType>0</imageEmotionType>
+  #|</bulletInfo><bulletInfo>
+  #|<contentId>1623406652533003088</contentId>
+  #|<content>终于来了</content>
+  #|<parentId>0</parentId>
+  #|<showTime>4</showTime>
+  #|<font>14</font>
+  #|<color>ffffff</color>
+  #|<opacity>5</opacity>
+  #|<position>0</position>
+  #|<background>0</background>
+  #|<variableEffectId>0</variableEffectId>
+  #|<isReply>null</isReply>
+  #|<likeCount>1</likeCount>
+  #|<plusCount>0</plusCount>
+  #|<dissCount>0</dissCount>
+  #|<isShowLike>false</isShowLike>
+  #|<isShowLikeTest>false</isShowLikeTest>
+  #|<isShowReplyFlag>false</isShowReplyFlag>
+  #|<replyCnt>0</replyCnt>
+  #|<userInfo>
+  #|<senderAvatar>https://img7.iqiyipic.com/passport/20191104/69/13/passport_1644347410_157284338369497_50_50.jpg</senderAvatar>
+  #|<uid>1644347410</uid>
+  #|<udid>null</udid>
+  #|<name>詹詹自喜&#128514;</name>
+  #|</userInfo>
+  #|<contentType>0</contentType>
+  #|<subType>0</subType>
+  #|<src>0</src>
+  #|<spoiler>false</spoiler>
+  #|<halfScreenShow>1</halfScreenShow>
+  #|<scoreLevel>3</scoreLevel>
+  #|<emotionType>0</emotionType>
+  #|<imageEmotionType>0</imageEmotionType>
+  #|</bulletInfo></list></entry></data><sum>3</sum><validSum>3</validSum><duration>6779</duration><ts>2026-10-24 19:23:01</ts><makeVersion>106</makeVersion></danmu>
 
 // iqiyi-xml adapter / transformer 测试（含真实线上样本回归）。
 
@@ -234,13 +234,14 @@ const EDGE_XML : String =
 
 ///|
 /// 导入辅助：固定 ID Provider + 校验全绿
-fn import_ok(
-  xml : String,
-  tvid : String,
-) -> @v3.ImportBatch raise {
+fn import_ok(xml : String, tvid : String) -> @v3.ImportBatch raise {
   let adapter = @xml.IqiyiXmlAdapter::with_media_id(tvid)
   let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
-  let batch = @adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode(xml), idp)
+  let batch = @adapter_api.DanmakuAdapter::import_bytes(
+    adapter,
+    @utf8.encode(xml),
+    idp,
+  )
   for r in batch.records {
     let issues = @validation.validate_record(r)
     assert_true(issues.is_empty())
@@ -264,20 +265,14 @@ test "基础字段映射：contentId/showTime/color/author/send_time" {
   // contentType 0 → 滚动
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
   // 作者
-  assert_eq(
-    d0.author.unwrap().id.unwrap().id,
-    "1118164943387893",
-  )
+  assert_eq(d0.author.unwrap().id.unwrap().id, "1118164943387893")
   assert_eq(d0.author.unwrap().id.unwrap().domain, "iqiyi")
   // send_time 由 contentId 前 13 位推导
   let ts = d0.send_time.unwrap()
   assert_eq(ts.seconds, 1626608551L)
   assert_eq(ts.nanos, 914000000)
   // source_danmaku = contentId
-  assert_eq(
-    batch.origins[0].source_danmaku.unwrap().id,
-    "1626608551914007805",
-  )
+  assert_eq(batch.origins[0].source_danmaku.unwrap().id, "1626608551914007805")
   assert_eq(batch.origins[0].format, "iqiyi.xml")
   assert_eq(batch.origins[0].platform, "iqiyi")
 }
@@ -317,10 +312,7 @@ test "weight：v2 阈值表（同档按百分位分 8/9/10）" {
   assert_eq(batch.weight_signals.length(), 2)
   assert_eq(batch.weight_signals[0].value, 8U)
   assert_eq(batch.weight_signals[1].value, 5U)
-  assert_eq(
-    batch.weight_signals[0].algorithm_id,
-    "dan_any.iqiyi.convert",
-  )
+  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.iqiyi.convert")
   assert_eq(batch.weight_signals[0].algorithm_version, "v1-percentile")
 }
 
@@ -340,8 +332,7 @@ test "specialEffectType ∈1/2/3 → Native + TAG_ADVANCED" {
   let d1 = batch.records[1].data.unwrap()
   assert_true(d1.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   match d1.content.unwrap().body {
-    @v3.DanmakuContent_Body::Native(b) =>
-      assert_eq(@utf8.decode(b), "[特效]")
+    @v3.DanmakuContent_Body::Native(b) => assert_eq(@utf8.decode(b), "[特效]")
     _ => fail("特效弹幕应为 Native")
   }
 }
@@ -359,10 +350,7 @@ test "parentId≠0 → TAG_INTERACTIVE" {
 test "越界 contentType(305) → UNSPECIFIED + FieldLoss" {
   let batch = import_ok(EDGE_XML, "t")
   let d2 = batch.records[2].data.unwrap()
-  assert_eq(
-    d2.appearance.unwrap().placement,
-    @v3.PLACEMENT_UNSPECIFIED,
-  )
+  assert_eq(d2.appearance.unwrap().placement, @v3.PLACEMENT_UNSPECIFIED)
   let losses = batch.preservation.unwrap().field_losses
   assert_true(losses.iter().any(l => l.field_path.contains("contentType")))
 }
@@ -408,9 +396,18 @@ test "原始字节整块内嵌 + 记录级 ByteRange 定位可切回原文" {
 ///|
 test "detect：接受已解压明文；拒绝二进制/无根元素" {
   let adapter = @xml.IqiyiXmlAdapter::new()
-  assert_true(@adapter_api.DanmakuAdapter::detect(adapter, @utf8.encode(SAMPLE_XML)))
-  assert_false(@adapter_api.DanmakuAdapter::detect(adapter, @utf8.encode("{\"a\":1}")))
-  assert_false(@adapter_api.DanmakuAdapter::detect(adapter, Bytes::from_array([0x0a, 0x06, 0x41, 0x30])))
+  assert_true(
+    @adapter_api.DanmakuAdapter::detect(adapter, @utf8.encode(SAMPLE_XML)),
+  )
+  assert_false(
+    @adapter_api.DanmakuAdapter::detect(adapter, @utf8.encode("{\"a\":1}")),
+  )
+  assert_false(
+    @adapter_api.DanmakuAdapter::detect(
+      adapter,
+      Bytes::from_array([0x0a, 0x06, 0x41, 0x30]),
+    ),
+  )
 }
 
 ///|
@@ -418,18 +415,22 @@ test "结构化错误：code 非 A00000 / 非 XML" {
   let adapter = @xml.IqiyiXmlAdapter::new()
   let idp = @identity.DeterministicRecordIdProvider::new(1L)
   let bad = "<danmu><code>E0001</code><data></data></danmu>"
-  let r : Result[@v3.ImportBatch, Error] = try {
-    Ok(@adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode(bad), idp))
-  } catch {
+  let r : Result[@v3.ImportBatch, Error] = Ok(
+    @adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode(bad), idp),
+  ) catch {
     e => Err(e)
   }
   match r {
     Ok(_) => fail("应拒绝非 A00000")
     Err(_) => ()
   }
-  let r2 : Result[@v3.ImportBatch, Error] = try {
-    Ok(@adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode("<html></html>"), idp))
-  } catch {
+  let r2 : Result[@v3.ImportBatch, Error] = Ok(
+    @adapter_api.DanmakuAdapter::import_bytes(
+      adapter,
+      @utf8.encode("<html></html>"),
+      idp,
+    ),
+  ) catch {
     e => Err(e)
   }
   match r2 {
@@ -453,7 +454,9 @@ test "导出：字段序与官方 proto 声明一致，可被自身重新导入"
   let tf = @xml.IqiyiXmlTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, batch)
   let text = @utf8.decode(out)
-  assert_true(text.has_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu>"))
+  assert_true(
+    text.has_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu>"),
+  )
   assert_true(text.contains("<code>A00000</code>"))
   assert_true(text.contains("<dan_any "))
   assert_true(text.contains("<makeVersion>106</makeVersion>"))
@@ -469,7 +472,11 @@ test "导出：字段序与官方 proto 声明一致，可被自身重新导入"
   assert_false(text.contains("<color>ffffff</color>"))
   // 重新导入自身产物：仍是合法 iqiyi XML
   let idp = @identity.DeterministicRecordIdProvider::new(5L)
-  let re = @adapter_api.DanmakuAdapter::import_bytes(@xml.IqiyiXmlAdapter::new(), out, idp)
+  let re = @adapter_api.DanmakuAdapter::import_bytes(
+    @xml.IqiyiXmlAdapter::new(),
+    out,
+    idp,
+  )
   assert_eq(re.records.length(), 2)
 }
 
@@ -477,7 +484,9 @@ test "导出：字段序与官方 proto 声明一致，可被自身重新导入"
 test "导出：font/opacity 从扩展原值还原（不发明字号语义）" {
   let batch = import_ok(EDGE_XML, "t")
   let tf = @xml.IqiyiXmlTransformer::new()
-  let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(tf, batch))
+  let text = @utf8.decode(
+    @adapter_api.DanmakuTransformer::export_bytes(tf, batch),
+  )
   // 第 1 条 font=20 opacity=1（原始值，不是被换算的字号）
   assert_true(text.contains("<font>20</font>"))
   assert_true(text.contains("<opacity>1</opacity>"))
@@ -489,17 +498,17 @@ test "导出：font/opacity 从扩展原值还原（不发明字号语义）" {
 test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）" {
   let src = import_ok(EDGE_XML, "t")
   // 模拟"无 iqiyi 来源"的 batch：清空 origins/links
-  let stripped : @v3.ImportBatch = {
-    ..src,
-    origins: [],
-    origin_links: [],
-  }
+  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
   let tf = @xml.IqiyiXmlTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let text = @utf8.decode(out)
   assert_true(text.contains("<danAny>"))
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
-  let re = @adapter_api.DanmakuAdapter::import_bytes(@xml.IqiyiXmlAdapter::new(), out, idp)
+  let re = @adapter_api.DanmakuAdapter::import_bytes(
+    @xml.IqiyiXmlAdapter::new(),
+    out,
+    idp,
+  )
   assert_eq(re.records.length(), 3)
   // 语义无损：send_time / placement / tags 一致
   let orig0 = src.records[0].data.unwrap()
@@ -522,19 +531,19 @@ test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）"
 ///|
 test "反向转换器：Lossy 标记的重导入被拒绝" {
   let src = import_ok(EDGE_XML, "t")
-  let stripped : @v3.ImportBatch = {
-    ..src,
-    origins: [],
-    origin_links: [],
-  }
+  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
   let tf = @xml.IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let text = @utf8.decode(out)
   assert_true(text.contains("<danAny>lossy</danAny>"))
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
-  let r : Result[@v3.ImportBatch, Error] = try {
-    Ok(@adapter_api.DanmakuAdapter::import_bytes(@xml.IqiyiXmlAdapter::new(), out, idp))
-  } catch {
+  let r : Result[@v3.ImportBatch, Error] = Ok(
+    @adapter_api.DanmakuAdapter::import_bytes(
+      @xml.IqiyiXmlAdapter::new(),
+      out,
+      idp,
+    ),
+  ) catch {
     e => Err(e)
   }
   match r {
@@ -547,7 +556,9 @@ test "反向转换器：Lossy 标记的重导入被拒绝" {
 test "反向转换器：带 iqiyi 来源直接还原（无内嵌载体）" {
   let batch = import_ok(SAMPLE_XML, "1078946400")
   let tf = @xml.IqiyiXmlTransformer::new()
-  let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(tf, batch))
+  let text = @utf8.decode(
+    @adapter_api.DanmakuTransformer::export_bytes(tf, batch),
+  )
   assert_false(text.contains("<danAny>"))
 }
 
@@ -607,7 +618,12 @@ test "记录级 semantic_fidelity 不跨记录串号（[7] vs [70]）" {
 /// 导出补写的 addTime 让 XML→PB 方向也能拿到真实发送时间（跨格式互通）
 test "导出补写 addTime：XML 源导出后可由 PB adapter 读出发送时间" {
   let batch = import_ok(SAMPLE_XML, "1078946400")
-  let xml_text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(@xml.IqiyiXmlTransformer::new(), batch))
+  let xml_text = @utf8.decode(
+    @adapter_api.DanmakuTransformer::export_bytes(
+      @xml.IqiyiXmlTransformer::new(),
+      batch,
+    ),
+  )
   // 元素存在且值为 send_time 毫秒
   assert_true(xml_text.contains("<addTime>1626608551914</addTime>"))
   assert_true(xml_text.contains("<addTime>1623406878219</addTime>"))
@@ -619,11 +635,14 @@ test "导出补写 addTime：XML 源导出后可由 PB adapter 读出发送时�
 
 ///|
 /// 缺陷 6：ASCII 数字实体（&#60; 等）曾被解成数组 Show 形式 "[60]"
+/// 2026-11-29 起解析交给 Milky2018/xml，本测试改为**经解析器**断言端到端结果。
 test "回归：ASCII 数字实体正确解码（不是 [60]）" {
-  assert_eq(@xml.unescape_xml("a&#60;b"), "a<b")
-  assert_eq(@xml.unescape_xml("&#34;x&#34;"), "\"x\"")
-  assert_eq(@xml.unescape_xml("&#9;tab"), "\ttab")
-  assert_eq(@xml.unescape_xml("&#128514;"), "😂")
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>1626608551914000001</contentId><content>a&#60;b&#34;x&#34;&#9;tab&#128514;</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
+  let batch = import_ok(xml, "t")
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "a<b\"x\"\ttab😂")
+    _ => fail("应为纯文本弹幕")
+  }
 }
 
 ///|
@@ -631,7 +650,12 @@ test "回归：ASCII 数字实体正确解码（不是 [60]）" {
 test "回归：XML 往返保留 userInfo 的 name/senderAvatar（不丢）" {
   let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>1626608551914007805</contentId><content>u</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><senderAvatar>https://pic/x.png</senderAvatar><uid>777</uid><udid>dev-1</udid><name>真实昵称</name><vipLevel>3</vipLevel></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
   let batch = import_ok(xml, "t")
-  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(@xml.IqiyiXmlTransformer::new(), batch))
+  let out = @utf8.decode(
+    @adapter_api.DanmakuTransformer::export_bytes(
+      @xml.IqiyiXmlTransformer::new(),
+      batch,
+    ),
+  )
   assert_true(out.contains("<senderAvatar>https://pic/x.png</senderAvatar>"))
   assert_true(out.contains("<name>真实昵称</name>"))
   // udid 不再是硬编码 "null"，原值保留
@@ -654,7 +678,9 @@ test "回归：XML 往返保留 specialEffectType 与 TAG_ADVANCED" {
     @xml.IqiyiXmlTransformer::new(),
     batch,
   )
-  assert_true(@utf8.decode(out).contains("<specialEffectType>3</specialEffectType>"))
+  assert_true(
+    @utf8.decode(out).contains("<specialEffectType>3</specialEffectType>"),
+  )
   let idp = @identity.DeterministicRecordIdProvider::new(3L)
   let re = @adapter_api.DanmakuAdapter::import_bytes(
     @xml.IqiyiXmlAdapter::new(),
@@ -689,7 +715,12 @@ test "回归：XML 往返保留 minVersion" {
 test "回归：未知 bulletInfo 叶子字段导出回放" {
   let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>1626608551914007805</contentId><content>x</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><futureField>new-value</futureField><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
   let batch = import_ok(xml, "t")
-  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(@xml.IqiyiXmlTransformer::new(), batch))
+  let out = @utf8.decode(
+    @adapter_api.DanmakuTransformer::export_bytes(
+      @xml.IqiyiXmlTransformer::new(),
+      batch,
+    ),
+  )
   assert_true(out.contains("<futureField>new-value</futureField>"))
 }
 
@@ -704,7 +735,9 @@ test "端到端：真实片段往返后结构完好（含 userInfo/specialEffect
   )
   let text = @utf8.decode(out)
   // 文档骨架
-  assert_true(text.has_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu>"))
+  assert_true(
+    text.has_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu>"),
+  )
   assert_true(text.has_suffix("</danmu>"))
   assert_true(text.contains("<code>A00000</code>"))
   // 每条都有 userInfo 与 contentId
@@ -732,7 +765,7 @@ test "端到端：真实片段往返后结构完好（含 userInfo/specialEffect
 }
 
 ///|
-fn count_substring(hay : String, needle : String) -> Int {
+fn count_substring(hay : String, needle : String) -> Int32 {
   let mut n = 0
   let hn = hay.length()
   let nn = needle.length()
@@ -762,4 +795,114 @@ fn count_substring(hay : String, needle : String) -> Int {
     }
   }
   n
+}
+
+// ---------------------------------------------------------------------------
+// 2026-11-29：解析交给 Milky2018/xml（严格 Reader）后的回归测试
+// ---------------------------------------------------------------------------
+
+///|
+/// 拼一条最小可导入的 iqiyi XML
+fn one_bullet(content_id : String, content : String) -> String raise {
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>\{content_id}</contentId><content>\{content}</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
+}
+
+///|
+/// 命名实体按语义落成真实字符（不是字面 "&nbsp;"）
+test "实体语义：&nbsp; 解成 NBSP、&hellip; 解成 …" {
+  let xml = one_bullet("1626608551914000002", "a&nbsp;b&hellip;c&amp;d")
+  let batch = import_ok(xml, "t")
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => {
+      assert_eq(t, "a\u{00A0}b\u{2026}c&d")
+      assert_false(t.contains("&nbsp;"))
+    }
+    _ => fail("应为纯文本弹幕")
+  }
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("词法归一化"))
+}
+
+///|
+/// 裸 & 与非法控制字符：转义/剔除后仍可导入，note 上报
+test "容错：裸 & 转义、非法控制字符剔除" {
+  let xml = one_bullet("1626608551914000003", "x & y\u{01}z")
+  let batch = import_ok(xml, "t")
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "x & yz")
+    _ => fail("应为纯文本弹幕")
+  }
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("转义非法片段"))
+  assert_true(note.contains("剔除"))
+}
+
+///|
+/// 非 BMP 字符在记录之前：ByteRange 仍精确切回原始字节
+test "ByteRange：emoji 在记录之前也定位正确" {
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>1626608551914000004</contentId><content>😀正文</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
+  let bytes = @utf8.encode(xml)
+  let batch = import_ok(xml, "t")
+  let br = match batch.origin_links[0].origins[0].locator.unwrap().locator {
+    @v3.RecordLocator_Locator::ByteRange(br) => br
+    _ => fail("应为 ByteRange")
+  }
+  let slice = Bytes::from_array(
+    Array::makei(br.length.to_int(), i => bytes[br.offset.to_int() + i]),
+  )
+  let text = @utf8.decode(slice)
+  assert_true(text.has_prefix("<bulletInfo>"))
+  assert_true(text.has_suffix("</bulletInfo>"))
+  assert_true(text.contains("<content>😀正文</content>"))
+}
+
+///|
+/// bulletInfo 内自闭合叶子元素：按空串收进 fields
+test "结构：bulletInfo 内自闭合叶子元素收为空串" {
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>1626608551914000005</contentId><content>t</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><specialEffectType/><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
+  let batch = import_ok(xml, "t")
+  // 自闭合 specialEffectType 视为空串 → 不产生 TAG_ADVANCED（值为空）
+  assert_eq(batch.records.length(), 1)
+}
+
+///|
+/// 未闭合根元素：MalformedInput 带行:列
+test "错误：未闭合根元素 → MalformedInput 带行:列" {
+  let xml = "<danmu><code>A00000</code><data>"
+  let adapter = @xml.IqiyiXmlAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1L)
+  let reason = Ref("")
+  let r : Result[Unit, Error] = try {
+    ignore(
+      @adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode(xml), idp),
+    )
+    Ok(())
+  } catch {
+    e => {
+      match e {
+        @adapter_api.AdapterError::MalformedInput(m) => reason.val = m
+        _ => ()
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(reason.val.contains(":"))
+}
+
+///|
+/// 导出：NBSP / emoji 字面输出，& 转义，往返语义一致
+test "导出：& / NBSP / emoji 往返闭环" {
+  let xml = one_bullet("1626608551914000006", "A&amp;B\u{00A0}C😀")
+  let batch = import_ok(xml, "t")
+  let tf = @xml.IqiyiXmlTransformer::new()
+  let out = @adapter_api.DanmakuTransformer::export_bytes(tf, batch)
+  let text = @utf8.decode(out)
+  assert_true(text.contains("A&amp;B\u{00A0}C😀"))
+  assert_false(text.contains("&nbsp;"))
+  let re = import_ok(text, "t")
+  match re.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "A&B\u{00A0}C😀")
+    _ => fail("应为纯文本弹幕")
+  }
 }

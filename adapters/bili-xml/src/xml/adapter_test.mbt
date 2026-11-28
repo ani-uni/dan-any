@@ -28,11 +28,8 @@ test "XML 导入：字段映射与时间十进制精确舍入" {
   let d0 = batch.records[0].data.unwrap()
   // 9.02100 → 9021ms
   assert_eq(d0.time.unwrap().position_ms, 9021U)
-  assert_eq(
-    d0.appearance.unwrap().placement,
-    @v3.PLACEMENT_SCROLL_RTL,
-  )
-  assert_eq(d0.author.unwrap().id.unwrap(), { domain: "bili", id: "f5b70f3d" })
+  assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
+  assert_eq(d0.author.unwrap().id.unwrap(), { domain: "bili", id: "f5b70f3d", })
   assert_eq(d0.send_time.unwrap().seconds, 1516810212L)
   assert_eq(d0.send_time.unwrap().nanos, 0) // 秒级源归一
   assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 16777215U)
@@ -56,8 +53,7 @@ test "XML 导入：字段映射与时间十进制精确舍入" {
   // 实体解码
   let d5 = batch.records[5].data.unwrap()
   match d5.content.unwrap().body {
-    @v3.DanmakuContent_Body::Text(text) =>
-      assert_eq(text, "A&B<C>「引号」")
+    @v3.DanmakuContent_Body::Text(text) => assert_eq(text, "A&B<C>「引号」")
     _ => assert_true(false)
   }
 }
@@ -92,7 +88,8 @@ test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
       let data = batch.attachments[0].data
       // 首个 <d> 起点在 ASCII 头部之后（头部 212 字节，实测值）
       assert_eq(br.offset.to_int(), 212)
-      let slice = data[br.offset.to_int() : br.offset.to_int() + br.length.to_int()]
+      let slice = data[br.offset.to_int():br.offset.to_int() +
+        br.length.to_int()]
       assert_true(
         @utf8.decode(slice.clamped_view()).starts_with("<d p=\"9.02100"),
       )
@@ -149,10 +146,7 @@ test "XML 导出往返：mode/pool 原始值经扩展还原，进度/身份/内�
   assert_eq(d0.time.unwrap().position_ms, 9021U)
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
   let d4 = batch2.records[4].data.unwrap()
-  assert_eq(
-    d4.appearance.unwrap().placement,
-    @v3.PLACEMENT_UNSPECIFIED,
-  )
+  assert_eq(d4.appearance.unwrap().placement, @v3.PLACEMENT_UNSPECIFIED)
 }
 
 ///|
@@ -172,10 +166,7 @@ test "XML 解析器：缺 weight 的 6-8 段旧格式与畸形时间" {
   // 无 weight → 无信号
   assert_eq(batch.weight_signals.length(), 0)
   // 头部 chatid 进 source_media
-  assert_eq(
-    batch.origins[0].source_media.unwrap().media_id,
-    "42",
-  )
+  assert_eq(batch.origins[0].source_media.unwrap().media_id, "42")
   // 畸形出现时间 → time 置空 + PARTIAL（不伪造 0）
   let bad = "<i><chatid>42</chatid><d p=\"x.y,1,25,16777215,1584268892,0,abc,7,5\">坏时间</d></i>"
   let batch2 = adapter.import_bytes(@utf8.encode(bad), idp)
@@ -203,7 +194,7 @@ test "sem 辅助：十进制秒舍入与 hex 颜色" {
 
 ///|
 /// 子串查找（字符下标；XML 头部为 ASCII，等价字节偏移）
-fn find_sub(s : String, needle : String) -> Int? {
+fn find_sub(s : String, needle : String) -> Int32? {
   let n = needle.length()
   let limit = s.length() - n
   let mut i = 0
@@ -281,7 +272,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   assert_eq(r.id, "foreign-1")
   let d = r.data.unwrap()
   // 作者 domain 从内嵌还原（baha，而非被 XML p 折叠成 bili）
-  assert_eq(d.author.unwrap().id.unwrap(), { domain: "baha", id: "sn123" })
+  assert_eq(d.author.unwrap().id.unwrap(), { domain: "baha", id: "sn123", })
   // 字号/颜色/时间/正文全部还原
   assert_eq(d.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
   assert_eq(d.appearance.unwrap().font.unwrap().size_px.unwrap(), 18U)
@@ -343,7 +334,9 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   // 篡改 dan_any hex 的首位有效字符（保持 hex 合法 → 解码成功 → 摘要不匹配）
   let start = find_sub(text, "dan_any=\"").unwrap() + "dan_any=\"".length()
   // dan_any hex 以 'a' 开头（DanmakuRecord 字段号 1 的 tag 字节 0x0a）→ 改成 'b'
-  let tampered = text.substring(start=0, end=start).to_string() + "b" + text.substring(start=start + 1).to_string()
+  let tampered = text.substring(start=0, end=start).to_string() +
+    "b" +
+    text.substring(start=start + 1).to_string()
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -411,7 +404,9 @@ test "v1/v2 升级标记：导入挂 dan_any.upgrade.tip 扩展 + 运行时有�
     @v3.FIDELITY_PARTIAL,
   )
   // note 提及版本标记
-  assert_true(batch.preservation.unwrap().note.unwrap().contains("dan-any v1/v2"))
+  assert_true(
+    batch.preservation.unwrap().note.unwrap().contains("dan-any v1/v2"),
+  )
 }
 
 ///|
@@ -428,7 +423,9 @@ test "v1/v2 升级标记：导出时仅运行时检出有损的记录带显式 l
   assert_true(!out.contains("abc,111,5\" dan_any"))
   // 有损行（PARTIAL）→ dan_any="lossy" 显式标记
   assert_true(out.contains("dan_any=\"lossy\""))
-  assert_true(out.contains("222\" dan_any=\"lossy\"") || out.contains("dan_any=\"lossy\""))
+  assert_true(
+    out.contains("222\" dan_any=\"lossy\"") || out.contains("dan_any=\"lossy\""),
+  )
 }
 
 ///|
@@ -470,7 +467,9 @@ test "原生 bili 行（无版本标记）运行时检出有损 → 导出不带
     @v3.FIDELITY_PARTIAL,
   )
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
+    batch.origins[0].extensions
+    .iter()
+    .all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
@@ -497,14 +496,181 @@ test "产品标记：导出写 <dan_any ... /> 元素（结构化客户端信息
   // 重导入识别为 dan_any 产物并注记
   let batch2 = adapter.import_bytes(@utf8.encode(out_text), idp)
   assert_true(
-    batch2.preservation
-      .unwrap()
-      .note
-      .unwrap()
-      .contains("dan_any 产物标记"),
+    batch2.preservation.unwrap().note.unwrap().contains("dan_any 产物标记"),
   )
   // 二次导出标记持久
   let t2 : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out2 = @utf8.decode(t2.export_bytes(batch2).clamped_view())
   assert_true(out2.contains("<dan_any "))
+}
+
+// ---------------------------------------------------------------------------
+// 2026-11-29：解析交给 Milky2018/xml（严格 Reader）后的回归测试
+// ---------------------------------------------------------------------------
+
+///|
+/// 命名实体按语义落成真实字符（不是字面 "&nbsp;"）
+test "实体语义：&nbsp; 解成 NBSP、&hellip; 解成 …、表外实体保留字面量" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">a&nbsp;b&hellip;c&foo;d&amp;e</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => {
+      assert_eq(t, "a\u{00A0}b\u{2026}c&foo;d&e")
+      assert_false(t.contains("&nbsp;"))
+    }
+    _ => fail("应为纯文本弹幕")
+  }
+  // 修复项进 preservation note（不静默）
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("词法归一化"))
+  assert_true(note.contains("命名实体"))
+}
+
+///|
+/// 裸 & 与非法控制字符：转义/剔除后仍可导入，且 note 上报
+test "容错：裸 & 被转义、非法控制字符被剔除并计入 note" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">x & y\u{01}z</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "x & yz")
+    _ => fail("应为纯文本弹幕")
+  }
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("转义非法片段"))
+  assert_true(note.contains("剔除"))
+}
+
+///|
+/// 非 BMP 字符位于记录之前：记录级 ByteRange 仍精确切回原始字节（老 Cursor 在此错位）
+test "ByteRange：emoji 在记录之前也定位正确" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatserver>😀</chatserver><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">正文</d></i>"
+  let bytes = @utf8.encode(body)
+  let batch = adapter.import_bytes(bytes, idp)
+  let br = match batch.origin_links[0].origins[0].locator.unwrap().locator {
+    @v3.RecordLocator_Locator::ByteRange(br) => br
+    _ => fail("应为 ByteRange")
+  }
+  let slice = Bytes::from_array(
+    Array::makei(br.length.to_int(), i => bytes[br.offset.to_int() + i]),
+  )
+  let text = @utf8.decode(slice)
+  assert_true(text.has_prefix("<d p=\"1.00000"))
+  assert_true(text.has_suffix("</d>"))
+}
+
+///|
+/// 记录内混排 emoji + 裸 & + 命名实体：ByteRange 仍切回原始字节原文
+test "ByteRange：修复混排后仍切回原始字节" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">😀 &nbsp; & x</d></i>"
+  let bytes = @utf8.encode(body)
+  let batch = adapter.import_bytes(bytes, idp)
+  let br = match batch.origin_links[0].origins[0].locator.unwrap().locator {
+    @v3.RecordLocator_Locator::ByteRange(br) => br
+    _ => fail("应为 ByteRange")
+  }
+  let slice = Bytes::from_array(
+    Array::makei(br.length.to_int(), i => bytes[br.offset.to_int() + i]),
+  )
+  // 切出的是**原始**字节，含未解码的 &nbsp; 与裸 &
+  assert_eq(
+    @utf8.decode(slice),
+    "<d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">😀 &nbsp; & x</d>",
+  )
+}
+
+///|
+/// <d> 内嵌子元素：文本按子文本拼接（严格解析器给出更完整的语义）
+test "结构：<d> 内嵌子元素时文本按子文本拼接" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">前<b>中</b>后</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "前中后")
+    _ => fail("应为纯文本弹幕")
+  }
+}
+
+///|
+/// 未闭合根元素：抛 MalformedInput 且消息含行列定位
+test "错误：未闭合根元素 → MalformedInput 带行:列" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.0,1,25,0,0,0,a,1,5\">x</d>"
+  let reason = Ref("")
+  let r : Result[Unit, Error] = try {
+    ignore(adapter.import_bytes(@utf8.encode(body), idp))
+    Ok(())
+  } catch {
+    e => {
+      match e {
+        @adapter_api.AdapterError::MalformedInput(m) => reason.val = m
+        _ => ()
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(reason.val.contains("<i>") || reason.val.contains("unclosed"))
+  assert_true(reason.val.contains(":"))
+}
+
+///|
+/// 导出：文本转义与特殊字符闭环（& / NBSP / CR / emoji）
+test "导出：& / NBSP / CR / emoji 往返闭环" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">A&amp;B\u{00A0}C😀</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  // NBSP 与 emoji 以字面输出（标准解析器不认 &nbsp;）
+  assert_true(out.contains("A&amp;B\u{00A0}C😀"))
+  assert_false(out.contains("&nbsp;"))
+  // 再导入语义一致
+  let again = adapter.import_bytes(@utf8.encode(out), idp)
+  match again.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "A&B\u{00A0}C😀")
+    _ => fail("应为纯文本弹幕")
+  }
+}
+
+///|
+/// CR 在文本内保留（写成 &#13;，不被 CRLF→LF 归一吃掉）
+test "导出/导入：文本内 CR 保真" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">a\rb</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  match batch.records[0].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "a\rb")
+    _ => fail("应为纯文本弹幕")
+  }
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  assert_true(out.contains("a&#13;b"))
 }

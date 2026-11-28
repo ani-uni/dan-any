@@ -514,17 +514,13 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
 }
 
 ///|
-/// 升序去重
+/// 升序去重（标准库 Array::sort + 相邻去重，不重复实现排序算法）
 fn sort_uniq(a : Array[Int]) -> Array[Int] {
   let tmp : Array[Int] = []
   for v in a {
-    let mut i = 0
-    let n = tmp.length()
-    while i < n && tmp[i] <= v {
-      i += 1
-    }
-    tmp.insert(i, v)
+    tmp.push(v)
   }
+  tmp.sort()
   let out : Array[Int] = []
   for v in tmp {
     if out.is_empty() || out[out.length() - 1] != v {

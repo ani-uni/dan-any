@@ -1,0 +1,13 @@
+// xmlcore：XML 适配器共享层。
+//
+// 词法归一化 + 位置映射（本项目特有的保真需求）。命名实体表来自
+// moonbit-community/html（WHATWG entities.json 官方源，2231 条），不自己维护一份，
+// 也不自带生成脚本。
+//
+// 不依赖 Milky2018/xml —— 那个库只被两个消费方包直接使用。
+
+import {
+  // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
+  "moonbit-community/html" @html,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}

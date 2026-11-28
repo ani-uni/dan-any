@@ -1,11 +1,15 @@
 import {
+  // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
   "ani-uni/dan-any-proto/dan_any/v3" @v3,
   "ani-uni/dan-any-core/adapter_api" @adapter_api,
   "ani-uni/dan-any-core/identity" @identity,
   "ani-uni/dan-any-core/digest" @digest,
   "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-adapter-iqiyi-common/sem" @sem,
+  "ani-uni/dan-any-adapter-xml-common/xmlcore" @xmlcore,
   "ani-uni/dan-any-core/dan_any" @dan_any,
+  // @xml 是本包自己的包名（测试里 @xml. 指向本包），库必须用独立别名
+  "Milky2018/xml" @x,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,
