@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package danany.v3;
+
+import "danany/v3/media.proto";
+import "danany/v3/danmaku.proto";
+import "danany/v3/provenance.proto";
+import "danany/v3/processing.proto";
+
+// 交换容器头。
+message BundleHeader {
+  uint32 format_version = 1;   // v3.0 = 1
+  optional string title = 2;   // 人读标题（不参与 Semantic Digest）
+  repeated MediaRef media = 3; // 关联媒体
+}
+
+// 内嵌附件（2026-11-28 定案 D3）：content-addressed。
+// 交换导出时 data 全部内嵌（自包含，任何持有者可恢复原始字节）；
+// 节点内部流转可只带 sha256（data 留空，由 BlobStore 兜底）。
+// 读取方必须校验 sha256(data)——与"URI 是位置不是身份"同构。
+// 文件级 Blob 只存一份；记录级切片优先用 RecordLocator 指向文件 Blob。
+message BlobAttachment {
+  bytes sha256 = 1; // 32 字节
+  bytes data = 2;   // 原始字节
+}
+
+// 弹幕集合交换容器（计划 §5.6）。
+message DanmakuBundle {
+  BundleHeader header = 1;
+  repeated DanmakuRecord records = 2;
+  repeated OriginRecord origins = 3;
+  repeated OriginLink origin_links = 4;
+  repeated BlobAttachment attachments = 5;
+  repeated WeightSignal weight_signals = 6;
+}
+
+// Adapter 导入产物（计划 §6.3）：标准记录、来源、关联、Blob 引用与保真报告。
+// Adapter 不直接写数据库；持久化由调用方负责。
+message ImportBatch {
+  repeated DanmakuRecord records = 1;
+  repeated OriginRecord origins = 2;
+  repeated OriginLink origin_links = 3;
+  repeated BlobAttachment attachments = 4;
+  PreservationReport preservation = 5;
+}

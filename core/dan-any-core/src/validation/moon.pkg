@@ -1,0 +1,3 @@
+import {
+  "ani-uni/dan-any-proto/danany/v3" @v3
+}

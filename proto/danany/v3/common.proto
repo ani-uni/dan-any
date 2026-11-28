@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+// dan-any v3 核心契约。禁止 proto extensions 与 custom options（工具链会忽略）；
+// 消息/枚举命名避开 MoonBit prelude（Option/Result/Error 等）。
+// 字段号一经发布不可复用；删除字段必须 reserved。
+package danany.v3;
+
+// 内容寻址摘要。用途前缀规约见实现计划 §5.4（如 "dan-any:content:v1"）。
+message Digest {
+  string algorithm = 1; // 如 "sha256"
+  bytes value = 2;      // 原始 digest 字节（sha256 为 32 字节）
+}
+
+// 通用身份标识：domain 内唯一。
+// 作者：domain = 来源空间（对齐 v2 UniID.domain），id = 平台作者 ID。
+// 弹幕：domain = 来源平台，id = 平台弹幕 ID。
+message Identifier {
+  string domain = 1; // 避开 MoonBit 关键字 namespace（生成器会改名 namespace_）
+  string id = 2;
+}
+
+// 平台扩展载荷：标准语义放不下的平台原生数据（计划 §3.11 三段规则的落点）。
+// 原始位图/原始字段（如 bili attr 位、like_count）原样存这里，可重算、可往返。
+message ExtensionPayload {
+  string platform = 1;     // 来源平台，如 "bilibili"
+  string payload_type = 2; // 平台内类型，如 "bili.attr_bitmap"
+  uint32 version = 3;      // 扩展编码版本
+  bytes data = 4;          // 平台原生编码字节（原样保留）
+}
+
+// 通用资源引用。URI 是位置不是身份；读取后必须校验 Digest（计划 §3）。
+message ResourceRef {
+  string uri = 1;
+  Digest digest = 2;
+}

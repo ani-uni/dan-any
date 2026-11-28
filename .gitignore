@@ -1,0 +1,19 @@
+# MoonBit
+target/
+.mooncakes/
+*.mbti.bak
+_build/
+
+# protoc generated snapshot temp
+*.gen.tmp
+
+# Node / JS interop
+node_modules/
+dist/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+.agents

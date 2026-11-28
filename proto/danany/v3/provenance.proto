@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package danany.v3;
+
+import "danany/v3/common.proto";
+import "danany/v3/media.proto";
+
+// 不可变原始字节引用（SHA-256 内容寻址，计划 §5.5）。
+message RawBlobRef {
+  bytes sha256 = 1;               // 32 字节
+  optional uint64 size_bytes = 2; // 原始字节长度（可选）
+}
+
+// 原始记录定位：在 Raw Blob 内定位单条原始记录。
+message RecordLocator {
+  oneof locator {
+    ByteRange byte_range = 1; // 字节偏移定位
+    uint32 ordinal = 2;       // 序号定位（第 N 条）
+    string path = 3;          // 结构路径定位（如 JSON path）
+  }
+}
+
+message ByteRange {
+  uint64 offset = 1;
+  uint64 length = 2;
+}
+
+// 保真等级（计划 §5.5）。字节保留与语义保真必须分开记录。
+enum Fidelity {
+  FIDELITY_UNSPECIFIED = 0;
+  FIDELITY_EXACT_BYTE = 1;     // 原始字节完整保留，可恢复原文件/记录
+  FIDELITY_EXACT_SEMANTIC = 2; // 语义可完整恢复，字节表现可能不同
+  FIDELITY_PARTIAL = 3;        // 已知存在语义损失
+  FIDELITY_UNKNOWN = 4;        // 无法确认转换完整性
+}
+
+// 记录级保真摘要（2026-11-28 定案 D8：v2 DMAttr.Compatible 的 v3 形态）。
+// 挂在 OriginRecord 上：保真是"某次转换"的事实，多来源不歧义。
+message FidelitySummary {
+  Fidelity byte_fidelity = 1;
+  Fidelity semantic_fidelity = 2;
+  optional string note = 3;
+}
+
+// 来源记录：描述一次导入的事实。
+// id 确定性生成（P2 Origin ID 规范）；相同来源身份跨节点得到相同 id。
+message OriginRecord {
+  string id = 1;
+  string platform = 2;              // 来源平台
+  string format = 3;                // 原始格式，如 "bilibili.xml"
+  MediaIdentifier source_media = 4; // 来源媒体（可选）
+  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（domain=平台）// 平台原始弹幕 ID（可选）
+  Identifier source_author = 6;     // 平台原始作者 ID（可选）
+  string adapter_id = 7;
+  string adapter_version = 8;
+  FidelitySummary fidelity = 9;
+  optional uint64 imported_at_ms = 10; // 导入过程元数据，不参与 Semantic Digest
+}
+
+// 标准记录与来源的关联（一条记录可有多个来源）。
+message OriginLink {
+  string record_id = 1; // DanmakuRecord.id
+  repeated OriginAttachment origins = 2;
+}
+
+message OriginAttachment {
+  string origin_id = 1;
+  RecordLocator locator = 2; // 在 Blob 内定位该原始记录（可选）
+  RawBlobRef raw = 3;        // 记录级原始字节（与文件级 Blob 分开时才有）
+}
+
+// 字段级损失记录（批量报告明细；记录级保真在 OriginRecord.fidelity）。
+message FieldLoss {
+  string field_path = 1;
+  string reason = 2;
+}
+
+// 批量级保真报告（计划 §6.3：Adapter 导入必须包含保真信息）。
+// 有损转换无法静默标记为完全无损（计划 §11）。
+message PreservationReport {
+  repeated FieldLoss field_losses = 1;
+  optional string note = 2;
+}

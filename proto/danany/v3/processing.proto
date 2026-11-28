@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package danany.v3;
+
+// 关系类型（计划 §6.5；2026-11-28 定案增加 INTERACTIVE）。
+enum RelationKind {
+  RELATION_UNSPECIFIED = 0;
+  RELATION_DUPLICATE = 1;   // 精确语义重复候选（Content Digest 相同）
+  RELATION_SIMILAR = 2;     // 模糊相似（时间/文本/作者/样式）
+  RELATION_REPOST = 3;      // 转载
+  RELATION_DERIVED = 4;     // 衍生（一条由另一条加工产生）
+  RELATION_INTERACTIVE = 5; // 交互弹幕指向目标（回复、命令弹幕点击等）
+}
+
+// 弹幕间关系。关系是标注，不物理删除记录（计划 §3.5）。
+message DanmakuRelation {
+  string source_id = 1;
+  string target_id = 2;
+  RelationKind kind = 3;
+  optional string algorithm_id = 4;      // 产出该关系的算法
+  optional string algorithm_version = 5;
+  optional double confidence = 6;        // 模糊判断置信度 0-1
+  optional uint64 created_at_ms = 7;     // 过程元数据
+}
+
+// 权重信号（2026-11-28 定案 D2）。
+// 语义体不动；信号叠加共存；有效值按算法类别优先级 + computed_at 最新决议。
+// 初始值由来源平台转换算法提供（原始信号在平台扩展载荷）；
+// 后期可被用户反馈、ML 重算等其它信号影响——每种信号都是一条同型记录。
+// 明确不参与 Semantic Digest。
+message WeightSignal {
+  string target_record_id = 1;
+  uint32 value = 2;                   // 文档化尺度（v1 沿用 bili 参照 0-12，高=更显著）
+  string algorithm_id = 3;            // 如 "dan-any.bili-convert" / "danuni.feedback" / "danuni.ml"
+  string algorithm_version = 4;
+  optional uint64 computed_at_ms = 5; // 过程元数据
+}

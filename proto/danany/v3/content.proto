@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package danany.v3;
+
+import "danany/v3/common.proto";
+
+// 弹幕内容：普通文本 / 富文本 / 平台原生高级弹幕。
+// TAG_ADVANCED 弹幕的载体；高级弹幕自带坐标系与渲染指令。
+message DanmakuContent {
+  oneof body {
+    string text = 1;        // 纯文本（绝大多数弹幕）
+    RichText rich_text = 2; // 富文本（图文混排）
+    bytes native = 3;       // 平台原生高级弹幕编码（原样保留，参与渲染由平台扩展解释）
+  }
+}
+
+// 富文本：块序列。
+message RichText {
+  repeated RichTextBlock blocks = 1;
+}
+
+// 富文本块。
+message RichTextBlock {
+  oneof block {
+    string text = 1;
+    ImageRef image = 2;
+  }
+}
+
+// 图片引用。URI 是位置不是身份；读取后必须校验 Digest（计划 §3）。
+message ImageRef {
+  string uri = 1;
+  Digest digest = 2;
+  optional uint32 width_px = 3;
+  optional uint32 height_px = 4;
+}

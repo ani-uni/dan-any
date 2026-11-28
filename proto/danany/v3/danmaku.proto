@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package danany.v3;
+
+import "google/protobuf/timestamp.proto";
+import "danany/v3/common.proto";
+import "danany/v3/content.proto";
+import "danany/v3/appearance.proto";
+
+// 时间轴位置（计划 §5.2）。单位毫秒；uint32 上限约 49.7 天，超出显式报错不截断。
+message DanmakuTime {
+  uint32 position_ms = 1;
+  optional uint32 duration_ms = 2;
+}
+
+// 分类标签（2026-11-28 定案 D7：统一 tag 系统，取代 v2 Pool + DMAttr 标准部分）。
+// 默认池 = 无 tag。策略语义（优先返回/不被压栈/独立打包/客户端可选）在宿主层。
+// v2 映射：Pool.Def→无 tag；Pool.Sub→[TAG_SUBTITLE]；Pool.Adv→[TAG_ADVANCED]；
+//          Pool.Ix→[TAG_INTERACTIVE]+Relation；DMAttr.Protect→TAG_PROTECTED；FromLive→TAG_FROM_LIVE。
+enum Tag {
+  TAG_UNSPECIFIED = 0;
+  TAG_SUBTITLE = 1;    // 字幕/科普类内容
+  TAG_ADVANCED = 2;    // 需特殊渲染、独立打包、客户端可选（与 content.native 通常共存）
+  TAG_INTERACTIVE = 3; // 交互弹幕：关联目标由 processing.DanmakuRelation 表达
+  TAG_PROTECTED = 4;   // 受保护
+  TAG_FROM_LIVE = 5;   // 直播来源
+}
+
+// 分类。tags 可叠加；Semantic Digest 投影需规范化排序（计划 §5.4）。
+message Classification {
+  repeated Tag tags = 1;
+}
+
+// 作者身份（v2 UniID 映射见映射规范：domain→namespace，id→id）。
+message Author {
+  Identifier id = 1;
+}
+
+// 标准弹幕语义体。只承载"发送者创作时选择/声明"的内容语义；
+// 平台事后计算的分数（weight/点赞）走 provenance 扩展 + processing.WeightSignal。
+message Danmaku {
+  DanmakuTime time = 1;
+  Author author = 2;
+  Classification classification = 3;
+  Appearance appearance = 4;
+  DanmakuContent content = 5;
+  // 发送墙钟时间（2026-11-28 定案 D1）：参与 Semantic Digest；
+  // 未知不得伪造；秒级来源 nanos=0 归一，精度损失记 PreservationReport。
+  optional google.protobuf.Timestamp send_time = 6;
+}
+
+// 记录身份壳：id 创建后稳定（建议 UUIDv7，由 Host/Identity Provider 提供）；
+// content_digest 由 Core 按固定 Digest 规约计算（P2 冻结输入编码）。
+// 相同 content_digest 是"语义相同"的证据，不自动证明是同一条原始记录；
+// 不得仅凭内容哈希物理删除记录（计划 §5.3）。
+message DanmakuRecord {
+  string id = 1;
+  Danmaku data = 2;
+  Digest content_digest = 3;
+}

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package danany.v3;
+
+// 位置（2026-11-28 定案 D6：方向显式化）。
+// v2 映射：Normal→SCROLL_RTL、Reverse→SCROLL_LTR、Top→TOP、Bottom→BOTTOM。
+// bili mode 7/8/9（special/code/BAS）走 DanmakuContent.native，不进 Placement。
+enum Placement {
+  PLACEMENT_UNSPECIFIED = 0;
+  PLACEMENT_SCROLL_RTL = 1; // 右→左滚动（bili mode 1/2/3 默认方向）
+  PLACEMENT_SCROLL_LTR = 2; // 左→右滚动（bili mode 6 逆向）
+  PLACEMENT_TOP = 3;        // 顶部静置（bili mode 5）
+  PLACEMENT_BOTTOM = 4;     // 底部静置（bili mode 4）
+}
+
+// 字体样式：发送者选择的渲染属性；未设置的属性由渲染端决定。
+message FontStyle {
+  optional uint32 size_px = 1;    // 字号（像素）
+  optional uint32 color_argb = 2; // 颜色 0xAARRGGBB
+  optional uint32 opacity = 3;    // 不透明度百分比 0-100
+  optional bool bold = 4;
+}
+
+// 渲染外观。仅描述"发送者选择的"标准语义；
+// 平台事后计算的分数走 processing.WeightSignal，不在这里。
+message Appearance {
+  Placement placement = 1;
+  FontStyle font = 2;
+}
