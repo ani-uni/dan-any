@@ -1,0 +1,287 @@
+// bili XML 导出 Transformer（v2 BiliXmlTransformer/BiliCommonBuilder 字段序对齐）。
+//
+// 输出（v2 字段序）：
+//   <?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>
+//   <chatid>{首个记录 source_media.media_id|0}</chatid><mission>0</mission>
+//   <maxlimit>{导出条数}</maxlimit><state>0</state><real_name>0</real_name>
+//   <source>k-v</source><d p="秒出现时间(5位小数),mode,字号,颜色,ctime秒,pool,发送者,dmid,weight">正文</d>...</i>
+//
+// 规则：
+// - mode：优先 origin_mode 扩展原始值；Native 内容无扩展时回退 1（v2 BiliCommonModeRec 行为）。
+// - pool：优先 origin_mode 扩展原始值；否则 tags 反推。
+// - command 弹幕（携带 bili.command 扩展）不可表达 → 默认跳过（skip_command，v2 对齐）。
+// - 发送者：Author.id 原样（v3 身份不含 @domain 后缀）。
+// - weight：取首个匹配 WeightSignal；缺失写 0。
+// - send_time 缺失写 0（不伪造当前时刻，与 v2 行为差异记录在案）。
+// - 产品标记：doc 级 <danany> 元素（meassage/version/data=chatid，结构对齐 v2
+//   <danuni> tip），标识导出产物来源便于后续自动迁移。
+// - v1/v2 升级产物（danuni tip 检测）+ 运行时检出有损 → 显式有损标记，不直转。
+// - 反向转换器（2026-11-28 定案）：带 bili 来源元数据的记录直接还原（无内嵌）；
+//   无来源记录走语义转换——Embed 模式内嵌标准 DanmakuRecord（danany="HEX"，重导入
+//   经 content_digest 校验无损还原）；Lossy 模式有损转换（danany="lossy"，重导入被
+//   LossyReimportRejected 拒绝）。
+
+///|
+pub const BILI_XML_TRANSFORMER_ID : String = "dan-any.transformer.bili-xml"
+
+///|
+#derive(Eq, Show)
+pub struct BiliXmlTransformer {
+  /// 跳过 command 弹幕（默认 true，v2 skipBiliCommand 对齐）
+  skip_command : Bool
+  /// 无 bili 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
+  /// Lossy=有损转换，产物带 danany="lossy" 标记，重导入被拒绝）
+  embed : @sem.BiliEmbedMode
+}
+
+///|
+pub fn BiliXmlTransformer::new() -> Self {
+  { skip_command: true, embed: @sem.BiliEmbedMode::Embed }
+}
+
+///|
+pub fn BiliXmlTransformer::with_options(
+  skip_command : Bool,
+  embed : @sem.BiliEmbedMode,
+) -> Self {
+  { skip_command, embed }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: BILI_XML_TRANSFORMER_ID,
+    version: XML_ADAPTER_VERSION,
+    format: "bili.xml",
+  }
+}
+
+///|
+/// 毫秒 → "S.SSSSS"（5 位小数零填充；XML 原生 5 位小数格式）
+fn format_progress_seconds(ms : UInt32) -> String {
+  let sec = ms / 1000U
+  let rem = ms % 1000U
+  let mut frac = (rem * 100U).to_string()
+  while frac.length() < 5 {
+    frac = "0" + frac
+  }
+  "\{sec}.\{frac}"
+}
+
+///|
+/// 是否携带指定扩展
+fn has_extension(o : @v3.OriginRecord, payload_type : String) -> Bool {
+  o.extensions.iter().any(e => e.payload_type == payload_type)
+}
+
+///|
+/// 读取 origin_mode 扩展 {"mode":M,"pool":P}
+fn read_origin_mode(
+  o : @v3.OriginRecord,
+) -> (Int?, Int?) {
+  let mut mode : Int? = None
+  let mut pool : Int? = None
+  for e in o.extensions {
+    if e.payload_type == "bili.origin_mode" {
+      let r : Result[Unit, Error] = try {
+        match @json.parse(@utf8.decode(e.data.clamped_view())) {
+          @json.Json::Object(m) => {
+            match m.get("mode") {
+              Some(@json.Json::Number(n, ..)) => mode = Some(n.to_int())
+              _ => ()
+            }
+            match m.get("pool") {
+              Some(@json.Json::Number(n, ..)) => pool = Some(n.to_int())
+              _ => ()
+            }
+          }
+          _ => ()
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      let _ = r
+    }
+  }
+  (mode, pool)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  // record → origin / weight 索引
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  for link in batch.origin_links {
+    for att in link.origins {
+      for o in batch.origins {
+        if o.id == att.origin_id {
+          origin_by_record[link.record_id] = o
+        }
+      }
+    }
+  }
+  let weight_by_record : Map[String, String] = Map::new()
+  for s in batch.weight_signals {
+    match weight_by_record.get(s.target_record_id) {
+      Some(_) => ()
+      None => weight_by_record[s.target_record_id] = s.value.to_string()
+    }
+  }
+  let mut chatid = "0"
+  let mut body = ""
+  let mut count = 0
+  for r in batch.records {
+    let d = match r.data {
+      Some(d) => d
+      None => continue
+    }
+    let origin = origin_by_record.get(r.id)
+    match origin {
+      Some(o) =>
+        if has_extension(o, "bili.command") {
+          if self.skip_command {
+            continue
+          }
+        }
+      None => ()
+    }
+    if count == 0 {
+      match origin {
+        Some(o) =>
+          match o.source_media {
+            Some(m) => chatid = m.media_id
+            None => ()
+          }
+        None => ()
+      }
+    }
+    // ---- 字段还原 ----
+    let placement = match d.appearance {
+      Some(a) => a.placement
+      None => @v3.PLACEMENT_UNSPECIFIED
+    }
+    let is_native = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Native(_) => true
+          _ => false
+        }
+      None => false
+    }
+    let (orig_mode, orig_pool) = match origin {
+      Some(o) => read_origin_mode(o)
+      None => (None, None)
+    }
+    let mode = match orig_mode {
+      Some(m) =>
+        // 原始 mode 与当前语义一致性检查：Native 必须是 7/8/9
+        if is_native && m >= 7 && m <= 9 {
+          m
+        } else if !is_native && m >= 1 && m <= 6 {
+          m
+        } else if is_native {
+          1 // v2 BiliCommonModeRec：Ext 无 extra 回退 1
+        } else {
+          @sem.placement_to_mode(placement)
+        }
+      None => @sem.placement_to_mode(placement)
+    }
+    let pool = match orig_pool {
+      Some(p) => p
+      None => {
+        let tags = match d.classification {
+          Some(c) => c.tags
+          None => []
+        }
+        @sem.tags_to_pool(tags)
+      }
+    }
+    let (size_px, color_argb) = match d.appearance {
+      Some(a) =>
+        match a.font {
+          Some(f) => (f.size_px, f.color_argb)
+          None => (None, None)
+        }
+      None => (None, None)
+    }
+    let progress_ms = match d.time {
+      Some(t) => t.position_ms
+      None => 0U
+    }
+    let ctime_s = match d.send_time {
+      Some(ts) => ts.seconds.to_string()
+      None => "0"
+    }
+    let sender = match d.author {
+      Some(a) =>
+        match a.id {
+          Some(id) => id.id
+          None => ""
+        }
+      None => ""
+    }
+    let content = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
+          _ => ""
+        }
+      None => ""
+    }
+    let weight = match weight_by_record.get(r.id) {
+      Some(w) => w
+      None => "0"
+    }
+    let p = [
+      format_progress_seconds(progress_ms),
+      mode.to_string(),
+      match size_px {
+        Some(v) => v.to_string()
+        None => XML_DEF_FONTSIZE.to_string()
+      },
+      match color_argb {
+        Some(v) => v.to_string()
+        None => XML_DEF_COLOR.to_string()
+      },
+      ctime_s,
+      pool.to_string(),
+      sender,
+      r.id,
+      weight,
+    ].join(",")
+    // 反向转换器：有 bili 来源 → 直接还原（无内嵌）；无来源 → 语义转换
+    // "直接还原"仅限 seg 同族来源（bili.xml / bili.pb）；
+    // command/up 来源不可原生映射进 seg 格式，走语义转换（内嵌/有损）
+    let has_bili_origin = match origin {
+      Some(o) =>
+        o.platform == @sem.BILI_PLATFORM &&
+        (o.format == "bili.xml" || o.format == "bili.pb")
+      None => false
+    }
+    // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
+    let danany_attr = if has_bili_origin {
+      match origin {
+        Some(o) if @sem.is_upgrade_lossy(o) => " danany=\"lossy\""
+        _ => ""
+      }
+    } else {
+      match self.embed {
+        @sem.BiliEmbedMode::Embed =>
+          " danany=\"\{@sem.encode_danany_record(r)}\""
+        @sem.BiliEmbedMode::Lossy => " danany=\"lossy\""
+      }
+    }
+    body = body + "<d p=\"\{p}\"\{danany_attr}>\{escape_xml(content)}</d>"
+    count += 1
+  }
+  // dan-any v3 产品标记（对齐 v2 <danuni> tip 结构，便于后续自动迁移）
+  let tip = "<danany><meassage>\{@sem.DANANY_TIP_MESSAGE}</meassage><version>\{@sem.danany_client_version(BILI_XML_TRANSFORMER_ID, XML_ADAPTER_VERSION)}</version><data>\{escape_xml(chatid)}</data></danany>"
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><i><chatserver>chat.bilibili.com</chatserver><chatid>\{chatid}</chatid><mission>0</mission><maxlimit>\{count}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>\{tip}\{body}</i>"
+  @utf8.encode(xml)
+}

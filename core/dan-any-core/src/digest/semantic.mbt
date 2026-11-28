@@ -30,10 +30,12 @@
 // 不参与：record id、content_digest 本身、OriginRecord 全部、WeightSignal 全部
 //         （来源、导入时间、weight 均不影响 digest——计划 §9 P2 验收）。
 
-///| 语义 digest 用途前缀
+///|
+/// 语义 digest 用途前缀
 const CONTENT_DIGEST_PREFIX : String = "dan-any:content:v1"
 
-///| 计算标准弹幕语义体的 v1 语义摘要，并构造 Digest 消息。
+///|
+/// 计算标准弹幕语义体的 v1 语义摘要，并构造 Digest 消息。
 pub fn semantic_digest(d : @v3.Danmaku) -> @v3.Digest raise {
   {
     algorithm: "sha256",
@@ -41,7 +43,8 @@ pub fn semantic_digest(d : @v3.Danmaku) -> @v3.Digest raise {
   }
 }
 
-///| 规范输入字节（conformance 用：TS 侧按同一 spec 重建并比对 sha256）
+///|
+/// 规范输入字节（conformance 用：TS 侧按同一 spec 重建并比对 sha256）
 pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   let buf : Buffer = Buffer()
   buf.write_string_utf8(CONTENT_DIGEST_PREFIX)
@@ -90,18 +93,30 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
     Some(app) => app.font
     None => None
   }
-  write_opt_u32_field(buf, b'\x05', match font {
-    Some(f) => f.size_px
-    None => None
-  })
-  write_opt_u32_field(buf, b'\x06', match font {
-    Some(f) => f.color_argb
-    None => None
-  })
-  write_opt_u32_field(buf, b'\x07', match font {
-    Some(f) => f.opacity
-    None => None
-  })
+  write_opt_u32_field(
+    buf,
+    b'\x05',
+    match font {
+      Some(f) => f.size_px
+      None => None
+    },
+  )
+  write_opt_u32_field(
+    buf,
+    b'\x06',
+    match font {
+      Some(f) => f.color_argb
+      None => None
+    },
+  )
+  write_opt_u32_field(
+    buf,
+    b'\x07',
+    match font {
+      Some(f) => f.opacity
+      None => None
+    },
+  )
   buf.write_byte(b'\x08')
   let bold = match font {
     Some(f) => f.bold
@@ -110,11 +125,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   match bold {
     Some(v) => {
       buf.write_byte(b'\x01')
-      buf.write_byte(if v {
-        b'\x01'
-      } else {
-        b'\x00'
-      })
+      buf.write_byte(if v { b'\x01' } else { b'\x00' })
     }
     None => buf.write_byte(b'\x00')
   }
@@ -122,7 +133,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   buf.write_byte(b'\x09')
   let tags = match d.classification {
     Some(c) => {
-      let set : Map[UInt, Bool] = Map::new()
+      let set : Map[UInt32, Bool] = Map::new()
       for t in c.tags {
         set[to_uint_key(t)] = true
       }
@@ -196,24 +207,26 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   buf.to_bytes()
 }
 
-///| Tag 枚举 → 数值 key（用于排序）
-fn to_uint_key(t : @v3.Tag) -> UInt {
+///|
+/// Tag 枚举 → 数值 key（用于排序）
+fn to_uint_key(t : @v3.Tag) -> UInt32 {
   t.to_enum().0
 }
 
-///| Placement 枚举 → 数值
-fn placement_value(p : @v3.Placement) -> UInt {
+///|
+/// Placement 枚举 → 数值
+fn placement_value(p : @v3.Placement) -> UInt32 {
   p.to_enum().0
 }
 
 ///|
-fn write_opt_u32_field(buf : Buffer, tag : Byte, v : UInt?) -> Unit {
+fn write_opt_u32_field(buf : Buffer, tag : Byte, v : UInt32?) -> Unit {
   buf.write_byte(tag)
   write_opt_u32(buf, v)
 }
 
 ///|
-fn write_opt_u32(buf : Buffer, v : UInt?) -> Unit {
+fn write_opt_u32(buf : Buffer, v : UInt32?) -> Unit {
   match v {
     Some(x) => {
       buf.write_byte(b'\x01')
@@ -242,7 +255,7 @@ fn utf8_bytes(s : String) -> Bytes {
 }
 
 ///|
-fn write_u32_be(buf : Buffer, v : UInt) -> Unit {
+fn write_u32_be(buf : Buffer, v : UInt32) -> Unit {
   buf.write_byte(((v >> 24) & 0xFF).to_int().to_byte())
   buf.write_byte(((v >> 16) & 0xFF).to_int().to_byte())
   buf.write_byte(((v >> 8) & 0xFF).to_int().to_byte())
@@ -262,12 +275,14 @@ fn write_i64_be(buf : Buffer, v : Int64) -> Unit {
   }
 }
 
-///| Blob Digest：对原始字节计算 SHA-256 并构造 Digest 消息（计划 §9 P2）
+///|
+/// Blob Digest：对原始字节计算 SHA-256 并构造 Digest 消息（计划 §9 P2）
 pub fn blob_digest(bytes : Bytes) -> @v3.Digest {
-  { algorithm: "sha256", value: Bytes::from_fixedarray(@crypto.sha256(bytes)) }
+  { algorithm: "sha256", value: Bytes::from_fixedarray(@crypto.sha256(bytes)), }
 }
 
-///| 校验原始字节与期望摘要一致（"URI 是位置不是身份"的读取侧检查，计划 §3）
+///|
+/// 校验原始字节与期望摘要一致（"URI 是位置不是身份"的读取侧检查，计划 §3）
 pub fn verify_blob(bytes : Bytes, expected : @v3.Digest) -> Bool raise {
   if expected.algorithm != "sha256" {
     return false

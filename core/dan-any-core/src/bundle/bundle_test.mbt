@@ -1,30 +1,35 @@
 // Bundle roundtrip 测试（计划 §9 P1：可序列化一组媒体、时间轴、弹幕、内嵌原始附件及来源关联）
 
-///| 辅助：UTF-8 字符串 → Bytes
+///|
+/// 辅助：UTF-8 字符串 → Bytes
 fn utf8(s : String) -> Bytes {
   let buf : @buffer.Buffer = Buffer()
   buf.write_string_utf8(s)
   buf.to_bytes()
 }
 
-///| 辅助：编码 DanmakuBundle
+///|
+/// 辅助：编码 DanmakuBundle
 fn encode_bundle(b : @v3.DanmakuBundle) -> Bytes raise {
   let buf : @buffer.Buffer = Buffer()
   b.write(buf)
   buf.to_bytes()
 }
 
-///| 辅助：解码 DanmakuBundle
+///|
+/// 辅助：解码 DanmakuBundle
 fn decode_bundle(bytes : Bytes) -> @v3.DanmakuBundle raise {
   @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes))
 }
 
-///| 样例原始文件（模拟 bili XML）
+///|
+/// 样例原始文件（模拟 bili XML）
 fn sample_xml() -> Bytes {
   utf8("<?xml version=\"1.0\"?><d>p</d>")
 }
 
-///| 构造完整 bundle：头部 + 记录 + 来源 + 关联 + 附件 + 权重信号
+///|
+/// 构造完整 bundle：头部 + 记录 + 来源 + 关联 + 附件 + 权重信号
 fn sample_bundle() -> @v3.DanmakuBundle {
   let sha : Bytes = Bytes::make(32, b'\xab')
   {
@@ -37,11 +42,8 @@ fn sample_bundle() -> @v3.DanmakuBundle {
       {
         id: "018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
         data: Some({
-          time: Some({
-            position_ms: 65000U,
-            duration_ms: Some(4000U),
-          }),
-          author: Some({ id: Some({ domain: "bili", id: "midhash-x" }) }),
+          time: Some({ position_ms: 65000U, duration_ms: Some(4000U), }),
+          author: Some({ id: Some({ domain: "bili", id: "midhash-x", }), }),
           classification: Some({
             tags: [@v3.Tag::TAG_SUBTITLE, @v3.Tag::TAG_PROTECTED],
           }),
@@ -54,10 +56,16 @@ fn sample_bundle() -> @v3.DanmakuBundle {
               bold: None,
             }),
           }),
-          content: Some({ body: @v3.DanmakuContent_Body::Text("空降 1:05") }),
-          send_time: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0 }),
+          content: Some({ body: @v3.DanmakuContent_Body::Text("空降 1:05"), }),
+          send_time: Some(@protobuf.Timestamp::{
+            seconds: 1764312000L,
+            nanos: 0,
+          }),
         }),
-        content_digest: Some({ algorithm: "sha256", value: Bytes::make(32, b'\x01') }),
+        content_digest: Some({
+          algorithm: "sha256",
+          value: Bytes::make(32, b'\x01'),
+        }),
       },
     ],
     origins: [
@@ -65,9 +73,9 @@ fn sample_bundle() -> @v3.DanmakuBundle {
         id: "origin-bili-x",
         platform: "bilibili",
         format: "bilibili.xml",
-        source_media: Some({ platform: "bilibili", media_id: "BV1xx" }),
-        source_danmaku: Some({ domain: "bilibili", id: "123456" }),
-        source_author: Some({ domain: "bilibili", id: "midhash-x" }),
+        source_media: Some({ platform: "bilibili", media_id: "BV1xx", }),
+        source_danmaku: Some({ domain: "bilibili", id: "123456", }),
+        source_author: Some({ domain: "bilibili", id: "midhash-x", }),
         adapter_id: "dan-any.bilibili-xml",
         adapter_version: "1.0.0",
         fidelity: Some({
@@ -85,13 +93,13 @@ fn sample_bundle() -> @v3.DanmakuBundle {
         origins: [
           {
             origin_id: "origin-bili-x",
-            locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(7U) }),
+            locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(7U), }),
             raw: None,
           },
         ],
       },
     ],
-    attachments: [{ sha256: sha, data: sample_xml() }],
+    attachments: [{ sha256: sha, data: sample_xml(), }],
     weight_signals: [
       {
         target_record_id: "018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
@@ -132,7 +140,9 @@ test "ImportBatch 往返（Adapter 产物形态，含 PreservationReport）" {
   }
   let buf : @buffer.Buffer = Buffer()
   batch.write(buf)
-  let decoded = @v3.ImportBatch::read(@lib.BytesReader::from_bytes(buf.to_bytes()))
+  let decoded = @v3.ImportBatch::read(
+    @lib.BytesReader::from_bytes(buf.to_bytes()),
+  )
   assert_eq(decoded, batch)
 }
 
@@ -142,8 +152,11 @@ test "附件校验约定：sha256(data) 必须与附件头一致（读取方职�
   let att = bundle.attachments[0]
   // 内容寻址身份：用 x/crypto 对 data 计算真实 sha256 并写入头
   let digest = @crypto.sha256(att.data)
-  let att2 : @v3.BlobAttachment = { ..att, sha256: Bytes::from_fixedarray(digest) }
-  let bundle2 : @v3.DanmakuBundle = { ..bundle, attachments: [att2] }
+  let att2 : @v3.BlobAttachment = {
+    ..att,
+    sha256: Bytes::from_fixedarray(digest),
+  }
+  let bundle2 : @v3.DanmakuBundle = { ..bundle, attachments: [att2], }
   let decoded = decode_bundle(encode_bundle(bundle2))
   // 读取方校验：sha256(data) == 头中身份
   let recomputed = @crypto.sha256(decoded.attachments[0].data)
@@ -171,13 +184,15 @@ test "RecordLocator byte_range 定位往返（uint64）" {
             length: 256UL,
           }),
         }),
-        raw: Some({ sha256: Bytes::make(32, b'\x02'), size_bytes: Some(256UL) }),
+        raw: Some({ sha256: Bytes::make(32, b'\x02'), size_bytes: Some(256UL), }),
       },
     ],
   }
   let buf : @buffer.Buffer = Buffer()
   link.write(buf)
-  let decoded = @v3.OriginLink::read(@lib.BytesReader::from_bytes(buf.to_bytes()))
+  let decoded = @v3.OriginLink::read(
+    @lib.BytesReader::from_bytes(buf.to_bytes()),
+  )
   guard decoded.origins[0].locator is Some(loc)
   guard loc.locator is @v3.RecordLocator_Locator::ByteRange(rng)
   assert_eq(rng.offset, 128UL)

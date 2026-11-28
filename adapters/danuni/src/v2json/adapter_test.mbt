@@ -1,13 +1,19 @@
 // DanUni v2/v1 JSON 适配器测试（映射规范 §1-§7 的可执行验证）
 
-///| 测试样例：v2 全字段
+///|
+/// 测试样例：v2 全字段
 fn v2_sample_bytes() -> Bytes {
-  utf8_of("[{\"SOID\":\"123456@bilibili\",\"progress\":65000,\"mode\":0,\"fontsize\":25,\"color\":16777215,\"senderID\":\"midhash-x@bilibili\",\"content\":\"空降 1:05\",\"ctime\":\"2023-01-01T12:00:00.000Z\",\"weight\":8,\"pool\":1,\"attr\":[\"Protect\"],\"platform\":\"bilibili\",\"extra\":{\"danuni\":{\"merge\":{\"count\":2}}},\"DMID\":\"abcd1234\"}]")
+  utf8_of(
+    "[{\"SOID\":\"123456@bili\",\"progress\":65000,\"mode\":0,\"fontsize\":25,\"color\":16777215,\"senderID\":\"midhash-x@bili\",\"content\":\"空降 1:05\",\"ctime\":\"2023-01-01T12:00:00.000Z\",\"weight\":8,\"pool\":1,\"attr\":[\"Protect\"],\"platform\":\"bili\",\"extra\":{\"danuni\":{\"merge\":{\"count\":2}}},\"DMID\":\"abcd1234\"}]",
+  )
 }
 
-///| 测试样例：v1 特征（progress 浮点秒 + extraStr）
+///|
+/// 测试样例：v1 特征（progress 浮点秒 + extraStr）
 fn v1_sample_bytes() -> Bytes {
-  utf8_of("[{\"progress\":65.5,\"extraStr\":\"{\\\"bili\\\":{\\\"dmid\\\":123456,\\\"mid\\\":789}}\",\"content\":\"v1 弹幕\",\"SOID\":\"777@bilibili\"}]")
+  utf8_of(
+    "[{\"progress\":65.5,\"extraStr\":\"{\\\"bili\\\":{\\\"dmid\\\":123456,\\\"mid\\\":789}}\",\"content\":\"v1 弹幕\",\"SOID\":\"777@bili\"}]",
+  )
 }
 
 ///|
@@ -42,7 +48,7 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   assert_eq(ts.nanos, 0)
   // author
   let author = d.author.unwrap().id.unwrap()
-  assert_eq(author.domain, "bilibili")
+  assert_eq(author.domain, "bili")
   assert_eq(author.id, "midhash-x")
   // content
   guard d.content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
@@ -50,10 +56,7 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   // origin：确定性 OriginID + SOID 材料
   assert_eq(batch.origins.length(), 1)
   let o = batch.origins[0]
-  assert_eq(
-    o.id,
-    @identity.origin_id_v1("bilibili", danmaku_id="123456"),
-  )
+  assert_eq(o.id, @identity.origin_id_v1("bili", danmaku_id="123456"))
   assert_eq(o.source_danmaku.unwrap().id, "123456")
   assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
@@ -101,10 +104,7 @@ test "v1 JSON 导入：progress 秒迁移、extraStr 转换、DMID 重新生成"
   // 语义保真：v1 迁移有精度截断 → PARTIAL
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
-    batch
-    .preservation
-    .unwrap()
-    .field_losses
+    batch.preservation.unwrap().field_losses
     .iter()
     .any(l => l.field_path.contains("[0]")),
   )
@@ -112,7 +112,9 @@ test "v1 JSON 导入：progress 秒迁移、extraStr 转换、DMID 重新生成"
 
 ///|
 test "modeExtCheck：extra.bili.adv 存在但 mode=Normal → 强制 Ext" {
-  let bytes = utf8_of("[{\"SOID\":\"1@bilibili\",\"progress\":1000,\"mode\":0,\"content\":\"code text\",\"extra\":{\"bili\":{\"adv\":\"draw()\"}}}]")
+  let bytes = utf8_of(
+    "[{\"SOID\":\"1@bili\",\"progress\":1000,\"mode\":0,\"content\":\"code text\",\"extra\":{\"bili\":{\"adv\":\"draw()\"}}}]",
+  )
   let adapter : &@adapter_api.DanmakuAdapter = @v2json.DanuniV2JsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -141,7 +143,7 @@ test "v2 JSON 导出往返：语义字段与扩展还原" {
   guard arr[0] is @json.Json::Object(obj)
   // SOID 还原
   guard obj.get("SOID") is Some(@json.Json::String(soid))
-  assert_eq(soid, "123456@bilibili")
+  assert_eq(soid, "123456@bili")
   // mode 反推：SCROLL_RTL → 0
   guard obj.get("mode") is Some(@json.Json::Number(mode, ..))
   assert_eq(mode, 0.0)
@@ -157,12 +159,11 @@ test "v2 JSON 导出往返：语义字段与扩展还原" {
   // extra 原样还原
   guard obj.get("extra") is Some(extra)
   guard extra is @json.Json::Object(m)
-  guard m.get("danuni") is Some(@json.Json::Object(du)
-  )
+  guard m.get("danuni") is Some(@json.Json::Object(du))
   assert_true(du.contains("merge"))
   // platform 还原
   guard obj.get("platform") is Some(@json.Json::String(platform))
-  assert_eq(platform, "bilibili")
+  assert_eq(platform, "bili")
   // DMID = record id
   guard obj.get("DMID") is Some(@json.Json::String(dmid))
   assert_eq(dmid, "abcd1234")
@@ -194,9 +195,9 @@ fn bytes_to_string2(b : Bytes) -> String raise {
   @utf8.decode(b.clamped_view())
 }
 
+///|
 fn utf8_of2(s : String) -> Bytes {
   let buf : @buffer.Buffer = Buffer()
   buf.write_string_utf8(s)
   buf.to_bytes()
 }
-

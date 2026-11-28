@@ -1,0 +1,507 @@
+// bili XML 适配器测试：导入映射 / tags / 扩展 / 保真 / 原始字节恢复 /
+// validate_record 全绿 / 导出往返。
+
+///|
+/// 样本：头部 + 普通(滚动) + 底部 + 逆向 + 字幕池 + 高级(mode 7) + 实体转义文本
+fn xml_sample() -> String {
+  let h = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><i><chatserver>chat.bilibili.com</chatserver><chatid>1176840</chatid><mission>0</mission><maxlimit>3000</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>"
+  let d0 = "<d p=\"9.02100,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10\">你指尖跃动的电光</d>"
+  let d1 = "<d p=\"28.97300,4,25,13369344,1502719844,0,a77032eb,3697030042,10\">姐姐大人由我们来守护</d>"
+  let d2 = "<d p=\"71.21600,6,25,16777215,1516810720,0,dec37803,4210787956,10\">逆向弹幕</d>"
+  let d3 = "<d p=\"52.88400,1,25,16777215,1584268954,1,4fe08d3,29950885214289927,10\">字幕池弹幕</d>"
+  let d4 = "<d p=\"16.20000,7,93,16777215,1517328443,0,a77032eb,4233595267,10\">[0.54,0.27,\"1-1\",8.8,\"超\",0,0,0.54,0.27,500,0,true,\"宋体\",1]</d>"
+  let d5 = "<d p=\"30.00000,1,25,16777215,1584268892,0,e4b18b37,29950852386521095,10\">A&amp;B&lt;C&gt;「引号」</d>"
+  h + d0 + d1 + d2 + d3 + d4 + d5 + "</i>"
+}
+
+///|
+test "XML 导入：字段映射与时间十进制精确舍入" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let bytes = @utf8.encode(xml_sample())
+  let batch = adapter.import_bytes(bytes, idp)
+  assert_eq(batch.records.length(), 6)
+  // 记录按文件序；dmid 即 record id
+  assert_eq(batch.records[0].id, "4210753616")
+  let d0 = batch.records[0].data.unwrap()
+  // 9.02100 → 9021ms
+  assert_eq(d0.time.unwrap().position_ms, 9021U)
+  assert_eq(
+    d0.appearance.unwrap().placement,
+    @v3.PLACEMENT_SCROLL_RTL,
+  )
+  assert_eq(d0.author.unwrap().id.unwrap(), { domain: "bili", id: "f5b70f3d" })
+  assert_eq(d0.send_time.unwrap().seconds, 1516810212L)
+  assert_eq(d0.send_time.unwrap().nanos, 0) // 秒级源归一
+  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 16777215U)
+  // 底部
+  let d1 = batch.records[1].data.unwrap()
+  assert_eq(d1.appearance.unwrap().placement, @v3.PLACEMENT_BOTTOM)
+  // 逆向 → SCROLL_LTR（v2 丢失的方向信息恢复）
+  let d2 = batch.records[2].data.unwrap()
+  assert_eq(d2.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_LTR)
+  // 高级弹幕：Native + TAG_ADVANCED
+  let d4 = batch.records[4].data.unwrap()
+  assert_eq(d4.appearance.unwrap().placement, @v3.PLACEMENT_UNSPECIFIED)
+  match d4.content.unwrap().body {
+    @v3.DanmakuContent_Body::Native(text) =>
+      assert_true(@utf8.decode(text.clamped_view()).contains("\"宋体\""))
+    _ => assert_true(false)
+  }
+  let tags4 = d4.classification.unwrap().tags
+  assert_eq(tags4.length(), 1)
+  assert_eq(tags4[0], @v3.Tag::TAG_ADVANCED)
+  // 实体解码
+  let d5 = batch.records[5].data.unwrap()
+  match d5.content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(text) =>
+      assert_eq(text, "A&B<C>「引号」")
+    _ => assert_true(false)
+  }
+}
+
+///|
+test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let bytes = @utf8.encode(xml_sample())
+  let batch = adapter.import_bytes(bytes, idp)
+  // 字幕池 → TAG_SUBTITLE
+  let tags3 = batch.records[3].data.unwrap().classification.unwrap().tags
+  assert_eq(tags3, [@v3.Tag::TAG_SUBTITLE])
+  // weight 信号
+  assert_eq(batch.weight_signals.length(), 6)
+  assert_eq(batch.weight_signals[0].value, 10U)
+  assert_eq(batch.weight_signals[0].algorithm_id, "dan-any.bili.convert")
+  assert_eq(batch.weight_signals[0].target_record_id, "4210753616")
+  // 扩展：origin_mode（原始 mode/pool）
+  let ext_types0 : Array[String] = batch.origins[0].extensions
+    .iter()
+    .map(e => e.payload_type)
+    .collect()
+  assert_true(ext_types0.contains("bili.origin_mode"))
+  assert_true(ext_types0.contains("bili.xml.header"))
+  // ByteRange 定位到原文件的 <d>…</d> 字节切片
+  let loc = batch.origin_links[0].origins[0].locator.unwrap()
+  match loc.locator {
+    @v3.RecordLocator_Locator::ByteRange(br) => {
+      let data = batch.attachments[0].data
+      // 首个 <d> 起点在 ASCII 头部之后（头部 212 字节，实测值）
+      assert_eq(br.offset.to_int(), 212)
+      let slice = data[br.offset.to_int() : br.offset.to_int() + br.length.to_int()]
+      assert_true(
+        @utf8.decode(slice.clamped_view()).starts_with("<d p=\"9.02100"),
+      )
+      assert_true(@utf8.decode(slice.clamped_view()).ends_with("</d>"))
+    }
+    _ => assert_true(false)
+  }
+  // 附件 sha256 与原始字节一致
+  assert_eq(
+    batch.attachments[0].sha256,
+    Bytes::from_fixedarray(@crypto.sha256(bytes)),
+  )
+}
+
+///|
+test "XML 导入：全部记录 validate_record 0 issues" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(xml_sample()), idp)
+  for r in batch.records {
+    assert_eq(@validation.validate_record(r).length(), 0)
+  }
+}
+
+///|
+test "XML 导出往返：mode/pool 原始值经扩展还原，进度/身份/内容一致" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let bytes = @utf8.encode(xml_sample())
+  let batch = adapter.import_bytes(bytes, idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = transformer.export_bytes(batch)
+  let out_text = @utf8.decode(out.clamped_view())
+  // 头部字段序（v2 对齐）
+  assert_true(out_text.contains("<chatserver>chat.bilibili.com</chatserver>"))
+  assert_true(out_text.contains("<chatid>1176840</chatid>"))
+  assert_true(out_text.contains("<source>k-v</source>"))
+  assert_true(out_text.contains("<maxlimit>6</maxlimit>"))
+  // 高级弹幕 mode 7 还原（origin_mode 扩展）
+  assert_true(out_text.contains("16.20000,7,93,16777215"))
+  // 逆向 mode 6 还原
+  assert_true(out_text.contains("71.21600,6,25,16777215"))
+  // 转义往返
+  assert_true(out_text.contains("A&amp;B&lt;C&gt;"))
+  // 再导入语义一致
+  let batch2 = adapter.import_bytes(out, idp)
+  assert_eq(batch2.records.length(), 6)
+  assert_eq(batch2.records[0].id, "4210753616")
+  let d0 = batch2.records[0].data.unwrap()
+  assert_eq(d0.time.unwrap().position_ms, 9021U)
+  assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
+  let d4 = batch2.records[4].data.unwrap()
+  assert_eq(
+    d4.appearance.unwrap().placement,
+    @v3.PLACEMENT_UNSPECIFIED,
+  )
+}
+
+///|
+test "XML 解析器：缺 weight 的 6-8 段旧格式与畸形时间" {
+  let legacy = "<i><chatid>42</chatid><d p=\"5.5,1,25,16777215,1584268892,0,abc\">旧格式</d></i>"
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(legacy), idp)
+  assert_eq(batch.records.length(), 1)
+  // 无 dmid → Provider 生成
+  assert_true(batch.records[0].id != "")
+  let d = batch.records[0].data.unwrap()
+  // 5.5 → 5500ms（.5 半值进位）
+  assert_eq(d.time.unwrap().position_ms, 5500U)
+  // 无 weight → 无信号
+  assert_eq(batch.weight_signals.length(), 0)
+  // 头部 chatid 进 source_media
+  assert_eq(
+    batch.origins[0].source_media.unwrap().media_id,
+    "42",
+  )
+  // 畸形出现时间 → time 置空 + PARTIAL（不伪造 0）
+  let bad = "<i><chatid>42</chatid><d p=\"x.y,1,25,16777215,1584268892,0,abc,7,5\">坏时间</d></i>"
+  let batch2 = adapter.import_bytes(@utf8.encode(bad), idp)
+  assert_true(batch2.records[0].data.unwrap().time is None)
+  assert_eq(
+    batch2.origins[0].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_PARTIAL,
+  )
+}
+
+///|
+test "sem 辅助：十进制秒舍入与 hex 颜色" {
+  assert_eq(@sem.parse_decimal_seconds_ms("9.02100"), Some(9021U))
+  assert_eq(@sem.parse_decimal_seconds_ms("1.2345"), Some(1235U)) // 半值进位
+  assert_eq(@sem.parse_decimal_seconds_ms("1.2344"), Some(1234U))
+  assert_eq(@sem.parse_decimal_seconds_ms("490.191"), Some(490191U))
+  assert_eq(@sem.parse_decimal_seconds_ms("6"), Some(6000U))
+  assert_eq(@sem.parse_decimal_seconds_ms("-1"), None)
+  assert_eq(@sem.parse_decimal_seconds_ms("abc"), None)
+  assert_eq(@sem.parse_hex_color("ffffff"), Some(16777215U))
+  assert_eq(@sem.parse_hex_color("ff7204"), Some(16740868U))
+  assert_eq(@sem.parse_hex_color("#00CD00"), Some(52480U))
+  assert_eq(@sem.parse_hex_color("xyz"), None)
+}
+
+///|
+/// 子串查找（字符下标；XML 头部为 ASCII，等价字节偏移）
+fn find_sub(s : String, needle : String) -> Int? {
+  let n = needle.length()
+  let limit = s.length() - n
+  let mut i = 0
+  while i <= limit {
+    let mut ok = true
+    let mut k = 0
+    while k < n {
+      if s.get_char(i + k) != needle.get_char(k) {
+        ok = false
+        break
+      }
+      k += 1
+    }
+    if ok {
+      return Some(i)
+    }
+    i += 1
+  }
+  None
+}
+
+///|
+/// 反向转换器测试辅助：构造无 bili 来源的外来标准记录批次
+fn foreign_batch() -> @v3.ImportBatch raise {
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 1234U, duration_ms: None, }),
+    author: Some({ id: Some({ domain: "baha", id: "sn123", }), }),
+    classification: Some({ tags: [@v3.Tag::TAG_SUBTITLE], }),
+    appearance: Some({
+      placement: @v3.PLACEMENT_TOP,
+      font: Some({
+        size_px: Some(18U),
+        color_argb: Some(255U),
+        opacity: None,
+        bold: None,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("外来弹幕"), }),
+    send_time: Some({ seconds: 1672574400L, nanos: 0, }),
+  }
+  {
+    records: [
+      {
+        id: "foreign-1",
+        data: Some(data),
+        content_digest: Some(@digest.semantic_digest(data)),
+      },
+    ],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+  }
+}
+
+///|
+test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" {
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = transformer.export_bytes(foreign_batch())
+  let text = @utf8.decode(out.clamped_view())
+  // 语义转换结果：placement TOP → mode 5、SUBTITLE → pool 1、作者/时间写入 p
+  assert_true(text.contains("1.23400,5,18,255,1672574400,1,sn123,foreign-1,0"))
+  // 内嵌 danany attr 存在（非 lossy）
+  assert_true(text.contains("danany=\""))
+  assert_true(!text.contains("danany=\"lossy\""))
+  // 重导入 → 无损还原
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch2 = adapter.import_bytes(out, idp)
+  assert_eq(batch2.records.length(), 1)
+  let r = batch2.records[0]
+  assert_eq(r.id, "foreign-1")
+  let d = r.data.unwrap()
+  // 作者 domain 从内嵌还原（baha，而非被 XML p 折叠成 bili）
+  assert_eq(d.author.unwrap().id.unwrap(), { domain: "baha", id: "sn123" })
+  // 字号/颜色/时间/正文全部还原
+  assert_eq(d.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
+  assert_eq(d.appearance.unwrap().font.unwrap().size_px.unwrap(), 18U)
+  assert_eq(d.appearance.unwrap().font.unwrap().color_argb.unwrap(), 255U)
+  assert_eq(d.time.unwrap().position_ms, 1234U)
+  assert_eq(d.send_time.unwrap().seconds, 1672574400L)
+  match d.content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "外来弹幕")
+    _ => assert_true(false)
+  }
+  // 摘要与原值一致（无损证据）
+  assert_eq(r.content_digest.unwrap(), @digest.semantic_digest(d))
+  // origin 注明还原路径；validate 全绿
+  let note = batch2.origins[0].fidelity.unwrap().note.unwrap()
+  assert_true(note.contains("内嵌无损还原"))
+  assert_eq(@validation.validate_record(r).length(), 0)
+}
+
+///|
+test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" {
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::with_options(
+    true,
+    @sem.BiliEmbedMode::Lossy,
+  )
+  let out = transformer.export_bytes(foreign_batch())
+  let text = @utf8.decode(out.clamped_view())
+  assert_true(text.contains("danany=\"lossy\""))
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let msg = Ref("")
+  let raised = Ref(false)
+  let r : Result[Unit, Error] = try {
+    ignore(adapter.import_bytes(out, idp))
+    Ok(())
+  } catch {
+    e => {
+      match e {
+        @adapter_api.AdapterError::LossyReimportRejected(m) => {
+          raised.val = true
+          msg.val = m
+        }
+        _ => ()
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(raised.val)
+  assert_true(msg.val.contains("有损转换产物不允许反向还原"))
+}
+
+///|
+test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out_bytes = transformer.export_bytes(foreign_batch())
+  let text = @utf8.decode(out_bytes.clamped_view())
+  // 篡改 danany hex 的首位有效字符（保持 hex 合法 → 解码成功 → 摘要不匹配）
+  let start = find_sub(text, "danany=\"").unwrap() + "danany=\"".length()
+  // danany hex 以 'a' 开头（DanmakuRecord 字段号 1 的 tag 字节 0x0a）→ 改成 'b'
+  let tampered = text.substring(start=0, end=start).to_string() + "b" + text.substring(start=start + 1).to_string()
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let reason = Ref("")
+  let raised = Ref(false)
+  let r : Result[Unit, Error] = try {
+    ignore(adapter.import_bytes(@utf8.encode(tampered), idp))
+    Ok(())
+  } catch {
+    e => {
+      match e {
+        @adapter_api.AdapterError::MalformedInput(m) => {
+          raised.val = true
+          reason.val = m
+        }
+        _ => ()
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(raised.val)
+  assert_true(reason.val.contains("danany"))
+}
+
+///|
+/// v1/v2 升级产物样本：danuni 版本标记 + 干净行 + 运行时检出有损行（ctime=0 → PARTIAL）
+fn upgrade_sample() -> String {
+  let h = "<i><chatid>42</chatid><danuni><meassage>Converted by DanUni!</meassage><version>JS/TS dan-any (v2.0.0)</version><data>123@baha</data></danuni>"
+  let d0 = "<d p=\"5.5,1,25,16777215,1584268892,0,abc,111,5\">干净行</d>"
+  let d1 = "<d p=\"6.5,1,25,16777215,0,0,abd,222,5\">有损行</d>"
+  h + d0 + d1 + "</i>"
+}
+
+///|
+test "v1/v2 升级标记：导入挂 danany.upgrade.tip 扩展 + 运行时有损检测" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(upgrade_sample()), idp)
+  assert_eq(batch.records.length(), 2)
+  // 每条 origin 携带升级标记扩展
+  for o in batch.origins {
+    assert_true(
+      o.extensions.iter().any(e => e.payload_type == "danany.upgrade.tip"),
+    )
+  }
+  // tip 内容原样保留
+  let tip_ext = batch.origins[0].extensions
+    .iter()
+    .filter(e => e.payload_type == "danany.upgrade.tip")
+    .collect()
+  let tip_json = @utf8.decode(tip_ext[0].data.clamped_view())
+  assert_true(tip_json.contains("JS/TS dan-any (v2.0.0)"))
+  assert_true(tip_json.contains("123@baha"))
+  // 运行时检测：ctime=0 行 → semantic PARTIAL；干净行 → EXACT_SEMANTIC
+  assert_eq(
+    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_EXACT_SEMANTIC,
+  )
+  assert_eq(
+    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_PARTIAL,
+  )
+  // note 提及版本标记
+  assert_true(batch.preservation.unwrap().note.unwrap().contains("dan-any v1/v2"))
+}
+
+///|
+test "v1/v2 升级标记：导出时仅运行时检出有损的记录带显式 lossy 标记" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(upgrade_sample()), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  // 干净行（EXACT_SEMANTIC）→ 直接还原，无标记
+  assert_true(out.contains("5.50000,1,25,16777215,1584268892,0,abc,111,5"))
+  assert_true(!out.contains("abc,111,5\" danany"))
+  // 有损行（PARTIAL）→ danany="lossy" 显式标记
+  assert_true(out.contains("danany=\"lossy\""))
+  assert_true(out.contains("222\" danany=\"lossy\"") || out.contains("danany=\"lossy\""))
+}
+
+///|
+test "v1/v2 升级标记：带显式 lossy 标记的产物重导入被拒绝" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(upgrade_sample()), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = transformer.export_bytes(batch)
+  let raised = Ref(false)
+  let r : Result[Unit, Error] = try {
+    ignore(adapter.import_bytes(out, idp))
+    Ok(())
+  } catch {
+    e => {
+      if e is @adapter_api.AdapterError::LossyReimportRejected(_) {
+        raised.val = true
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(raised.val)
+}
+
+///|
+test "原生 bili 行（无版本标记）运行时检出有损 → 导出不带 lossy 标记（非升级产物不适用）" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  // 无 tip 文件 + 坏时间行 → PARTIAL
+  let native = "<i><chatid>42</chatid><d p=\"x.y,1,25,16777215,1584268892,0,abc,7,5\">坏时间</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(native), idp)
+  assert_eq(
+    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_PARTIAL,
+  )
+  assert_true(
+    batch.origins[0].extensions.iter().all(e => e.payload_type != "danany.upgrade.tip"),
+  )
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  assert_true(!out.contains("danany=\"lossy\""))
+}
+
+///|
+test "产品标记：导出写 <danany> 元素（客户端信息），重导入识别且往返持久" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(xml_sample()), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out_text = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  // 产品标记元素存在且含客户端信息（对齐 v2 tip 结构）
+  assert_true(out_text.contains("<danany>"))
+  assert_true(out_text.contains("Converted by dan-any!"))
+  assert_true(out_text.contains("moonbit dan-any v3 (dan-any.transformer.bili-xml/"))
+  assert_true(out_text.contains("<data>1176840</data>"))
+  // 重导入识别为 dan-any 产品并注记
+  let batch2 = adapter.import_bytes(@utf8.encode(out_text), idp)
+  assert_true(
+    batch2.preservation
+      .unwrap()
+      .note
+      .unwrap()
+      .contains("dan-any v3 产品标记"),
+  )
+  // 二次导出标记持久
+  let t2 : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out2 = @utf8.decode(t2.export_bytes(batch2).clamped_view())
+  assert_true(out2.contains("<danany>"))
+}

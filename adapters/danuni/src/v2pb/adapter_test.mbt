@@ -1,28 +1,29 @@
 // DanUni v2 PB 适配器测试
 
-///| 构造 ListDanResponse（v2 语义：一条字幕弹幕 + 一条高级弹幕）
+///|
+/// 构造 ListDanResponse（v2 语义：一条字幕弹幕 + 一条高级弹幕）
 fn pb_sample_bytes() -> Bytes raise {
   let resp : @danuniv1.ListDanResponse = {
     danmakus: [
       {
-        soid: "123456@bilibili",
+        soid: "123456@bili",
         dmid: "pb-dmid-1",
         progress: 65000,
         mode: @danuniv1.MODE_NORMAL_UNSPECIFIED,
         fontsize: 25,
         color: 16777215,
-        sender_id: "midhash-x@bilibili",
+        sender_id: "midhash-x@bili",
         content: "PB 弹幕",
-        ctime: Some(@protobuf.Timestamp::{ seconds: 1672574400L, nanos: 0 }),
+        ctime: Some(@protobuf.Timestamp::{ seconds: 1672574400L, nanos: 0, }),
         weight: 8,
         pool: @danuniv1.POOL_SUB,
         attr: ["Protect"],
-        platform: Some("bilibili"),
+        platform: Some("bili"),
         extra_v1: None,
         extra: Some("{\"danuni\":{\"merge\":{\"count\":2}}}"),
       },
       {
-        soid: "777@bilibili",
+        soid: "777@bili",
         dmid: "pb-dmid-2",
         progress: 1000,
         mode: @danuniv1.MODE_NORMAL_UNSPECIFIED,
@@ -91,13 +92,13 @@ test "v2 PB 导出往返：decode 回读语义一致" {
   let resp = @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(out))
   assert_eq(resp.danmakus.length(), 2)
   let d0 = resp.danmakus[0]
-  assert_eq(d0.soid, "123456@bilibili")
+  assert_eq(d0.soid, "123456@bili")
   assert_eq(d0.dmid, "pb-dmid-1")
   assert_eq(d0.progress, 65000)
   assert_eq(d0.mode, @danuniv1.MODE_NORMAL_UNSPECIFIED)
   assert_eq(d0.pool, @danuniv1.POOL_SUB)
   assert_eq(d0.weight, 8)
-  assert_eq(d0.platform, Some("bilibili"))
+  assert_eq(d0.platform, Some("bili"))
   // extra 原样还原
   guard d0.extra is Some(extra)
   let parsed = @json.parse(extra)
@@ -114,7 +115,7 @@ test "v1 PB 特征：extra_v1 存在 → DMID 重新生成 + 迁移" {
   let resp : @danuniv1.ListDanResponse = {
     danmakus: [
       {
-        soid: "555@bilibili",
+        soid: "555@bili",
         dmid: "old-v1-dmid",
         progress: 65500,
         mode: @danuniv1.MODE_NORMAL_UNSPECIFIED,

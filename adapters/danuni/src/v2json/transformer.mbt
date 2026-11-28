@@ -3,14 +3,15 @@
 // OriginRecord.extensions 还原；Compatible 属性由语义保真推导。
 
 ///|
+#derive(Eq)
 pub struct DanuniV2JsonTransformer {
-  ///| 缺省来源空间（SOID/senderID 无法还原时的兜底）
+  /// 缺省来源空间（SOID/senderID 无法还原时的兜底）
   default_domain : String
-} derive(Eq)
+}
 
 ///|
 pub fn DanuniV2JsonTransformer::new() -> Self {
-  { default_domain: "danuni" }
+  { default_domain: "danuni", }
 }
 
 ///|
@@ -41,7 +42,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
     }
   }
   // weight：record_id → 最新 signal 值（computed_at 缺省视为最早）
-  let weight_by_record : Map[String, UInt] = Map::new()
+  let weight_by_record : Map[String, UInt32] = Map::new()
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
@@ -55,16 +56,20 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
   utf8(@json.Json::array(items).stringify())
 }
 
-///| 单条 record → UniDMObj JSON
+///|
+/// 单条 record → UniDMObj JSON
 fn record_to_json(
   t : DanuniV2JsonTransformer,
   r : @v3.DanmakuRecord,
   origin_by_record : Map[String, @v3.OriginRecord],
-  weight_by_record : Map[String, UInt],
+  weight_by_record : Map[String, UInt32],
 ) -> @json.Json raise {
   let d = match r.data {
     Some(d) => d
-    None => raise @adapter_api.AdapterError::MalformedInput("record 缺少 data: \{r.id}")
+    None =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "record 缺少 data: \{r.id}",
+      )
   }
   let origin = origin_by_record.get(r.id)
   // ---- 还原扩展字段 ----
@@ -184,14 +189,18 @@ fn record_to_json(
   obj["SOID"] = @json.Json::string("\{soid_id}@\{soid_domain}")
   obj["progress"] = @json.Json::number(progress_ms.to_double())
   obj["mode"] = @json.Json::number(mode.to_double())
-  obj["fontsize"] = @json.Json::number(match size_px {
-    Some(v) => v.to_double()
-    None => DEF_FONTSIZE.to_double()
-  })
-  obj["color"] = @json.Json::number(match color_argb {
-    Some(v) => v.to_double()
-    None => DEF_COLOR.to_double()
-  })
+  obj["fontsize"] = @json.Json::number(
+    match size_px {
+      Some(v) => v.to_double()
+      None => DEF_FONTSIZE.to_double()
+    },
+  )
+  obj["color"] = @json.Json::number(
+    match color_argb {
+      Some(v) => v.to_double()
+      None => DEF_COLOR.to_double()
+    },
+  )
   obj["senderID"] = @json.Json::string(sender)
   obj["content"] = @json.Json::string(content)
   obj["ctime"] = ctime_json
@@ -207,48 +216,40 @@ fn record_to_json(
   @json.Json::object(obj)
 }
 
-///| 语义损失判定（与 core/provenance.semantic_lossy 同义；导出侧独立实现避免包依赖）
+///|
+/// 语义损失判定（与 core/provenance.semantic_lossy 同义；导出侧独立实现避免包依赖）
 fn semantic_lossy(f : @v3.FidelitySummary) -> Bool {
-  f.semantic_fidelity == @v3.FIDELITY_PARTIAL || f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
+  f.semantic_fidelity == @v3.FIDELITY_PARTIAL ||
+  f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
 }
 
-///| Timestamp → ISO8601 UTC（"YYYY-MM-DDTHH:MM:SS.mmmZ"，与 JS Date.toISOString 对齐）
+///|
+/// Timestamp → ISO8601 UTC（"YYYY-MM-DDTHH:MM:SS.mmmZ"，与 JS Date.toISOString 对齐）
 fn ts_to_iso_utc(ts : @protobuf.Timestamp) -> String raise {
   let total_seconds = ts.seconds
   let days = total_seconds / 86400
   let secs_of_day = total_seconds - days * 86400
   let (y, m, d) = civil_from_days(days)
   let hh = secs_of_day / 3600
-  let mm = (secs_of_day % 3600) / 60
+  let mm = secs_of_day % 3600 / 60
   let ss = secs_of_day % 60
   let ms = ts.nanos / 1000000
   "\{pad4(y)}-\{pad2(m.to_int64())}-\{pad2(d.to_int64())}T\{pad2(hh)}:\{pad2(mm)}:\{pad2(ss)}.\{pad3(ms)}Z"
 }
 
-///| Hinnant civil_from_days：1970-01-01 起天数 → (y, m, d)
-fn civil_from_days(z : Int64) -> (Int, Int, Int) {
+///|
+/// Hinnant civil_from_days：1970-01-01 起天数 → (y, m, d)
+fn civil_from_days(z : Int64) -> (Int32, Int32, Int32) {
   let z2 = z + 719468L
-  let era = (if z2 >= 0 {
-    z2
-  } else {
-    z2 - 146096L
-  }) / 146097L
+  let era = (if z2 >= 0 { z2 } else { z2 - 146096L }) / 146097L
   let doe = z2 - era * 146097L // [0, 146096]
   let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L // [0, 399]
   let y = yoe + era * 400L
   let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L) // [0, 365]
   let mp = (5L * doy + 2L) / 153L // [0, 11]
   let d = doy - (153L * mp + 2L) / 5L + 1L // [1, 31]
-  let m = if mp < 10L {
-    mp + 3L
-  } else {
-    mp - 9L
-  } // [1, 12]
-  let yy = (if m <= 2L {
-    y + 1L
-  } else {
-    y
-  }).to_int()
+  let m = if mp < 10L { mp + 3L } else { mp - 9L } // [1, 12]
+  let yy = (if m <= 2L { y + 1L } else { y }).to_int()
   (yy, m.to_int(), d.to_int())
 }
 
@@ -262,7 +263,7 @@ fn pad2(v : Int64) -> String {
 }
 
 ///|
-fn pad3(v : Int) -> String {
+fn pad3(v : Int32) -> String {
   if v >= 0 && v < 10 {
     "00\{v}"
   } else if v >= 10 && v < 100 {
@@ -273,7 +274,7 @@ fn pad3(v : Int) -> String {
 }
 
 ///|
-fn pad4(v : Int) -> String {
+fn pad4(v : Int32) -> String {
   let s = "\{v}"
   if v >= 0 && v < 10 {
     "000\{s}"

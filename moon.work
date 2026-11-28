@@ -3,4 +3,7 @@ members = [
   "core/dan-any-core",
   "bindings/wasm",
   "adapters/danuni",
+  "adapters/bili-common",
+  "adapters/bili-xml",
+  "adapters/bili-pb",
 ]

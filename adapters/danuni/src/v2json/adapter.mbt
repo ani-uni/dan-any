@@ -7,24 +7,34 @@
 // - extra/attr/platform 原样进 OriginRecord.extensions（EXACT_SEMANTIC）。
 // - v1 progress 秒→毫秒截断、ctime 缺省伪造避免 → semantic PARTIAL + 报告注明。
 
-///| 适配器常量
+///|
+/// 适配器常量
 pub const DANUNI_V2_JSON_ID : String = "dan-any.adapter.danuni-v2-json"
+
+///|
 const DANUNI_IMPORT_ALGO : String = "danuni.v2.import"
+
+///|
 const ADAPTER_VERSION : String = "0.1.0"
 
-///| v2 默认值（对齐 v2 defaultUniDM）
-const DEF_FONTSIZE : UInt = 25U
-const DEF_COLOR : UInt = 16777215U // 0xffffff
+///|
+/// v2 默认值（对齐 v2 defaultUniDM）
+const DEF_FONTSIZE : UInt32 = 25U
 
-///| DanUni v2/v1 JSON 适配器
+///|
+const DEF_COLOR : UInt32 = 16777215U // 0xffffff
+
+///|
+/// DanUni v2/v1 JSON 适配器
+#derive(Eq)
 pub struct DanuniV2JsonAdapter {
-  ///| SOID 缺省时的来源空间（v2 UniID.fromNull → "anonymous@danuni"）
+  /// SOID 缺省时的来源空间（v2 UniID.fromNull → "anonymous@danuni"）
   default_domain : String
-} derive(Eq)
+}
 
 ///|
 pub fn DanuniV2JsonAdapter::new() -> Self {
-  { default_domain: "danuni" }
+  { default_domain: "danuni", }
 }
 
 ///|
@@ -37,21 +47,19 @@ fn utf8(s : String) -> Bytes {
   @utf8.encode(s)
 }
 
-///| 元信息
+///|
+/// 元信息
 pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn info(self) {
-  {
-    id: DANUNI_V2_JSON_ID,
-    version: ADAPTER_VERSION,
-    format: "danuni.v2.json",
-  }
+  { id: DANUNI_V2_JSON_ID, version: ADAPTER_VERSION, format: "danuni.v2.json", }
 }
 
-///| 检测：根为 JSON 数组即视为候选（提示性，解析仍可能失败）
+///|
+/// 检测：根为 JSON 数组即视为候选（提示性，解析仍可能失败）
 pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
-  let result : Result[Bool, Error] = try Ok(
+  let result : Result[Bool, Error] = Ok(
     match @json.parse(bytes_to_string(bytes)) {
       @json.Json::Array(_) => true
       _ => false
@@ -83,19 +91,25 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
   // v1 检测（v2 isV1UniObj）：progress 非整数 或 extraStr 存在
-  let is_v1 = items.iter().any(item => match item {
-    @json.Json::Object(map) => {
-      let progress_is_v1 = match map.get("progress") {
-        Some(@json.Json::Number(n, ..)) =>
-          n != n.to_int().to_double() && n >= 0.0 && n < 100000.0
+  let is_v1 = items
+    .iter()
+    .any(item => {
+      match item {
+        @json.Json::Object(map) => {
+          let progress_is_v1 = match map.get("progress") {
+            Some(@json.Json::Number(n, ..)) =>
+              n != n.to_int().to_double() && n >= 0.0 && n < 100000.0
+            _ => false
+          }
+          progress_is_v1 || map.contains("extraStr")
+        }
         _ => false
       }
-      progress_is_v1 || map.contains("extraStr")
-    }
-    _ => false
-  })
+    })
   if is_v1 {
-    notes.push("检测到 DanUni v1 格式：progress 秒→毫秒截断迁移，DMID 重新生成")
+    notes.push(
+      "检测到 DanUni v1 格式：progress 秒→毫秒截断迁移，DMID 重新生成",
+    )
   }
   let mut index = 0
   for item in items {
@@ -130,10 +144,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     }
     let attr_names : Array[String] = match map.get("attr") {
       Some(@json.Json::Array(arr)) =>
-        arr
-        .iter()
-        .filter_map(j => j.as_string())
-        .collect()
+        arr.iter().filter_map(j => j.as_string()).collect()
       _ => []
     }
     let fontsize = match map.get("fontsize") {
@@ -174,7 +185,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       None => None
     }
     match map.get("extraStr") {
-      Some(@json.Json::String(s)) => {
+      Some(@json.Json::String(s)) =>
         // v1 extraStr → v2 extra（bili.dmid/mid 数字→字符串，等价 migrateToV2Extra）
         match @json.parse(s) {
           @json.Json::Object(m) => {
@@ -187,7 +198,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
                     for bk, bv in bili {
                       if bk == "dmid" || bk == "mid" {
                         match bv {
-                          @json.Json::Number(n, ..) => b2[bk] = @json.Json::string(n.to_string())
+                          @json.Json::Number(n, ..) =>
+                            b2[bk] = @json.Json::string(n.to_string())
                           other => b2[bk] = other
                         }
                       } else {
@@ -204,14 +216,12 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
             }
             extra_json = Some(@json.Json::object(fixed))
           }
-          _ => {
+          _ =>
             losses.push({
               field_path: "[\{index}].extraStr",
               reason: "extraStr 解析失败，已丢弃",
             })
-          }
         }
-      }
       _ => ()
     }
     // ---- modeExtCheck（v2 等价）：高级数据但 mode≠Ext → 强制 Ext ----
@@ -225,10 +235,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       Some(pair) => pair
       None => (soid_str, self.default_domain)
     }
-    let origin_id = @identity.origin_id_v1(
-      soid_domain,
-      danmaku_id=soid_id,
-    )
+    let origin_id = @identity.origin_id_v1(soid_domain, danmaku_id=soid_id)
     let record_id = match dmid {
       Some(id) =>
         if is_v1 {
@@ -274,12 +281,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       }
     }
     let data : @v3.Danmaku = {
-      time: Some({
-        position_ms: progress_ms.to_uint(),
-        duration_ms: None,
+      time: Some({ position_ms: progress_ms.to_uint(), duration_ms: None, }),
+      author: Some({
+        id: Some(sender_identifier(sender_str, self.default_domain)),
       }),
-      author: Some({ id: Some(sender_identifier(sender_str, self.default_domain)) }),
-      classification: Some({ tags }),
+      classification: Some({ tags, }),
       appearance: Some({
         placement: @common.mode_to_placement(final_mode),
         font: Some({
@@ -289,7 +295,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
           bold: None,
         }),
       }),
-      content: Some({ body: content_body }),
+      content: Some({ body: content_body, }),
       send_time,
     }
     let digest = @digest.semantic_digest(data)
@@ -328,7 +334,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
         })
       None => ()
     }
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains("[\{index}]")) {
+    let semantic_fidelity = if losses
+      .iter()
+      .any(l => l.field_path.contains("[\{index}]")) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -338,15 +346,16 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       platform: soid_domain,
       format: "danuni.v2.json",
       source_media: None,
-      source_danmaku: Some({ domain: soid_domain, id: soid_id }),
+      source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
       source_author: None,
       adapter_id: DANUNI_V2_JSON_ID,
       adapter_version: ADAPTER_VERSION,
       fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE, // 原始文件以内嵌附件保留
-        semantic_fidelity,
-        note: None,
-      }),
+          byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+          semantic_fidelity,
+          note: None,
+        }, // 原始文件以内嵌附件保留
+      ),
       imported_at_ms: None, // 不伪造导入时间；宿主可在持久化时补充
       extensions,
     })
@@ -355,7 +364,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       origins: [
         {
           origin_id,
-          locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()) }),
+          locator: Some({
+            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+          }),
           raw: None, // 记录级切片由文件级附件 + ordinal 定位
         },
       ],
@@ -379,20 +390,15 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     origins,
     origin_links: links,
     attachments: [
-      {
-        sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)),
-        data: bytes,
-      },
+      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
     ],
-    preservation: Some({
-      field_losses: losses,
-      note: Some(notes.join("\n")),
-    }),
+    preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
   }
 }
 
-///| 字符串数组 → JSON 数组文本
+///|
+/// 字符串数组 → JSON 数组文本
 fn json_string_array(items : Array[String]) -> String {
   let arr = []
   for n in items {
@@ -402,10 +408,13 @@ fn json_string_array(items : Array[String]) -> String {
 }
 
 ///|
-fn sender_identifier(sender_str : String, default_domain : String) -> @v3.Identifier {
+fn sender_identifier(
+  sender_str : String,
+  default_domain : String,
+) -> @v3.Identifier {
   let (id, domain) = match @common.parse_uni_id(sender_str) {
     Some(pair) => pair
     None => (sender_str, default_domain)
   }
-  { domain, id }
+  { domain, id, }
 }

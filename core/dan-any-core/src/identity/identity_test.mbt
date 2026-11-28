@@ -5,11 +5,14 @@ test "UUIDv7 RFC 9562 样例：组装与官方示例一致" {
   // RFC 9562 附录 B 正例：017f22e2-79b0-7cc3-98c4-dc0c0c07398f
   // unix_ts_ms = 0x017f22e279b0 = 1645557742000，rand_a = 0xCC3，rand_b 原始 62bit
   let ts : Int64 = 1645557742000L
-  let rand_a : UInt = 0xCC3U
+  let rand_a : UInt32 = 0xCC3U
   // 官方样例 b8-b15 = 0x98c4dc0c0c07398f；variant 位 10 已在高位——rand_b 原始 62bit = 去掉 variant 位
   let full_b : UInt64 = 0x98C4DC0C0C07398FUL
   let rand_b = full_b & 0x3FFFFFFFFFFFFFFFUL
-  assert_eq(uuid7_from_parts(ts, rand_a, rand_b), "017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+  assert_eq(
+    uuid7_from_parts(ts, rand_a, rand_b),
+    "017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
+  )
 }
 
 ///|
@@ -73,5 +76,8 @@ test "OriginID：身份材料变化产生不同 ID" {
   assert_not_eq(base, origin_id_v1("danuni", danmaku_id="abd"))
   assert_not_eq(base, origin_id_v1("danuni", danmaku_id="abc", media_id="m1"))
   // 不带可选材料与空材料一致
-  assert_eq(base, origin_id_v1("danuni", danmaku_id="abc", media_id="", author_id=""))
+  assert_eq(
+    base,
+    origin_id_v1("danuni", danmaku_id="abc", media_id="", author_id=""),
+  )
 }

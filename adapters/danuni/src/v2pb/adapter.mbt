@@ -2,18 +2,24 @@
 // 导入：binpb → ImportBatch（extra_v1 自动迁移）；导出：records → binpb。
 // 保真：原始 binpb 字节内嵌附件（EXACT_BYTE）；extra JSON 原样进扩展载荷。
 
+///|
 pub const DANUNI_V2_PB_ID : String = "dan-any.adapter.danuni-v2-pb"
+
+///|
 const DANUNI_PB_IMPORT_ALGO : String = "danuni.v2.import"
+
+///|
 const PB_ADAPTER_VERSION : String = "0.1.0"
 
 ///|
+#derive(Eq)
 pub struct DanuniV2PbAdapter {
   default_domain : String
-} derive(Eq)
+}
 
 ///|
 pub fn DanuniV2PbAdapter::new() -> Self {
-  { default_domain: "danuni" }
+  { default_domain: "danuni", }
 }
 
 ///|
@@ -35,12 +41,13 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn info(self) {
   }
 }
 
-///| 检测：尝试整体解码 ListDanResponse 成功即视为候选
+///|
+/// 检测：尝试整体解码 ListDanResponse 成功即视为候选
 pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
-  let r : Result[Bool, Error] = try Ok(
+  let r : Result[Bool, Error] = Ok(
     match @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes)) {
       _ => true
     },
@@ -59,7 +66,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.ImportBatch raise {
-  let resp = @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes))
+  let resp = @danuniv1.ListDanResponse::read(
+    @lib.BytesReader::from_bytes(bytes),
+  )
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
@@ -69,7 +78,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   // v1 检测（v2 DanuniPbAdapter）：任一条目携带 extra_v1
   let is_v1 = resp.danmakus.iter().any(d => d.extra_v1 is Some(_))
   if is_v1 {
-    notes.push("检测到 DanUni v1 特征（extra_v1）：DMID 重新生成，extra 迁移")
+    notes.push(
+      "检测到 DanUni v1 特征（extra_v1）：DMID 重新生成，extra 迁移",
+    )
   }
   let mut index = 0
   for d in resp.danmakus {
@@ -113,7 +124,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
                     for bk, bv in bili {
                       if bk == "dmid" || bk == "mid" {
                         match bv {
-                          @json.Json::Number(n, ..) => b2[bk] = @json.Json::string(n.to_string())
+                          @json.Json::Number(n, ..) =>
+                            b2[bk] = @json.Json::string(n.to_string())
                           other => b2[bk] = other
                         }
                       } else {
@@ -130,12 +142,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
             }
             extra_json = Some(@json.Json::object(fixed))
           }
-          _ => {
+          _ =>
             losses.push({
               field_path: "[\{index}].extra_v1",
               reason: "extra_v1 解析失败，已丢弃",
             })
-          }
         }
       None => ()
     }
@@ -167,9 +178,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
       tags.push(@v3.Tag::TAG_ADVANCED)
     }
     let data : @v3.Danmaku = {
-      time: Some({ position_ms: d.progress.to_uint(), duration_ms: None }),
-      author: Some({ id: Some(json_identifier(sender_str, self.default_domain)) }),
-      classification: Some({ tags }),
+      time: Some({ position_ms: d.progress.to_uint(), duration_ms: None, }),
+      author: Some({
+        id: Some(json_identifier(sender_str, self.default_domain)),
+      }),
+      classification: Some({ tags, }),
       appearance: Some({
         placement: @common.mode_to_placement(final_mode),
         font: Some({
@@ -179,7 +192,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
           bold: None,
         }),
       }),
-      content: Some({ body: content_body }),
+      content: Some({ body: content_body, }),
       send_time: d.ctime, // PB 直接携带 Timestamp，无损
     }
     records.push({
@@ -221,7 +234,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
         })
       None => ()
     }
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains("[\{index}]")) {
+    let semantic_fidelity = if losses
+      .iter()
+      .any(l => l.field_path.contains("[\{index}]")) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -231,7 +246,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
       platform: soid_domain,
       format: "danuni.v2.binpb",
       source_media: None,
-      source_danmaku: Some({ domain: soid_domain, id: soid_id }),
+      source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
       source_author: None,
       adapter_id: DANUNI_V2_PB_ID,
       adapter_version: PB_ADAPTER_VERSION,
@@ -248,7 +263,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
       origins: [
         {
           origin_id,
-          locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()) }),
+          locator: Some({
+            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+          }),
           raw: None,
         },
       ],
@@ -267,24 +284,21 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      {
-        sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)),
-        data: bytes,
-      },
+      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
     ],
-    preservation: Some({
-      field_losses: losses,
-      note: Some(notes.join("\n")),
-    }),
+    preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
   }
 }
 
 ///|
-fn json_identifier(sender_str : String, default_domain : String) -> @v3.Identifier {
+fn json_identifier(
+  sender_str : String,
+  default_domain : String,
+) -> @v3.Identifier {
   let (id, domain) = match @common.parse_uni_id(sender_str) {
     Some(pair) => pair
     None => (sender_str, default_domain)
   }
-  { domain, id }
+  { domain, id, }
 }

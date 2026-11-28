@@ -1,0 +1,328 @@
+// bili PB 导出 Transformer：records → DmSegMobileReply → binpb。
+// 反向转换器（2026-11-28 定案）：带 bili 来源元数据的记录直接还原；无来源记录走
+// 语义转换——Embed 模式经 danany_ext(field 28) 内嵌标准 DanmakuRecord（重导入经
+// content_digest 校验无损还原）；Lossy 模式 danany_lossy(field 29)=true（重导入被
+// LossyReimportRejected 拒绝）。command 弹幕默认跳过。
+// 对齐 v2 BiliGrpcTransformer 导出行为（普通弹幕往返；mode/pool/attr 从扩展还原）。
+
+///|
+#derive(Eq, Show)
+pub struct BiliPbTransformer {
+  /// 跳过 command 弹幕（默认 true；command 卡片不可映射进 seg 格式）
+  skip_command : Bool
+  /// 无 bili 来源记录的语义转换模式（默认 Embed=内嵌标准 DanmakuRecord 无损还原；
+  /// Lossy=有损转换，danany_lossy=true 标记，重导入被拒绝）
+  embed : @sem.BiliEmbedMode
+}
+
+///|
+pub fn BiliPbTransformer::new() -> Self {
+  { skip_command: true, embed: @sem.BiliEmbedMode::Embed }
+}
+
+///|
+pub fn BiliPbTransformer::with_options(
+  skip_command : Bool,
+  embed : @sem.BiliEmbedMode,
+) -> Self {
+  { skip_command, embed }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: "dan-any.transformer.bili-pb",
+    version: PB_ADAPTER_VERSION,
+    format: "bili.pb",
+  }
+}
+
+///|
+/// 读取扩展载荷 JSON 对象（缺失/坏数据返回 None）
+fn read_ext_object(
+  o : @v3.OriginRecord,
+  payload_type : String,
+) -> Map[String, @json.Json]? {
+  for e in o.extensions {
+    if e.payload_type == payload_type {
+      let r : Result[Map[String, @json.Json]?, Error] = try Ok(
+        match @json.parse(bytes_to_string(e.data)) {
+          @json.Json::Object(m) => Some(m)
+          _ => None
+        },
+      ) catch {
+        _ => Ok(None)
+      }
+      match r {
+        Ok(v) => return v
+        Err(_) => return None
+      }
+    }
+  }
+  None
+}
+
+///|
+fn ext_int(m : Map[String, @json.Json], key : String) -> Int? {
+  match m.get(key) {
+    Some(@json.Json::Number(n, ..)) => Some(n.to_int())
+    _ => None
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  for link in batch.origin_links {
+    for att in link.origins {
+      for o in batch.origins {
+        if o.id == att.origin_id {
+          origin_by_record[link.record_id] = o
+        }
+      }
+    }
+  }
+  let weight_by_record : Map[String, UInt] = Map::new()
+  for s in batch.weight_signals {
+    match weight_by_record.get(s.target_record_id) {
+      Some(_) => ()
+      None => weight_by_record[s.target_record_id] = s.value
+    }
+  }
+  let elems : Array[@bilidm.DanmakuElem] = []
+  for r in batch.records {
+    let d = match r.data {
+      Some(d) => d
+      None => continue
+    }
+    let origin = origin_by_record.get(r.id)
+    // command 弹幕不可映射进 seg 格式 → 跳过
+    match origin {
+      Some(o) =>
+        if o.extensions.iter().any(e => e.payload_type == "bili.command") &&
+          self.skip_command {
+          continue
+        }
+      None => ()
+    }
+    // 反向转换器：有 bili 来源 → 直接还原；无来源 → 语义转换（内嵌/有损）
+    // "直接还原"仅限 seg 同族来源（bili.xml / bili.pb）；
+    // command/up 来源不可原生映射进 seg 格式，走语义转换（内嵌/有损）
+    let has_bili_origin = match origin {
+      Some(o) =>
+        o.platform == @sem.BILI_PLATFORM &&
+        (o.format == "bili.xml" || o.format == "bili.pb")
+      None => false
+    }
+    // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
+    let (danany_ext, danany_lossy) : (Bytes?, Bool?) = if has_bili_origin {
+      match origin {
+        Some(o) if @sem.is_upgrade_lossy(o) => (None, Some(true))
+        _ => (None, None)
+      }
+    } else {
+      match self.embed {
+        @sem.BiliEmbedMode::Embed => {
+          let buf : @buffer.Buffer = Buffer()
+          r.write(buf)
+          (Some(buf.to_bytes()), None)
+        }
+        @sem.BiliEmbedMode::Lossy => (None, Some(true))
+      }
+    }
+    // ---- mode / pool（优先扩展原始值）----
+    let placement = match d.appearance {
+      Some(a) => a.placement
+      None => @v3.PLACEMENT_UNSPECIFIED
+    }
+    let is_native = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Native(_) => true
+          _ => false
+        }
+      None => false
+    }
+    let tags = match d.classification {
+      Some(c) => c.tags
+      None => []
+    }
+    let mut mode = @sem.placement_to_mode(placement)
+    let mut pool = @sem.tags_to_pool(tags)
+    match origin {
+      Some(o) =>
+        match read_ext_object(o, "bili.origin_mode") {
+          Some(m) => {
+            match ext_int(m, "mode") {
+              Some(v) =>
+                if (is_native && v >= 7 && v <= 9) || (!is_native && v >= 1 && v <= 6) {
+                  mode = v
+                } else if is_native && v == 0 {
+                  // 高级弹幕但无原始 mode：回退 1（v2 行为）
+                  mode = 1
+                }
+              None => ()
+            }
+            match ext_int(m, "pool") {
+              Some(v) => pool = v
+              None => ()
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
+    // ---- attr（扩展原始值还原）----
+    let mut attr = 0
+    match origin {
+      Some(o) =>
+        match read_ext_object(o, "bili.attr") {
+          Some(m) =>
+            match ext_int(m, "attr") {
+              Some(v) => attr = v
+              None => ()
+            }
+          None => ()
+        }
+      None => ()
+    }
+    // ---- like_count 等（bili.elem 扩展还原）----
+    let mut like_count : Int64 = 0L
+    let mut dm_from : @bilidm.DmFromType = @bilidm.DmFromType::from_enum(
+      @lib.Enum(0U),
+    )
+    match origin {
+      Some(o) =>
+        match read_ext_object(o, "bili.elem") {
+          Some(m) => {
+            match m.get("like_count") {
+              Some(@json.Json::Number(n, ..)) => like_count = n.to_int64()
+              _ => ()
+            }
+            match ext_int(m, "dm_from") {
+              Some(v) =>
+                dm_from = @bilidm.DmFromType::from_enum(@lib.Enum(v.to_uint()))
+              None => ()
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
+    let content = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::Native(data) => bytes_to_string(data)
+          _ => ""
+        }
+      None => ""
+    }
+    let (size_px, color_argb) = match d.appearance {
+      Some(a) =>
+        match a.font {
+          Some(f) => (f.size_px, f.color_argb)
+          None => (None, None)
+        }
+      None => (None, None)
+    }
+    let mid_hash = match d.author {
+      Some(a) =>
+        match a.id {
+          Some(id) => id.id
+          None => ""
+        }
+      None => ""
+    }
+    let oid : Int64 = match origin {
+      Some(o) =>
+        match o.source_media {
+          Some(m) =>
+            match @sem.parse_int64_str(m.media_id) {
+              Some(v) => v
+              None => 0L
+            }
+          None => 0L
+        }
+      None => 0L
+    }
+    let dmid : Int64 = match @sem.parse_int64_str(r.id) {
+      Some(v) => v
+      None => 0L
+    }
+    elems.push({
+      id: dmid,
+      progress: match d.time {
+        Some(t) => t.position_ms.to_int()
+        None => 0
+      },
+      mode,
+      fontsize: match size_px {
+        Some(v) => v.to_int()
+        None => 25
+      },
+      color: match color_argb {
+        Some(v) => v
+        None => 16777215U
+      },
+      mid_hash,
+      content,
+      ctime: match d.send_time {
+        Some(ts) => ts.seconds
+        None => 0L
+      },
+      weight: match weight_by_record.get(r.id) {
+        Some(w) => w.to_int()
+        None => 0
+      },
+      action: "",
+      pool,
+      id_str: r.id,
+      attr,
+      like_count,
+      animation: "",
+      extra: "",
+      colorful: @bilidm.DmColorfulType::from_enum(@lib.Enum(0U)),
+      type_: 1,
+      oid,
+      dm_from,
+      danany_ext,
+      danany_lossy,
+    })
+  }
+  // dan-any v3 产品标记（对齐 v2 tip 结构，便于后续自动迁移）
+  let mut chatid = ""
+  for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) =>
+        match o.source_media {
+          Some(m) => if chatid == "" { chatid = m.media_id }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  let reply : @bilidm.DmSegMobileReply = {
+    elems,
+    state: 0,
+    ai_flag: None,
+    segment_rules: [],
+    colorful_src: [],
+    context_src: "",
+    danany_client: Some(
+      @sem.danany_client_json(
+        "dan-any.transformer.bili-pb",
+        PB_ADAPTER_VERSION,
+        chatid,
+      ),
+    ),
+  }
+  let buf : @buffer.Buffer = Buffer()
+  reply.write(buf)
+  buf.to_bytes()
+}

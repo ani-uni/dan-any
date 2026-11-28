@@ -1,17 +1,20 @@
 // DanUni v2 PB 导出 Transformer：records → ListDanResponse → binpb。
 
 ///|
+#derive(Eq)
 pub struct DanuniV2PbTransformer {
   default_domain : String
-} derive(Eq)
-
-///|
-pub fn DanuniV2PbTransformer::new() -> Self {
-  { default_domain: "danuni" }
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(self) {
+pub fn DanuniV2PbTransformer::new() -> Self {
+  { default_domain: "danuni", }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(
+  self,
+) {
   {
     id: "dan-any.transformer.danuni-v2-pb",
     version: PB_ADAPTER_VERSION,
@@ -34,7 +37,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
       }
     }
   }
-  let weight_by_record : Map[String, UInt] = Map::new()
+  let weight_by_record : Map[String, UInt32] = Map::new()
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
@@ -45,7 +48,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
   for r in batch.records {
     danmakus.push(record_to_pb(self, r, origin_by_record, weight_by_record))
   }
-  let resp : @danuniv1.ListDanResponse = { danmakus }
+  let resp : @danuniv1.ListDanResponse = { danmakus, }
   let buf : @buffer.Buffer = Buffer()
   resp.write(buf)
   buf.to_bytes()
@@ -56,11 +59,14 @@ fn record_to_pb(
   t : DanuniV2PbTransformer,
   r : @v3.DanmakuRecord,
   origin_by_record : Map[String, @v3.OriginRecord],
-  weight_by_record : Map[String, UInt],
+  weight_by_record : Map[String, UInt32],
 ) -> @danuniv1.Danmaku raise {
   let d = match r.data {
     Some(d) => d
-    None => raise @adapter_api.AdapterError::MalformedInput("record 缺少 data: \{r.id}")
+    None =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "record 缺少 data: \{r.id}",
+      )
   }
   // 扩展还原
   let mut extra_json : @json.Json? = None
@@ -70,7 +76,9 @@ fn record_to_pb(
   match origin_by_record.get(r.id) {
     Some(o) => {
       match o.fidelity {
-        Some(f) => sem_lossy = f.semantic_fidelity == @v3.FIDELITY_PARTIAL || f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
+        Some(f) =>
+          sem_lossy = f.semantic_fidelity == @v3.FIDELITY_PARTIAL ||
+            f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
         None => ()
       }
       for ext in o.extensions {
@@ -190,12 +198,14 @@ fn record_to_pb(
   }
 }
 
-///| v2 mode 数字 → PB Mode 枚举
-fn pb_mode(mode : Int) -> @danuniv1.Mode raise {
+///|
+/// v2 mode 数字 → PB Mode 枚举
+fn pb_mode(mode : Int32) -> @danuniv1.Mode raise {
   @danuniv1.Mode::from_enum(@lib.Enum(mode.to_uint()))
 }
 
-///| v2 pool 数字 → PB Pool 枚举
-fn pb_pool(pool : Int) -> @danuniv1.Pool raise {
+///|
+/// v2 pool 数字 → PB Pool 枚举
+fn pb_pool(pool : Int32) -> @danuniv1.Pool raise {
   @danuniv1.Pool::from_enum(@lib.Enum(pool.to_uint()))
 }

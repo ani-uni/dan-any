@@ -22,7 +22,11 @@ test "MemoryBlobStore：内容寻址去重（同内容 put 不产生新身份）
 ///|
 test "MemoryBlobStore：不存在 → 结构化 BlobNotFound" {
   let store = MemoryBlobStore::new()
-  let result : Result[Bytes, Error] = try Ok(BlobStore::get(store, Bytes::make(32, b'\x00')) ) catch { e => Err(e) }
+  let result : Result[Bytes, Error] = Ok(
+    BlobStore::get(store, Bytes::make(32, b'\x00')),
+  ) catch {
+    e => Err(e)
+  }
   assert_true(result is Err(_))
 }
 
@@ -34,7 +38,9 @@ test "MemoryBlobStore：身份与内容不符 → 结构化 DigestMismatch" {
   let sha = BlobStore::put(store, data)
   // 模拟存储损坏：直接改 map（MemoryBlobStore 是测试实现，可注入损坏）
   store.blobs[@crypto.bytes_to_hex_string(sha)] = Bytes::from_array([0x02])
-  let result : Result[Bytes, Error] = try Ok(BlobStore::get(store, sha)) catch { e => Err(e) }
+  let result : Result[Bytes, Error] = Ok(BlobStore::get(store, sha)) catch {
+    e => Err(e)
+  }
   assert_true(result is Err(_))
 }
 
@@ -44,6 +50,6 @@ test "Blob digest helper：blob_digest 与 verify_blob 一致" {
   let d = @digest.blob_digest(data)
   assert_eq(d.algorithm, "sha256")
   assert_true(@digest.verify_blob(data, d))
-  let wrong : @v3.Digest = { ..d, value: Bytes::make(32, b'\x00') }
+  let wrong : @v3.Digest = { ..d, value: Bytes::make(32, b'\x00'), }
   assert_true(!@digest.verify_blob(data, wrong))
 }

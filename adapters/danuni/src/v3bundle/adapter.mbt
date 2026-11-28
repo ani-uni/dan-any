@@ -1,35 +1,38 @@
 // DanUni v3 原生适配器：DanmakuBundle ↔ ImportBatch 直通。
 // v3 bundle 即 danany.v3 交换容器；导入时逐条语义验证（计划 §6.1）。
 
+///|
 pub const DANUNI_V3_ID : String = "dan-any.adapter.danuni-v3-bundle"
+
+///|
 const V3_ADAPTER_VERSION : String = "0.1.0"
 
 ///|
+#derive(Eq)
 pub struct DanuniV3BundleAdapter {
-  ///| 是否对导入的记录强制执行语义验证（默认 true）
+  /// 是否对导入的记录强制执行语义验证（默认 true）
   validate : Bool
-} derive(Eq)
+}
 
 ///|
 pub fn DanuniV3BundleAdapter::new() -> Self {
-  { validate: true }
+  { validate: true, }
 }
 
 ///|
-pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn info(self) {
-  {
-    id: DANUNI_V3_ID,
-    version: V3_ADAPTER_VERSION,
-    format: "danuni.v3.bundle",
-  }
+pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn info(
+  self,
+) {
+  { id: DANUNI_V3_ID, version: V3_ADAPTER_VERSION, format: "danuni.v3.bundle", }
 }
 
-///| 检测：整体解码成功即候选
+///|
+/// 检测：整体解码成功即候选
 pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
-  let r : Result[Bool, Error] = try Ok(
+  let r : Result[Bool, Error] = Ok(
     match @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) {
       _ => true
     },
@@ -70,18 +73,21 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
 }
 
 ///|
+#derive(Eq)
 pub struct DanuniV3BundleTransformer {
-  ///| 导出 bundle 的标题（可选）
+  /// 导出 bundle 的标题（可选）
   title : String?
-} derive(Eq)
-
-///|
-pub fn DanuniV3BundleTransformer::new() -> Self {
-  { title: None }
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn info(self) {
+pub fn DanuniV3BundleTransformer::new() -> Self {
+  { title: None, }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn info(
+  self,
+) {
   {
     id: "dan-any.transformer.danuni-v3-bundle",
     version: V3_ADAPTER_VERSION,
@@ -95,11 +101,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn e
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   let bundle : @v3.DanmakuBundle = {
-    header: Some({
-      format_version: 1U,
-      title: self.title,
-      media: [],
-    }),
+    header: Some({ format_version: 1U, title: self.title, media: [], }),
     records: batch.records,
     origins: batch.origins,
     origin_links: batch.origin_links,

@@ -4,7 +4,7 @@
 test "v3 bundle 导入导出直通 + 验证闸门" {
   // 构造 bundle（复用 v2json 导入产物 → v3 transformer 导出）
   let v2_bytes = utf8_of(
-    "[{\"SOID\":\"123456@bilibili\",\"progress\":65000,\"mode\":0,\"fontsize\":25,\"color\":16777215,\"senderID\":\"midhash-x@bilibili\",\"content\":\"v3 直通\",\"ctime\":\"2023-01-01T12:00:00.000Z\",\"weight\":8,\"pool\":1,\"attr\":[\"Protect\"],\"platform\":\"bilibili\",\"DMID\":\"rec-v3-1\"}]",
+    "[{\"SOID\":\"123456@bili\",\"progress\":65000,\"mode\":0,\"fontsize\":25,\"color\":16777215,\"senderID\":\"midhash-x@bili\",\"content\":\"v3 直通\",\"ctime\":\"2023-01-01T12:00:00.000Z\",\"weight\":8,\"pool\":1,\"attr\":[\"Protect\"],\"platform\":\"bili\",\"DMID\":\"rec-v3-1\"}]",
   )
   let v2a : &@adapter_api.DanmakuAdapter = @v2json.DanuniV2JsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -29,14 +29,17 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
   let bad_record : @v3.DanmakuRecord = {
     id: "bad-1",
     data: Some({
-      time: Some({ position_ms: 1U, duration_ms: None }),
+      time: Some({ position_ms: 1U, duration_ms: None, }),
       author: None,
       classification: None,
       appearance: None,
-      content: Some({ body: @v3.DanmakuContent_Body::NotSet }),
+      content: Some({ body: @v3.DanmakuContent_Body::NotSet, }),
       send_time: None,
     }),
-    content_digest: Some({ algorithm: "sha256", value: Bytes::make(32, b'\x00') }),
+    content_digest: Some({
+      algorithm: "sha256",
+      value: Bytes::make(32, b'\x00'),
+    }),
   }
   let bad_batch : @v3.ImportBatch = {
     records: [bad_record],
@@ -47,7 +50,7 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     weight_signals: [],
   }
   let bad_bundle = v3t.export_bytes(bad_batch)
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.ImportBatch, Error] = Ok(
     v3a.import_bytes(bad_bundle, idp),
   ) catch {
     e => Err(e)

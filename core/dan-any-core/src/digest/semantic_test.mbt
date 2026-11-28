@@ -1,22 +1,24 @@
 // Semantic Digest 测试（计划 §9 P2 验收：相同语义跨语言一致；不受来源/导入时间/weight 影响）
 
-///| 语义样例 A：最小弹幕
+///|
+/// 语义样例 A：最小弹幕
 fn danmaku_min() -> @v3.Danmaku {
   {
-    time: Some({ position_ms: 1000U, duration_ms: None }),
+    time: Some({ position_ms: 1000U, duration_ms: None, }),
     author: None,
     classification: None,
     appearance: None,
-    content: Some({ body: @v3.DanmakuContent_Body::Text("hi") }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("hi"), }),
     send_time: None,
   }
 }
 
-///| 语义样例 B：全字段（含中文、tags、send_time、font）
+///|
+/// 语义样例 B：全字段（含中文、tags、send_time、font）
 fn danmaku_full() -> @v3.Danmaku {
   {
-    time: Some({ position_ms: 123456U, duration_ms: Some(4000U) }),
-    author: Some({ id: Some({ domain: "bili", id: "midhash-x" }) }),
+    time: Some({ position_ms: 123456U, duration_ms: Some(4000U), }),
+    author: Some({ id: Some({ domain: "bili", id: "midhash-x", }), }),
     classification: Some({
       tags: [@v3.Tag::TAG_ADVANCED, @v3.Tag::TAG_SUBTITLE],
     }),
@@ -29,8 +31,8 @@ fn danmaku_full() -> @v3.Danmaku {
         bold: Some(true),
       }),
     }),
-    content: Some({ body: @v3.DanmakuContent_Body::Text("你好弹幕") }),
-    send_time: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0 }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("你好弹幕"), }),
+    send_time: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0, }),
   }
 }
 
@@ -59,7 +61,11 @@ test "语义不变 → digest 不变：tags 乱序、重复不影响" {
   let shuffled : @v3.Danmaku = {
     ..a,
     classification: Some({
-      tags: [@v3.Tag::TAG_SUBTITLE, @v3.Tag::TAG_ADVANCED, @v3.Tag::TAG_ADVANCED],
+      tags: [
+        @v3.Tag::TAG_SUBTITLE,
+        @v3.Tag::TAG_ADVANCED,
+        @v3.Tag::TAG_ADVANCED,
+      ],
     }),
   }
   assert_eq(semantic_digest(a).value, semantic_digest(shuffled).value)
@@ -69,12 +75,12 @@ test "语义不变 → digest 不变：tags 乱序、重复不影响" {
 test "语义字段任一变化 → digest 变化（投影覆盖性检查）" {
   let base = danmaku_full()
   let cases : Array[@v3.Danmaku] = [
-    { ..base, time: Some({ position_ms: 123457U, duration_ms: Some(4000U) }) },
-    { ..base, time: Some({ position_ms: 123456U, duration_ms: None }) },
-    { ..base, author: None },
+    { ..base, time: Some({ position_ms: 123457U, duration_ms: Some(4000U), }), },
+    { ..base, time: Some({ position_ms: 123456U, duration_ms: None, }), },
+    { ..base, author: None, },
     {
       ..base,
-      author: Some({ id: Some({ domain: "bili", id: "midhash-y" }) }),
+      author: Some({ id: Some({ domain: "bili", id: "midhash-y", }), }),
     },
     {
       ..base,
@@ -95,12 +101,12 @@ test "语义字段任一变化 → digest 变化（投影覆盖性检查）" {
         }),
       }),
     },
-    { ..base, classification: Some({ tags: [] }) },
+    { ..base, classification: Some({ tags: [], }), },
     {
       ..base,
-      content: Some({ body: @v3.DanmakuContent_Body::Text("你好弹幕 ") }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text("你好弹幕 "), }),
     },
-    { ..base, send_time: None },
+    { ..base, send_time: None, },
   ]
   let base_digest = semantic_digest(base).value
   for c in cases {

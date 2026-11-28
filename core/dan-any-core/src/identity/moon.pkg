@@ -1,4 +1,4 @@
 import {
   "moonbitlang/protobuf" @lib,
-  "moonbitlang/x/crypto" @crypto
+  "moonbitlang/x/crypto",
 }

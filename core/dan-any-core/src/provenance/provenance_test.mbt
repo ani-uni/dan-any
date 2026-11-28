@@ -1,12 +1,13 @@
 // Provenance 测试（计划 §9 P2：可追溯完整输入文件及原始记录；有损记录可查询）
 
-///| 来源样例
+///|
+/// 来源样例
 fn origin_lossy(id : String) -> @v3.OriginRecord {
   {
     id,
     platform: "bilibili",
     format: "bilibili.xml",
-    source_media: Some({ platform: "bilibili", media_id: "BV1xx" }),
+    source_media: Some({ platform: "bilibili", media_id: "BV1xx", }),
     source_danmaku: None,
     source_author: None,
     adapter_id: "dan-any.bilibili-xml",
@@ -21,6 +22,7 @@ fn origin_lossy(id : String) -> @v3.OriginRecord {
   }
 }
 
+///|
 fn origin_exact(id : String) -> @v3.OriginRecord {
   {
     id,
@@ -47,11 +49,11 @@ test "records_with_loss：有损来源被查出，无损来源不误报" {
   let links : Array[@v3.OriginLink] = [
     {
       record_id: "rec-a",
-      origins: [{ origin_id: "o-lossy", locator: None, raw: None }],
+      origins: [{ origin_id: "o-lossy", locator: None, raw: None, }],
     },
     {
       record_id: "rec-b",
-      origins: [{ origin_id: "o-clean", locator: None, raw: None }],
+      origins: [{ origin_id: "o-clean", locator: None, raw: None, }],
     },
   ]
   assert_eq(records_with_loss(origins, links), ["rec-a"])
@@ -64,8 +66,8 @@ test "records_with_loss：多来源去重" {
     {
       record_id: "rec-a",
       origins: [
-        { origin_id: "o-1", locator: None, raw: None },
-        { origin_id: "o-2", locator: None, raw: None },
+        { origin_id: "o-1", locator: None, raw: None, },
+        { origin_id: "o-2", locator: None, raw: None, },
       ],
     },
   ]
@@ -112,7 +114,7 @@ test "端到端追溯：record → link → origin → locator 定位原始记�
               length: 3UL,
             }),
           }),
-          raw: Some({ sha256: sha, size_bytes: Some(3UL) }),
+          raw: Some({ sha256: sha, size_bytes: Some(3UL), }),
         },
       ],
     },

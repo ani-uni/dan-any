@@ -1,7 +1,7 @@
 pkgtype(kind: "foreign_library")
 
 import {
-  "ani-uni/dan-any-proto/danany/v3/poc" @poc,
+  "ani-uni/dan-any-proto/danany/v3/poc",
   "moonbitlang/protobuf" @lib,
-  "moonbitlang/core/buffer" @buffer
+  "moonbitlang/core/buffer",
 }

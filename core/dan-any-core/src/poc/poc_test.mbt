@@ -1,14 +1,16 @@
 // P0 PoC 测试：工具链与类型映射验证（计划 §10）。
 // 这些测试同时跑 Native/JS/WASM 三目标：moon test --target native/js/wasm
 
-///| 辅助：编码为 Bytes
+///|
+/// 辅助：编码为 Bytes
 fn encode_record(msg : @poc.TestRecord) -> Bytes raise {
   let buf : @buffer.Buffer = (Buffer() : @buffer.Buffer)
   msg.write(buf)
   buf.to_bytes()
 }
 
-///| 辅助：从 Bytes 解码
+///|
+/// 辅助：从 Bytes 解码
 fn decode_record(bytes : Bytes) -> @poc.TestRecord raise {
   @poc.TestRecord::read(@lib.BytesReader::from_bytes(bytes))
 }
@@ -22,7 +24,7 @@ test "全字段往返：编码 → 解码 → 相等（覆盖 string/uint32/opti
     tags: ["a", "b", "字幕"],
     labels: { "lang": "zh", "src": "bili" },
     kind: @poc.TEST_KIND_TEXT,
-    created_at: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0 }),
+    created_at: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0, }),
     content: @poc.TestRecord_Content::Text("你好弹幕"),
   }
   let bytes = encode_record(msg)
@@ -66,7 +68,7 @@ test "oneof NotSet：未设置分支往返保持" {
 
 ///|
 test "optional 存在性：Some(0) 与 None 在 proto3 零值下必须区分" {
-  let encode = (duration_ms : UInt?) => {
+  let encode = (duration_ms : UInt32?) => {
     let msg : @poc.TestRecord = {
       id: "x",
       position_ms: 0U,
@@ -151,7 +153,9 @@ test "畸形输入：length 前缀超过剩余字节必须抛错而非返回半�
   @lib.write_varint(buf, 100UL) // 声明长度 100
   @lib.write_string(buf, "short") // 实际只有 5 字节
   let raw = buf.to_bytes()
-  let result : Result[Unit, Error] = try Ok(decode_record(raw) |> ignore) catch { e => Err(e) }
+  let result : Result[Unit, Error] = Ok(decode_record(raw) |> ignore) catch {
+    e => Err(e)
+  }
   assert_true(result is Err(_))
 }
 
