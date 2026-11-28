@@ -8,4 +8,6 @@ members = [
   "adapters/bili-pb",
   "adapters/ddplay",
   "adapters/baha",
+  "adapters/dplayer",
+  "adapters/artplayer",
 ]

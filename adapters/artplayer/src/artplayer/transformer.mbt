@@ -1,0 +1,255 @@
+// ArtPlayer 弹幕 JSON 导出 Transformer（v2 ArtplayerTransformer 字段序 + 官方 scheme 对齐）。
+//
+// 输出（沿用 v2 包装对象形态，保留根级产物信息位）：
+//   {"dan_any":{"client":"dan-any","impl":"mbt","version":"0.1.0",
+//               "transformer":"dan_any.transformer.artplayer-json","transformer_version":"0.1.0","data":"<playerID>"},
+//    "danmuku":[{"text":"..","time":T,"mode":0|1|2,"color":"#RRGGBB",
+//                "border":B,"style":{..},"id":".."[,"dan_any":".."]}, ...]}
+//
+// 规则（对齐 v2 ArtplayerTransformer，差异见下）：
+// - 字段序：text、time、mode、color、border、style（v2 字面量顺序）+ id（见差异 1）。
+// - time：position_ms → 秒的十进制原文（"65"/"65.5"/"65.012"，v2 `progress/1000`）。
+// - mode：placement_to_mode（Top→1、Bottom→2、其余→0，对齐 v2）。SCROLL_LTR 与
+//   UNSPECIFIED 折叠为 0（插件只认 0/1/2）——格式边界；经 artplayer.extra 有原始
+//   mode 时优先还原（与当前 Placement 一致才采用）。
+// - color：恒 "#"+6 位大写 hex（v2 `#${color.toString(16).toUpperCase()}` 未补零，
+//   "#FF"/"#0" 属缺陷；用户 2026-11-28 baha 同类定案修复）。artplayer.color 原始串
+//   仅作证据保留：若原串可解析且与当前 color_argb 一致，则原样写出（保留
+//   "#RGB" 简写形态）；否则统一重新格式化为 6 位。
+// - border/style：从 artplayer.style 扩展还原（v2 `d.extra?.artplayer?.border/style`）；
+//   无扩展时 border=false、style={}（v2 对 undefined 的产物即如此）。
+// - id：官方 scheme 的 optional `id`（v2 不写）——v3 写记录 id，便于直接还原时
+//   保持记录身份稳定（差异 1）。
+// - 产物客户端信息：根级 dan_any 键（core ClientInfo 唯一口径）。
+// - 格式边界（不可表达，非静默）：send_time 不进导出；size_px 无载体；
+//   SCROLL_LTR 折叠为 mode 0。
+//
+// 反向转换器（2026-11-29 定案，对齐 §22/§23/§27）：
+// - 带 artplayer 来源（OriginRecord.format="artplayer.json"）→ 直接还原，无 dan_any 字段；
+//   其中 v1/v2 升级产物 + 运行时检出有损（is_upgrade_lossy）→ 强制 "lossy" 标记
+// - 无来源记录 → 语义转换：
+//   * Embed（默认）：item.dan_any = hex(序列化 DanmakuRecord)
+//   * Lossy：item.dan_any = "lossy"（重导入被 LossyReimportRejected 拒绝）
+
+///|
+pub const ARTPLAYER_JSON_TRANSFORMER_ID : String = "dan_any.transformer.artplayer-json"
+
+///|
+#derive(Eq, Show)
+pub struct ArtplayerJsonTransformer {
+  /// 无 artplayer 来源记录的语义转换模式
+  embed : @common.ArtplayerEmbedMode
+}
+
+///|
+pub fn ArtplayerJsonTransformer::new() -> Self {
+  { embed: @common.ArtplayerEmbedMode::Embed, }
+}
+
+///|
+/// 指定无来源记录的语义转换模式（Embed/Lossy）
+pub fn ArtplayerJsonTransformer::with_options(
+  embed : @common.ArtplayerEmbedMode,
+) -> Self {
+  { embed, }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: ARTPLAYER_JSON_TRANSFORMER_ID,
+    version: ARTPLAYER_ADAPTER_VERSION,
+    format: "artplayer.json",
+  }
+}
+
+///|
+/// 读取 artplayer 扩展 JSON 对象（缺失/解析失败容忍 → 空对象）
+fn read_ext_object(o : @v3.OriginRecord, payload_type : String) -> Map[String, @json.Json] {
+  let mut found : Map[String, @json.Json] = Map::new()
+  for e in o.extensions {
+    if e.payload_type == payload_type {
+      let r : Result[Unit, Error] = try {
+        match @json.parse(@utf8.decode(e.data.clamped_view())) {
+          @json.Json::Object(m) => found = m
+          _ => ()
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      let _ = r
+    }
+  }
+  found
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  // record_id → origin
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  for link in batch.origin_links {
+    for att in link.origins {
+      for o in batch.origins {
+        if o.id == att.origin_id {
+          origin_by_record[link.record_id] = o
+        }
+      }
+    }
+  }
+  let mut player_id = ""
+  let danmuku : Array[@json.Json] = []
+  for r in batch.records {
+    let d = match r.data {
+      Some(d) => d
+      None => continue
+    }
+    let origin = origin_by_record.get(r.id)
+    // ---- 媒体编号（首个带来源媒体的记录）----
+    match origin {
+      Some(o) =>
+        match o.source_media {
+          Some(m) =>
+            if player_id == "" && m.media_id != "" {
+              player_id = m.media_id
+            }
+          None => ()
+        }
+      None => ()
+    }
+    // ---- 内容 ----
+    let content = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
+          _ => ""
+        }
+      None => ""
+    }
+    // ---- 时间 ----
+    let position_ms = match d.time {
+      Some(t) => t.position_ms
+      None => 0U
+    }
+    let time_json = @json.Json::number(
+      position_ms.to_double() / 1000.0,
+      repr=@common.format_seconds(position_ms),
+    )
+    // ---- 模式（原始值优先，与当前语义一致才采用）----
+    let placement = match d.appearance {
+      Some(a) => a.placement
+      None => @v3.PLACEMENT_UNSPECIFIED
+    }
+    let ext_mode : Int? = match origin {
+      Some(o) =>
+        match read_ext_object(o, @common.ARTPLAYER_EXT_EXTRA).get("mode") {
+          Some(@json.Json::Number(n, ..)) => Some(n.to_int())
+          _ => None
+        }
+      None => None
+    }
+    let mode = match ext_mode {
+      Some(m) =>
+        if @common.mode_to_placement(m) == placement {
+          m
+        } else {
+          @common.placement_to_mode(placement)
+        }
+      None => @common.placement_to_mode(placement)
+    }
+    // ---- 颜色（原始串可解析且与当前 color_argb 一致 → 保留原形态）----
+    let color_argb : UInt32 = match d.appearance {
+      Some(a) =>
+        match a.font {
+          Some(f) =>
+            match f.color_argb {
+              Some(c) => c
+              None => @common.ARTPLAYER_DEF_COLOR
+            }
+          None => @common.ARTPLAYER_DEF_COLOR
+        }
+      None => @common.ARTPLAYER_DEF_COLOR
+    }
+    let raw_color : String? = match origin {
+      Some(o) =>
+        match read_ext_object(o, @common.ARTPLAYER_EXT_COLOR).get("color") {
+          Some(@json.Json::String(s)) => Some(s)
+          _ => None
+        }
+      None => None
+    }
+    let color_str = match raw_color {
+      Some(s) =>
+        match @common.parse_css_hex_color(s) {
+          Some(c) if c == color_argb => s
+          _ => @common.format_hex_color(color_argb)
+        }
+      None => @common.format_hex_color(color_argb)
+    }
+    // ---- border / style（artplayer.style 扩展还原）----
+    let style_ext = match origin {
+      Some(o) => read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
+      None => Map::new()
+    }
+    let border_json : @json.Json = match style_ext.get("border") {
+      Some(@json.Json::True) => @json.Json::boolean(true)
+      _ => @json.Json::boolean(false)
+    }
+    let style_json : @json.Json = match style_ext.get("style") {
+      Some(@json.Json::Object(_) as o) => o
+      _ => @json.Json::empty_object()
+    }
+    // ---- 反向转换器 dan_any 字段 ----
+    let has_artplayer_origin = match origin {
+      Some(o) =>
+        o.platform == @common.ARTPLAYER_PLATFORM && o.format == "artplayer.json"
+      None => false
+    }
+    let dan_any_value : String? = if has_artplayer_origin {
+      match origin {
+        Some(o) if @common.is_upgrade_lossy(o) => Some(@common.ARTPLAYER_LOSSY_FLAG)
+        _ => None
+      }
+    } else {
+      match self.embed {
+        @common.ArtplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
+        @common.ArtplayerEmbedMode::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
+      }
+    }
+    let fields : Array[(String, @json.Json)] = [
+      ("text", @json.Json::string(content)),
+      ("time", time_json),
+      ("mode", @json.Json::number(mode.to_double())),
+      ("color", @json.Json::string(color_str)),
+      ("border", border_json),
+      ("style", style_json),
+      ("id", @json.Json::string(r.id)),
+    ]
+    match dan_any_value {
+      Some(v) => fields.push((@common.ARTPLAYER_DAN_ANY_FIELD, @json.Json::string(v)))
+      None => ()
+    }
+    danmuku.push(jobj(fields))
+  }
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    ARTPLAYER_JSON_TRANSFORMER_ID,
+    ARTPLAYER_ADAPTER_VERSION,
+    player_id,
+  )
+  let info_fields : Array[(String, @json.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @json.Json::string(pair.1)))
+  }
+  let root = jobj([
+    (@dan_any.DAN_ANY_KEY, jobj(info_fields)),
+    ("danmuku", @json.Json::array(danmuku)),
+  ])
+  utf8(root.stringify())
+}
