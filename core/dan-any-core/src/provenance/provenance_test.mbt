@@ -17,6 +17,7 @@ fn origin_lossy(id : String) -> @v3.OriginRecord {
       note: Some("相对字号量化为像素"),
     }),
     imported_at_ms: Some(1764312000000UL),
+    extensions: [],
   }
 }
 
@@ -36,6 +37,7 @@ fn origin_exact(id : String) -> @v3.OriginRecord {
       note: None,
     }),
     imported_at_ms: None,
+    extensions: [],
   }
 }
 

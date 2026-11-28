@@ -1,0 +1,77 @@
+// Adapter / Transformer API（计划 §6.3、§6.4、§9 P3 前三项）。
+//
+// 约束：
+// - Adapter 只接收原始 Bytes，输出 ImportBatch；不写数据库、不合并记录。
+// - 格式检测（detect）只是优化提示，不能替代真正解析。
+// - 导入结果必须包含保真信息（ImportBatch.preservation + OriginRecord.fidelity）。
+// - 原始字节与 decode 同时发生（runtime 会丢弃未知字段，Raw 层兜底）。
+// - 注册表只做显式注册，不扫描自动加载。
+
+///| 适配器元信息
+pub(all) struct AdapterInfo {
+  id : String            // 如 "dan-any.adapter.danuni-v2-json"
+  version : String       // 适配器实现版本
+  format : String        // 格式标识，如 "danuni.v2.json"
+} derive(Eq, Show)
+
+///| 适配器错误（结构化，计划 §6.2）
+pub(all) suberror AdapterError {
+  UnsupportedFormat        // detect 未通过 / 结构不符
+  MalformedInput(String)   // 输入畸形（带定位信息）
+  UnsupportedFeature(String)
+} derive(Eq, Show)
+
+///| 弹幕导入适配器
+pub(open) trait DanmakuAdapter {
+  ///| 元信息
+  info(self : Self) -> AdapterInfo
+  ///| 格式检测（提示性；实现仍须对解析失败返回 MalformedInput）
+  detect(self : Self, bytes : Bytes) -> Bool
+  ///| 原始字节 → ImportBatch。record id 由 Provider 提供（计划 §5.3）。
+  import_bytes(self : Self, bytes : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch raise
+}
+
+///| 导出转换器（Transformer 最小形态；CapabilityReport/严格模式待完整 P3 扩展）
+pub(open) trait DanmakuTransformer {
+  ///| 元信息
+  info(self : Self) -> AdapterInfo
+  ///| ImportBatch（records/origins/links/signals）→ 目标格式字节。
+  ///| 不支持的效果由实现报告（损失报告/异常），不静默丢失。
+  export_bytes(self : Self, batch : @v3.ImportBatch) -> Bytes raise
+}
+
+///| 显式注册表：只注册需要的适配器，不强制加载全部实现（计划 §8）
+pub struct Registry {
+  adapters : Map[String, &DanmakuAdapter]
+}
+
+///|
+pub fn Registry::new() -> Self {
+  { adapters: Map::new() }
+}
+
+///|
+pub fn Registry::register(self : Registry, adapter : &DanmakuAdapter) -> Unit {
+  self.adapters[adapter.info().id] = adapter
+}
+
+///| 按 id 取已注册适配器
+pub fn Registry::get(self : Registry, id : String) -> &DanmakuAdapter? {
+  self.adapters.get(id)
+}
+
+///| 已注册适配器列表（注册序）
+pub fn Registry::list(self : Registry) -> Array[AdapterInfo] {
+  self.adapters.values().map(a => a.info()).collect()
+}
+
+///| 依次尝试所有已注册适配器的 detect，返回首个命中的适配器（无则 None）。
+///| 命中结果仍需以真正解析为准（detect 不可替代解析）。
+pub fn Registry::detect(self : Registry, bytes : Bytes) -> &DanmakuAdapter? {
+  for adapter in self.adapters.values() {
+    if adapter.detect(bytes) {
+      return Some(adapter)
+    }
+  }
+  None
+}

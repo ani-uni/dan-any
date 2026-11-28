@@ -1,0 +1,112 @@
+// DanUni v3 原生适配器：DanmakuBundle ↔ ImportBatch 直通。
+// v3 bundle 即 danany.v3 交换容器；导入时逐条语义验证（计划 §6.1）。
+
+pub const DANUNI_V3_ID : String = "dan-any.adapter.danuni-v3-bundle"
+const V3_ADAPTER_VERSION : String = "0.1.0"
+
+///|
+pub struct DanuniV3BundleAdapter {
+  ///| 是否对导入的记录强制执行语义验证（默认 true）
+  validate : Bool
+} derive(Eq)
+
+///|
+pub fn DanuniV3BundleAdapter::new() -> Self {
+  { validate: true }
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn info(self) {
+  {
+    id: DANUNI_V3_ID,
+    version: V3_ADAPTER_VERSION,
+    format: "danuni.v3.bundle",
+  }
+}
+
+///| 检测：整体解码成功即候选
+pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn detect(
+  self,
+  bytes : Bytes,
+) -> Bool {
+  let r : Result[Bool, Error] = try Ok(
+    match @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) {
+      _ => true
+    },
+  ) catch {
+    _ => Ok(false)
+  }
+  match r {
+    Ok(v) => v
+    Err(_) => false
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  _idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  let bundle = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes))
+  if self.validate {
+    for r in bundle.records {
+      let issues = @validation.validate_record(r)
+      if issues.length() > 0 {
+        raise @adapter_api.AdapterError::MalformedInput(
+          "record \{r.id} 验证失败: \{issues[0].code}@\{issues[0].path}",
+        )
+      }
+    }
+  }
+  {
+    records: bundle.records,
+    origins: bundle.origins,
+    origin_links: bundle.origin_links,
+    attachments: bundle.attachments,
+    preservation: None, // v3 原生数据的保真信息已在 OriginRecord 内
+    weight_signals: bundle.weight_signals,
+  }
+}
+
+///|
+pub struct DanuniV3BundleTransformer {
+  ///| 导出 bundle 的标题（可选）
+  title : String?
+} derive(Eq)
+
+///|
+pub fn DanuniV3BundleTransformer::new() -> Self {
+  { title: None }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn info(self) {
+  {
+    id: "dan-any.transformer.danuni-v3-bundle",
+    version: V3_ADAPTER_VERSION,
+    format: "danuni.v3.bundle",
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let bundle : @v3.DanmakuBundle = {
+    header: Some({
+      format_version: 1U,
+      title: self.title,
+      media: [],
+    }),
+    records: batch.records,
+    origins: batch.origins,
+    origin_links: batch.origin_links,
+    attachments: batch.attachments,
+    weight_signals: batch.weight_signals,
+  }
+  let buf : @buffer.Buffer = Buffer()
+  bundle.write(buf)
+  buf.to_bytes()
+}

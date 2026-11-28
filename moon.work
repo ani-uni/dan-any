@@ -2,4 +2,5 @@ members = [
   "generated/dan-any-proto",
   "core/dan-any-core",
   "bindings/wasm",
+  "adapters/danuni",
 ]

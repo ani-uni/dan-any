@@ -15,11 +15,11 @@ rm -rf generated
 mkdir generated
 ./scripts/generate-proto.sh >/dev/null
 
-# 比对
-if diff -r "$TMP/baseline" generated >/dev/null 2>&1; then
+# 比对（排除 moon build 副产品 pkg.generated.mbti）
+if diff -r -x "pkg.generated.mbti" "$TMP/baseline" generated >/dev/null 2>&1; then
   echo "generated check PASSED: 重新生成产物与基线逐字节一致"
 else
   echo "generated check FAILED: 存在漂移，差异如下："
-  diff -r "$TMP/baseline" generated | head -40
+  diff -r -x "pkg.generated.mbti" "$TMP/baseline" generated | head -40
   exit 1
 fi

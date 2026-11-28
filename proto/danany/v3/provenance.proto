@@ -55,6 +55,8 @@ message OriginRecord {
   string adapter_version = 8;
   FidelitySummary fidelity = 9;
   optional uint64 imported_at_ms = 10; // 导入过程元数据，不参与 Semantic Digest
+  // 平台扩展载荷（计划 §3.11：原始位图/字段、v2 extra/attr/platform 原样存放）
+  repeated ExtensionPayload extensions = 11;
 }
 
 // 标准记录与来源的关联（一条记录可有多个来源）。

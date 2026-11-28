@@ -76,6 +76,7 @@ fn sample_bundle() -> @v3.DanmakuBundle {
           note: None,
         }),
         imported_at_ms: Some(1764312000000UL),
+        extensions: [],
       },
     ],
     origin_links: [
@@ -127,6 +128,7 @@ test "ImportBatch 往返（Adapter 产物形态，含 PreservationReport）" {
       ],
       note: Some("秒级发送时间归一为 Timestamp(nanos=0)"),
     }),
+    weight_signals: [],
   }
   let buf : @buffer.Buffer = Buffer()
   batch.write(buf)

@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+// DanUni v2 的 PB 交换格式（与 v2 仓库 src/utils/proto/src/danuni/danmaku/v1/danmaku.proto 一致）。
+// 这是历史格式契约：package 名与字段号不可变更；仅供 compat Adapter 使用。
+// （service 定义省略——protoc-gen-mbt 不支持 service，导入导出只需消息。）
+package danuni.danmaku.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// 此处作为数字应与danuni库相应类型一一对应
+enum Mode {
+  MODE_NORMAL_UNSPECIFIED = 0;
+  MODE_BOTTOM = 1;
+  MODE_TOP = 2;
+  MODE_REVERSE = 3;
+  MODE_EXT = 4;
+}
+
+// 此处作为数字应与danuni库相应类型一一对应
+enum Pool {
+  POOL_DEF_UNSPECIFIED = 0;
+  POOL_SUB = 1;
+  POOL_ADV = 2;
+  POOL_IX = 3;
+}
+
+message Danmaku {
+  string soid = 1 [json_name = "SOID"];
+  string dmid = 2 [json_name = "DMID"];
+  int32 progress = 3;
+  Mode mode = 4;
+  int32 fontsize = 5;
+  int32 color = 6;
+  string sender_id = 7 [json_name = "senderID"];
+  string content = 8;
+  google.protobuf.Timestamp ctime = 9;
+  int32 weight = 10;
+  Pool pool = 11;
+  repeated string attr = 12;
+  optional string platform = 13;
+  optional string extra_v1 = 14 [deprecated = true];
+  optional string extra = 15;
+}
+
+message ListDanResponse {
+  repeated Danmaku danmakus = 1;
+}

@@ -1,0 +1,201 @@
+// DanUni v2 PB 导出 Transformer：records → ListDanResponse → binpb。
+
+///|
+pub struct DanuniV2PbTransformer {
+  default_domain : String
+} derive(Eq)
+
+///|
+pub fn DanuniV2PbTransformer::new() -> Self {
+  { default_domain: "danuni" }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(self) {
+  {
+    id: "dan-any.transformer.danuni-v2-pb",
+    version: PB_ADAPTER_VERSION,
+    format: "danuni.v2.binpb",
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  for link in batch.origin_links {
+    for att in link.origins {
+      for o in batch.origins {
+        if o.id == att.origin_id {
+          origin_by_record[link.record_id] = o
+        }
+      }
+    }
+  }
+  let weight_by_record : Map[String, UInt] = Map::new()
+  for s in batch.weight_signals {
+    match weight_by_record.get(s.target_record_id) {
+      Some(_) => ()
+      None => weight_by_record[s.target_record_id] = s.value
+    }
+  }
+  let danmakus : Array[@danuniv1.Danmaku] = []
+  for r in batch.records {
+    danmakus.push(record_to_pb(self, r, origin_by_record, weight_by_record))
+  }
+  let resp : @danuniv1.ListDanResponse = { danmakus }
+  let buf : @buffer.Buffer = Buffer()
+  resp.write(buf)
+  buf.to_bytes()
+}
+
+///|
+fn record_to_pb(
+  t : DanuniV2PbTransformer,
+  r : @v3.DanmakuRecord,
+  origin_by_record : Map[String, @v3.OriginRecord],
+  weight_by_record : Map[String, UInt],
+) -> @danuniv1.Danmaku raise {
+  let d = match r.data {
+    Some(d) => d
+    None => raise @adapter_api.AdapterError::MalformedInput("record 缺少 data: \{r.id}")
+  }
+  // 扩展还原
+  let mut extra_json : @json.Json? = None
+  let stored_attr : Array[String] = []
+  let mut platform_str : String? = None
+  let mut sem_lossy = false
+  match origin_by_record.get(r.id) {
+    Some(o) => {
+      match o.fidelity {
+        Some(f) => sem_lossy = f.semantic_fidelity == @v3.FIDELITY_PARTIAL || f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
+        None => ()
+      }
+      for ext in o.extensions {
+        match ext.payload_type {
+          "danuni.v2.extra" =>
+            match @json.parse(bytes_to_string(ext.data)) {
+              parsed => extra_json = Some(parsed)
+            }
+          "danuni.v2.attr" =>
+            match @json.parse(bytes_to_string(ext.data)) {
+              @json.Json::Array(arr) =>
+                for jv in arr {
+                  match jv {
+                    @json.Json::String(s) => stored_attr.push(s)
+                    _ => ()
+                  }
+                }
+              _ => ()
+            }
+          "danuni.v2.platform" => platform_str = Some(bytes_to_string(ext.data))
+          _ => ()
+        }
+      }
+    }
+    None => ()
+  }
+  let placement = match d.appearance {
+    Some(a) => a.placement
+    None => @v3.PLACEMENT_UNSPECIFIED
+  }
+  let is_native = match d.content {
+    Some(c) =>
+      match c.body {
+        @v3.DanmakuContent_Body::Native(_) => true
+        _ => false
+      }
+    None => false
+  }
+  let mode = @common.placement_to_mode(placement, is_native)
+  let tags = match d.classification {
+    Some(c) => c.tags
+    None => []
+  }
+  let (pool, attr) = @common.pool_attr_from_tags(tags, sem_lossy)
+  let attr_names_list = attr
+  for a in stored_attr {
+    if !attr_names_list.contains(a) {
+      attr_names_list.push(a)
+    }
+  }
+  let content = match d.content {
+    Some(c) =>
+      match c.body {
+        @v3.DanmakuContent_Body::Text(text) => text
+        @v3.DanmakuContent_Body::Native(data) => bytes_to_string(data)
+        _ => ""
+      }
+    None => ""
+  }
+  let (size_px, color_argb) = match d.appearance {
+    Some(a) =>
+      match a.font {
+        Some(f) => (f.size_px, f.color_argb)
+        None => (None, None)
+      }
+    None => (None, None)
+  }
+  let soid = match origin_by_record.get(r.id) {
+    Some(o) =>
+      match o.source_danmaku {
+        Some(id) => "\{id.id}@\{id.domain}"
+        None => "anonymous@\{t.default_domain}"
+      }
+    None => "anonymous@\{t.default_domain}"
+  }
+  let sender_id = match d.author {
+    Some(a) =>
+      match a.id {
+        Some(id) => "\{id.id}@\{id.domain}"
+        None => "anonymous@\{t.default_domain}"
+      }
+    None => "anonymous@\{t.default_domain}"
+  }
+  let progress_ms = match d.time {
+    Some(t) => t.position_ms
+    None => 0U
+  }
+  let extra_str = match extra_json {
+    Some(e) => Some(e.stringify())
+    None => None
+  }
+  {
+    soid,
+    dmid: r.id,
+    progress: progress_ms.to_int(),
+    mode: pb_mode(mode),
+    fontsize: match size_px {
+      Some(v) => v.to_int()
+      None => 25
+    },
+    color: match color_argb {
+      Some(v) => v.to_int()
+      None => 16777215
+    },
+    sender_id,
+    content,
+    ctime: d.send_time,
+    weight: match weight_by_record.get(r.id) {
+      Some(w) => w.to_int()
+      None => 0
+    },
+    pool: pb_pool(pool),
+    attr: attr_names_list,
+    platform: platform_str,
+    extra_v1: None,
+    extra: extra_str,
+  }
+}
+
+///| v2 mode 数字 → PB Mode 枚举
+fn pb_mode(mode : Int) -> @danuniv1.Mode raise {
+  @danuniv1.Mode::from_enum(@lib.Enum(mode.to_uint()))
+}
+
+///| v2 pool 数字 → PB Pool 枚举
+fn pb_pool(pool : Int) -> @danuniv1.Pool raise {
+  @danuniv1.Pool::from_enum(@lib.Enum(pool.to_uint()))
+}

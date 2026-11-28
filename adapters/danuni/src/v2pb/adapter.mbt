@@ -1,0 +1,290 @@
+// DanUni v2 PB 适配器（danuni.danmaku.v1.ListDanResponse，格式契约见 v2 仓库）。
+// 导入：binpb → ImportBatch（extra_v1 自动迁移）；导出：records → binpb。
+// 保真：原始 binpb 字节内嵌附件（EXACT_BYTE）；extra JSON 原样进扩展载荷。
+
+pub const DANUNI_V2_PB_ID : String = "dan-any.adapter.danuni-v2-pb"
+const DANUNI_PB_IMPORT_ALGO : String = "danuni.v2.import"
+const PB_ADAPTER_VERSION : String = "0.1.0"
+
+///|
+pub struct DanuniV2PbAdapter {
+  default_domain : String
+} derive(Eq)
+
+///|
+pub fn DanuniV2PbAdapter::new() -> Self {
+  { default_domain: "danuni" }
+}
+
+///|
+fn bytes_to_string(b : Bytes) -> String raise {
+  @utf8.decode(b.clamped_view())
+}
+
+///|
+fn utf8(s : String) -> Bytes {
+  @utf8.encode(s)
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn info(self) {
+  {
+    id: DANUNI_V2_PB_ID,
+    version: PB_ADAPTER_VERSION,
+    format: "danuni.v2.binpb",
+  }
+}
+
+///| 检测：尝试整体解码 ListDanResponse 成功即视为候选
+pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn detect(
+  self,
+  bytes : Bytes,
+) -> Bool {
+  let r : Result[Bool, Error] = try Ok(
+    match @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes)) {
+      _ => true
+    },
+  ) catch {
+    _ => Ok(false)
+  }
+  match r {
+    Ok(v) => v
+    Err(_) => false
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  let resp = @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes))
+  let records : Array[@v3.DanmakuRecord] = []
+  let origins : Array[@v3.OriginRecord] = []
+  let links : Array[@v3.OriginLink] = []
+  let signals : Array[@v3.WeightSignal] = []
+  let losses : Array[@v3.FieldLoss] = []
+  let notes : Array[String] = []
+  // v1 检测（v2 DanuniPbAdapter）：任一条目携带 extra_v1
+  let is_v1 = resp.danmakus.iter().any(d => d.extra_v1 is Some(_))
+  if is_v1 {
+    notes.push("检测到 DanUni v1 特征（extra_v1）：DMID 重新生成，extra 迁移")
+  }
+  let mut index = 0
+  for d in resp.danmakus {
+    // ---- 枚举数值（PB Mode/Pool 与 JSON 数字编码同映射）----
+    let mode = d.mode.to_enum().0.to_int()
+    let pool = d.pool.to_enum().0.to_int()
+    let attr_names = d.attr
+    let fontsize = d.fontsize.to_uint()
+    let color = d.color.to_uint()
+    let content = d.content
+    let soid_str = if d.soid.is_empty() {
+      "anonymous@\{self.default_domain}"
+    } else {
+      d.soid
+    }
+    let sender_str = if d.sender_id.is_empty() {
+      "anonymous@\{self.default_domain}"
+    } else {
+      d.sender_id
+    }
+    // extra：优先 v2 extra；extra_v1 → 迁移
+    let mut extra_json : @json.Json? = None
+    match d.extra {
+      Some(s) =>
+        match @json.parse(s) {
+          parsed => extra_json = Some(parsed)
+        }
+      None => ()
+    }
+    match d.extra_v1 {
+      Some(s) =>
+        match @json.parse(s) {
+          @json.Json::Object(m) => {
+            // migrateToV2Extra：bili.dmid/mid 数字 → 字符串
+            let fixed : Map[String, @json.Json] = Map::new()
+            for k, v in m {
+              if k == "bili" {
+                match v {
+                  @json.Json::Object(bili) => {
+                    let b2 : Map[String, @json.Json] = Map::new()
+                    for bk, bv in bili {
+                      if bk == "dmid" || bk == "mid" {
+                        match bv {
+                          @json.Json::Number(n, ..) => b2[bk] = @json.Json::string(n.to_string())
+                          other => b2[bk] = other
+                        }
+                      } else {
+                        b2[bk] = bv
+                      }
+                    }
+                    fixed[k] = @json.Json::object(b2)
+                  }
+                  other => fixed[k] = other
+                }
+              } else {
+                fixed[k] = v
+              }
+            }
+            extra_json = Some(@json.Json::object(fixed))
+          }
+          _ => {
+            losses.push({
+              field_path: "[\{index}].extra_v1",
+              reason: "extra_v1 解析失败，已丢弃",
+            })
+          }
+        }
+      None => ()
+    }
+    // modeExtCheck
+    let mut final_mode = mode
+    if @common.mode_ext_check(mode, extra_json) {
+      final_mode = 4
+      notes.push("[\{index}] modeExtCheck 强制 Ext")
+    }
+    // ---- 身份 ----
+    let (soid_id, soid_domain) = match @common.parse_uni_id(soid_str) {
+      Some(pair) => pair
+      None => (soid_str, self.default_domain)
+    }
+    let origin_id = @identity.origin_id_v1(soid_domain, danmaku_id=soid_id)
+    let record_id = if is_v1 || d.dmid.is_empty() {
+      idp.new_record_id()
+    } else {
+      d.dmid
+    }
+    // ---- 语义体 ----
+    let content_body = if final_mode == 4 {
+      @v3.DanmakuContent_Body::Native(utf8(content))
+    } else {
+      @v3.DanmakuContent_Body::Text(content)
+    }
+    let tags = @common.tags_from_pool_attr(pool, attr_names)
+    if final_mode == 4 {
+      tags.push(@v3.Tag::TAG_ADVANCED)
+    }
+    let data : @v3.Danmaku = {
+      time: Some({ position_ms: d.progress.to_uint(), duration_ms: None }),
+      author: Some({ id: Some(json_identifier(sender_str, self.default_domain)) }),
+      classification: Some({ tags }),
+      appearance: Some({
+        placement: @common.mode_to_placement(final_mode),
+        font: Some({
+          size_px: Some(fontsize),
+          color_argb: Some(color),
+          opacity: None,
+          bold: None,
+        }),
+      }),
+      content: Some({ body: content_body }),
+      send_time: d.ctime, // PB 直接携带 Timestamp，无损
+    }
+    records.push({
+      id: record_id,
+      data: Some(data),
+      content_digest: Some(@digest.semantic_digest(data)),
+    })
+    // ---- 来源与扩展 ----
+    let extensions : Array[@v3.ExtensionPayload] = []
+    match extra_json {
+      Some(e) =>
+        extensions.push({
+          platform: soid_domain,
+          payload_type: "danuni.v2.extra",
+          version: 1U,
+          data: utf8(e.stringify()),
+        })
+      None => ()
+    }
+    if attr_names.length() > 0 {
+      let attr_arr = []
+      for n in attr_names {
+        attr_arr.push(@json.Json::string(n))
+      }
+      extensions.push({
+        platform: soid_domain,
+        payload_type: "danuni.v2.attr",
+        version: 1U,
+        data: utf8(@json.Json::array(attr_arr).stringify()),
+      })
+    }
+    match d.platform {
+      Some(p) =>
+        extensions.push({
+          platform: soid_domain,
+          payload_type: "danuni.v2.platform",
+          version: 1U,
+          data: utf8(p),
+        })
+      None => ()
+    }
+    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains("[\{index}]")) {
+      @v3.FIDELITY_PARTIAL
+    } else {
+      @v3.FIDELITY_EXACT_SEMANTIC
+    }
+    origins.push({
+      id: origin_id,
+      platform: soid_domain,
+      format: "danuni.v2.binpb",
+      source_media: None,
+      source_danmaku: Some({ domain: soid_domain, id: soid_id }),
+      source_author: None,
+      adapter_id: DANUNI_V2_PB_ID,
+      adapter_version: PB_ADAPTER_VERSION,
+      fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      }),
+      imported_at_ms: None,
+      extensions,
+    })
+    links.push({
+      record_id,
+      origins: [
+        {
+          origin_id,
+          locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()) }),
+          raw: None,
+        },
+      ],
+    })
+    signals.push({
+      target_record_id: record_id,
+      value: d.weight.to_uint(),
+      algorithm_id: DANUNI_PB_IMPORT_ALGO,
+      algorithm_version: PB_ADAPTER_VERSION,
+      computed_at_ms: None,
+    })
+    index += 1
+  }
+  {
+    records,
+    origins,
+    origin_links: links,
+    attachments: [
+      {
+        sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)),
+        data: bytes,
+      },
+    ],
+    preservation: Some({
+      field_losses: losses,
+      note: Some(notes.join("\n")),
+    }),
+    weight_signals: signals,
+  }
+}
+
+///|
+fn json_identifier(sender_str : String, default_domain : String) -> @v3.Identifier {
+  let (id, domain) = match @common.parse_uni_id(sender_str) {
+    Some(pair) => pair
+    None => (sender_str, default_domain)
+  }
+  { domain, id }
+}

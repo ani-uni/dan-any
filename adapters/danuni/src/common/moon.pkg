@@ -1,0 +1,6 @@
+import {
+  "ani-uni/dan-any-proto/danany/v3" @v3,
+  "ani-uni/dan-any-proto/danuni/danmaku/v1" @danuniv1,
+  "moonbitlang/protobuf/google/protobuf" @protobuf,
+  "moonbitlang/core/json" @json
+}

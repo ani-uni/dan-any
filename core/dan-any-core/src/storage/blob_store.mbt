@@ -9,7 +9,7 @@ pub(all) suberror BlobStoreError {
 }
 
 ///| BlobStore 能力：内容寻址（sha256 为身份）。put 返回内容的 sha256。
-pub trait BlobStore {
+pub(open) trait BlobStore {
   put(self : Self, bytes : Bytes) -> Bytes raise
   get(self : Self, sha256 : Bytes) -> Bytes raise
   exists(self : Self, sha256 : Bytes) -> Bool

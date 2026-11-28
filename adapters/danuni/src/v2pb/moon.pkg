@@ -1,0 +1,15 @@
+import {
+  "ani-uni/dan-any-proto/danany/v3" @v3,
+  "moonbitlang/protobuf" @lib,
+  "ani-uni/dan-any-proto/danuni/danmaku/v1" @danuniv1,
+  "ani-uni/dan-any-core/adapter_api" @adapter_api,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-core/digest" @digest,
+  "ani-uni/dan-any-core/validation" @validation,
+  "ani-uni/dan-any-adapter-danuni/common" @common,
+  "moonbitlang/protobuf/google/protobuf" @protobuf,
+  "moonbitlang/core/json" @json,
+  "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/x/crypto" @crypto
+}

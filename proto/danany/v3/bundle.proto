@@ -42,4 +42,5 @@ message ImportBatch {
   repeated OriginLink origin_links = 3;
   repeated BlobAttachment attachments = 4;
   PreservationReport preservation = 5;
+  repeated WeightSignal weight_signals = 6; // v2 weight 等平台分数的落点（2026-11-28 P3 增加）
 }
