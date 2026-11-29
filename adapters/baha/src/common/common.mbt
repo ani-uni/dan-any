@@ -169,14 +169,7 @@ pub fn parse_hex_color(s : String) -> UInt32? {
 ///|
 /// 0xRRGGBB → "#RRGGBB"（恒 6 位大写 hex；修复 v2 未补零缺陷）
 pub fn format_hex_color(color : UInt32) -> String {
-  let digits : Array[Char] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
-  ]
-  let mut out = "#"
-  for shift in [20, 16, 12, 8, 4, 0] {
-    out = out + digits[((color >> shift) & 0xF).to_int()].to_string()
-  }
-  out
+  @json_ext.format_hex_color(color)
 }
 
 ///|
@@ -224,36 +217,10 @@ pub fn utf8_byte_len(s : String) -> Int {
 // ---------------------------------------------------------------------------
 
 ///|
-/// 数字字符串 → Int64。非法返回 None。
+/// 十进制字符串 → Int64（容忍首尾空白与正负号；空串/含非数字 → None）。
+/// 实现已收拢至 core `json_ext` 包（唯一归属处），此处保留薄转发以免调用点大改。
 pub fn parse_int64_str(s : String) -> Int64? {
-  let t = s.trim().to_string()
-  let len = t.length()
-  if len == 0 {
-    return None
-  }
-  let mut neg = false
-  let mut i = 0
-  match t.get_char(0) {
-    Some('-') => {
-      neg = true
-      i = 1
-    }
-    Some('+') => i = 1
-    _ => ()
-  }
-  if i >= len {
-    return None
-  }
-  let mut v : Int64 = 0L
-  while i < len {
-    match t.get_char(i) {
-      Some(c) if c >= '0' && c <= '9' =>
-        v = v * 10L + (c.to_int() - 48).to_int64()
-      _ => return None
-    }
-    i += 1
-  }
-  Some(if neg { -v } else { v })
+  @json_ext.parse_int64_str(s)
 }
 
 ///|

@@ -100,16 +100,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// JSON 数值 → Int64（容忍数值与数字字符串两种形态；Baha 官方为 number）
 fn json_to_int64(jv : @json.Json?) -> Int64? {
   match jv {
@@ -194,7 +184,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
         _ => ""
       }
       from_dan_any = true
-      let tip_json = jobj([
+      let tip_json = @json_ext.jobj([
         ("meassage", @json.Json::string(tip_message)),
         ("version", @json.Json::string(tip_version)),
         ("data", @json.Json::string(tip_data)),
@@ -312,14 +302,14 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           ext(
             @common.BAHA_PLATFORM,
             @common.BAHA_EXT_ORIGIN_POSITION,
-            jobj([("position", @json.Json::number(restore_position.to_double()))]).stringify(),
+            @json_ext.jobj([("position", @json.Json::number(restore_position.to_double()))]).stringify(),
           ),
         )
         extensions.push(
           ext(
             @common.BAHA_PLATFORM,
             @common.BAHA_EXT_EXTRA,
-            jobj([
+            @json_ext.jobj([
               ("sn", json_number_or_zero(sn_raw)),
               ("userid", @json.Json::string(restore_userid)),
               ("size", @json.Json::number(restore_size.to_double())),
@@ -331,7 +321,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           ext(
             @common.BAHA_PLATFORM,
             @common.BAHA_EXT_RAW_COLOR,
-            jobj([("color", @json.Json::string(restore_color))]).stringify(),
+            @json_ext.jobj([("color", @json.Json::string(restore_color))]).stringify(),
           ),
         )
         match upgrade_tip_ext {
@@ -509,7 +499,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       ext(
         @common.BAHA_PLATFORM,
         @common.BAHA_EXT_EXTRA,
-        jobj([
+        @json_ext.jobj([
           ("sn", json_number_or_zero(sn_raw)),
           ("userid", @json.Json::string(userid)),
           ("size", @json.Json::number(size.to_double())),
@@ -521,14 +511,14 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       ext(
         @common.BAHA_PLATFORM,
         @common.BAHA_EXT_ORIGIN_POSITION,
-        jobj([("position", @json.Json::number(position.to_double()))]).stringify(),
+        @json_ext.jobj([("position", @json.Json::number(position.to_double()))]).stringify(),
       ),
     )
     extensions.push(
       ext(
         @common.BAHA_PLATFORM,
         @common.BAHA_EXT_RAW_COLOR,
-        jobj([("color", @json.Json::string(color_raw))]).stringify(),
+        @json_ext.jobj([("color", @json.Json::string(color_raw))]).stringify(),
       ),
     )
     match upgrade_tip_ext {

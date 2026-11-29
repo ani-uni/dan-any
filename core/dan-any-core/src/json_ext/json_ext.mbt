@@ -1,0 +1,114 @@
+// JSON 小工具：适配器共用的对象构造与扩展载荷读取。
+//
+// 收拢前 `jobj` 在 9 个包里各写一遍、`read_ext_object` 在 6 个包里各写一遍，
+// 内容逐字节相同。放在 core 供各适配器包复用。
+
+///|
+/// 键值对数组 → JSON 对象（保序；重复键后者覆盖前者，与 Map 语义一致）
+pub fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
+  let m : Map[String, @json.Json] = Map([])
+  for pair in fields {
+    m[pair.0] = pair.1
+  }
+  @json.Json::object(m)
+}
+
+///|
+/// 从 origin 的扩展载荷里读出指定 payload_type 的 JSON 对象。
+/// 缺失 / 非对象 / 解析失败 → 空 Map（不抛错，扩展是可选信息）。
+pub fn read_ext_object(
+  o : @v3.OriginRecord,
+  payload_type : String,
+) -> Map[String, @json.Json] {
+  let mut found : Map[String, @json.Json] = Map([])
+  for e in o.extensions {
+    if e.payload_type == payload_type {
+      let r : Result[Unit, Error] = try {
+        match @json.parse(@utf8.decode(e.data.clamped_view())) {
+          @json.Json::Object(m) => found = m
+          _ => ()
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      let _ = r
+    }
+  }
+  found
+}
+
+///|
+/// 从 JSON 对象取字符串（缺失或非字符串 → None）
+pub fn jstr(m : Map[String, @json.Json], key : String) -> String? {
+  match m.get(key) {
+    Some(@json.Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+/// 从 JSON 对象取整数（仅接受 JSON 数字；字符串不解析，与既有实现一致）
+pub fn jint(m : Map[String, @json.Json], key : String) -> Int? {
+  match m.get(key) {
+    Some(@json.Json::Number(n, ..)) => Some(n.to_int())
+    _ => None
+  }
+}
+
+///|
+/// 从 JSON 对象取 Int64（仅接受 JSON 数字；字符串不解析，与既有实现一致）
+pub fn jint64(m : Map[String, @json.Json], key : String) -> Int64? {
+  match m.get(key) {
+    Some(@json.Json::Number(n, ..)) => Some(n.to_int64())
+    _ => None
+  }
+}
+
+///|
+/// 十进制字符串 → Int64（容忍首尾空白与正负号；空串/含非数字 → None）。
+/// 收拢前在 6 个适配器包里各有一份，逻辑一致。
+pub fn parse_int64_str(s : String) -> Int64? {
+  let t = s.trim().to_string()
+  let len = t.length()
+  if len == 0 {
+    return None
+  }
+  let mut neg = false
+  let mut i = 0
+  match t.get_char(0) {
+    Some('-') => {
+      neg = true
+      i = 1
+    }
+    Some('+') => i = 1
+    _ => ()
+  }
+  if i >= len {
+    return None
+  }
+  let mut v : Int64 = 0L
+  while i < len {
+    match t.get_char(i) {
+      Some(c) if c >= '0' && c <= '9' => v = v * 10L + (c.to_int() - 48).to_int64()
+      _ => return None
+    }
+    i += 1
+  }
+  Some(if neg { -v } else { v })
+}
+
+///|
+/// 0xRRGGBB → "#RRGGBB"（恒 6 位大写 hex，含 `#`）。
+/// 收拢前在 baha / artplayer 两个包里各写一份，内容一致。
+/// 注意：iqiyi 的 `format_color_hex` 语义不同（无 `#` 前缀），故未合并。
+pub fn format_hex_color(color : UInt32) -> String {
+  let digits : Array[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+  ]
+  let mut out = "#"
+  for shift in [20, 16, 12, 8, 4, 0] {
+    out = out + digits[((color >> shift) & 0xF).to_int()].to_string()
+  }
+  out
+}

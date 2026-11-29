@@ -91,27 +91,6 @@ fn format_progress_seconds(ms : UInt32) -> String {
 }
 
 ///|
-/// 读取 ddplay 扩展 JSON 对象（缺失/解析失败容忍 → 空对象）
-fn read_ext_object(o : @v3.OriginRecord, payload_type : String) -> Map[String, @json.Json] {
-  let mut found : Map[String, @json.Json] = Map::new()
-  for e in o.extensions {
-    if e.payload_type == payload_type {
-      let r : Result[Unit, Error] = try {
-        match @json.parse(@utf8.decode(e.data.clamped_view())) {
-          @json.Json::Object(m) => found = m
-          _ => ()
-        }
-        Ok(())
-      } catch {
-        _ => Ok(())
-      }
-      let _ = r
-    }
-  }
-  found
-}
-
-///|
 pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -162,7 +141,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
     }
     let orig_mode : Int? = match origin {
       Some(o) =>
-        match read_ext_object(o, @common.DDPLAY_EXT_ORIGIN_MODE).get("mode") {
+        match @json_ext.read_ext_object(o, @common.DDPLAY_EXT_ORIGIN_MODE).get("mode") {
           Some(@json.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -203,7 +182,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
     // ---- 身份还原（cid/uid 优先扩展原始值）----
     let (ext_cid, ext_uid) = match origin {
       Some(o) => {
-        let m = read_ext_object(o, @common.DDPLAY_EXT_EXTRA)
+        let m = @json_ext.read_ext_object(o, @common.DDPLAY_EXT_EXTRA)
         let cid : @json.Json? = m.get("cid")
         let uid : String? = match m.get("uid") {
           Some(@json.Json::String(s)) => Some(s)
@@ -281,7 +260,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
       Some(v) => fields.push((@common.DDPLAY_DAN_ANY_FIELD, v))
       None => ()
     }
-    comments.push(jobj(fields))
+    comments.push(@json_ext.jobj(fields))
   }
   // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
   let info = @common.client_info(
@@ -293,8 +272,8 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
   for pair in info.fields() {
     info_fields.push((pair.0, @json.Json::string(pair.1)))
   }
-  let root = jobj([
-    (@dan_any.DAN_ANY_KEY, jobj(info_fields)),
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
     ("count", @json.Json::number(comments.length().to_double())),
     ("comments", @json.Json::array(comments)),
   ])

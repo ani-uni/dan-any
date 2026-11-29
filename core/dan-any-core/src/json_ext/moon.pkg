@@ -1,0 +1,11 @@
+// JSON 小工具：适配器共用的对象构造与扩展载荷读取。
+//
+// 收拢前分别散落在 9 个包的 `jobj` 与 6 个包的 `read_ext_object`，字节级完全相同；
+// 统一到这里，避免各平台适配器各自维护一份。
+
+import {
+  // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "moonbitlang/core/json" @json,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}

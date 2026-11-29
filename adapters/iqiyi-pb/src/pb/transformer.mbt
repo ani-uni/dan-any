@@ -465,7 +465,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
       for pair in info.fields() {
         pairs_json.push((pair.0, @json.Json::string(pair.1)))
       }
-      let cjson = jobj(pairs_json).stringify()
+      let cjson = @json_ext.jobj(pairs_json).stringify()
       write_string_field(bi_body, 1001, cjson)
       client_written = true
     }

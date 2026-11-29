@@ -90,16 +90,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 对象
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// 官方契约字段号 → 名字（用于扩展里的可读键；未建模的号原样用数字键）
 fn field_name(n : Int) -> String? {
   match n {
@@ -220,7 +210,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
   if seg.client_json is Some(j) {
     notes.push("检测到 dan_any 产物标记（字段 1001）：\{j}")
   }
-  let entry_json = jobj([
+  let entry_json = @json_ext.jobj([
     ("code", @json.Json::string(seg.code)),
     ("sum", @json.Json::string(seg.sum)),
     ("valid_sum", @json.Json::string(seg.valid_sum)),
@@ -634,7 +624,7 @@ fn build_origin_extensions(
     }
   }
   out.push(
-    ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_RAW, jobj(pairs).stringify()),
+    ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_RAW, @json_ext.jobj(pairs).stringify()),
   )
   // userInfo
   let user_pairs : Array[(String, @json.Json)] = []
@@ -653,7 +643,7 @@ fn build_origin_extensions(
   }
   if user_pairs.length() > 0 {
     out.push(
-      ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_USER, jobj(user_pairs).stringify()),
+      ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_USER, @json_ext.jobj(user_pairs).stringify()),
     )
   }
   // minVersion（结构化子消息，必须单独持久化）
@@ -675,7 +665,7 @@ fn build_origin_extensions(
       ext(
         @sem.IQIYI_PLATFORM,
         @sem.IQIYI_EXT_MIN_VERSION,
-        jobj(mv_pairs).stringify(),
+        @json_ext.jobj(mv_pairs).stringify(),
       ),
     )
   }

@@ -42,15 +42,6 @@ fn jnum64(n : Int64) -> @json.Json {
 }
 
 ///|
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
   { platform, payload_type, version: 1U, data: utf8(data), }
 }
@@ -115,7 +106,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     let srcs : Array[@json.Json] = []
     for c in reply.colorful_src {
       srcs.push(
-        jobj([
+        @json_ext.jobj([
           ("type", jnum(c.type_.to_enum().0.to_int())),
           ("src", @json.Json::string(c.src)),
         ]),
@@ -126,7 +117,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
   let seg_meta_ext = ext(
     @sem.BILI_PLATFORM,
     "bili.seg.meta",
-    jobj(meta_fields).stringify(),
+    @json_ext.jobj(meta_fields).stringify(),
   )
   let source_media : @v3.MediaIdentifier? = {
     // oid 以首个 elem 为准（分片内同 oid；跨片导入应分批）
@@ -168,7 +159,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
               ext(
                 @sem.BILI_PLATFORM,
                 "bili.origin_mode",
-                jobj([("mode", jnum(e.mode)), ("pool", jnum(e.pool))]).stringify(),
+                @json_ext.jobj([("mode", jnum(e.mode)), ("pool", jnum(e.pool))]).stringify(),
               ),
             )
             if e.attr != 0 {
@@ -176,7 +167,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
                 ext(
                   @sem.BILI_PLATFORM,
                   "bili.attr",
-                  jobj([("attr", jnum(e.attr))]).stringify(),
+                  @json_ext.jobj([("attr", jnum(e.attr))]).stringify(),
                 ),
               )
             }
@@ -335,7 +326,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       ext(
         @sem.BILI_PLATFORM,
         "bili.origin_mode",
-        jobj([("mode", jnum(e.mode)), ("pool", jnum(e.pool))]).stringify(),
+        @json_ext.jobj([("mode", jnum(e.mode)), ("pool", jnum(e.pool))]).stringify(),
       ),
     )
     if e.attr != 0 {
@@ -343,7 +334,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
         ext(
           @sem.BILI_PLATFORM,
           "bili.attr",
-          jobj([("attr", jnum(e.attr))]).stringify(),
+          @json_ext.jobj([("attr", jnum(e.attr))]).stringify(),
         ),
       )
     }
@@ -368,7 +359,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     }
     if elem_fields.length() > 0 {
       extensions.push(
-        ext(@sem.BILI_PLATFORM, "bili.elem", jobj(elem_fields).stringify()),
+        ext(@sem.BILI_PLATFORM, "bili.elem", @json_ext.jobj(elem_fields).stringify()),
       )
     }
     extensions.push(seg_meta_ext)

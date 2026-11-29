@@ -50,15 +50,6 @@ fn jnum64(n : Int64) -> @json.Json {
 }
 
 ///|
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
   { platform, payload_type, version: 1U, data: utf8(data), }
 }
@@ -77,7 +68,7 @@ fn command_to_json(c : @bilidm.CommandDm) -> @json.Json {
       Err(_) => @json.Json::string(c.extra)
     }
   }
-  jobj([
+  @json_ext.jobj([
     ("id", jnum64(c.id)),
     ("oid", jnum64(c.oid)),
     ("mid", jnum64(c.mid)),
@@ -149,7 +140,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliCommandAdapter with fn import_bytes
   let view_meta_ext = ext(
     @sem.BILI_PLATFORM,
     "bili.view.meta",
-    jobj([
+    @json_ext.jobj([
       ("state", jnum(view.state)),
       ("count", @json.Json::number(view.count.to_double())),
       ("special_dms", @json.Json::array(specials)),
@@ -245,7 +236,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliCommandAdapter with fn import_bytes
         ext(
           @sem.BILI_PLATFORM,
           "bili.attr",
-          jobj([("attr", jnum(c.attr))]).stringify(),
+          @json_ext.jobj([("attr", jnum(c.attr))]).stringify(),
         ),
       )
     }

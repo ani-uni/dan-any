@@ -61,27 +61,6 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn info
 }
 
 ///|
-/// 读取 dplayer 扩展 JSON 对象（缺失/解析失败容忍 → 空对象）
-fn read_ext_object(o : @v3.OriginRecord, payload_type : String) -> Map[String, @json.Json] {
-  let mut found : Map[String, @json.Json] = Map::new()
-  for e in o.extensions {
-    if e.payload_type == payload_type {
-      let r : Result[Unit, Error] = try {
-        match @json.parse(@utf8.decode(e.data.clamped_view())) {
-          @json.Json::Object(m) => found = m
-          _ => ()
-        }
-        Ok(())
-      } catch {
-        _ => Ok(())
-      }
-      let _ = r
-    }
-  }
-  found
-}
-
-///|
 pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -139,7 +118,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
     }
     let ext_type : Int? = match origin {
       Some(o) =>
-        match read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("type") {
+        match @json_ext.read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("type") {
           Some(@json.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -170,7 +149,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
     // ---- 作者（扩展原始值优先）----
     let ext_author : String? = match origin {
       Some(o) =>
-        match read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("author") {
+        match @json_ext.read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("author") {
           Some(@json.Json::String(s)) => Some(s)
           _ => None
         }
@@ -228,8 +207,8 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
   for pair in info.fields() {
     info_fields.push((pair.0, @json.Json::string(pair.1)))
   }
-  let root = jobj([
-    (@dan_any.DAN_ANY_KEY, jobj(info_fields)),
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
     ("code", @json.Json::number(0.0)),
     ("data", @json.Json::array(rows)),
   ])

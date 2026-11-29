@@ -117,16 +117,6 @@ fn jnum(n : Int32) -> @json.Json {
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// 扩展载荷构建
 fn ext(
   platform : String,
@@ -203,7 +193,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         ext(
           "danuni",
           @sem.DAN_ANY_UPGRADE_TIP_TYPE,
-          jobj([
+          @json_ext.jobj([
             ("meassage", @json.Json::string(tip.meassage)),
             ("version", @json.Json::string(tip.version)),
             ("data", @json.Json::string(tip.data)),
@@ -219,7 +209,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     Some({ platform: @sem.BILI_PLATFORM, media_id, })
   }
   // 头部扩展（批内各记录共享同一份内容）
-  let header_ext_data = jobj([
+  let header_ext_data = @json_ext.jobj([
     ("chatserver", @json.Json::string(doc.chatserver)),
     ("mission", @json.Json::string(doc.mission)),
     ("maxlimit", @json.Json::string(doc.maxlimit)),
@@ -254,7 +244,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           ext(
             @sem.BILI_PLATFORM,
             "bili.origin_mode",
-            jobj([
+            @json_ext.jobj([
               ("mode", jnum(seg_to_int(pp.mode_s).unwrap_or(1))),
               ("pool", jnum(seg_to_int(pp.pool_s).unwrap_or(0))),
             ]).stringify(),
@@ -464,7 +454,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       ext(
         @sem.BILI_PLATFORM,
         "bili.origin_mode",
-        jobj([("mode", jnum(mode)), ("pool", jnum(pool))]).stringify(),
+        @json_ext.jobj([("mode", jnum(mode)), ("pool", jnum(pool))]).stringify(),
       ),
     )
     extensions.push(ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data))

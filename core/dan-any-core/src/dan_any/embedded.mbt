@@ -85,56 +85,27 @@ pub fn encode_embedded_bytes(r : @v3.DanmakuRecord) -> Bytes raise {
 }
 
 ///|
-/// hex 编码（小写）
+/// hex 编码（小写）。实现用 moonbitstack/moonbase 的 base16（默认 Kind::Lower）。
 pub fn hex_encode(b : Bytes) -> String {
-  let mut out = ""
-  let n = b.length()
-  let digits : Array[Char] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
-  for i in 0..<n {
-    let v = b[i].to_int()
-    out = out + digits[v >> 4].to_string()
-    out = out + digits[v & 0xF].to_string()
-  }
-  out
+  @base16.encode(b)
 }
 
 ///|
-/// hex（大小写兼容）→ Bytes；长度奇数或含非 hex 字符返回 None
+/// hex（大小写兼容）→ Bytes；长度奇数或含非 hex 字符返回 None。
+/// 语义保留：调用方历史上依赖"容忍首尾空白"，故先 trim 再交给 base16.decode；
+/// base16 对非法输入抛 @moonbase.Malformed，这里转成本包的 None 约定。
 pub fn hex_decode(s : String) -> Bytes? {
   let t = s.trim().to_string()
-  let n = t.length()
-  if n % 2 != 0 {
+  if t.length() % 2 != 0 {
     return None
   }
-  let arr : FixedArray[Byte] = FixedArray::make(n / 2, (0).to_byte())
-  let mut i = 0
-  while i < n {
-    let hi = hex_val_of(t.get_char(i))
-    let lo = hex_val_of(t.get_char(i + 1))
-    match (hi, lo) {
-      (Some(h), Some(l)) => arr[i / 2] = ((h << 4) | l).to_byte()
-      _ => return None
-    }
-    i += 2
+  let decoded : Result[Bytes, Error] = try {
+    Ok(@base16.decode(t))
+  } catch {
+    _ => return None
   }
-  Some(Bytes::from_fixedarray(arr))
-}
-
-///|
-fn hex_val_of(c : Char?) -> Int? {
-  match c {
-    Some(ch) => {
-      let v = ch.to_int()
-      if v >= 48 && v <= 57 {
-        Some(v - 48)
-      } else if v >= 97 && v <= 102 {
-        Some(v - 87)
-      } else if v >= 65 && v <= 70 {
-        Some(v - 55)
-      } else {
-        None
-      }
-    }
-    None => None
+  match decoded {
+    Ok(v) => Some(v)
+    Err(_) => None
   }
 }

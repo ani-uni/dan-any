@@ -71,27 +71,6 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn info(
 }
 
 ///|
-/// 读取 baha 扩展 JSON 对象（缺失/解析失败容忍 → 空对象）
-fn read_ext_object(o : @v3.OriginRecord, payload_type : String) -> Map[String, @json.Json] {
-  let mut found : Map[String, @json.Json] = Map::new()
-  for e in o.extensions {
-    if e.payload_type == payload_type {
-      let r : Result[Unit, Error] = try {
-        match @json.parse(@utf8.decode(e.data.clamped_view())) {
-          @json.Json::Object(m) => found = m
-          _ => ()
-        }
-        Ok(())
-      } catch {
-        _ => Ok(())
-      }
-      let _ = r
-    }
-  }
-  found
-}
-
-///|
 /// 扩展数值读取（容忍数值与数字字符串）
 fn ext_int(m : Map[String, @json.Json], key : String) -> Int? {
   match m.get(key) {
@@ -177,7 +156,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
       None => @v3.PLACEMENT_UNSPECIFIED
     }
     let ext_position : Int? = match origin {
-      Some(o) => ext_int(read_ext_object(o, @common.BAHA_EXT_ORIGIN_POSITION), "position")
+      Some(o) => ext_int(@json_ext.read_ext_object(o, @common.BAHA_EXT_ORIGIN_POSITION), "position")
       None => None
     }
     let position = match ext_position {
@@ -204,7 +183,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
       None => @common.BAHA_DEF_FONTSIZE
     })
     let ext_size : Int? = match origin {
-      Some(o) => ext_int(read_ext_object(o, @common.BAHA_EXT_EXTRA), "size")
+      Some(o) => ext_int(@json_ext.read_ext_object(o, @common.BAHA_EXT_EXTRA), "size")
       None => None
     }
     let size = match ext_size {
@@ -219,7 +198,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
     }
     // ---- sn / userid（扩展原始值优先）----
     let extra = match origin {
-      Some(o) => read_ext_object(o, @common.BAHA_EXT_EXTRA)
+      Some(o) => @json_ext.read_ext_object(o, @common.BAHA_EXT_EXTRA)
       None => Map::new()
     }
     let ext_sn = ext_int(extra, "sn")
@@ -281,7 +260,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
       Some(v) => fields.push((@common.BAHA_DAN_ANY_FIELD, v))
       None => ()
     }
-    danmu.push(jobj(fields))
+    danmu.push(@json_ext.jobj(fields))
   }
   // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
   let info = @common.client_info(
@@ -293,11 +272,11 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
   for pair in info.fields() {
     info_fields.push((pair.0, @json.Json::string(pair.1)))
   }
-  let data = jobj([
+  let data = @json_ext.jobj([
     ("danmu", @json.Json::array(danmu)),
     ("totalCount", @json.Json::number(danmu.length().to_double())),
   ])
-  let root = jobj([(@dan_any.DAN_ANY_KEY, jobj(info_fields)), ("data", data)])
+  let root = @json_ext.jobj([(@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)), ("data", data)])
   utf8(root.stringify())
 }
 

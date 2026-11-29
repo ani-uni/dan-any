@@ -105,16 +105,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// comment.cid → 字符串（官方为 number；容忍字符串形态）
 fn cid_to_string(jv : @json.Json?) -> String {
   match jv {
@@ -208,7 +198,7 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         ext(
           "danuni",
           @common.DAN_ANY_UPGRADE_TIP_TYPE,
-          jobj([
+          @json_ext.jobj([
             ("meassage", @json.Json::string(tip_message)),
             ("version", @json.Json::string(tip_version)),
             ("data", @json.Json::string(tip_data)),
@@ -332,14 +322,14 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
           ext(
             @common.DDPLAY_PLATFORM,
             @common.DDPLAY_EXT_ORIGIN_MODE,
-            jobj([("mode", @json.Json::number(raw_mode.to_double()))]).stringify(),
+            @json_ext.jobj([("mode", @json.Json::number(raw_mode.to_double()))]).stringify(),
           ),
         )
         extensions.push(
           ext(
             @common.DDPLAY_PLATFORM,
             @common.DDPLAY_EXT_EXTRA,
-            jobj([
+            @json_ext.jobj([
               ("cid", cid_json),
               ("uid", @json.Json::string(restore_uid)),
             ])
@@ -519,14 +509,14 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       ext(
         @common.DDPLAY_PLATFORM,
         @common.DDPLAY_EXT_ORIGIN_MODE,
-        jobj([("mode", @json.Json::number(mode.to_double()))]).stringify(),
+        @json_ext.jobj([("mode", @json.Json::number(mode.to_double()))]).stringify(),
       ),
     )
     extensions.push(
       ext(
         @common.DDPLAY_PLATFORM,
         @common.DDPLAY_EXT_EXTRA,
-        jobj([("cid", cid_json), ("uid", @json.Json::string(uid_raw))]).stringify(),
+        @json_ext.jobj([("cid", cid_json), ("uid", @json.Json::string(uid_raw))]).stringify(),
       ),
     )
     match upgrade_tip_ext {

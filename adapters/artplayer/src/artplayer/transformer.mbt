@@ -66,27 +66,6 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn in
 }
 
 ///|
-/// 读取 artplayer 扩展 JSON 对象（缺失/解析失败容忍 → 空对象）
-fn read_ext_object(o : @v3.OriginRecord, payload_type : String) -> Map[String, @json.Json] {
-  let mut found : Map[String, @json.Json] = Map::new()
-  for e in o.extensions {
-    if e.payload_type == payload_type {
-      let r : Result[Unit, Error] = try {
-        match @json.parse(@utf8.decode(e.data.clamped_view())) {
-          @json.Json::Object(m) => found = m
-          _ => ()
-        }
-        Ok(())
-      } catch {
-        _ => Ok(())
-      }
-      let _ = r
-    }
-  }
-  found
-}
-
-///|
 pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -148,7 +127,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
     }
     let ext_mode : Int? = match origin {
       Some(o) =>
-        match read_ext_object(o, @common.ARTPLAYER_EXT_EXTRA).get("mode") {
+        match @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_EXTRA).get("mode") {
           Some(@json.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -178,7 +157,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
     }
     let raw_color : String? = match origin {
       Some(o) =>
-        match read_ext_object(o, @common.ARTPLAYER_EXT_COLOR).get("color") {
+        match @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_COLOR).get("color") {
           Some(@json.Json::String(s)) => Some(s)
           _ => None
         }
@@ -194,7 +173,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
     }
     // ---- border / style（artplayer.style 扩展还原）----
     let style_ext = match origin {
-      Some(o) => read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
+      Some(o) => @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
       None => Map::new()
     }
     let border_json : @json.Json = match style_ext.get("border") {
@@ -235,7 +214,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
       Some(v) => fields.push((@common.ARTPLAYER_DAN_ANY_FIELD, @json.Json::string(v)))
       None => ()
     }
-    danmuku.push(jobj(fields))
+    danmuku.push(@json_ext.jobj(fields))
   }
   // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
   let info = @common.client_info(
@@ -247,8 +226,8 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
   for pair in info.fields() {
     info_fields.push((pair.0, @json.Json::string(pair.1)))
   }
-  let root = jobj([
-    (@dan_any.DAN_ANY_KEY, jobj(info_fields)),
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
     ("danmuku", @json.Json::array(danmuku)),
   ])
   utf8(root.stringify())

@@ -1,4 +1,5 @@
 import {
+  "moonbitstack/moonbase/base16" @base16,
   "ani-uni/dan-any-proto/dan_any/v3" @v3,
   "ani-uni/dan-any-core/digest" @digest,
   "moonbitlang/protobuf" @libpb,

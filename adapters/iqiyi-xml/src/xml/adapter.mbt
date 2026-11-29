@@ -145,16 +145,6 @@ fn ext(
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// 取 bullet 字段文本（缺失 → ""）
 fn f(b : IqiyiXmlBullet, name : String) -> String {
   match b.fields.get(name) {
@@ -182,7 +172,7 @@ fn raw_fields_json(b : IqiyiXmlBullet) -> @json.Json {
       None => ()
     }
   }
-  jobj(pairs)
+  @json_ext.jobj(pairs)
 }
 
 ///|
@@ -233,7 +223,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
         ext(
           "danuni",
           @sem.IQIYI_UPGRADE_TIP_TYPE,
-          jobj([
+          @json_ext.jobj([
             ("meassage", @json.Json::string(tip.meassage)),
             ("version", @json.Json::string(tip.version)),
             ("data", @json.Json::string(tip.data)),
@@ -247,7 +237,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
   let doc_ext : @v3.ExtensionPayload = ext(
     @sem.IQIYI_PLATFORM,
     @sem.IQIYI_EXT_DOC,
-    jobj([
+    @json_ext.jobj([
       ("code", @json.Json::string(doc.code)),
       ("sum", @json.Json::string(doc.sum)),
       ("valid_sum", @json.Json::string(doc.valid_sum)),
@@ -589,7 +579,7 @@ fn restore_origin_extensions(
     }
   }
   out.push(
-    ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_RAW, jobj(raw_pairs).stringify()),
+    ext(@sem.IQIYI_PLATFORM, @sem.IQIYI_EXT_RAW, @json_ext.jobj(raw_pairs).stringify()),
   )
   // userInfo 全量
   let user_pairs : Array[(String, @json.Json)] = []
@@ -604,7 +594,7 @@ fn restore_origin_extensions(
       ext(
         @sem.IQIYI_PLATFORM,
         @sem.IQIYI_EXT_USER,
-        jobj(user_pairs).stringify(),
+        @json_ext.jobj(user_pairs).stringify(),
       ),
     )
   }
@@ -621,7 +611,7 @@ fn restore_origin_extensions(
       ext(
         @sem.IQIYI_PLATFORM,
         @sem.IQIYI_EXT_MIN_VERSION,
-        jobj(mv_pairs).stringify(),
+        @json_ext.jobj(mv_pairs).stringify(),
       ),
     )
   }

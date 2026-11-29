@@ -1,4 +1,5 @@
 import {
+  "ani-uni/dan-any-core/json_ext" @json_ext,
   // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
   "ani-uni/dan-any-proto/dan_any/v3" @v3,
   "ani-uni/dan-any-core/adapter_api" @adapter_api,

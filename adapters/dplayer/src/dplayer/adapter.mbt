@@ -114,16 +114,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// JSON 数值原文（preserve_number_repr 后取 repr；无 repr 回退 Double 最短形态）。
 /// DPlayer time 为秒的浮点数，直接用 Double 会丢十进制原文（计划 §5.2 禁止浮点累计）。
 fn num_text(jv : @json.Json) -> String? {
@@ -237,7 +227,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
         ext(
           "danuni",
           @common.DPLAYER_UPGRADE_TIP_TYPE,
-          jobj([
+          @json_ext.jobj([
             ("meassage", @json.Json::string(tip_message)),
             ("version", @json.Json::string(tip_version)),
             ("data", @json.Json::string(tip_data)),
@@ -334,7 +324,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
           ext(
             @common.DPLAYER_PLATFORM,
             @common.DPLAYER_EXT_EXTRA,
-            jobj([
+            @json_ext.jobj([
               ("type", @json.Json::number(type_raw.to_double())),
               ("author", @json.Json::string(author_raw)),
             ])
@@ -503,7 +493,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
       ext(
         @common.DPLAYER_PLATFORM,
         @common.DPLAYER_EXT_EXTRA,
-        jobj([
+        @json_ext.jobj([
           ("type", @json.Json::number(type_val.to_double())),
           ("author", @json.Json::string(author_raw)),
         ])

@@ -54,15 +54,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// JSON 字段便捷读取
 fn jstr(m : Map[String, @json.Json], key : String) -> String? {
   match m.get(key) {
@@ -322,7 +313,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliUpAdapter with fn import_bytes(
         ext(
           @sem.BILI_PLATFORM,
           "bili.attr",
-          jobj([("attrs", @json.Json::string(bits.to_creator_attr_string()))])
+          @json_ext.jobj([("attrs", @json.Json::string(bits.to_creator_attr_string()))])
             .stringify(),
         ),
       )

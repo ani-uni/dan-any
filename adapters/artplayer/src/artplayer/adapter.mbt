@@ -128,16 +128,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 对象构建辅助
-fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {
-  let m : Map[String, @json.Json] = Map::new()
-  for pair in fields {
-    m[pair.0] = pair.1
-  }
-  @json.Json::object(m)
-}
-
-///|
 /// JSON 数值段 → 字符串原文（time）
 fn num_text(jv : @json.Json) -> String? {
   match jv {
@@ -214,7 +204,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
         ext(
           "danuni",
           @common.ARTPLAYER_UPGRADE_TIP_TYPE,
-          jobj([
+          @json_ext.jobj([
             ("meassage", @json.Json::string(tip_message)),
             ("version", @json.Json::string(tip_version)),
             ("data", @json.Json::string(tip_data)),
@@ -487,7 +477,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       ext(
         @common.ARTPLAYER_PLATFORM,
         @common.ARTPLAYER_EXT_EXTRA,
-        jobj([("mode", @json.Json::number(mode.to_double()))]).stringify(),
+        @json_ext.jobj([("mode", @json.Json::number(mode.to_double()))]).stringify(),
       ),
     )
     match upgrade_tip_ext {
@@ -573,7 +563,7 @@ fn push_style_exts(
       ext(
         @common.ARTPLAYER_PLATFORM,
         @common.ARTPLAYER_EXT_STYLE,
-        jobj([("border", border_json), ("style", style_json)]).stringify(),
+        @json_ext.jobj([("border", border_json), ("style", style_json)]).stringify(),
       ),
     )
   }
@@ -583,7 +573,7 @@ fn push_style_exts(
         ext(
           @common.ARTPLAYER_PLATFORM,
           @common.ARTPLAYER_EXT_COLOR,
-          jobj([("color", @json.Json::string(s))]).stringify(),
+          @json_ext.jobj([("color", @json.Json::string(s))]).stringify(),
         ),
       )
     _ => ()

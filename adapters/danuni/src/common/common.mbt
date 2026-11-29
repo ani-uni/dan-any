@@ -148,65 +148,40 @@ pub fn ts_from_string(s : String) -> @protobuf.Timestamp? {
 }
 
 ///|
-/// ISO8601 UTC 基本解析（YYYY-MM-DDTHH:MM:SS(.fff)?Z）；不支持时区偏移，失败返回 None
+/// ISO8601 UTC 解析（"YYYY-MM-DDTHH:MM:SS(.fff)?Z"）→ Timestamp。
+/// 用 moonbitlang/x/time 的日历实现，不再手写 Hinnant 历法换算。
+/// 手写版只接受 UTC 的 `Z` 结尾；x/time 的 PlainDateTime 同样不支持时区偏移，语义一致。
 fn parse_iso_utc(s : String) -> @protobuf.Timestamp? {
   let len = s.length()
+  // 手写版的形态约束：至少 20 字符且以 Z 结尾（x/time 也要求 ISO，但这里保留
+  // 与 v2 一致的前置判断，避免把 "2026-10-24T19:23:01+08:00" 之类当本地时间解析）
   if len < 20 || s.get_char(len - 1) != Some('Z') {
     return None
   }
-  let num_at = fn(start : Int32, n : Int32) -> Int32? {
-    let v = Ref(0)
-    for i in 0..<n {
-      match s.get_char(start + i) {
-        Some(c) if c >= '0' && c <= '9' =>
-          v.val = v.val * 10 + (c.to_int() - 48)
+  let body = s.substring(end=len - 1)
+  let parsed : Result[@time.PlainDateTime, Error] = try {
+    Ok(@time.PlainDateTime::from_string(body))
+  } catch {
+    _ => return None
+  }
+  match parsed {
+    Ok(pd) => {
+      let zoned : Result[@time.ZonedDateTime, Error] = try {
+        Ok(@time.ZonedDateTime::from_plain(pd, zone=@time.utc_zone))
+      } catch {
         _ => return None
       }
+      match zoned {
+        Ok(z) =>
+          Some({
+            seconds: z.to_unix_second(),
+            nanos: z.nanosecond(),
+          })
+        Err(_) => None
+      }
     }
-    Some(v.val)
+    Err(_) => None
   }
-  guard num_at(0, 4) is Some(year)
-  guard s.get_char(4) == Some('-')
-  guard num_at(5, 2) is Some(month)
-  guard s.get_char(7) == Some('-')
-  guard num_at(8, 2) is Some(day)
-  guard s.get_char(10) == Some('T')
-  guard num_at(11, 2) is Some(hour)
-  guard s.get_char(13) == Some(':')
-  guard num_at(14, 2) is Some(minute)
-  guard s.get_char(16) == Some(':')
-  guard num_at(17, 2) is Some(second)
-  let mut frac_ms = 0
-  if len > 20 && s.get_char(19) == Some('.') {
-    let frac_digits = len - 21 // 排除末尾 Z
-    guard frac_digits >= 1 && frac_digits <= 3
-    guard num_at(20, frac_digits) is Some(frac)
-    let mut f = frac
-    for _ in frac_digits..<3 {
-      f = f * 10
-    }
-    frac_ms = f
-  } else if len != 20 {
-    return None
-  }
-  let days_since_epoch = days_from_civil(year, month, day)
-  let total_seconds = days_since_epoch * 86400 +
-    hour * 3600 +
-    minute * 60 +
-    second
-  Some({ seconds: total_seconds.to_int64(), nanos: frac_ms * 1000000, })
-}
-
-///|
-/// 儒略日数算法（Howard Hinnant days_from_civil），返回 1970-01-01 起的天数
-fn days_from_civil(y : Int32, m : Int32, d : Int32) -> Int32 {
-  let y2 = if m <= 2 { y - 1 } else { y }
-  let era = (if y2 >= 0 { y2 } else { y2 - 399 }) / 400
-  let yoe = y2 - era * 400 // [0, 399]
-  let mp = (m + 9) % 12 // [0, 11]
-  let doy = (153 * mp + 2) / 5 + d - 1 // [0, 365]
-  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy // [0, 146096]
-  era * 146097 + doe - 719468
 }
 
 ///|

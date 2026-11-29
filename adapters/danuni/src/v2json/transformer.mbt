@@ -224,64 +224,24 @@ fn semantic_lossy(f : @v3.FidelitySummary) -> Bool {
 }
 
 ///|
-/// Timestamp → ISO8601 UTC（"YYYY-MM-DDTHH:MM:SS.mmmZ"，与 JS Date.toISOString 对齐）
+/// Timestamp → ISO8601 UTC（"YYYY-MM-DDTHH:MM:SS.mmmZ"，与 JS Date.toISOString 对齐）。
+/// 用 moonbitlang/x/time 的日历格式化，不再手写 Hinnant 历法换算与补零。
+/// x/time 在毫秒为 0 时省略小数部分（输出 "...T12:00:00Z"），而 JS toISOString 恒带
+/// ".mmm"，故此处补零到 3 位，保持与 v2 逐字符一致。
 fn ts_to_iso_utc(ts : @protobuf.Timestamp) -> String raise {
-  let total_seconds = ts.seconds
-  let days = total_seconds / 86400
-  let secs_of_day = total_seconds - days * 86400
-  let (y, m, d) = civil_from_days(days)
-  let hh = secs_of_day / 3600
-  let mm = secs_of_day % 3600 / 60
-  let ss = secs_of_day % 60
-  let ms = ts.nanos / 1000000
-  "\{pad4(y)}-\{pad2(m.to_int64())}-\{pad2(d.to_int64())}T\{pad2(hh)}:\{pad2(mm)}:\{pad2(ss)}.\{pad3(ms)}Z"
-}
-
-///|
-/// Hinnant civil_from_days：1970-01-01 起天数 → (y, m, d)
-fn civil_from_days(z : Int64) -> (Int32, Int32, Int32) {
-  let z2 = z + 719468L
-  let era = (if z2 >= 0 { z2 } else { z2 - 146096L }) / 146097L
-  let doe = z2 - era * 146097L // [0, 146096]
-  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L // [0, 399]
-  let y = yoe + era * 400L
-  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L) // [0, 365]
-  let mp = (5L * doy + 2L) / 153L // [0, 11]
-  let d = doy - (153L * mp + 2L) / 5L + 1L // [1, 31]
-  let m = if mp < 10L { mp + 3L } else { mp - 9L } // [1, 12]
-  let yy = (if m <= 2L { y + 1L } else { y }).to_int()
-  (yy, m.to_int(), d.to_int())
-}
-
-///|
-fn pad2(v : Int64) -> String {
-  if v >= 0 && v < 10 {
-    "0\{v}"
-  } else {
-    "\{v}"
-  }
-}
-
-///|
-fn pad3(v : Int32) -> String {
-  if v >= 0 && v < 10 {
-    "00\{v}"
-  } else if v >= 10 && v < 100 {
-    "0\{v}"
-  } else {
-    "\{v}"
-  }
-}
-
-///|
-fn pad4(v : Int32) -> String {
-  let s = "\{v}"
-  if v >= 0 && v < 10 {
-    "000\{s}"
-  } else if v >= 10 && v < 100 {
-    "00\{s}"
-  } else if v >= 100 && v < 1000 {
-    "0\{s}"
+  let zoned = @time.unix(ts.seconds, nanosecond=ts.nanos, zone=@time.utc_zone)
+  let s = zoned.to_string()
+  // 形态：YYYY-MM-DDTHH:MM:SS[.fff]Z
+  if s.length() > 0 && s.get_char(s.length() - 1) == Some('Z') {
+    let body = s.substring(end=s.length() - 1)
+    let dot = body.find(".")
+    match dot {
+      Some(_) => s
+      None => {
+        // 无小数部分：补 ".000"
+        body + ".000Z"
+      }
+    }
   } else {
     s
   }
