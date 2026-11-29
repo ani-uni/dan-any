@@ -33,4 +33,6 @@ members = [
   "adapters/animeko/common",
   "adapters/animeko/json",
   "adapters/animeko/db",
+  "adapters/aiyifan/common",
+  "adapters/aiyifan/json",
 ]
