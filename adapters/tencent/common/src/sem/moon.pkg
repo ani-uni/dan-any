@@ -1,0 +1,6 @@
+import {
+  "ani-uni/dan-any-core/json_ext" @json_ext,
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-core/dan_any" @dan_any,
+  "moonbitlang/core/json" @jsonlib,
+}

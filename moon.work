@@ -25,4 +25,7 @@ members = [
   "adapters/iqiyi/pb",
   "adapters/mgtv/common",
   "adapters/mgtv/json",
+  "adapters/tencent/common",
+  "adapters/tencent/json",
+  "adapters/tencent/pb",
 ]

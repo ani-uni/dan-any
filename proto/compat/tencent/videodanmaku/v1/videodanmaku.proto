@@ -1,0 +1,545 @@
+syntax = "proto3";
+
+// 腾讯视频（Tencent Video / qqlive）弹幕 PB 契约（tencent.pb）。
+//
+// == 来源与重建依据（2026-11-29）==
+// 官方 APK（`TencentVideo_V9.04.90.32548_20563.apk`，166 041 279 B，2026-11-23）内
+// **没有任何 `.proto` 文件**（`unzip -l | grep '\.proto'` = 0 条），但**有两套官方生成代码**
+// 同时存在，二者字段号逐条一致；本文件即由它们重建：
+//
+//   1) `com.tencent.qqlive.protocol.pb.DMComment`（classes11/24/25，SquareUp Wire）
+//      每个字段都有 `ProtoAdapter.X.encodeWithTag(protoWriter, N, <局部变量>)`。把局部变量
+//      回溯到 `DMComment xxx = v.<field>;` 的赋值即可得到**字段号 ↔ 官方字段名**的确定映射
+//      ——本文件全部字段名与字段号都这样解出，没有一处是猜的。
+//   2) `trpc.msg_center.platform.barrage_calculate.view.VideoDanmaku$DMComment`
+//      （classes22，protobuf-lite）schema 串给出 1–43 子集，与 (1) 的 1–43 完全一致。
+//
+// 因此：**字段号与类型来自官方代码，字段名来自官方代码的字段名**。但它不是"官方原件"
+// 而是"从官方生成物反推的重建版"，这一点在调研报告与计划文档里明确记录。
+//
+// 与官方生成代码的差异（仅两处）：
+//   * 官方 Java 类在 `com.tencent.qqlive.protocol.pb` 包，无 proto `package` 声明；
+//     这里取该 Java 包名作 proto package（否则生成目录会落到根、与其它包冲突）。
+//   * 追加 dan-any 私有字段（1000 段，远高于官方已用最大号 56）：见 DMComment 尾部。
+//
+// == 线上载体（2026-11-29 实测，均无需认证）==
+//   GET //dm.video.qq.com/barrage/app/base/{vid}                → DMCommentListResponse（分片索引）
+//   GET //dm.video.qq.com/barrage/app/segment/{vid}/{segName}   → DMSegment（30 秒分片）
+// 请求带 `Accept-Encoding: gzip` 时响应为 gzip 后的 protobuf；**解压与格式判别不在适配器内**
+// （外部统一解析器负责）。
+//
+// == 同平台的 JSON 载体 ==
+// 同一后端另有 JSON 形态（去掉 `/app` 前缀）：`//dm.video.qq.com/barrage/segment/{vid}/{segName}`
+// 返回 `{"barrage_list":[...]}`（v2 `tencent.json` 的来源）。两种编码逐字段对应（215 条同 id
+// 记录实测全等），PB 是严格超集；JSON 版把 `vuid` 抹成空串，且没有 colors/barrage_quality/
+// dm_affix/action_info/first_info/reply_info 等新字段。
+//
+// == 字段语义锚点（官方消费方代码，非推测）==
+//   * `dw_time_point`(8) 毫秒：`jl0.d.c()` 用 `(dw_time_point - segment_start) / 1000` 分桶。
+//   * `ddw_post_time`(10) Unix 秒。
+//   * `track_type`(43) 是官方渲染内核的 track 参数（`ht1.a.f()` 直传），0=横向滚动、1=竖排。
+//     **协议里没有"顶部/底部"定位枚举**——`content_style.position` 实测 73117 条全为 1，
+//     官方 `DMBarragePositionType` 也只有 0=NORMAL/1=MIDDLE，与顶/底无关。
+//   * `str_color_info_json`(31) 的 `gradient_colors[0]` 才是弹幕颜色（`ht1.a.i()`）；
+//     同结构的 `color` 字段在渲染路径**从未被读取**。
+//   * `dw_first_tag`(15)==1 表示头条/精选弹幕（`walls/manager/u.java` 与 `u0.java` 对称）。
+//   * `barrage_quality`(54) 是官方质量分层（HIGH/LOW），用于客户端过滤，不是权重。
+//   * `show_weight`(37) 出现率约 4%，官方**没有任何把它与 up_count/content_score 合成为
+//     统一权重的公式**。
+
+package com.tencent.qqlive.protocol.pb;
+
+// 任意类型负载（与 google.protobuf.Any 同构；官方在此包内自带一份，不用 WKT）
+message Any {
+  string type_url = 1;
+  bytes value = 2;
+}
+
+// 一条弹幕。
+message DMComment {
+  // ---- 身份 / 作者 ----
+  int64 ddw_comment_id = 1; // 弹幕 ID（实测 > 2^53；JSON 侧以字符串给出）
+  int64 ddw_target_id = 2;  // 目标视频 ID
+  string s_content = 3;     // 弹幕文本
+  int64 ddw_uin = 4;        // 发送者 uin（未登录/脱敏时为 0）
+  int32 dw_is_friend = 5;
+  int32 dw_is_op = 6;       // 运营/官方身份
+  int32 dw_is_self = 7;     // 是否本人发送（客户端视角）
+  int32 dw_time_point = 8;  // **毫秒**
+  int32 dw_up_count = 9;    // 点赞数
+  int64 ddw_post_time = 10; // **Unix 秒**
+  string str_nick_name = 11;
+  string str_head_url = 12;
+  string str_qqhead_url = 13;
+  string str_gift_url = 14;
+
+  // ---- 精选 / 气泡 / 背景 ----
+  int32 dw_first_tag = 15;              // 1 = 头条/精选弹幕
+  string highlight_color = 16;
+  string str_hlw_level_pic = 17;        // JSON: bubble_level
+  string str_bubble_id = 18;            // 气泡皮肤 ID
+  string str_danmu_back_pic = 19;
+  string str_danmu_back_color = 20;
+  string str_danmu_back_head_pic = 21;  // JSON: bubble_head
+  int32 dw_hold_time = 22;              // 停留时长（线上未观测到）
+
+  // ---- 富媒体 ----
+  DMGiftInfo st_gift_info = 23;
+  repeated DMApolloVoiceData vec_voice_data = 24;
+  repeated DMCircleMsgImageUrl vec_image_data = 25;
+  repeated DMCircleShortVideoUrl vec_video_data = 26;
+
+  // ---- 渲染 / 排序 ----
+  int32 dw_danmu_content_type = 27;        // 线上未观测到
+  int32 dw_priority = 28;                  // 排序优先级（线上未观测到）
+  DMParentCommentInfo parent_comment = 29; // 楼中楼父弹幕
+  DMCommentActionInfo action_info = 30;    // 交互槽位（线上 100% 有，观测到的恒为追剧按钮）
+  string str_color_info_json = 31;         // 旧颜色 JSON；gradient_colors[0] 才是弹幕色
+  int32 rich_id_type = 32;                 // JSON: rick_type；2 = 带角色头像框
+  int32 hot_type = 33;
+  int32 user_vip_degree = 34;
+  ShareItem share_item = 35;
+  DMFirstInfo first_info = 36;
+  int32 show_weight = 37;                  // v2 直接当 weight；出现率约 4%
+  float content_score = 38;                // 内容质量分（实测 53–55 区间）
+  string data_key = 39;                    // "id=<comment_id>"
+  string vuid = 40;                        // 发送者 vuid（JSON 载体抹空）
+  int32 show_like_type = 41;
+  float report_like_score = 42;
+  TrackType track_type = 43;               // 0=横向滚动 1=竖排（官方渲染轨道）
+  int32 operation_dm_activity_type = 44;
+  Any operation_data = 45;
+  int32 operation_dm_type = 46;
+  string effect_id = 47;
+  repeated SkuItem relate_sku_info = 48;
+  bool hide_show_like_background = 49;
+  int32 boost = 50;
+  DMCommentReply reply_info = 51;
+  map<int32, Any> extra_data = 52;
+  DanmakuColors colors = 53;
+  BarrageQuality barrage_quality = 54;
+  DMCommentAffix dm_affix = 55;
+  repeated int32 block_quality_subtype = 56;
+
+  // ---- dan-any 私有（1000 段；官方客户端按 proto3 未知字段规则忽略）----
+  // 反向转换器载体：hex(DanmakuRecord) 或 "lossy"
+  string dan_any_ext = 1000;
+  // 产物客户端信息（§27 结构化六字段 JSON），只写在首个 DMComment 上
+  string dan_any_client = 1001;
+}
+
+enum TrackType {
+  TRACK_TYPE_NORMAL = 0;   // 横向滚动（默认）
+  TRACK_TYPE_VERTICAL = 1; // 竖排
+}
+
+message DanmakuColors {
+  string text_outline = 1;
+  string background = 2;
+  float background_alpha = 3;
+  string background_outline = 4;
+  repeated string text_colors = 5;
+}
+
+message BarrageQuality {
+  BarrageQualityType barrage_quality_type = 1;
+  repeated int32 barrage_quality_subtype = 2;
+}
+
+enum BarrageQualityType {
+  BARRAGE_QUALITY_TYPE_UNSPECIFIED = 0;
+  BARRAGE_QUALITY_TYPE_HIGH = 1;
+  BARRAGE_QUALITY_TYPE_LOW = 2;
+}
+
+message DMGiftInfo {
+  int32 dw_star_account_type = 1;
+  string str_star_account_id = 2;
+  string str_gift_id = 3;
+  int32 dw_tool_price = 4;
+  string str_effect_id = 5;
+  string str_star_head_url = 6;
+  string str_star_nick = 7;
+  string str_gift_name = 8;
+  int32 dw_tool_count = 9;
+  string str_tool_unit = 10;
+  string str_special_effects = 11;
+}
+
+message DMApolloVoiceData {
+  string voice_id = 1;
+  int32 duration = 2;
+  bool permanent = 3;
+  int32 storage_flag = 4;
+}
+
+message DMImgFaceArea {
+  float x_float = 1;
+  float y_float = 2;
+}
+
+message DMCircleMsgImageUrl {
+  string url = 1;
+  string thumb_url = 2;
+  int64 time = 3;
+  int32 img_type = 4;
+  int32 mask_type = 5;
+  float aspect_ratio = 6;
+  DMImgFaceArea face_area = 7;
+  int32 business_type = 8;
+  string data_key = 9;
+  string report_data = 10;
+  string image_id = 11;
+}
+
+message DMCircleShortVideoUrl {
+  string vid = 1;
+  string h5_url = 2;
+  int64 time = 3;
+  string image_url = 4;
+  string play_url = 5;
+  string description = 6;
+  bool is_demo_video = 7;
+  string report_params = 8;
+  string origin_vid = 9;
+  int64 video_file_size = 10;
+  string report_key = 11;
+  string title = 12;
+  string origin_cid = 13;
+  DMAction immersive_action = 14;
+}
+
+message DMParentCommentInfo {
+  DMCommentParentInfoExtra parent_user_info = 1;
+  string content = 2;
+  int32 media_content_type = 3;
+  repeated DMApolloVoiceData vec_voice_data = 4;
+  repeated DMCircleMsgImageUrl vec_image_data = 5;
+}
+
+message DMCommentParentInfoExtra {
+  string comment_id = 1;
+  string nickname = 2;
+}
+
+message DMCommentActionInfo {
+  DMKVActionBarItem action_item = 1;
+  DMVideoAttentItem attent_item = 2;
+}
+
+message DMKVActionBarItem {
+  string item_key = 1;
+  DMActionBarInfo item_value = 2;
+}
+
+message DMActionBarInfo {
+  string title = 1;
+  string bg_color = 2;
+  DMAction action = 3;
+  string img_url = 4;
+  string text_color = 5;
+  repeated DMMarkLabel mark_label_list = 6;
+  string sub_title = 7;
+  string title_for_selected = 8;
+  string bg_color_for_selected = 9;
+  string img_url_for_selected = 10;
+  string text_color_for_selected = 11;
+}
+
+message DMVideoAttentItem {
+  string attent_key = 1;
+  DMPoster poster = 2;
+  int32 attent_state = 3;
+  string lid = 4;
+  string cid = 5;
+  string vid = 6;
+  int64 updatetime = 7;
+  string short_title = 8;
+  string attent_from = 9;
+  DMCalendarItem calendar_item = 10;
+  string clicked_title = 11;
+  DMVideoAttentViewInfo attent_view_info = 12;
+  string buttont_title = 13;
+  DMCalendarItem calendar = 14;
+  DMAttentTimeConfigType attent_time_config_type = 15;
+}
+
+// 官方枚举体未在 APK 中展开（只有类声明），保留 0 值占位以免猜测
+enum DMAttentTimeConfigType {
+  DM_ATTENT_TIME_CONFIG_TYPE_UNSPECIFIED = 0;
+}
+
+message DMPoster {
+  string first_line = 1;
+  string second_line = 2;
+  string third_line = 3;
+  repeated DMMarkLabel mark_label_list = 4;
+  string image_url = 5;
+  int64 play_count = 6;
+  DMAction action = 7;
+  int32 image_ui_type = 8;
+  int32 rating = 9;
+  string report_params = 10;
+  DMVoteData vote_data = 11;
+  string report_key = 12;
+  map<string, string> configstrs = 13;
+  int64 play_count_l = 14;
+  int32 replace_type = 15;
+  string replace_key = 16;
+  int32 style = 17;
+  DMDebugInfo debug_info = 18;
+  int32 ad_type = 19;
+  int32 ad_key = 20;
+  string ad_extend = 21;
+  DMPosterExpansion poster_expansion = 22;
+  string fourth_line = 23;
+  string gif_url = 24;
+  float picture_ratio = 25;
+  float progress = 26;
+  string title_color = 27;
+}
+
+message DMPosterExpansion {
+  int32 operation_type = 1;
+  string tag_type = 2;
+  string tag_id = 3;
+}
+
+message DMVoteData {
+  int64 like_number = 1;
+  int64 voted_count = 2;
+  int64 vote_limit = 3;
+  string vote_key = 4;
+  int64 unlike_number = 5;
+  DMAction vote_action = 6;
+}
+
+message DMMarkLabel {
+  int32 type = 1;
+  int32 position = 2;
+  string bg_color = 3;
+  string prime_text = 4;
+  string minor_text = 5;
+  string mark_image_url = 6;
+  int32 opt_type = 7;
+  int32 ui_type = 8;
+  string third_text = 9;
+}
+
+message DMAction {
+  string url = 1;
+  int32 cache_type = 2;
+  int32 pre_read_type = 3;
+  string report_params = 4;
+  string report_key = 5;
+  repeated DMExtraReportKV extra_report_kvs = 6;
+  string report_event_id = 7;
+}
+
+message DMExtraReportKV {
+  string key = 1;
+  string value = 2;
+}
+
+message DMDebugInfo {
+  string info = 1;
+  string info1 = 2;
+  string info2 = 3;
+  string info3 = 4;
+  string info4 = 5;
+  string info5 = 6;
+}
+
+message DMCalendarItem {
+  int64 start_time = 1;
+  bool is_full_day = 2;
+  string description = 3;
+  string title = 4;
+  int64 end_time = 5;
+  int64 before_seconds = 6;
+  string jump_url = 7;
+}
+
+message DMVideoAttentViewInfo {
+  string img_url = 1;
+  string first_title = 2;
+  string second_title = 3;
+  string third_title = 4;
+  int32 show_attent_progress = 5;
+  int64 show_time = 6;
+}
+
+message DMFirstInfo {
+  int32 first_dmtype = 1;
+  string first_dmleft_icon_url = 2;
+  string first_dmright_icon_url = 3;
+  int32 first_dmactivity_type = 4;
+  string first_dmactivity_url = 5;
+  string first_dmback_color = 6;
+  repeated string first_dmback_gradient_color = 7;
+}
+
+message DMCommentReply {
+  int32 reply_count = 1;
+  Any operation_list = 2;
+  string star_head_icon = 3;
+  string star_nick_name = 4;
+  DMCommentInteractType interact_type = 5;
+}
+
+enum DMCommentInteractType {
+  DM_COMMENT_INTERACT_TYPE_UNSPECIFIED = 0;
+  STAR_REPLY_TO_NORMAL_USER = 1;
+  STAR_LIKE_NORMAL_USER = 2;
+}
+
+message DMCommentAffix {
+  DMCommentBusinessAffixType type = 1;
+  DMCommentAffixItem preface = 2;
+  DMCommentAffixItem postscript = 3;
+}
+
+enum DMCommentBusinessAffixType {
+  DM_COMMENT_BUSINESS_AFFIX_TYPE_UNSPECIFIED = 0;
+  DM_COMMENT_BUSINESS_AFFIX_TYPE_AI_ASSISTANT = 1;
+  DM_COMMENT_BUSINESS_AFFIX_TYPE_IPBOT_REPLT = 2;
+  DM_COMMENT_BUSINESS_AFFIX_TYPE_TAIL_BUTTON = 3;
+}
+
+message DMCommentAffixItem {
+  string content = 1;
+  DanmakuColors colors = 2;
+  string icon_url = 3;
+  Any operation_list = 4;
+  DanmakuButtonStyle tail_button = 5;
+}
+
+message DanmakuButtonStyle {
+  string text = 1;
+  string text_color = 2;
+  string left_icon_url = 3;
+  DanmakuColors colors = 4;
+  string right_icon_url = 5;
+}
+
+message SkuItem {
+  int64 sku_type = 1;
+  int64 sku_relate_id = 2;
+  int64 sku_ds_id = 3;
+}
+
+message ShareItem {
+  string share_url = 1;
+  string share_title = 2;
+  string share_subtitle = 3;
+  string share_img_url = 4;
+  string share_data_key = 5;
+  string share_single_title = 6;
+  string share_content = 7;
+  string share_content_tail = 8;
+  ShareStyle share_style = 9;
+  repeated PicData share_pics = 10;
+  MiniProgramInfo mini_program_info = 11;
+  string caption_key = 12;
+  ShareIconType share_icon_type = 13;
+  string knowledge_key = 14;
+  int64 total_time = 15;
+  int32 entrance_mask = 16;
+  PublisherInfo publisher_info = 17;
+  float aspect_ratio = 18;
+  QQMiniProgramInfo qq_mini_program_info = 19;
+  int64 share_count = 20;
+  repeated ShareImageTag share_image_tags = 21;
+}
+
+enum ShareStyle {
+  SHARE_STYLE_UNSPECIFIED = 0;
+  SHARE_STYLE_FULL_SCREEN = 1;
+  SHARE_STYLE_IMMUTABLE_DIALOG = 2;
+  SHARE_STYLE_MUTABLE_DIALOG = 3;
+}
+
+enum ShareIconType {
+  SHARE_ICON_TYPE_UNSPECIFIED = 0;
+  SHARE_ICON_TYPE_DEFAULT = 1;
+  SHARE_ICON_TYPE_WX_CIRCLE = 2;
+}
+
+enum ShareImageTag {
+  SHARE_IMAGE_TAG_UNSPECIFIED = 0;
+  SHARE_IMAGE_TAG_AI = 1;
+}
+
+message PicData {
+  string img_url = 1;
+  string thumb_url = 2;
+  int32 img_type = 3;
+}
+
+message MiniProgramInfo {
+  string program_name = 1;
+  string path = 2;
+}
+
+message QQMiniProgramInfo {
+  string app_id = 1;
+  string path = 2;
+  int32 program_type = 3;
+  string program_name = 4;
+}
+
+message PublisherInfo {
+  string publisher = 1;
+  string icon_url = 2;
+}
+
+// 30 秒分片的弹幕列表（`/barrage/app/segment/` 的根消息）
+message DMSegment {
+  repeated DMComment comment_list = 1;
+}
+
+message DMSegmentIndex {
+  int64 segment_start = 1;
+  string segment_name = 2;
+}
+
+// 分片索引（`/barrage/app/base/` 的根消息）
+message DMCommentListResponse {
+  repeated DMComment comment_list = 1;
+  repeated DMEmojiAnimateInfo emoji_animate_list = 2;
+  repeated DMGlobalBarrage global_dm = 3;
+  DMComment lead_dm = 4;
+  int64 total = 5;
+  int64 count_to_display = 6;
+  map<int64, DMSegmentIndex> segment_index = 7;
+  int64 segment_span = 8;
+  int64 segment_start = 9;
+  int64 check_up_time = 10;
+}
+
+message DMEmojiAnimateInfo {
+  string id = 1;
+  string lottie_url = 2;
+  int64 time_offset = 3;
+  int64 interval_time = 4;
+}
+
+message DMGlobalBarrage {
+  string id = 1;
+  DMGlobalDMSkinItem global_dm_skin_item = 2;
+  int64 time = 3;
+  string nick_name = 4;
+  string head_url = 5;
+  string content = 6;
+  string preview_content = 7;
+}
+
+message DMGlobalDMSkinItem {
+  string skin_item_id = 1;
+  string image_url_in_keyboard = 2;
+  string background_color_for_show = 3;
+  string background_image_url_for_show = 4;
+  string head_lottie_url_for_show = 5;
+  string like_image_url_for_show = 6;
+  string dm_style_image_url_for_share = 7;
+}
