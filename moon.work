@@ -28,4 +28,6 @@ members = [
   "adapters/tencent/common",
   "adapters/tencent/json",
   "adapters/tencent/pb",
+  "adapters/youku/common",
+  "adapters/youku/json",
 ]
