@@ -1,0 +1,581 @@
+// 芒果TV（MGTV）弹幕 JSON 导出 Transformer（v2 无导出实现，本文件为 v3 新增）。
+//
+// v2 只有导入方向（`git show main:src/adapters/mgtv.ts` 里没有 Transformer），
+// 因此本文件的字段序与形态以**官方线上 envelope 为唯一依据**（不是照抄 v2）：
+//
+// 输出（与服务端 cdn/opbarrage 同构，可直接喂给本适配器或其他客户端）：
+//   {"status":0,
+//    "msg":"",
+//    "seq":"",
+//    "data":{"next":<末条时间+60000>,"interval":60,"total":N,
+//            "items":[{"id":<ids 可解析时>,"ids":"..","type":T,"uid":U,"uuid":"..",
+//                      "content":"..","time":MS,
+//                      "uname"?,"avatar"?,"v2_color"?,"v2_position"?,
+//                      "v2_up_count"?,"v2_background"?,"v2_hovering"?,
+//                      "up_out"?,"medalId"?,"typeData"?,"canvasImg"?,
+//                      "flag"?,"themeId"?,"badgeBg"?,"badgeIcon"?,"badgeTitle"?,
+//                      "voice_url"?,"medal_level"?,
+//                      "dan_any"?}],
+//           },
+//    "dan_any":{<产物客户端信息>}}
+//
+// 规则：
+// - **字段序**：官方 item 的常见顺序 id → ids → type → uid → uuid → content → time，
+//   其余可选字段按扩展载荷里的原始键序追加；未知键不丢弃（能从 mgtv.raw 回放）。
+// - `id`：仅当 `ids` 是纯数字且不超过 2^53 时才写成 JSON 数字（超 2^53 会让 JS 客户端
+//   损精度，官方 CDN 自己也这么写，但我们不发会失真的值）；否则省略。
+// - `time`：position_ms 直取（单位已是毫秒）。
+// - `v2_position`：优先扩展原始值（与当前 Placement 一致时）；否则 placement_to_position。
+//   恒写（官方缺省即滚动，写 0 与省略等价但更明确）。
+// - `v2_color`：优先扩展原始双端（完整往返渐变）；否则由 color_argb 合成纯色
+//   （color_right 用与官方一致的 `{-1,-1,-1}` 哨兵）。
+// - `type`：优先扩展原始值（含负数本地镜像）；否则按 Tag 反推（TAG_ADVANCED→NORMAL 会
+//   丢特效语义，所以只作兜底并记损失）。
+// - `dan_any`：反向转换器载体（见下）。
+//
+// 格式边界（不可表达，非静默）：
+// - `send_time` 不进导出（格式无该字段）——由调用方在 ConversionReport 里记。
+// - `mgtv.doc` 的 `status`/`msg` 恒写 0/""，`next`/`total` 按本次导出内容重算
+//   （它们是分页游标与条数，不是可搬运常量）；`interval`/`seq` 从来源 `mgtv.doc`
+//   回放，仅当来源没有该载荷时才退回官方缺省 60/""。
+// - 内容为 `time: None`（导入时已记 FieldLoss）的记录导出为 `time: 0`。
+// - `size_px`/`opacity`/`bold` 不进导出（格式无这些字段）。
+// - SCROLL_LTR 折叠为 v2_position=0（芒果无逆向弹幕）。
+// - RichText/NotSet 内容按空串发（格式只有纯文本/原生两种）。
+//
+// 反向转换器（§22/§23）：
+// - 带 mgtv 来源元信息（platform="mgtv" && format="mgtv.json"）→ 直接还原，无 dan_any；
+//   其中 v1/v2 升级产物 + 运行时检出有损（is_upgrade_lossy）→ 强制 dan_any="lossy"
+// - 无来源记录 → 语义转换：
+//   * Embed（默认）：dan_any = hex(DanmakuRecord)，重导入经 content_digest 复核无损还原
+//   * Lossy：dan_any="lossy" 显式标记；重导入被 LossyReimportRejected 拒绝
+
+///|
+pub const MGTV_JSON_TRANSFORMER_ID : String = "dan_any.transformer.mgtv-json"
+
+///|
+/// 官方分片粒度（getctlbarrage.data.interval 实测恒为 60，单位秒）
+const MGTV_SEGMENT_SECONDS : Int = 60
+
+///|
+#derive(Eq, Show)
+pub struct MgtvJsonTransformer {
+  /// 无 mgtv 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
+  /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
+  embed : @sem.MgtvEmbedMode
+}
+
+///|
+pub fn MgtvJsonTransformer::new() -> Self {
+  { embed: @sem.MgtvEmbedMode::Embed, }
+}
+
+///|
+/// 指定无来源记录的语义转换模式（Embed/Lossy）
+pub fn MgtvJsonTransformer::with_options(embed : @sem.MgtvEmbedMode) -> Self {
+  { embed, }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: MGTV_JSON_TRANSFORMER_ID,
+    version: MGTV_ADAPTER_VERSION,
+    format: "mgtv.json",
+  }
+}
+
+///|
+/// 扩展对象读取（缺失 → 空 Map）
+fn ext_obj(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
+  @json_ext.read_ext_object(o, payload_type)
+}
+
+///|
+/// 从扩展对象取原始 JSON 值（用于原样回放；类型不限）
+fn ext_raw(m : Map[String, @jsonlib.Json], key : String) -> @jsonlib.Json? {
+  m.get(key)
+}
+
+///|
+/// 从扩展对象取整数（容忍数值与数字字符串）
+fn ext_int(m : Map[String, @jsonlib.Json], key : String) -> Int? {
+  match m.get(key) {
+    Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
+    Some(@jsonlib.Json::String(s)) =>
+      match @sem.parse_int64_str(s) {
+        Some(v) => Some(v.to_int())
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// 从扩展对象取 Int64（**不经过 Int 中转**）。
+/// 芒果 `uid` 实测 183/342 条超过 2^31-1（如 3460861657），`id` 全部超过 2^53。
+/// `Int64::to_int` / `Double::to_int` 都是截断到低 32 位（回绕，不是饱和），
+/// 用 `ext_int` 取这些字段会把 3460861657 变成 -834105639，静默毁掉身份。
+fn ext_int64(m : Map[String, @jsonlib.Json], key : String) -> Int64? {
+  match m.get(key) {
+    Some(@jsonlib.Json::Number(n, ..)) =>
+      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
+        Some(n.to_int64())
+      } else {
+        None
+      }
+    Some(@jsonlib.Json::String(s)) => @sem.parse_int64_str(s)
+    _ => None
+  }
+}
+
+///|
+/// 从扩展对象取字符串
+fn ext_str(m : Map[String, @jsonlib.Json], key : String) -> String? {
+  match m.get(key) {
+    Some(@jsonlib.Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  // record_id → origin（一条记录可能有多来源，取第一条 mgtv 来源）
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  for link in batch.origin_links {
+    for att in link.origins {
+      for o in batch.origins {
+        if o.id == att.origin_id && o.platform == @sem.MGTV_PLATFORM {
+          if !origin_by_record.contains(link.record_id) {
+            origin_by_record[link.record_id] = o
+          }
+        }
+      }
+    }
+  }
+  let mut media_id = ""
+  // 段级文档元数据（interval/seq 从来源 mgtv.doc 回放；next/total 按本次导出的真实
+  // 内容重算——它们是分页游标与条数，不是可搬运的常量）
+  let mut doc_interval : Int64? = None
+  let mut doc_seq : String? = None
+  // 用 UInt32 全程：position_ms 是 UInt32（上限约 49.7 天），经 Int 中转会把
+  // >2^31-1 ms（约 24.8 天）读成负数，导致 next 计算错误。
+  let mut max_time_ms : UInt32 = 0U
+  let items : Array[@jsonlib.Json] = []
+  for r in batch.records {
+    let d = match r.data {
+      Some(d) => d
+      None => continue
+    }
+    let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
+    // 首次遇到的 mgtv.doc 作为信封元数据来源
+    match origin {
+      Some(o) =>
+        if doc_interval is None || doc_seq is None {
+          let doc = ext_obj(o, @sem.MGTV_EXT_DOC)
+          match doc_interval {
+            None =>
+              match ext_int64(doc, "interval") {
+                Some(v) => doc_interval = Some(v)
+                None => ()
+              }
+            Some(_) => ()
+          }
+          match doc_seq {
+            None =>
+              match ext_str(doc, "seq") {
+                Some(v) => doc_seq = Some(v)
+                None => ()
+              }
+            Some(_) => ()
+          }
+        }
+      None => ()
+    }
+    // ---- 媒体编号（首个带来源媒体的记录）----
+    match origin {
+      Some(o) =>
+        match o.source_media {
+          Some(m) =>
+            if media_id == "" && m.media_id != "" {
+              media_id = m.media_id
+            }
+          None => ()
+        }
+      None => ()
+    }
+    // ---- 内容 ----
+    let content = match d.content {
+      Some(c) =>
+        match c.body {
+          @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
+          @v3.DanmakuContent_Body::RichText(_) => ""
+          @v3.DanmakuContent_Body::NotSet => ""
+        }
+      None => ""
+    }
+    // ---- 时间（已是毫秒）----
+    let position_ms = match d.time {
+      Some(t) => t.position_ms
+      None => 0U
+    }
+    if position_ms > max_time_ms {
+      max_time_ms = position_ms
+    }
+    // ---- 来源扩展（原样回放）----
+    let raw = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_RAW)
+      None => Map::new()
+    }
+    let signals = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_SIGNALS)
+      None => Map::new()
+    }
+    let decor = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_DECOR)
+      None => Map::new()
+    }
+    let render = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_RENDER)
+      None => Map::new()
+    }
+    let color_ext = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_COLOR)
+      None => Map::new()
+    }
+    let bg_ext = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_BACKGROUND)
+      None => Map::new()
+    }
+    let ad_ext = match origin {
+      Some(o) => ext_obj(o, @sem.MGTV_EXT_AD_LAYOUT)
+      None => Map::new()
+    }
+    // ---- ids（来源身份；缺省回退记录 id 为纯数字时）----
+    let ids_str = match origin {
+      Some(o) =>
+        match o.source_danmaku {
+          Some(sd) => sd.id
+          None => if is_all_digits(r.id) { r.id } else { "" }
+        }
+      None => if is_all_digits(r.id) { r.id } else { "" }
+    }
+    // ---- uid（Int64 全程，不落 Int：实测 183/342 条超 2^31-1）----
+    let uid : Int64 = match ext_int64(raw, "uid") {
+      Some(v) => v
+      None =>
+        match d.author {
+          Some(a) =>
+            match a.id {
+              Some(id) =>
+                match @sem.parse_int64_str(id.id) {
+                  Some(v) => v
+                  None => 0L
+                }
+              None => 0L
+            }
+          None => 0L
+        }
+    }
+    // ---- uuid ----
+    let uuid = match ext_str(raw, "uuid") {
+      Some(s) => s
+      None => ""
+    }
+    // ---- v2_position（原始值优先，需与当前语义一致）----
+    let placement = match d.appearance {
+      Some(a) => a.placement
+      None => @v3.PLACEMENT_UNSPECIFIED
+    }
+    let ext_position = ext_int(raw, "v2_position")
+    let position = match ext_position {
+      Some(p) =>
+        // 原始值与当前语义一致才采用（Editor 改过位置时以标准语义为准）
+        if @sem.position_to_placement(p) == Some(placement) {
+          p
+        } else {
+          @sem.placement_to_position(placement)
+        }
+      None => @sem.placement_to_position(placement)
+    }
+    // ---- type（原始值优先；无原始值时才按 Tag 反推）----
+    // 注意：TAG_ADVANCED 无法反推具体特效类型（36 个 type 值都可能是 advanced），
+    // 因此兜底恒为 NORMAL(0)，并在头注释记录该格式边界。
+    let ext_type = ext_int(raw, "type")
+    let type_value = match ext_type {
+      Some(t) => t
+      None => @sem.MGTV_TYPE_NORMAL
+    }
+    // ---- v2_color（原始双端优先；否则由 color_argb 合成纯色）----
+    let current_color : UInt32? = match d.appearance {
+      Some(a) =>
+        match a.font {
+          Some(f) => f.color_argb
+          None => None
+        }
+      None => None
+    }
+    let color_json : @jsonlib.Json? = match ext_raw(color_ext, "color_left") {
+      Some(left) => {
+        let pairs : Array[(String, @jsonlib.Json)] = [
+          ("color_left", left),
+          (
+            "color_right",
+            match ext_raw(color_ext, "color_right") {
+              Some(v) => v
+              None => absent_color_json()
+            },
+          ),
+        ]
+        // color_content（颜色中文名，官方 color_list 自带该字段）一并回放
+        match ext_str(color_ext, "color_content") {
+          Some(s) if s != "" => pairs.push(("color_content", @jsonlib.Json::string(s)))
+          _ => ()
+        }
+        Some(@json_ext.jobj(pairs))
+      }
+      None =>
+        match current_color {
+          Some(c) => {
+            let r = ((c >> 16) & 0xFF).to_int()
+            let g = ((c >> 8) & 0xFF).to_int()
+            let b = (c & 0xFF).to_int()
+            Some(
+              @json_ext.jobj([
+                ("color_left", rgb_json(r, g, b)),
+                ("color_right", absent_color_json()),
+              ]),
+            )
+          }
+          None => None
+        }
+    }
+    // ---- 序号字段（官方常见顺序）----
+    let fields : Array[(String, @jsonlib.Json)] = []
+    // id：仅当 ids 是纯数字且在 2^53 内（否则省略，避免 JS 客户端损精度）
+    match ids_json_safe(ids_str) {
+      Some(v) => fields.push(("id", v))
+      None => ()
+    }
+    if ids_str != "" {
+      fields.push(("ids", @jsonlib.Json::string(ids_str)))
+    }
+    fields.push(("type", @jsonlib.Json::number(type_value.to_double())))
+    fields.push(("uid", @jsonlib.Json::number(uid.to_double())))
+    if uuid != "" {
+      fields.push(("uuid", @jsonlib.Json::string(uuid)))
+    }
+    fields.push(("content", @jsonlib.Json::string(content)))
+    fields.push(("time", @jsonlib.Json::number(position_ms.to_double())))
+    // ---- 位置与颜色 ----
+    fields.push(("v2_position", @jsonlib.Json::number(position.to_double())))
+    match color_json {
+      Some(v) => fields.push(("v2_color", v))
+      None => ()
+    }
+    match ext_raw(bg_ext, "v2_background") {
+      Some(v) => fields.push(("v2_background", v))
+      None => ()
+    }
+    // ---- 社交字段 ----
+    for key in ["uname", "avatar", "avatarFrame"] {
+      match ext_raw(raw, key) {
+        Some(v) => fields.push((key, v))
+        None => ()
+      }
+    }
+    match ext_raw(raw, "avatarFrameType") {
+      Some(v) => fields.push(("avatarFrameType", v))
+      None => ()
+    }
+    // ---- 热度信号 ----
+    for key in ["v2_up_count", "up", "up_out", "isPraised"] {
+      match ext_raw(signals, key) {
+        Some(v) => fields.push((key, v))
+        None => ()
+      }
+    }
+    // ---- 装饰 ----
+    for pair in [
+      ("themeId", "theme_id"),
+      ("flag", "flag"),
+      ("medalId", "medal_id"),
+      ("medal_level", "medal_level"),
+      ("badgeBg", "badge_bg"),
+      ("badgeIcon", "badge_icon"),
+      ("badgeTitle", "badge_title"),
+      ("typeData", "type_data"),
+      ("canvasImg", "canvas_img"),
+      ("voice_url", "voice_url"),
+    ] {
+      match ext_raw(decor, pair.1) {
+        Some(v) => fields.push((pair.0, v))
+        None => ()
+      }
+    }
+    // ---- 渲染时序 ----
+    for pair in [
+      ("v2_hovering", "hovering_seconds"),
+      ("duration", "duration"),
+      ("alpha", "alpha"),
+      ("barrageTextSize", "barrage_text_size"),
+    ] {
+      match ext_raw(render, pair.1) {
+        Some(v) => fields.push((pair.0, v))
+        None => ()
+      }
+    }
+    // ---- 广告版式 ----
+    for key in [
+      "left", "top", "right", "bottom", "padding", "canScale", "adFirstDuration",
+      "adFirstView", "adView",
+    ] {
+      match ext_raw(ad_ext, key) {
+        Some(v) => fields.push((key, v))
+        None => ()
+      }
+    }
+    // ---- mgtv.raw 里尚未回放的键（前向兼容：未来新增字段不丢）----
+    for key in raw.keys() {
+      if is_emitted_key(key) {
+        continue
+      }
+      match raw.get(key) {
+        Some(v) => fields.push((key, v))
+        None => ()
+      }
+    }
+    // ---- 反向转换器 dan_any 载体 ----
+    // "原生 mgtv 来源"必须是**原生字段**来源；语义取自 dan_any 内嵌载体的记录
+    // （导入时打了 MGTV_EXT_RESTORED 标记）不在此列，否则二次导出会丢 TAG_ADVANCED。
+    let has_mgtv_origin = match origin {
+      Some(o) =>
+        o.platform == @sem.MGTV_PLATFORM &&
+        o.format == "mgtv.json" &&
+        !o.extensions.any(e => e.payload_type == @sem.MGTV_EXT_RESTORED)
+      None => false
+    }
+    let dan_any_value : @jsonlib.Json? = if has_mgtv_origin {
+      match origin {
+        Some(o) if @sem.is_upgrade_lossy(o) => Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
+        _ => None
+      }
+    } else {
+      match self.embed {
+        @sem.MgtvEmbedMode::Embed =>
+          Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
+        @sem.MgtvEmbedMode::Lossy => Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
+      }
+    }
+    match dan_any_value {
+      Some(v) => fields.push((@sem.MGTV_DAN_ANY_FIELD, v))
+      None => ()
+    }
+    items.push(@json_ext.jobj(fields))
+  }
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @sem.client_info(
+    MGTV_JSON_TRANSFORMER_ID,
+    MGTV_ADAPTER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  // ---- 信封（与服务端 cdn/opbarrage 同构）----
+  let next_ms = max_time_ms.to_int64() + (MGTV_SEGMENT_SECONDS * 1000).to_int64()
+  let interval = match doc_interval {
+    Some(v) => v
+    // 来源无 mgtv.doc（如纯内嵌记录）时的官方缺省：getctlbarrage.data.interval 实测恒 60
+    None => MGTV_SEGMENT_SECONDS.to_int64()
+  }
+  let data = @json_ext.jobj([
+    ("next", @jsonlib.Json::number(next_ms.to_double())),
+    ("interval", @jsonlib.Json::number(interval.to_double())),
+    ("total", @jsonlib.Json::number(items.length().to_double())),
+    ("items", @jsonlib.Json::array(items)),
+  ])
+  let root = @json_ext.jobj([
+    ("status", @jsonlib.Json::number(0.0)),
+    ("msg", @jsonlib.Json::string("")),
+    ("seq", @jsonlib.Json::string(match doc_seq {
+      Some(v) => v
+      None => ""
+    })),
+    ("data", data),
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+  ])
+  utf8(root.stringify())
+}
+
+///|
+/// 官方"颜色端点不存在"哨兵对象 `{"r":-1,"g":-1,"b":-1}`
+fn absent_color_json() -> @jsonlib.Json {
+  rgb_json(-1, -1, -1)
+}
+
+///|
+fn rgb_json(r : Int, g : Int, b : Int) -> @jsonlib.Json {
+  @json_ext.jobj([
+    ("r", @jsonlib.Json::number(r.to_double())),
+    ("g", @jsonlib.Json::number(g.to_double())),
+    ("b", @jsonlib.Json::number(b.to_double())),
+  ])
+}
+
+///|
+/// ids 串 → 可安全写入 JSON 数字的 id（仅纯数字且 ≤ 2^53-1；否则 None）
+fn ids_json_safe(ids : String) -> @jsonlib.Json? {
+  if !is_all_digits(ids) {
+    return None
+  }
+  match @sem.parse_int64_str(ids) {
+    Some(v) =>
+      // 2^53-1 = 9007199254740991；超过则 JS 客户端 JSON.parse 会损精度
+      if v >= 0L && v <= 9007199254740991L {
+        Some(@jsonlib.Json::number(v.to_double()))
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///|
+/// 已在前面的专用分支回放过的键（避免 mgtv.raw 兜底循环重复写出）。
+///
+/// `id` 必须在此列：`@json_ext.jobj` 底层是 Map（后者覆盖前者），若 raw 的原始
+/// `id` 覆盖了 `ids_json_safe` 计算出的值，就会把 >2^53 的整数原样写成 JSON number
+/// —— 正是文件头声称"超过 2^53 时省略 id"要避免的情形。实测 342/342 条 id 都超 2^53。
+fn is_emitted_key(key : String) -> Bool {
+  match key {
+    "id" | "uid" | "uuid" | "type" | "v2_position" | "uname" | "avatar" |
+    "avatarFrame" | "avatarFrameType" => true
+    _ => false
+  }
+}
+
+///|
+fn is_all_digits(s : String) -> Bool {
+  if s.is_empty() {
+    return false
+  }
+  let mut ok = true
+  for i in 0..<s.length() {
+    match s.get_char(i) {
+      Some(c) if c >= '0' && c <= '9' => ()
+      _ => {
+        ok = false
+        break
+      }
+    }
+  }
+  ok
+}

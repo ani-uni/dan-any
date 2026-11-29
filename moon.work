@@ -14,4 +14,6 @@ members = [
   "adapters/iqiyi/common",
   "adapters/iqiyi/xml",
   "adapters/iqiyi/pb",
+  "adapters/mgtv/common",
+  "adapters/mgtv/json",
 ]
