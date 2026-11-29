@@ -30,4 +30,7 @@ members = [
   "adapters/tencent/pb",
   "adapters/youku/common",
   "adapters/youku/json",
+  "adapters/animeko/common",
+  "adapters/animeko/json",
+  "adapters/animeko/db",
 ]
