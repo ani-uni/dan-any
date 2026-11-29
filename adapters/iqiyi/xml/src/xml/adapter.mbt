@@ -8,7 +8,7 @@
 // 输入：`.z` 段经 zlib 解压后的明文 XML（`<danmu><code/><data><entry><int/><list/>
 // <bulletInfo>…</bulletInfo></list></entry></data><sum/><validSum/><duration/><ts/>
 // <makeVersion/></danmu>`）。**解压与格式判别不在本适配器内**（外部统一解析器负责）。
-// 字段语义与去向见 ../common（adapters/iqiyi-common/src/sem/sem.mbt）头注释的字段去向总表。
+// 字段语义与去向见 ../common（adapters/iqiyi/common/src/sem/sem.mbt）头注释的字段去向总表。
 //
 // 保真：
 // - 原始字节整块内嵌 BlobAttachment（EXACT_BYTE），记录级 ByteRange 定位。

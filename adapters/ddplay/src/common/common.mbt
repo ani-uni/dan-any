@@ -27,7 +27,7 @@
 // | episodeId（v2 适配器入参，默认 "0"） | SOID=def_ddplay+{episodeId}@ddplay | MediaIdentifier{platform="ddplay", media_id} |
 //
 // 容器区分（调研报告 §3.4/§9）：弹弹play JSON comment p 为 4 段（本适配器）；
-// 弹弹play 本地/远程 XML 用 B 站 8 段 p（由 adapters/bili-xml 承接）。"5 段带发送
+// 弹弹play 本地/远程 XML 用 B 站 8 段 p（由 adapters/bili/xml 承接）。"5 段带发送
 // 时间戳"的说法是两者记忆混淆，官方 swagger/安卓/15+ 第三方实现均无此读法。
 
 ///|

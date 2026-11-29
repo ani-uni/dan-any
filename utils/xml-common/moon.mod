@@ -16,5 +16,4 @@ source = "src"
 
 import {
   "moonbit-community/html@0.2.5",
-  "Milky2018/xml@0.6.1",
 }
