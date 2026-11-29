@@ -1,0 +1,22 @@
+name = "ani-uni/dan-any-adapter-artplayer-common"
+
+version = "0.1.0"
+
+readme = ""
+
+repository = ""
+
+license = ""
+
+keywords = [ ]
+
+description = "ArtPlayer适配器共享语义模块（字段去向总表、语义投影、反向转换器载体），供 artplayer-json 复用"
+
+source = "src"
+
+import {
+  "ani-uni/dan-any-proto@0.1.0",
+  "ani-uni/dan-any-core@0.1.0",
+  "moonbitlang/protobuf@0.2.0",
+  "moonbitlang/x@0.5.9",
+}

@@ -1,4 +1,4 @@
-name = "ani-uni/dan-any-adapter-xml-common"
+name = "ani-uni/dan-any-util-xml-common"
 
 version = "0.1.0"
 
@@ -10,7 +10,7 @@ license = ""
 
 keywords = [ ]
 
-description = "XML 适配器共享层：词法归一化（命名实体语义解码 / 非法字符处理 / 原始字节位置映射）"
+description = "跨平台 XML 工具层：词法归一化（命名实体语义解码 / 非法字符处理 / 原始字节位置映射）"
 
 source = "src"
 

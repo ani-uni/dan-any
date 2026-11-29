@@ -1,0 +1,23 @@
+name = "ani-uni/dan-any-adapter-danuni-v3-bundle"
+
+version = "0.1.0"
+
+readme = ""
+
+repository = ""
+
+license = ""
+
+keywords = [ ]
+
+description = "DanUni v3 原生适配器（DanmakuBundle ↔ ImportBatch 直通）"
+
+source = "src"
+
+import {
+  "ani-uni/dan-any-proto@0.1.0",
+  "ani-uni/dan-any-core@0.1.0",
+  "ani-uni/dan-any-adapter-danuni-v2-json@0.1.0",
+  "moonbitlang/protobuf@0.2.0",
+  "moonbitlang/x@0.5.9",
+}

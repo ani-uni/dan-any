@@ -10,7 +10,7 @@ license = ""
 
 keywords = [ ]
 
-description = "bili gRPC/PB 适配器（seg 普通弹幕+高级弹幕 / view command 弹幕 / 创作中心 up 弹幕 JSON）"
+description = "bili 弹幕 protobuf 适配器（gRPC seg 普通弹幕与高级弹幕）"
 
 source = "src"
 

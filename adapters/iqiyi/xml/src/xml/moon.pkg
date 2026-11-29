@@ -7,7 +7,7 @@ import {
   "ani-uni/dan-any-core/digest" @digest,
   "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-adapter-iqiyi-common/sem" @sem,
-  "ani-uni/dan-any-adapter-xml-common/xmlcore" @xmlcore,
+  "ani-uni/dan-any-util-xml-common/xmlcore" @xmlcore,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   // @xml 是本包自己的包名（测试里 @xml. 指向本包），库必须用独立别名
   "Milky2018/xml" @x,
