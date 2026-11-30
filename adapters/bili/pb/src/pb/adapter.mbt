@@ -155,6 +155,14 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
             )
             records.push(restored)
             let extensions : Array[@v3.ExtensionPayload] = []
+            // 还原载体标记：导出时据此强制重新内嵌，避免第二次导出丢 dan_any_ext
+            extensions.push(
+              ext(
+                @sem.BILI_PLATFORM,
+                @sem.BILI_EXT_RESTORED,
+                @json_ext.jobj([("carrier", @json.Json::string("dan_any"))]).stringify(),
+              ),
+            )
             extensions.push(
               ext(
                 @sem.BILI_PLATFORM,
@@ -225,10 +233,13 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       None => ()
     }
     // ---- 身份 ----
+    // id_str 为空时回退数字 id；两者都为空才交由 Provider 生成（避免 id=0 时记录 id 变 "0"）
     let dmid_str = if e.id_str != "" {
       e.id_str
-    } else {
+    } else if e.id != 0L {
       e.id.to_string()
+    } else {
+      ""
     }
     let record_id = if dmid_str == "" {
       idp.new_record_id()
@@ -237,7 +248,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     }
     let origin_id = @identity.origin_id_v1(
       @sem.BILI_PLATFORM,
-      media_id=dmid_str,
+      media_id=if dmid_str == "" { record_id } else { dmid_str },
       author_id=e.mid_hash,
     )
     // ---- 时间 ----

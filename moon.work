@@ -54,4 +54,5 @@ members = [
   "adapters/xigua/common",
   "adapters/xigua/json",
   "adapters/xigua/pb",
+  "adapters/bstar/pb",
 ]

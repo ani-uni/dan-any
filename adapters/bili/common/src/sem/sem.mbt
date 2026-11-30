@@ -27,6 +27,12 @@
 pub const BILI_PLATFORM : String = "bili"
 
 ///|
+/// 反向转换器还原载体标记（2026-11-30）：PB restored 导入路径写入；
+/// 导出时据此排除「原生回放」并强制重新内嵌 dan_any_ext，
+/// 避免“跨格式导入一次后第二次导出静默丢载体”。
+pub const BILI_EXT_RESTORED : String = "bili.restored_carrier"
+
+///|
 /// v2 对齐权重算法 id
 pub const BILI_WEIGHT_ALGO : String = "dan_any.bili.convert"
 

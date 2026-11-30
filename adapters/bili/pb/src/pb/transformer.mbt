@@ -1,7 +1,7 @@
 // bili PB 导出 Transformer：records → DmSegMobileReply → binpb。
 // 反向转换器（2026-11-28 定案）：带 bili 来源元数据的记录直接还原；无来源记录走
-// 语义转换——Embed 模式经 dan_any_ext(field 28) 内嵌标准 DanmakuRecord（重导入经
-// content_digest 校验无损还原）；Lossy 模式 dan_any_lossy(field 29)=true（重导入被
+// 语义转换——Embed 模式经 dan_any_ext(field 1000) 内嵌标准 DanmakuRecord（重导入经
+// content_digest 校验无损还原）；Lossy 模式 dan_any_lossy(field 1001)=true（重导入被
 // LossyReimportRejected 拒绝）。command 弹幕默认跳过。
 // 对齐 v2 BiliGrpcTransformer 导出行为（普通弹幕往返；mode/pool/attr 从扩展还原）。
 
@@ -111,16 +111,27 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
       None => ()
     }
     // 反向转换器：有 bili 来源 → 直接还原；无来源 → 语义转换（内嵌/有损）
-    // "直接还原"仅限 seg 同族来源（bili.xml / bili.pb）；
+    // "直接还原"仅限 seg 同族来源（bili.xml / bili.pb），且排除“还原载体”来源：
+    // 后者没有可回放的原始行，必须重新内嵌 dan_any_ext（否则第二次导出静默丢载体）。
     // command/up 来源不可原生映射进 seg 格式，走语义转换（内嵌/有损）
+    let has_restored_carrier = match origin {
+      Some(o) => o.extensions.any(e => e.payload_type == @sem.BILI_EXT_RESTORED)
+      None => false
+    }
     let has_bili_origin = match origin {
       Some(o) =>
         o.platform == @sem.BILI_PLATFORM &&
-        (o.format == "bili.xml" || o.format == "bili.pb")
+        (o.format == "bili.xml" || o.format == "bili.pb") &&
+        !has_restored_carrier
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = if has_bili_origin {
+    let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = if has_restored_carrier {
+      // 还原来源：强制重嵌（即使策略为 Lossy，也不能把无损载体误标有损）
+      let buf : @buffer.Buffer = Buffer()
+      r.write(buf)
+      (Some(buf.to_bytes()), None)
+    } else if has_bili_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => (None, Some(true))
         _ => (None, None)

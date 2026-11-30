@@ -188,7 +188,7 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 // - 内嵌载体：每条 comment 的非官方扩展字段 "dan_any"（JSON 字符串，hex 编码的
 //   DanmakuRecord protobuf）。官方 schema 为 additionalProperties:false，但生态
 //   先例（uosc_danmaku 读 shift、MoviePilot 读 like/color_v2 等）证明主流客户端
-//   宽容处理未知字段；与 bili XML dan_any 属性 / PB dan_any_ext(28/29) 同策略。
+//   宽容处理未知字段；与 bili XML dan_any 属性 / PB dan_any_ext(1000/1001) 同策略。
 // - §23：v1/v2 升级产物（danuni tip 检测）+ 运行时检出有损 → 强制显式有损标记
 //
 // 以下 hex/编解码/摘要复核算法与 bili-common/sem 同源（本包自含实现，适配器

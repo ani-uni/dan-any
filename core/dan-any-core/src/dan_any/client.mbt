@@ -6,9 +6,9 @@
 // 根级 `danuni` 键，且版本串在三处各自拼接）；现统一收敛到本包。
 //
 // 命名空间：一律 `dan_any`（能全用下划线就 dan_any；proto package 亦为 dan_any.v3）。
-//   - 载体键名：XML `<dan_any .../>` / PB `dan_any_client`(7) / JSON 根键 `dan_any`
-//   - per-record 私有键：XML 属性 `dan_any` / PB `dan_any_ext`(28)+`dan_any_lossy`(29)
-//     / JSON 字段 `dan_any`
+//   - 载体键名：XML `<dan_any .../>` / PB `dan_any_client`(1000) / JSON 根键 `dan_any`
+//   - per-record 私有键：XML 属性 `dan_any` / PB `dan_any_ext`(1000)+`dan_any_lossy`(1001)
+//     / JSON 字段 `dan_any`（2026-11-30 号段修正：私有扩展一律 ≥1000）
 //   - 扩展载荷类型：`dan_any.upgrade.tip`
 //   - adapter/transformer id：`dan_any.adapter.*` / `dan_any.transformer.*`
 //   保留不改：git 仓库名 dan-any、MoonBit 模块名 ani-uni/dan-any-*、上游 proto 契约。

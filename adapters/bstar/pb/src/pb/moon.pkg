@@ -1,0 +1,15 @@
+// 注意：显式别名是仓库约定；moon fmt 会剥掉与默认别名相同的别名，禁止裸跑。
+import {
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-proto/bilibili/community/service/dm/v1" @bilidm,
+  "ani-uni/dan-any-core/adapter_api" @adapter_api,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-core/digest" @digest,
+  "ani-uni/dan-any-core/dan_any" @dan_any,
+  "ani-uni/dan-any-adapter-bili-common/sem" @bilisem,
+  "ani-uni/dan-any-adapter-bili-pb/pb" @bili_pb,
+  "moonbitlang/protobuf" @lib,
+  "moonbitlang/core/json" @jsonlib,
+  "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}
