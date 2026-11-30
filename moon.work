@@ -43,4 +43,6 @@ members = [
   "adapters/migu/json",
   "adapters/renren/common",
   "adapters/renren/json",
+  "adapters/sohu/common",
+  "adapters/sohu/json",
 ]
