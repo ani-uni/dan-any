@@ -41,4 +41,6 @@ members = [
   "adapters/maiduidui/json",
   "adapters/migu/common",
   "adapters/migu/json",
+  "adapters/renren/common",
+  "adapters/renren/json",
 ]

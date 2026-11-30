@@ -1,0 +1,486 @@
+// 人人视频弹幕 JSON 导出转换器。
+//
+// 原形态：
+// - 静态 CDN 根级裸数组 `[{d,p,a,e}, ...]`（默认导出形态）
+// - 动态 `{requestId,code,msg,recordsTotal,data:{danmuList,guide}}`
+// 导入动态 envelope 时 doc 扩展记录原形态，导出会重建动态包装；否则导出静态数组。
+//
+// 三条路由：
+// 1. 带 renren 来源且非内嵌还原标记 → 直接还原（原生 p 原串优先）
+// 2. 内嵌还原标记 / 无来源 / 跨格式来源 → Embed 内嵌 hex(DanmakuRecord)
+// 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
+
+///|
+/// 导出策略
+#derive(Eq)
+pub(all) enum RenrenExportPolicy {
+  /// 默认：原生记录直转，非原生记录内嵌（Embed）
+  Default
+  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
+  Lossy
+}
+
+///|
+struct RouteInfo {
+  is_native : Bool
+  lossy : Bool
+}
+
+///|
+/// 判定一条记录的导出路由。
+fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
+  match origin {
+    None => { is_native: false, lossy: false }
+    Some(o) => {
+      let restored = o.extensions.any(e => e.payload_type == @sem.RENREN_EXT_RESTORED)
+      let native = o.platform == @sem.RENREN_PLATFORM &&
+        o.format == "renren.json" &&
+        !restored
+      let lossy = @sem.is_upgrade_lossy(o)
+      { is_native: native, lossy }
+    }
+  }
+}
+
+///|
+fn ext_str(exts : Array[@v3.ExtensionPayload], key : String) -> String? {
+  match find_in_payloads(exts, key) {
+    Some(@jsonlib.Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///|
+fn ext_default(exts : Array[@v3.ExtensionPayload], key : String, fallback : String) -> String {
+  match ext_str(exts, key) {
+    Some(s) => s
+    None => fallback
+  }
+}
+
+///|
+fn content_text(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Text(s) => s
+            @v3.DanmakuContent_Body::Native(b) => {
+              let s : String = try {
+                @utf8.decode(b)
+              } catch {
+                _ => ""
+              }
+              s
+            }
+            @v3.DanmakuContent_Body::RichText(_) | @v3.DanmakuContent_Body::NotSet => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn color_decimal(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.color_argb {
+                Some(argb) => @sem.rgb_to_decimal(@sem.rgb_of(argb))
+                None => @sem.RENREN_DEFAULT_COLOR
+              }
+            None => @sem.RENREN_DEFAULT_COLOR
+          }
+        None => @sem.RENREN_DEFAULT_COLOR
+      }
+    None => @sem.RENREN_DEFAULT_COLOR
+  }
+}
+
+///|
+fn position_seconds(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.time {
+        Some(t) => @sem.position_ms_to_seconds(t.position_ms)
+        None => "0.000"
+      }
+    None => "0.000"
+  }
+}
+
+///|
+fn create_time(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.send_time {
+        Some(ts) => @sem.timestamp_to_create_time(ts)
+        None => "0"
+      }
+    None => "0"
+  }
+}
+
+///|
+fn author_id(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.author {
+        Some(a) =>
+          match a.id {
+            Some(id) => id.id
+            None => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn source_id(origin : @v3.OriginRecord?, rec : @v3.DanmakuRecord) -> String {
+  match origin {
+    Some(o) =>
+      match o.source_danmaku {
+        Some(sd) => if sd.id == "" { rec.id } else { sd.id }
+        None => rec.id
+      }
+    None => rec.id
+  }
+}
+
+///|
+/// 非原生记录按官方 11 段格式重建 p。
+/// 默认值取当前官方样本观察值（type=1/fontSize=25/颜色白色/fixedType=0/
+/// level=0/style=0/likeCount=0）；跨格式语义无法表达的部分由 dan_any 内嵌保留。
+fn build_p(
+  rec : @v3.DanmakuRecord,
+  exts : Array[@v3.ExtensionPayload],
+  origin : @v3.OriginRecord?,
+) -> String {
+  let parts : Array[String] = [
+    position_seconds(rec),
+    ext_default(exts, "type", @sem.RENREN_DEFAULT_TYPE),
+    ext_default(exts, "font_size", @sem.RENREN_DEFAULT_FONT_SIZE),
+    color_decimal(rec),
+    create_time(rec),
+    ext_default(exts, "fixed_type", @sem.RENREN_DEFAULT_FIXED_TYPE),
+    author_id(rec),
+    source_id(origin, rec),
+    ext_default(exts, "level", @sem.RENREN_DEFAULT_LEVEL),
+    ext_default(exts, "style", @sem.RENREN_DEFAULT_STYLE),
+    ext_default(exts, "like_count", @sem.RENREN_DEFAULT_LIKE_COUNT),
+  ]
+  @sem.join_p(parts)
+}
+
+///|
+/// 导出单条记录为 `{d,p,a,e}` 对象（键序对齐官方样本）。
+fn item_of(
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  policy : RenrenExportPolicy,
+) -> Array[(String, @jsonlib.Json)] raise {
+  let info = route_of(origin)
+  let force_lossy = policy is RenrenExportPolicy::Lossy
+  let lossy = force_lossy || info.lossy
+  let exts = match origin {
+    Some(o) => o.extensions
+    None => []
+  }
+  let out : Array[(String, @jsonlib.Json)] = []
+  // d
+  out.push(("d", @jsonlib.Json::string(content_text(rec))))
+  // p：原生记录优先整段原值（保留字符串/畸形形态与缺失）；非原生重建 11 段
+  if info.is_native {
+    match ext_value(exts, @sem.RENREN_EXT_RAW, "p") {
+      Some(v) => out.push(("p", v))
+      None => ()
+    }
+  } else {
+    out.push(("p", @jsonlib.Json::string(build_p(rec, exts, origin))))
+  }
+  // a/e：原生记录原值优先（含空串/畸形形态/缺失）；跨格式写官方空串
+  if info.is_native {
+    match ext_value(exts, @sem.RENREN_EXT_AUTHOR, "avatar") {
+      Some(v) => out.push(("a", v))
+      None =>
+        match ext_value(exts, @sem.RENREN_EXT_RAW, "a") {
+          Some(v) => out.push(("a", v))
+          None => ()
+        }
+    }
+    match ext_value(exts, @sem.RENREN_EXT_RAW, "e") {
+      Some(v) => out.push(("e", v))
+      None => ()
+    }
+  } else {
+    out.push(("a", @jsonlib.Json::string("")))
+    out.push(("e", @jsonlib.Json::string("")))
+  }
+  // 未建模的额外顶层键原样回放（p/a/e/d 已处理，跳过）
+  for pt in [@sem.RENREN_EXT_RAW] {
+    for (k, v) in payload_of(exts, pt) {
+      if k == "p" || k == "e" || k == "a" || k == "d" || k == @sem.RENREN_DAN_ANY_FIELD {
+        continue
+      }
+      if !pair_contains(out, k) {
+        out.push((k, v))
+      }
+    }
+  }
+  // 载体标记
+  if lossy {
+    out.push((@sem.RENREN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.RENREN_LOSSY_FLAG)))
+  } else if !info.is_native {
+    out.push((@sem.RENREN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
+  }
+  out
+}
+
+///|
+/// 从 batch 中找 doc 扩展（只挂第一条 origin）
+fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+  for o in batch.origins {
+    for e in o.extensions {
+      if e.payload_type == @sem.RENREN_EXT_DOC {
+        return read_doc(o.extensions)
+      }
+    }
+  }
+  Map([])
+}
+
+///|
+/// 动态 envelope 的根对象
+fn dynamic_root(
+  doc : Map[String, @jsonlib.Json],
+  items : Array[@jsonlib.Json],
+  kind : String,
+) -> @jsonlib.Json {
+  let pairs : Array[(String, @jsonlib.Json)] = []
+  if kind == "wrapped_list" || kind == "wrapped" {
+    // 根级 danmuList 形态：保留原根级元数据，再写 danmuList
+    let rest : Array[String] = []
+    for key in doc.keys() {
+      if key == "envelope" || key == "data_extra" {
+        continue
+      }
+      rest.push(key)
+    }
+    rest.sort()
+    for key in rest {
+      match doc.get(key) {
+        Some(v) => pairs.push((key, v))
+        None => ()
+      }
+    }
+    pairs.push(("danmuList", @jsonlib.Json::array(items)))
+    return obj_of(pairs)
+  }
+  if kind == "wrapped_data" {
+    // `data` 数组形态：保留根级元数据，data 仍是数组
+    let rest : Array[String] = []
+    for key in doc.keys() {
+      if key == "envelope" || key == "data_extra" {
+        continue
+      }
+      rest.push(key)
+    }
+    rest.sort()
+    for key in rest {
+      match doc.get(key) {
+        Some(v) => pairs.push((key, v))
+        None => ()
+      }
+    }
+    pairs.push(("data", @jsonlib.Json::array(items)))
+    return obj_of(pairs)
+  }
+  // 官方动态形态：固定根级关键字段顺序，再附加未知根级键
+  for key in ["requestId", "code", "msg", "recordsTotal"] {
+    match doc.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  let root_known = ["envelope", "data_extra", "requestId", "code", "msg", "recordsTotal"]
+  let rest : Array[String] = []
+  for key in doc.keys() {
+    let mut known = false
+    for k in root_known {
+      if k == key {
+        known = true
+      }
+    }
+    if !known {
+      rest.push(key)
+    }
+  }
+  rest.sort()
+  for key in rest {
+    match doc.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  // data：danmuList 在前，data_extra 内 guide 等在后
+  let data_pairs : Array[(String, @jsonlib.Json)] = [
+    ("danmuList", @jsonlib.Json::array(items)),
+  ]
+  let data_extra = match doc.get("data_extra") {
+    Some(@jsonlib.Json::Object(m)) => Some(m)
+    _ => None
+  }
+  match data_extra {
+    Some(m) => {
+      for key in ["guide"] {
+        match m.get(key) {
+          Some(v) => data_pairs.push((key, v))
+          None => ()
+        }
+      }
+      let extra_rest : Array[String] = []
+      for key in m.keys() {
+        if key != "guide" {
+          extra_rest.push(key)
+        }
+      }
+      extra_rest.sort()
+      for key in extra_rest {
+        match m.get(key) {
+          Some(v) => data_pairs.push((key, v))
+          None => ()
+        }
+      }
+    }
+    None => ()
+  }
+  pairs.push(("data", obj_of(data_pairs)))
+  obj_of(pairs)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for RenrenJsonAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: "dan_any.transformer.renren-json",
+    version: RENREN_ADAPTER_VERSION,
+    format: "renren.json",
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for RenrenJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, RenrenExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于“强制有损”路径）
+pub fn RenrenJsonAdapter::export_with_policy(
+  self : RenrenJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : RenrenExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : RenrenJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : RenrenExportPolicy,
+) -> Bytes raise {
+  let link_map : Map[String, String] = Map::new()
+  let ordinal_map : Map[String, Int] = Map::new()
+  for l in batch.origin_links {
+    match l.origins {
+      [] => ()
+      first => {
+        if !link_map.contains(l.record_id) {
+          link_map[l.record_id] = first[0].origin_id
+        }
+        match first[0].locator {
+          Some(r) =>
+            match r.locator {
+              @v3.RecordLocator_Locator::Ordinal(u) =>
+                if !ordinal_map.contains(l.record_id) {
+                  ordinal_map[l.record_id] = u.reinterpret_as_int()
+                }
+              _ => ()
+            }
+          None => ()
+        }
+      }
+    }
+  }
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  for o in batch.origins {
+    origin_by_id[o.id] = o
+    for s in read_skipped(o.extensions) {
+      skipped.push(s)
+    }
+  }
+  let by_index : Map[Int, @jsonlib.Json] = Map([])
+  let mut max_index = -1
+  for (i, item) in skipped {
+    by_index[i] = item
+    if i > max_index {
+      max_index = i
+    }
+  }
+  let trailing : Array[@jsonlib.Json] = []
+  for rec in batch.records {
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    let item = obj_of(item_of(rec, origin, policy))
+    match ordinal_map.get(rec.id) {
+      Some(i) => {
+        if !by_index.contains(i) {
+          by_index[i] = item
+        }
+        if i > max_index {
+          max_index = i
+        }
+      }
+      None => trailing.push(item)
+    }
+  }
+  let item_json : Array[@jsonlib.Json] = []
+  let mut i = 0
+  while i <= max_index {
+    match by_index.get(i) {
+      Some(item) => item_json.push(item)
+      None => ()
+    }
+    i = i + 1
+  }
+  for item in trailing {
+    item_json.push(item)
+  }
+  let doc = doc_from_batch(batch)
+  let kind = doc_envelope(doc)
+  let root = if kind == "dynamic" || kind.has_prefix("wrapped") {
+    dynamic_root(doc, item_json, kind)
+  } else {
+    @jsonlib.Json::array(item_json)
+  }
+  let _ = of
+  utf8(root.stringify())
+}
