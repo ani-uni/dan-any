@@ -35,4 +35,6 @@ members = [
   "adapters/animeko/db",
   "adapters/aiyifan/common",
   "adapters/aiyifan/json",
+  "adapters/hanjutv/common",
+  "adapters/hanjutv/json",
 ]
