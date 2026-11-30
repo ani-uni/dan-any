@@ -45,4 +45,6 @@ members = [
   "adapters/renren/json",
   "adapters/sohu/common",
   "adapters/sohu/json",
+  "adapters/tucao/common",
+  "adapters/tucao/xml",
 ]
