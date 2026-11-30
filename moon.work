@@ -2,7 +2,7 @@ members = [
   "generated/dan-any-proto",
   "core/dan-any-core",
   "bindings/wasm",
-  "utils/xml-common",
+  "utils/adapter-common",
   "adapters/danuni/common",
   "adapters/danuni/v2-json",
   "adapters/danuni/v2-pb",

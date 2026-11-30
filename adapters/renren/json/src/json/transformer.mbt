@@ -59,30 +59,6 @@ fn ext_default(exts : Array[@v3.ExtensionPayload], key : String, fallback : Stri
 }
 
 ///|
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let s : String = try {
-                @utf8.decode(b)
-              } catch {
-                _ => ""
-              }
-              s
-            }
-            @v3.DanmakuContent_Body::RichText(_) | @v3.DanmakuContent_Body::NotSet => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 fn color_decimal(rec : @v3.DanmakuRecord) -> String {
   match rec.data {
     Some(d) =>
@@ -180,6 +156,33 @@ fn build_p(
 }
 
 ///|
+/// 原生 p 是否仍与标准语义一致（防下游编辑被旧 raw 覆盖）。
+/// 逐字段核对 p[0] 时间 / p[3] 颜色 / p[4] 发送时间 / p[6] 作者 / p[7] 源 ID。
+fn p_replay_ok(
+  raw_p : @jsonlib.Json,
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> Bool {
+  let p = match raw_p {
+    @jsonlib.Json::String(s) => s
+    _ => return false
+  }
+  let fields = @sem.fields_of(p)
+  // 畸形/短 p 属于原始证据：保持原样回放（不重建），不做编辑一致性判断
+  if fields.parts.length() != 11 {
+    return true
+  }
+  if fields.seconds != position_seconds(rec) ||
+    fields.color != color_decimal(rec) ||
+    fields.create_time != create_time(rec) ||
+    fields.author_id != author_id(rec) ||
+    fields.danmu_id != source_id(origin, rec) {
+    return false
+  }
+  true
+}
+
+///|
 /// 导出单条记录为 `{d,p,a,e}` 对象（键序对齐官方样本）。
 fn item_of(
   rec : @v3.DanmakuRecord,
@@ -195,11 +198,19 @@ fn item_of(
   }
   let out : Array[(String, @jsonlib.Json)] = []
   // d
-  out.push(("d", @jsonlib.Json::string(content_text(rec))))
+  out.push(("d", @jsonlib.Json::string(@text.record_text(rec))))
   // p：原生记录优先整段原值（保留字符串/畸形形态与缺失）；非原生重建 11 段
   if info.is_native {
     match ext_value(exts, @sem.RENREN_EXT_RAW, "p") {
-      Some(v) => out.push(("p", v))
+      // 编辑过的标准字段必须重生成 p（否则旧 raw 覆盖编辑）
+      // 非字符串 p 是畸形原始证据：原样回放
+      Some(v) if !(v is @jsonlib.Json::String(_)) => out.push(("p", v))
+      Some(v) =>
+        if p_replay_ok(v, rec, origin) {
+          out.push(("p", v))
+        } else {
+          out.push(("p", @jsonlib.Json::string(build_p(rec, exts, origin))))
+        }
       None => ()
     }
   } else {

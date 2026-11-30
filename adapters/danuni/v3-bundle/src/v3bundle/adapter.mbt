@@ -34,7 +34,16 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn detect(
 ) -> Bool {
   let r : Result[Bool, Error] = Ok(
     match @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) {
-      _ => true
+      // 空字节/无关字节也会解码成全默认 bundle → 要求正向证据：
+      // 有效的 format_version=1，或任一非空集合。
+      b =>
+        match b.header {
+          Some(h) if h.format_version == 1U => true
+          _ =>
+            b.records.length() > 0 || b.origins.length() > 0 ||
+            b.origin_links.length() > 0 || b.attachments.length() > 0 ||
+            b.weight_signals.length() > 0
+        }
     },
   ) catch {
     _ => Ok(false)
@@ -52,6 +61,16 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
   _idp : &@identity.RecordIdProvider,
 ) -> @v3.ImportBatch raise {
   let bundle = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes))
+  // 未发布阶段只接受当前格式版本；不做未来/旧版本的静默兼容。
+  match bundle.header {
+    Some(h) =>
+      if h.format_version != 1U {
+        raise @adapter_api.AdapterError::UnsupportedFeature(
+          "不支持的 DanmakuBundle format_version=\{h.format_version}（当前仅 1）",
+        )
+      }
+    None => ()
+  }
   if self.validate {
     for r in bundle.records {
       let issues = @validation.validate_record(r)

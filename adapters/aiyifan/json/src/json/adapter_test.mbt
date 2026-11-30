@@ -370,9 +370,9 @@ test "扩展：color 原串无条件进 aiyifan.style.color_raw（保留大小�
   // #ffffffff 同理
   let s9 = ext(b.origins[9], "aiyifan.style")
   assert_eq(@json_ext.jstr(s9, "color_raw"), Some("#ffffffff"))
-  // 空串：color 键存在但为空 → 不写 color_raw（空串与缺失同义）
+  // 空串也是合法原值 → 必须进 color_raw，保证导出逐字节还原
   let s7 = ext(b.origins[7], "aiyifan.style")
-  assert_true(@json_ext.jstr(s7, "color_raw") is None)
+  assert_eq(@json_ext.jstr(s7, "color_raw"), Some(""))
 }
 
 ///|

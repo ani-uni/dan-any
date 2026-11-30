@@ -465,3 +465,21 @@ test "import：每条记录都带 youku.doc（不只在首条）" {
     assert_true(has_doc)
   }
 }
+
+///|
+/// 回归：propertis 为空串 / 非字符串时导出不得丢键，且产物必须被自己的 detect 识别。
+test "空串/非字符串 propertis：导出保留键且自识别" {
+  let empty_src = "{\"data\":{\"result\":[{\"aid\":1,\"content\":\"x\",\"playat\":1000,\"propertis\":\"\"}]}}"
+  let b1 = import_text(empty_src)
+  let t : &@adapter_api.DanmakuTransformer = YoukuJsonTransformer::new()
+  let out1 = t.export_bytes(b1)
+  assert_true(@utf8.decode(out1.clamped_view()).contains("\"propertis\":\"\""))
+  let a : &@adapter_api.DanmakuAdapter = YoukuJsonAdapter::new()
+  assert_true(a.detect(out1))
+
+  let obj_src = "{\"data\":{\"result\":[{\"aid\":1,\"content\":\"x\",\"playat\":1000,\"propertis\":{\"pos\":4}}]}}"
+  let b2 = import_text(obj_src)
+  let out2 = t.export_bytes(b2)
+  assert_true(@utf8.decode(out2.clamped_view()).contains("\"propertis\":{\"pos\":4}"))
+  assert_true(a.detect(out2))
+}

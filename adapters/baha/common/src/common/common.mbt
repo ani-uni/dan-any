@@ -188,7 +188,9 @@ pub fn time_units_to_ms(time : Int64) -> UInt32? {
 ///|
 /// position_ms → time（100ms 单位，最近舍入半值远离零；v2 为 `~~(ms/100)` 截断）
 pub fn ms_to_time_units(ms : UInt32) -> UInt32 {
-  (ms + 50U) / 100U
+  let q = ms / 100U
+  let r = ms % 100U
+  if r >= 50U { q + 1U } else { q }
 }
 
 ///|

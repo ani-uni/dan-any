@@ -40,7 +40,16 @@ fn build_extensions(
   push_if_str(author_pairs, "nick", jstr_opt(map, "nick"))
   push_if_str(author_pairs, "head_url", jstr_opt(map, "head_url"))
   push_if_str(author_pairs, "qq_head_url", jstr_opt(map, "qq_head_url"))
-  push_if_str(author_pairs, "vuid", jstr_opt(map, "vuid"))
+  // vuid：字符串优先；数字形态也保留（Author.id 已采纳它，导出必须能写回）
+  match map.get("vuid") {
+    Some(@jsonlib.Json::String(v)) =>
+      if v != "" {
+        author_pairs.push(("vuid", @jsonlib.Json::string(v)))
+      }
+    Some(@jsonlib.Json::Number(n, ..)) =>
+      author_pairs.push(("vuid", @jsonlib.Json::string(n.to_int64().to_string())))
+    _ => ()
+  }
   // uin：当它被选作 Author.id 时仍需保留原值（导出要原样写回 uin 键）
   if uin_used {
     match json_to_int64(map.get("uin")) {
@@ -197,15 +206,27 @@ fn build_extensions(
   // 专用分支拿不到，若不回落到 raw 就永久丢失（2026-11-29 代码审查 C1/I2/I3）。
   let claimed : Map[String, Bool] = Map::new()
   // 已进标准语义（形态确认）
-  for k in ["id", "content", "time_offset", "create_time", "track_type"] {
-    claimed[k] = true
+  claimed["content"] = true
+  // time_offset / create_time / track_type 只在解析成功时才算已承接；
+  // 畸形值必须回落 raw，否则导出时永久丢失（I3 同类教训）。
+  claimed["time_offset"] = match json_to_int64(map.get("time_offset")) {
+    Some(v) => @sem.ms_to_position_ms(v) is Some(_)
+    None => false
+  }
+  claimed["create_time"] = match json_to_int64(map.get("create_time")) {
+    Some(v) => v > 0L
+    None => false
+  }
+  claimed["track_type"] = match jint_opt(map, "track_type") {
+    Some(_) => true
+    None => false
   }
   if id_captured {
     claimed["id"] = true
   } else {
     claimed["id"] = false
   }
-  claimed["vuid"] = vuid_used
+  claimed["vuid"] = vuid_used && contains_key(author_pairs, "vuid")
   claimed["uin"] = uin_used
   // 专用载荷**实际**存下的键（按各载荷的真实键集判断）
   for pair in [
@@ -245,9 +266,6 @@ fn build_extensions(
     if contains_key(render_pairs, pair.1) {
       claimed[pair.0] = true
     }
-  }
-  if track is Some(_) {
-    claimed["track_type"] = true
   }
   // 子树键已进各自载荷
   for k in ["gift_info", "share_item", "relate_sku_info"] {

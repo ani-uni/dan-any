@@ -480,3 +480,24 @@ test "PB：track_type=1 → PLACEMENT_TOP" {
     .any(l => l.field_path.has_prefix("[0].track_type")),
   )
 }
+
+///|
+/// 回归：str_color_info_json 只有 color（无 gradient_colors）时仍取 color，
+/// 不再误报 "没有 gradient_colors" 且 color_argb 必须为不透明 ARGB。
+test "颜色：仅 color 的 content_style 回退到 color（D9 回归）" {
+  let c : @tp.DMComment = Default::default()
+  c.ddw_comment_id = 1626608551914007805L
+  c.s_content = "仅color"
+  c.dw_time_point = 10000
+  c.str_color_info_json = "{\"color\":\"ff0000\"}"
+  let seg : @tp.DMSegment = { comment_list: [c] }
+  let buf = @buffer.Buffer()
+  seg.write(buf)
+  let batch = import_pb(buf.to_bytes())
+  let font = batch.records[0].data.unwrap().appearance.unwrap().font.unwrap()
+  assert_eq(font.color_argb, Some(0xFFFF0000U))
+  assert_eq(font.gradient, None)
+  assert_false(
+    batch.preservation.unwrap().field_losses.any(l => l.field_path.contains("str_color_info_json")),
+  )
+}

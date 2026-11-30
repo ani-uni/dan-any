@@ -253,22 +253,21 @@ test "导入：渐变方案 colorList 全数组进 style（不只首色）" {
 }
 
 ///|
-test "导入：渐变记 FieldLoss（v3 FontStyle 无渐变位）" {
+test "导入：渐变进标准 TextGradient（不再记 FieldLoss）" {
   let batch = import_text(real_envelope)
-  match batch.preservation {
-    Some(p) => {
-      let grad = p.field_losses.filter(l => l.field_path.contains("colorList"))
-      assert_true(grad.length() >= 2)
-      let mut saw_len2 = false
-      for l in grad {
-        if l.reason.contains("长度 2") {
-          saw_len2 = true
-        }
+  let mut grad_count = 0
+  for r in batch.records {
+    match r.data.unwrap().appearance.unwrap().font.unwrap().gradient {
+      Some(g) => {
+        grad_count += 1
+        assert_true(g.stops.length() >= 2)
       }
-      assert_true(saw_len2)
+      None => ()
     }
-    None => fail("preservation 应当存在")
   }
+  assert_true(grad_count >= 2)
+  let losses = batch.preservation.unwrap().field_losses
+  assert_false(losses.any(l => l.field_path.contains("colorList")))
 }
 
 ///|
@@ -713,7 +712,7 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
           size_px: Some(25U),
           color_argb: Some(4294901760U),
           opacity: Some(80U),
-          bold: Some(true),
+          gradient: None, bold: Some(true),
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text("跨格式") }),
@@ -729,7 +728,7 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
           size_px: Some(25U),
           color_argb: Some(4294901760U),
           opacity: Some(80U),
-          bold: Some(true),
+          gradient: None, bold: Some(true),
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text("跨格式") }),
@@ -809,13 +808,13 @@ test "保真度：单色记录 EXACT_SEMANTIC + EXACT_BYTE" {
 }
 
 ///|
-test "保真度：渐变记录 PARTIAL（colorList 长度 2）" {
+test "保真度：渐变记录 EXACT_SEMANTIC（标准 TextGradient 完整承载）" {
   let batch = import_text(real_envelope)
   let o = origin_of(batch, "74231050")
   match o.fidelity {
     Some(f) => {
       assert_eq(@v3.Fidelity::FIDELITY_EXACT_BYTE, f.byte_fidelity)
-      assert_eq(@v3.Fidelity::FIDELITY_PARTIAL, f.semantic_fidelity)
+      assert_eq(@v3.Fidelity::FIDELITY_EXACT_SEMANTIC, f.semantic_fidelity)
     }
     None => fail("fidelity 应当存在")
   }

@@ -7,7 +7,7 @@ import {
   "ani-uni/dan-any-core/digest",
   "ani-uni/dan-any-core/validation",
   "ani-uni/dan-any-adapter-tucao-common/sem",
-  "ani-uni/dan-any-util-xml-common/xmlcore",
+  "ani-uni/dan-any-util-adapter-common/xml" @xmlcore,
   // @xml 是本包自己的包名（测试里 @xml. 指向本包），库必须用独立别名
   "Milky2018/xml" @x,
   "moonbitlang/protobuf/google/protobuf",

@@ -131,8 +131,9 @@ test "导入：颜色取 gradient_colors[0]（不是 color:ffffff）" {
   let font = batch.records[0].data.unwrap().appearance.unwrap().font.unwrap()
   // ff53fd（gradient 左端），不是 ffffff
   assert_eq(font.color_argb, Some(0xFFFF53FDU))
-  // 双色渐变 → FieldLoss
-  assert_true(
+  // 双色渐变 → 标准 TextGradient（2026-12-01 D9），不再记 FieldLoss
+  assert_true(font.gradient.is_some())
+  assert_false(
     batch
     .preservation
     .unwrap()
@@ -490,4 +491,36 @@ test "导入：导出时缺 send_time 不写伪造的 create_time" {
     re.records[0].content_digest,
     batch.records[0].content_digest,
   )
+}
+
+///|
+/// 回归：畸形 time_offset / create_time / track_type 必须回落 tencent.raw，
+/// 不能因为「键名已进标准语义」被永久丢弃。
+test "畸形 time_offset/create_time/track_type 回落 raw（可往返）" {
+  let src = "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"x\",\"time_offset\":\"-5\",\"create_time\":\"-9\",\"track_type\":\"x\",\"data_key\":\"id=1\"}]}"
+  let batch = import_json(src)
+  let raw = @json_ext.read_ext_object(batch.origins[0], "tencent.raw")
+  assert_true(raw.contains("time_offset"))
+  assert_true(raw.contains("create_time"))
+  assert_true(raw.contains("track_type"))
+  let t : &@adapter_api.DanmakuTransformer = TencentJsonTransformer::new()
+  let out = @utf8.decode(t.export_bytes(batch).clamped_view())
+  assert_true(out.contains("\"time_offset\":\"-5\""))
+  assert_true(out.contains("\"create_time\":\"-9\""))
+  assert_true(out.contains("\"track_type\":\"x\""))
+}
+
+///|
+/// 回归：数字形态 vuid 被 Author.id 采纳后，导出必须写回（不能变成空串）
+test "数字 vuid：Author.id 与导出都保留原值" {
+  let src = "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"x\",\"time_offset\":\"0\",\"vuid\":123456,\"data_key\":\"id=1\"}]}"
+  let batch = import_json(src)
+  assert_eq(
+    batch.records[0].data.unwrap().author.unwrap().id.unwrap().id,
+    "123456",
+  )
+  let t : &@adapter_api.DanmakuTransformer = TencentJsonTransformer::new()
+  let out = @utf8.decode(t.export_bytes(batch).clamped_view())
+  assert_true(out.contains("\"vuid\":\"123456\""))
+  assert_false(out.contains("\"vuid\":\"\""))
 }

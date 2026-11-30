@@ -437,9 +437,11 @@ fn pb_import_native(
       reason: "track_type=\{track} 在 v3 Placement 里没有对应值，置 UNSPECIFIED（原始值保留于 tencent.render）",
     })
   }
-  // ---- 颜色（str_color_info_json.gradient_colors[0]）----
+  // ---- 颜色（主色 = gradient_colors[0] ?? color；渐变 = gradient_colors 双端）----
   let mut color_argb : UInt32? = None
+  let mut gradient : @v3.TextGradient? = None
   if c.str_color_info_json != "" {
+    // 主色：parse_primary_color 已按官方顺序（gradient_colors[0] 优先、color 回退）
     match @sem.parse_primary_color(c.str_color_info_json) {
       Some(hex) =>
         match @sem.parse_hex_rgb(hex) {
@@ -447,14 +449,26 @@ fn pb_import_native(
           None =>
             losses.push({
               field_path: "\{tag}.str_color_info_json",
-              reason: "gradient_colors[0]=\"\{hex}\" 不是合法 6 位 hex，不置 color_argb",
+              reason: "主色=\"\{hex}\" 不是合法 6 位 hex，不置 color_argb",
             })
         }
       None =>
         losses.push({
           field_path: "\{tag}.str_color_info_json",
-          reason: "str_color_info_json 不是合法 JSON 对象或没有 gradient_colors，不置 color_argb",
+          reason: "str_color_info_json 不是合法 JSON 对象或没有可用的 gradient_colors/color，不置 color_argb",
         })
+    }
+    // 渐变：只有两个合法端点且不同才建标准 TextGradient
+    match @sem.parse_gradient_pair(c.str_color_info_json) {
+      Some((left, right)) =>
+        match (@sem.parse_hex_rgb(left), @sem.parse_hex_rgb(right)) {
+          (Some(l), Some(r)) =>
+            if @sem.is_gradient(l, r) {
+              gradient = Some(@color.gradient_two(l, r))
+            }
+          _ => ()
+        }
+      None => ()
     }
   }
   // ---- 语义体 ----
@@ -473,7 +487,7 @@ fn pb_import_native(
         size_px: None,
         color_argb,
         opacity: None,
-        bold: None,
+        gradient, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text(c.s_content) }),

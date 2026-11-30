@@ -28,7 +28,7 @@ fn danmaku_full() -> @v3.Danmaku {
         size_px: Some(25U),
         color_argb: Some(16777215U),
         opacity: Some(80U),
-        bold: Some(true),
+        gradient: None, bold: Some(true),
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("你好弹幕"), }),
@@ -42,7 +42,7 @@ test "Semantic Digest v1 固定向量：最小弹幕（TS 侧 conformance 复算
   assert_eq(d.algorithm, "sha256")
   assert_eq(
     hex_of(d.value),
-    "77e25b94799194948ef25f58c8f877d048f5ab9faa6a68b3793627cbcf877635",
+    "b53616f9e9d58f57b8df62e2174ce11dbef213d38f0ea318ad63ec4682a34489",
   )
 }
 
@@ -51,7 +51,7 @@ test "Semantic Digest v1 固定向量：全字段（含中文/tags 排序/send_t
   let d = semantic_digest(danmaku_full())
   assert_eq(
     hex_of(d.value),
-    "8cd5d5718909139fe25fb2d7a8f3bf938108675180790106b300fba1d405ee05",
+    "95cee39c461d7f108d6815d1c2c8c0013c9e1e4a2edba98b9ae0d8303cee549c",
   )
 }
 
@@ -97,7 +97,7 @@ test "语义字段任一变化 → digest 变化（投影覆盖性检查）" {
           size_px: Some(26U),
           color_argb: Some(16777215U),
           opacity: Some(80U),
-          bold: Some(true),
+          gradient: None, bold: Some(true),
         }),
       }),
     },
@@ -156,4 +156,57 @@ fn utf8_bytes(s : String) -> Bytes {
   let tmp : Buffer = Buffer()
   tmp.write_string_utf8(s)
   tmp.to_bytes()
+}
+
+///|
+/// 2026-12-01 D9：渐变色参与 digest；不同色标/角度产生不同摘要。
+test "Semantic Digest：gradient 参与摘要（缺失与设置均显式编码）" {
+  let base = danmaku_min()
+  let with_grad : @v3.Danmaku = {
+    ..base,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: None,
+        color_argb: Some(0xFFFF0000U),
+        opacity: None,
+        bold: None,
+        gradient: Some(@v3.TextGradient::{
+          stops: [
+            @v3.ColorStop::{ color_argb: 0xFFFF0000U, position_permille: None },
+            @v3.ColorStop::{ color_argb: 0xFF0000FFU, position_permille: None },
+          ],
+          angle_deg: None,
+        }),
+      }),
+    }),
+  }
+  // 无渐变的 base 仍是冻结向量
+  assert_eq(
+    hex_of(semantic_digest(base).value),
+    "b53616f9e9d58f57b8df62e2174ce11dbef213d38f0ea318ad63ec4682a34489",
+  )
+  let dg = semantic_digest(with_grad).value
+  assert_true(dg != semantic_digest(base).value)
+  // 改一个色标 → digest 变化
+  let changed : @v3.Danmaku = {
+    ..with_grad,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: None,
+        color_argb: Some(0xFFFF0000U),
+        opacity: None,
+        bold: None,
+        gradient: Some(@v3.TextGradient::{
+          stops: [
+            @v3.ColorStop::{ color_argb: 0xFFFF0000U, position_permille: None },
+            @v3.ColorStop::{ color_argb: 0xFF00FF00U, position_permille: None },
+          ],
+          angle_deg: None,
+        }),
+      }),
+    }),
+  }
+  assert_true(semantic_digest(changed).value != dg)
 }

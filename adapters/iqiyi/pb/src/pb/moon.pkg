@@ -6,6 +6,7 @@ import {
   "ani-uni/dan-any-core/digest" @digest,
   "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-adapter-iqiyi-common/sem" @sem,
+  "ani-uni/dan-any-util-adapter-common/color" @color,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   "ani-uni/dan-any-proto/com/danmaku/sdk/fetch/model" @iqp,
   "moonbitlang/core/json" @json,
@@ -13,5 +14,4 @@ import {
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
-  "moonbitlang/protobuf" @lib,
 }

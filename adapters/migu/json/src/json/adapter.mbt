@@ -345,11 +345,23 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
             None => None
           }
       }
-    if @sem.is_gradient(clen) {
-      losses.push({
-        field_path: "\{tag}.colorList",
-        reason: "colorList 长度 \{clen} 是官方多色渐变（真实上屏 linear-gradient），v3 FontStyle 无渐变位，color_argb 取首色（全值保留于 migu.style）",
-      })
+    // 多色渐变 → 标准 TextGradient（2026-12-01 D9）；官方方向坐标 0,0→1,0
+    // 即水平向右（angle_deg=90），原始方向坐标仍保留在 migu.style。
+    let gradient : @v3.TextGradient? = match jstr_opt(map, "colorList") {
+      Some(s) => {
+        let colors : Array[UInt32] = []
+        for hex in @sem.split_color_list(s) {
+          match @sem.parse_color(hex) {
+            Some(rgb) => colors.push(@sem.rgb_value_to_argb(rgb))
+            None => ()
+          }
+        }
+        match @color.gradient_even(colors) {
+          Some(g) => Some(@v3.TextGradient::{ stops: g.stops, angle_deg: Some(90U) })
+          None => None
+        }
+      }
+      None => None
     }
     // ---- 发送时间（tsl 毫秒墙钟）----
     let send_time : @protobuf.Timestamp? = match jint64_opt(map, "tsl") {
@@ -406,7 +418,7 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
           size_px: None,
           color_argb,
           opacity: None,
-          bold: None,
+          gradient, bold: None,
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),

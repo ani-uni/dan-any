@@ -127,13 +127,13 @@ test "color_is_absent：只有三通道全 -1 才算不存在" {
 }
 
 ///|
-test "rgb_to_color：合法三通道拼 0xRRGGBB，含 -1 返回 None" {
-  assert_eq(@sem.rgb_to_color(255, 255, 255), Some(16777215U))
-  assert_eq(@sem.rgb_to_color(255, 0, 0), Some(16711680U))
-  assert_eq(@sem.rgb_to_color(0, 255, 0), Some(65280U))
-  assert_eq(@sem.rgb_to_color(0, 0, 255), Some(255U))
+test "rgb_to_color：合法三通道拼不透明 ARGB，含 -1 返回 None" {
+  assert_eq(@sem.rgb_to_color(255, 255, 255), Some(4294967295U))
+  assert_eq(@sem.rgb_to_color(255, 0, 0), Some(4294901760U))
+  assert_eq(@sem.rgb_to_color(0, 255, 0), Some(4278255360U))
+  assert_eq(@sem.rgb_to_color(0, 0, 255), Some(4278190335U))
   // 实测样本的左端色（117<<16 | 223<<8 | 255）
-  assert_eq(@sem.rgb_to_color(117, 223, 255), Some(7725055U))
+  assert_eq(@sem.rgb_to_color(117, 223, 255), Some(4285915135U))
   // -1 哨兵不是合法通道
   assert_eq(@sem.rgb_to_color(-1, -1, -1), None)
   assert_eq(@sem.rgb_to_color(-1, 0, 0), None)

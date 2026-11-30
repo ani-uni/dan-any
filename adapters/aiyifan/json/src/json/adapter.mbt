@@ -425,7 +425,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
           color_argb,
           // 格式里没有透明度字段
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({

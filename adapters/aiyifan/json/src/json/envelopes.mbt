@@ -35,26 +35,6 @@ pub(all) enum AiyifanEnvelope {
 
 ///|
 /// 解析字节为 JSON（失败 → None，供 detect 使用）
-fn parse_json_opt(bytes : Bytes) -> @jsonlib.Json? {
-  let text : String = try {
-    @utf8.decode(bytes.clamped_view())
-  } catch {
-    _ => return None
-  }
-  if text == "" {
-    return None
-  }
-  let parsed : Result[@jsonlib.Json, Error] = try {
-    Ok(@jsonlib.parse(text))
-  } catch {
-    _ => Err(Failure("json parse failed"))
-  }
-  match parsed {
-    Ok(j) => Some(j)
-    Err(_) => None
-  }
-}
-
 ///|
 /// 判据：对象是爱壹帆 item 形态 —— **只认 `guid` + `contxt` 这对平台独有字段名**。
 ///
@@ -159,7 +139,7 @@ fn detect_envelope_inner(root : @jsonlib.Json) -> AiyifanEnvelope? {
 ///|
 /// 识别 envelope（字节入口）
 pub fn detect_envelope(bytes : Bytes) -> AiyifanEnvelope? {
-  let root = match parse_json_opt(bytes) {
+  let root = match @jsonutil.parse_json_opt(bytes) {
     Some(j) => j
     None => return None
   }

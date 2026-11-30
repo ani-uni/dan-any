@@ -58,30 +58,6 @@ fn add(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonlib.Json) 
 }
 
 ///|
-/// 内容取值（Text/Native 都取原文；RichText 不支持 → 空串）
-fn content_text(c : @v3.DanmakuContent?) -> String {
-  match c {
-    Some(cc) =>
-      match cc.body {
-        @v3.DanmakuContent_Body::Text(t) => t
-        @v3.DanmakuContent_Body::Native(b) => {
-          let s : Result[String, Error] = try {
-            Ok(@utf8.decode(b.clamped_view()))
-          } catch {
-            _ => Err(Failure("native content decode failed"))
-          }
-          match s {
-            Ok(t) => t
-            Err(_) => ""
-          }
-        }
-        _ => ""
-      }
-    None => ""
-  }
-}
-
-///|
 pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -176,7 +152,7 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
         }
     }
     // text
-    add(info, "text", @jsonlib.Json::string(content_text(d.content)))
+    add(info, "text", @jsonlib.Json::string(@text.content_text(d.content)))
     // location：原始串优先
     match raw_info.get("location") {
       Some(@jsonlib.Json::String(s)) =>

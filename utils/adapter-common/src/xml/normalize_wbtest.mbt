@@ -1,4 +1,4 @@
-// xmlcore 单元测试：命名实体语义解码 + 归一化规则 + 位置映射。
+// xml 单元测试：命名实体语义解码 + 归一化规则 + 位置映射。
 
 ///|
 test "实体表：来自 moonbit-community/html 的 WHATWG 表，含多码点实体" {

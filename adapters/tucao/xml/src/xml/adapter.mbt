@@ -80,7 +80,9 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn detect(
         text.contains("<d ") ||
         text.contains("<d>") ||
         text.contains("<d\n") ||
-        text.contains("<i></i>")
+        text.contains("<i></i>") ||
+        text.contains("<i/>") ||
+        text.contains("<i />")
       ) &&
       !text.contains("<chatserver>") &&
       !text.contains("<chatid>"),
@@ -348,6 +350,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
           },
           opacity: None,
           bold: None,
+          gradient: None,
         }),
       }),
       content: Some({ body: content_body, }),

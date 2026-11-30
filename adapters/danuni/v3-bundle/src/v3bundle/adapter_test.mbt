@@ -62,3 +62,26 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
 fn utf8_of(s : String) -> Bytes {
   @utf8.encode(s)
 }
+
+///|
+test "不支持的 format_version 显式拒绝（未发布阶段不做版本兼容）" {
+  let bundle : @v3.DanmakuBundle = {
+    header: Some({ format_version: 2U, title: None, media: [] }),
+    records: [],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    weight_signals: [],
+  }
+  let buf = @buffer.Buffer()
+  bundle.write(buf)
+  let bytes = buf.to_bytes()
+  let a : &@adapter_api.DanmakuAdapter = @v3bundle.DanuniV3BundleAdapter::new()
+  let result : Result[@v3.ImportBatch, Error] = Ok(a.import_bytes(bytes, @identity.DeterministicRecordIdProvider::new(0L))) catch {
+    e => Err(e)
+  }
+  match result {
+    Err(@adapter_api.AdapterError::UnsupportedFeature(_)) => ()
+    _ => assert_true(false)
+  }
+}

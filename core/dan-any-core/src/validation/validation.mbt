@@ -25,6 +25,13 @@ const CODE_DIGEST_ALGORITHM_EMPTY : String = "DIGEST_ALGORITHM_EMPTY"
 const CODE_DIGEST_LENGTH_MISMATCH : String = "DIGEST_LENGTH_MISMATCH"
 
 ///|
+const CODE_GRADIENT_TOO_FEW_STOPS : String = "GRADIENT_TOO_FEW_STOPS"
+
+///|
+const CODE_GRADIENT_POSITION_OUT_OF_RANGE : String =
+  "GRADIENT_POSITION_OUT_OF_RANGE"
+
+///|
 /// 验证问题：稳定码 + 字段路径 + 人读信息
 #derive(Eq, Show)
 pub struct ValidationIssue {
@@ -115,6 +122,51 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
             message: "TAG_ADVANCED 要求 content.body 为 native（计划 §5.3）",
           })
         }
+      }
+    None => ()
+  }
+  // 渐变色标：至少两个；位置（若设置）必须在 0..1000。
+  match d.appearance {
+    Some(app) =>
+      match app.font {
+        Some(font) =>
+          match font.gradient {
+            Some(g) => {
+              if g.stops.length() < 2 {
+                issues.push(ValidationIssue::{
+                  code: CODE_GRADIENT_TOO_FEW_STOPS,
+                  path: "data.appearance.font.gradient.stops",
+                  message: "gradient.stops 至少 2 个色标",
+                })
+              }
+              for stop in g.stops {
+                match stop.position_permille {
+                  Some(pos) =>
+                    if pos > 1000U {
+                      issues.push(ValidationIssue::{
+                        code: CODE_GRADIENT_POSITION_OUT_OF_RANGE,
+                        path: "data.appearance.font.gradient.stops",
+                        message: "gradient stop position_permille 必须在 0..1000",
+                      })
+                    }
+                  None => ()
+                }
+              }
+              match g.angle_deg {
+                Some(a) =>
+                  if a > 360U {
+                    issues.push(ValidationIssue::{
+                      code: CODE_GRADIENT_POSITION_OUT_OF_RANGE,
+                      path: "data.appearance.font.gradient.angle_deg",
+                      message: "gradient angle_deg 必须在 0..360",
+                    })
+                  }
+                None => ()
+              }
+            }
+            None => ()
+          }
+        None => ()
       }
     None => ()
   }

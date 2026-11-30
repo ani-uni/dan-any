@@ -276,7 +276,7 @@ fn foreign_batch() -> @v3.ImportBatch raise {
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.PLACEMENT_TOP,
-      font: Some({ size_px: Some(28U), color_argb: Some(255U), opacity: None, bold: None }),
+      font: Some({ size_px: Some(28U), color_argb: Some(255U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("外来弹幕") }),
     send_time: Some({ seconds: 1672574400L, nanos: 0 }),
@@ -520,7 +520,7 @@ fn edited_batch() -> @v3.ImportBatch raise {
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.PLACEMENT_BOTTOM,
-      font: Some({ size_px: Some(28U), color_argb: Some(16711680U), opacity: None, bold: None }),
+      font: Some({ size_px: Some(28U), color_argb: Some(16711680U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("编辑过") }),
     send_time: None,
@@ -717,7 +717,7 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.PLACEMENT_SCROLL_RTL,
-      font: Some({ size_px: Some(24U), color_argb: Some(16777215U), opacity: None, bold: None }),
+      font: Some({ size_px: Some(24U), color_argb: Some(16777215U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("t") }),
     send_time: None,

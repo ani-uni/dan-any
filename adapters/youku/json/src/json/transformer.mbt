@@ -219,30 +219,6 @@ fn raw_has_propertis(origin : @v3.OriginRecord?) -> Bool {
 }
 
 ///|
-/// 内容取值（Text/Native 都取原文；RichText 不支持 → 空串）
-fn content_text(c : @v3.DanmakuContent?) -> String {
-  match c {
-    Some(cc) =>
-      match cc.body {
-        @v3.DanmakuContent_Body::Text(t) => t
-        @v3.DanmakuContent_Body::Native(b) => {
-          let s : Result[String, Error] = try {
-            Ok(@utf8.decode(b.clamped_view()))
-          } catch {
-            _ => Err(Failure("native content decode failed"))
-          }
-          match s {
-            Ok(t) => t
-            Err(_) => ""
-          }
-        }
-        _ => ""
-      }
-    None => ""
-  }
-}
-
-///|
 pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -316,7 +292,7 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
         }
       }
     }
-    add(item, "content", @jsonlib.Json::string(content_text(d.content)))
+    add(item, "content", @jsonlib.Json::string(@text.content_text(d.content)))
     // ---- createtime（send_time 缺失则不写；raw 里的非字符串原值稍后回放）----
     let mut wrote_createtime = false
     match d.send_time {
@@ -367,7 +343,8 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
             known = true
           }
         }
-        if known || k == "id" || k == "aid" || k == "content" || k == "propertis" {
+        // propertis 不再无条件排除：非字符串畸形值在 raw 里，标准侧不合成时必须回放
+        if known || k == "id" || k == "aid" || k == "content" {
           return false
         }
         if k == "createtime" && wrote_createtime {

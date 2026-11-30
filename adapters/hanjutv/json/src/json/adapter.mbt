@@ -18,8 +18,8 @@
 // - 不置 send_time：格式里没有任何时间戳字段（`ts` 是服务端响应时刻）。
 // - author 留空：格式里既无 uid 也无昵称。
 // - 空文本弹幕跳过（validate_record 拒绝空内容）→ FieldLoss + PARTIAL。
-// - sc≠ec（渐变）→ color_argb 取 sc + FieldLoss（v3 FontStyle 无渐变位），
-//   sc/ec 双原值都进 hanjutv.style，导出可逐字节还原。
+// - sc≠ec（渐变）→ FontStyle.gradient 标准两色渐变（2026-12-01 D9），
+//   color_argb 取 sc；sc/ec 双原值仍进 hanjutv.style 供逐字节还原。
 //
 // == 反向转换器（§22/§23/§24）==
 // - item.dan_any="lossy" → AdapterError::LossyReimportRejected
@@ -341,17 +341,19 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
         None
       }
     }
-    // 渐变色弹幕：sc≠ec → 标准侧只有 color_argb 一个位，必须显式记损失
-    // （ec 原值已在 hanjutv.style，导出可还原）
-    match (sc_raw, ec_raw) {
+    // 渐变色弹幕：sc≠ec → 标准 TextGradient（2026-12-01 D9）。
+    // 渐变现已是标准语义，不再记 FieldLoss；sc/ec 原值仍进 hanjutv.style 供逐字节回放。
+    let gradient : @v3.TextGradient? = match (sc_raw, ec_raw) {
       (Some(sc), Some(ec)) =>
-        if @sem.is_gradient(sc, ec) {
-          losses.push({
-            field_path: "\{tag}.ec",
-            reason: "起始色与结束色不相等就是官方渐变色弹幕；v3 FontStyle 无渐变位，color_argb 取起始色（双原值保留于 hanjutv.style）",
-          })
+        if @sem.is_gradient(sc, ec) && @sem.is_valid_rgb(sc) && @sem.is_valid_rgb(ec) {
+          Some(@color.gradient_two(
+            @sem.rgb_to_argb(@sem.rgb_to_uint(sc)),
+            @sem.rgb_to_argb(@sem.rgb_to_uint(ec)),
+          ))
+        } else {
+          None
         }
-      _ => ()
+      _ => None
     }
     // ---- lc：点赞计数，**不发 WeightSignal**（对齐 bili 的 like_count 处理）----
     // 非法值（负数/超 uint32）记损失；合法值已由 build_extensions 放进 hanjutv.signals。
@@ -383,7 +385,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
           color_argb,
           // 透明度是客户端设置
           opacity: None,
-          bold: None,
+          gradient, bold: None,
         }),
       }),
       content: Some({

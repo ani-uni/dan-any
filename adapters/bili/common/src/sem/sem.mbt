@@ -37,6 +37,23 @@ pub const BILI_EXT_RESTORED : String = "bili.restored_carrier"
 pub const BILI_WEIGHT_ALGO : String = "dan_any.bili.convert"
 
 ///|
+/// 线上 bili 颜色是 24 位 RGB（无 alpha）；v3 color_argb 是 0xAARRGGBB，
+/// 导入必须补 0xFF，否则渲染端会把所有弹幕当全透明。
+pub const BILI_OPAQUE_ALPHA : UInt32 = 4278190080U
+
+///|
+/// 24 位 RGB → 不透明 ARGB（bili 全系导入统一走这里）
+pub fn rgb_to_argb(rgb : UInt32) -> UInt32 {
+  BILI_OPAQUE_ALPHA | (rgb & 16777215U)
+}
+
+///|
+/// ARGB → 24 位 RGB（导出回 bili 载体时丢弃 alpha）
+pub fn argb_to_rgb(argb : UInt32) -> UInt32 {
+  argb & 16777215U
+}
+
+///|
 /// bili mode（wire 数值）→ v3 Placement。
 /// 1/2/3 折叠为 SCROLL_RTL（方向同向）；7/8/9 不进 Placement（走 Native）。
 pub fn mode_to_placement(mode : Int) -> @v3.Placement {
@@ -111,6 +128,10 @@ pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
         if dot_seen {
           frac.push(d)
         } else {
+          // 先按 uint32 上限比较再乘（避免 Int64 回绕把超大秒数变成合法值）
+          if int_part > 4294967L || (int_part == 4294967L && d > 295) {
+            return None
+          }
           int_part = int_part * 10L + d.to_int64()
         }
       }
@@ -223,6 +244,24 @@ pub fn parse_creator_ctime(s : String) -> @protobuf.Timestamp? {
   guard num_at(14, 2) is Some(minute)
   guard t.get_char(16) == Some(':')
   guard num_at(17, 2) is Some(second)
+  // 严格范围校验（原实现只检查数字形状，会把 "2026-13-45 99:99:99" 当成有效时间，
+  // 违反 §5.2「未知时间不得伪造」；此处用 @time 的日历解析统一校验）。
+  if month < 1 || month > 12 || day < 1 || day > 31 ||
+    hour > 23 || minute > 59 || second > 59 {
+    return None
+  }
+  let iso : String = [
+    s.substring(start=0, end=10), "T", s.substring(start=11, end=19),
+  ].join("")
+  let parsed : Result[@time.PlainDateTime, Error] = try {
+    Ok(@time.PlainDateTime::from_string(iso))
+  } catch {
+    _ => return None
+  }
+  let pd = match parsed {
+    Ok(pd) => pd
+    Err(_) => return None
+  }
   let wall = days_from_civil(year, month, day).to_int64() * 86400L +
     hour.to_int64() * 3600L +
     minute.to_int64() * 60L +

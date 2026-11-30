@@ -27,7 +27,7 @@ test "up 导入：字段映射 / attrs 位号 tags / hex 颜色 / 明文 mid" {
   // 明文 mid 作者
   assert_eq(d0.author.unwrap().id.unwrap(), { domain: "bili", id: "456" })
   // hex 颜色 "ff7204" → 16740868
-  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 16740868U)
+  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 4294930948U)
   // ctime 秒级
   assert_eq(d0.send_time.unwrap().seconds, 1672574400L)
   // attrs 原始串保留
@@ -72,7 +72,7 @@ test "up 导入：mode 9 高级弹幕 / 非法颜色回退 / UP 弹幕位无 tag
   let tags1 = d1.classification.unwrap().tags
   assert_eq(tags1, [@v3.Tag::TAG_ADVANCED]) // 仅 mode9 的 ADVANCED
   // 非法颜色 "zzz" → 回退白 + PARTIAL
-  assert_eq(d1.appearance.unwrap().font.unwrap().color_argb.unwrap(), 16777215U)
+  assert_eq(d1.appearance.unwrap().font.unwrap().color_argb.unwrap(), 4294967295U)
   assert_eq(
     batch.origins[1].fidelity.unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,

@@ -8,6 +8,7 @@ import {
   "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   "ani-uni/dan-any-adapter-hongguo-common/sem" @sem,
+  "ani-uni/dan-any-util-adapter-common/text" @text,
   "moonbitlang/core/json" @jsonlib,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,

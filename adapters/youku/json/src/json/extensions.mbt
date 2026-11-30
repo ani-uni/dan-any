@@ -159,8 +159,12 @@ fn build_extensions(
     None => ()
   }
   // ---- propertis 键 ----
+  let mut prop_is_string = false
   let prop_raw = match map.get("propertis") {
-    Some(@jsonlib.Json::String(s)) => s
+    Some(@jsonlib.Json::String(s)) => {
+      prop_is_string = true
+      s
+    }
     Some(v) => {
       // propertis 不是字符串（畸形）：整值进 raw
       push_to(by_type, @sem.YOUKU_EXT_RAW, "propertis", v)
@@ -172,7 +176,9 @@ fn build_extensions(
   // 只在解析失败时保留会让"解析成功"的条目在导出侧从结构化键重建：
   // 键序丢失、字符串形态（"pos":"6"）被规范化成数字、未知键只剩顺序 ——
   // 这正是 tencent 会话 content_style 踩过的同一个坑（digest 相等但字节变了）。
-  if prop_raw != "" {
+  // 空串也是官方合法值（键存在但无内容）：必须保留，否则导出丢键、
+  // 且产物不再被自己的 detect 识别（detect 要求 playat + (propertis|dan_any)）。
+  if prop_is_string {
     push_to(
       by_type,
       @sem.YOUKU_EXT_STYLE,

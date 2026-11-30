@@ -140,6 +140,42 @@ fn ext_str(m : Map[String, @jsonlib.Json], key : String) -> String? {
   }
 }
 
+
+///|
+/// JSON 的 {r,g,b} → (r,g,b)；三通道全 -1 视为"无右端"，返回 None。
+fn json_rgb_of(jv : @jsonlib.Json) -> (Int, Int, Int)? {
+  match jv {
+    @jsonlib.Json::Object(m) => {
+      let get = fn(k : String) -> Int? {
+        match m.get(k) {
+          Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
+          _ => None
+        }
+      }
+      match (get("r"), get("g"), get("b")) {
+        (Some(r), Some(g), Some(b)) =>
+          if r == -1 && g == -1 && b == -1 {
+            None
+          } else {
+            Some((r, g, b))
+          }
+        _ => None
+      }
+    }
+    _ => None
+  }
+}
+
+///|
+/// 标准 ARGB → (r,g,b)
+fn argb_rgb(argb : UInt32) -> (Int, Int, Int) {
+  (
+    ((argb >> 16) & 0xFF).to_int(),
+    ((argb >> 8) & 0xFF).to_int(),
+    (argb & 0xFF).to_int(),
+  )
+}
+
 ///|
 pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_bytes(
   self,
@@ -296,8 +332,11 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
     let ext_position = ext_int(raw, "v2_position")
     let position = match ext_position {
       Some(p) =>
-        // 原始值与当前语义一致才采用（Editor 改过位置时以标准语义为准）
-        if @sem.position_to_placement(p) == Some(placement) {
+        // 原始值与当前语义一致才采用（Editor 改过位置时以标准语义为准）；
+        // 语义为 UNSPECIFIED 说明原始值不在 v3 映射表内 → 必须回放原值，
+        // 否则会写成 0、重导入变成 SCROLL_RTL 并抹掉 FieldLoss。
+        if @sem.position_to_placement(p) == Some(placement) ||
+          placement == @v3.PLACEMENT_UNSPECIFIED {
           p
         } else {
           @sem.placement_to_position(placement)
@@ -321,40 +360,86 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
         }
       None => None
     }
-    let color_json : @jsonlib.Json? = match ext_raw(color_ext, "color_left") {
-      Some(left) => {
-        let pairs : Array[(String, @jsonlib.Json)] = [
-          ("color_left", left),
-          (
-            "color_right",
-            match ext_raw(color_ext, "color_right") {
-              Some(v) => v
-              None => absent_color_json()
-            },
-          ),
-        ]
-        // color_content（颜色中文名，官方 color_list 自带该字段）一并回放
-        match ext_str(color_ext, "color_content") {
-          Some(s) if s != "" => pairs.push(("color_content", @jsonlib.Json::string(s)))
-          _ => ()
-        }
-        Some(@json_ext.jobj(pairs))
-      }
-      None =>
-        match current_color {
-          Some(c) => {
-            let r = ((c >> 16) & 0xFF).to_int()
-            let g = ((c >> 8) & 0xFF).to_int()
-            let b = (c & 0xFF).to_int()
-            Some(
-              @json_ext.jobj([
-                ("color_left", rgb_json(r, g, b)),
-                ("color_right", absent_color_json()),
-              ]),
-            )
-          }
+    // 标准渐变（D9）
+    let current_gradient = match d.appearance {
+      Some(a) =>
+        match a.font {
+          Some(f) => f.gradient
           None => None
         }
+      None => None
+    }
+    // 原始 v2_color 与标准语义是否仍一致（防编辑被 raw 覆盖）
+    let raw_color_matches : Bool = match ext_raw(color_ext, "color_left") {
+      Some(left) =>
+        match (json_rgb_of(left), current_gradient, current_color) {
+          (Some(lr), Some(g), _) =>
+            if g.stops.length() >= 2 {
+              let (er, eg, eb) = argb_rgb(g.stops[0].color_argb)
+              let (fr, fg, fb) = argb_rgb(g.stops[1].color_argb)
+              lr == (er, eg, eb) &&
+              (match ext_raw(color_ext, "color_right") {
+                Some(rj) => json_rgb_of(rj) == Some((fr, fg, fb))
+                None => false
+              })
+            } else {
+              false
+            }
+          (Some(lr), None, Some(c)) => lr == argb_rgb(c)
+          // 标准侧无颜色（源侧非法/缺失）：保留原始证据
+          (Some(_), None, None) => true
+          _ => false
+        }
+      None => false
+    }
+    let color_json : @jsonlib.Json? = if raw_color_matches {
+      match ext_raw(color_ext, "color_left") {
+        Some(left) => {
+          let pairs : Array[(String, @jsonlib.Json)] = [
+            ("color_left", left),
+            (
+              "color_right",
+              match ext_raw(color_ext, "color_right") {
+                Some(v) => v
+                None => absent_color_json()
+              },
+            ),
+          ]
+          match ext_str(color_ext, "color_content") {
+            Some(s) if s != "" => pairs.push(("color_content", @jsonlib.Json::string(s)))
+            _ => ()
+          }
+          Some(@json_ext.jobj(pairs))
+        }
+        None => None
+      }
+    } else {
+      // 标准语义已编辑（或无原始值）：从标准重建
+      match current_gradient {
+        Some(g) if g.stops.length() >= 2 => {
+          let (lr, lg, lb) = argb_rgb(g.stops[0].color_argb)
+          let (rr, rg, rb) = argb_rgb(g.stops[1].color_argb)
+          Some(
+            @json_ext.jobj([
+              ("color_left", rgb_json(lr, lg, lb)),
+              ("color_right", rgb_json(rr, rg, rb)),
+            ]),
+          )
+        }
+        _ =>
+          match current_color {
+            Some(c) => {
+              let (r, g, b) = argb_rgb(c)
+              Some(
+                @json_ext.jobj([
+                  ("color_left", rgb_json(r, g, b)),
+                  ("color_right", absent_color_json()),
+                ]),
+              )
+            }
+            None => None
+          }
+      }
     }
     // ---- 序号字段（官方常见顺序）----
     let fields : Array[(String, @jsonlib.Json)] = []
@@ -372,7 +457,11 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
       fields.push(("uuid", @jsonlib.Json::string(uuid)))
     }
     fields.push(("content", @jsonlib.Json::string(content)))
-    fields.push(("time", @jsonlib.Json::number(position_ms.to_double())))
+    // time: 标准语义缺失时**不写 0**（否则重导入会伪造 position_ms=0 并抹掉 FieldLoss）
+    match d.time {
+      Some(t) => fields.push(("time", @jsonlib.Json::number(t.position_ms.to_double())))
+      None => ()
+    }
     // ---- 位置与颜色 ----
     fields.push(("v2_position", @jsonlib.Json::number(position.to_double())))
     match color_json {
@@ -443,7 +532,14 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
     }
     // ---- mgtv.raw 里尚未回放的键（前向兼容：未来新增字段不丢）----
     for key in raw.keys() {
-      if is_emitted_key(key) {
+      // v2_color / v2_background：只有结构化分支**真的写出**时才跳过 raw；
+      // null/畸形值只存在于 raw，必须回放（否则丢键）。
+      let structured_emitted = match key {
+        "v2_color" => color_json is Some
+        "v2_background" => ext_raw(bg_ext, "v2_background") is Some
+        _ => false
+      }
+      if is_emitted_key(key) || structured_emitted {
         continue
       }
       match raw.get(key) {
@@ -557,7 +653,15 @@ fn ids_json_safe(ids : String) -> @jsonlib.Json? {
 fn is_emitted_key(key : String) -> Bool {
   match key {
     "id" | "uid" | "uuid" | "type" | "v2_position" | "uname" | "avatar" |
-    "avatarFrame" | "avatarFrameType" => true
+    "avatarFrame" | "avatarFrameType" |
+    // 已由 mgtv.color / mgtv.decor / mgtv.render / mgtv.signals / mgtv.background /
+    // mgtv.ad_layout 专用分支回放（2026-12-01 审查：raw 曾重复写同一键并覆盖编辑）
+    "v2_up_count" | "up" | "up_out" | "isPraised" |
+    "themeId" | "flag" | "medalId" | "medal_level" | "badgeBg" | "badgeIcon" |
+    "badgeTitle" | "typeData" | "canvasImg" | "voice_url" |
+    "v2_hovering" | "duration" | "alpha" | "barrageTextSize" |
+    "left" | "top" | "right" | "bottom" | "padding" | "canScale" |
+    "adFirstDuration" | "adFirstView" | "adView" => true
     _ => false
   }
 }

@@ -351,14 +351,14 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         XML_DEF_FONTSIZE
       }
     }
-    let color = match seg_to_int(pp.color_s) {
-      Some(v) => v.to_uint()
-      None => {
+    let color : UInt32 = match seg_to_int(pp.color_s) {
+      Some(v) if v >= 0 && v <= 16777215 => @sem.rgb_to_argb(v.to_uint())
+      _ => {
         losses.push({
           field_path: "\{tag}.p[3]",
-          reason: "颜色缺失或非法，回退 0xffffff",
+          reason: "颜色缺失/非法/负数，回退 0xFFFFFFFF",
         })
-        XML_DEF_COLOR
+        @sem.rgb_to_argb(XML_DEF_COLOR)
       }
     }
     // ---- ctime（秒；0/空 视为未知）----
@@ -437,7 +437,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           size_px: Some(fontsize),
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

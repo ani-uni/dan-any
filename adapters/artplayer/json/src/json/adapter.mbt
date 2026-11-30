@@ -459,7 +459,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
           size_px: None, // 条目无字号字段
           color_argb: Some(color_argb),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),
@@ -490,7 +490,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       danmaku_id=record_id,
       author_id="anonymous",
     )
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
+    let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".")) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC

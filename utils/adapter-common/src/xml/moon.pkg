@@ -1,4 +1,4 @@
-// xmlcore：XML 适配器共享层。
+// xml：XML 适配器共享层。
 //
 // 词法归一化 + 位置映射（本项目特有的保真需求）。命名实体表来自
 // moonbit-community/html（WHATWG entities.json 官方源，2231 条），不自己维护一份，

@@ -235,7 +235,7 @@ test "specialEffectType 1/2/3 → Native + TAG_ADVANCED；parentId → INTERACTI
 }
 
 ///|
-test "colorInfo 渐变：取首色 + FieldLoss；完整 JSON 进扩展" {
+test "colorInfo 渐变：标准 TextGradient + 完整 JSON 进扩展（不再记 FieldLoss）" {
   let ci = "{\"details\":\"[\\\"ffdbab\\\",\\\"ffcc84\\\"]\",\"type\":1,\"orientation\":\"90deg\",\"stroke\":\"412300\"}"
   let eff = build_bullet([
     // color 与渐变首色不同：模拟"渐变弹幕只有底色"的真实情形
@@ -249,8 +249,12 @@ test "colorInfo 渐变：取首色 + FieldLoss；完整 JSON 进扩展" {
     d.appearance.unwrap().font.unwrap().color_argb,
     Some(16777215U),
   )
+  let font = d.appearance.unwrap().font.unwrap()
+  let g = font.gradient.unwrap()
+  assert_eq(g.stops.length(), 2)
+  assert_eq(g.angle_deg, Some(90U))
   let losses = batch.preservation.unwrap().field_losses
-  assert_true(losses.iter().any(l => l.field_path.contains("colorInfo")))
+  assert_false(losses.iter().any(l => l.field_path.contains("colorInfo")))
   let raw = find_ext(batch.origins[0].extensions, "iqiyi.raw").unwrap()
   assert_true(@utf8.decode(raw.data).contains("colorInfo"))
 }
@@ -702,4 +706,62 @@ test "回归：PB 导出按 showTime 重新分桶（多 Entry）" {
   // 重导入两条都在
   let re = import_ok(out, "t")
   assert_eq(re.records.length(), 2)
+}
+
+///|
+/// 回归：position 与 contentType 同值（8/8、108/108）不误报 FieldLoss；
+/// 真正不一致（0/8）必须报错（IAB 二轮审查）。
+test "position 与原始 contentType 逐值比较（同值不报，0/8 必报）" {
+  let same8 = build_bullet([
+    (1, "1626608551914007805"), (2, "同值8"), (6, "10"), (8, "FFFFFF"),
+    (10, "8"), (12, "8"), (60, "1626608551914"),
+  ])
+  let mismatch = build_bullet([
+    (1, "1626608551914007806"), (2, "不同0/8"), (6, "11"), (8, "FFFFFF"),
+    (10, "0"), (12, "8"), (60, "1626608551914"),
+  ])
+  let batch = import_ok(build_seg_from_hex([same8, mismatch]), "t")
+  let losses = batch.preservation.unwrap().field_losses
+  // 同值 8/8 的 position 不应报损失
+  assert_false(losses.any(l => l.field_path == "[0].position"))
+  // 真正不一致（0 vs 8，两者同为滚动族但原始值不同）应报损失
+  assert_true(losses.any(l => l.field_path == "[1].position"))
+}
+
+///|
+/// proto conformance：用官方 proto 生成代码编码一条 Danmu，交给手写 wire 扫描器解析，
+/// 逐字段核对。目的不是替代扫描器（扫描器负责 ByteRange / 未知字段原样回写），
+/// 而是把 `proto/compat/iqiyi/...` 当作可执行契约，防止字段号/类型漂移。
+test "proto conformance：生成代码编码 → 扫描器解析逐字段一致" {
+  let bi : @iqp.Danmu_Entry_BulletInfo = Default::default()
+  bi.content_id = "1626608551914007805"
+  bi.content = "proto oracle"
+  bi.show_time = "1"
+  bi.color = "ffffff"
+  bi.content_type = "0"
+  bi.like_count = "7"
+  let entry : @iqp.Danmu_Entry = Default::default()
+  entry.int = "1"
+  entry.bullet_info = [bi]
+  let danmu : @iqp.Danmu = Default::default()
+  danmu.code = "A00000"
+  danmu.sum = "1"
+  danmu.valid_sum = "1"
+  danmu.duration = "60"
+  danmu.ts = "2026-10-24 19:23:01"
+  danmu.entry = [entry]
+  danmu.make_version = "106"
+  let buf = @buffer.Buffer()
+  danmu.write(buf)
+  let seg = parse_iqiyi_pb(buf.to_bytes())
+  assert_eq(seg.code, "A00000")
+  assert_eq(seg.sum, "1")
+  assert_eq(seg.bullets.length(), 1)
+  let b = seg.bullets[0]
+  assert_eq(pbf(b, 1), "1626608551914007805")
+  assert_eq(pbf(b, 2), "proto oracle")
+  assert_eq(pbf(b, 6), "1")
+  assert_eq(pbf(b, 8), "ffffff")
+  assert_eq(pbf(b, 12), "0")
+  assert_eq(pbf(b, 14), "7")
 }

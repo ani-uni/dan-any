@@ -39,7 +39,7 @@ pub fn synth_record() -> @v3.DanmakuRecord raise {
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.PLACEMENT_SCROLL_RTL,
-      font: Some({ size_px: Some(25U), color_argb: Some(4294967295U), opacity: None, bold: None }),
+      font: Some({ size_px: Some(25U), color_argb: Some(4294967295U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("跨格式弹幕") }),
     send_time: Some({ seconds: 1700000001L, nanos: 0 }),
@@ -61,7 +61,7 @@ pub fn synth_rich_record() -> @v3.DanmakuRecord raise {
     classification: Some({ tags: [@v3.Tag::TAG_PROTECTED] }),
     appearance: Some({
       placement: @v3.PLACEMENT_TOP,
-      font: Some({ size_px: Some(36U), color_argb: Some(4294901760U), opacity: Some(80U), bold: Some(true) }),
+      font: Some({ size_px: Some(36U), color_argb: Some(4294901760U), opacity: Some(80U), gradient: None, bold: Some(true) }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("富语义跨格式") }),
     send_time: Some({ seconds: 1700000002L, nanos: 123000000 }),

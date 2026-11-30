@@ -90,7 +90,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn detect(
         match root.get("data") {
           Some(@jsonlib.Json::Object(data)) =>
             match data.get("items") {
-              Some(@jsonlib.Json::Array(_)) => is_number_or_absent(root.get("status"))
+              Some(@jsonlib.Json::Array(_)) => is_status_present(root.get("status"))
               _ => false
             }
           _ => false
@@ -107,12 +107,13 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn detect(
 }
 
 ///|
-/// status 是数字或缺省（rdbarrage/CDN 都有；缺省也接受以容忍裁剪过的输入）
-fn is_number_or_absent(jv : @jsonlib.Json?) -> Bool {
+/// status 必须存在且为数字（或非空字符串，兼容代理层）。
+/// 官方 cdn/opbarrage 与 rdbarrage 响应都带 status；接受缺省会让
+/// `{"data":{"items":[...]}}` 这种其它平台（leshi/hongguo）被误判成 MGTV。
+fn is_status_present(jv : @jsonlib.Json?) -> Bool {
   match jv {
     Some(@jsonlib.Json::Number(_, ..)) => true
-    Some(@jsonlib.Json::String(s)) => s != "" // 兼容把 status 写成字符串的代理层
-    None => true
+    Some(@jsonlib.Json::String(s)) => s != ""
     _ => false
   }
 }
@@ -505,6 +506,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
     // ---- 颜色（官方 al() 判据：color_right 三通道全 -1 = 纯色）----
     // 原始双端由 restore_origin_extensions 统一写入 mgtv.color，此处只算标准投影。
     let mut color_argb : UInt32? = None
+    let mut gradient : @v3.TextGradient? = None
     match map.get("v2_color") {
       Some(@jsonlib.Json::Object(tc)) => {
         let left = read_rgb(tc.get("color_left"))
@@ -525,10 +527,15 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
               Some(r) => {
                 let (rr, rg, rb) = r
                 if @sem.is_gradient(lr, lg, lb, rr, rg, rb) {
-                  losses.push({
-                    field_path: "\{tag}.v2_color",
-                    reason: "双色渐变（左 rgb(\{lr},\{lg},\{lb}) → 右 rgb(\{rr},\{rg},\{rb})）无法用单色表达；color_argb 取左端，完整双端保留于 mgtv.color",
-                  })
+                  match (@sem.rgb_to_color(lr, lg, lb), @sem.rgb_to_color(rr, rg, rb)) {
+                    (Some(lc), Some(rc)) => gradient = Some(@color.gradient_two(lc, rc))
+                    _ =>
+                      // 官方判据是渐变，但端点含非法通道 → 标准渐变不可表达，必须记损失
+                      losses.push({
+                        field_path: "\{tag}.v2_color",
+                        reason: "双色渐变（左 rgb(\{lr},\{lg},\{lb}) → 右 rgb(\{rr},\{rg},\{rb})）含非法通道，标准 TextGradient 不可表达（原始值保留于 mgtv.color）",
+                      })
+                  }
                 }
               }
               None => ()
@@ -563,7 +570,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
           color_argb,
           // 格式无透明度字段（官方整体透明度来自用户设置）
           opacity: None,
-          bold: None,
+          gradient, bold: None,
         }),
       }),
       content: Some({
@@ -701,13 +708,14 @@ fn restore_origin_extensions(
   // 顺序很重要：raw 兜底必须基于"专用载荷真的存了没"，不能基于字段名。
   // `v2_color: null` / 非字符串 `ids` / 非数值 `uid` 这类"存在但形态不符"的值，
   // 专用分支拿不到；若不回落到 raw 就永久丢失（静默丢字段）。
+  // v2_color 是**顶层键**：专用载荷收下的是整个对象，raw 判定必须按顶层键，
+  // 否则会把同一对象同时写进 mgtv.color 与 mgtv.raw（重复归属）。
   let color_keys : Array[String] = []
   match map.get("v2_color") {
     Some(@jsonlib.Json::Object(tc)) =>
-      for key in ["color_left", "color_right", "color_content"] {
-        if tc.contains(key) {
-          color_keys.push(key)
-        }
+      if tc.contains("color_left") || tc.contains("color_right") ||
+        tc.contains("color_content") {
+        color_keys.push("v2_color")
       }
     _ => ()
   }
@@ -722,16 +730,18 @@ fn restore_origin_extensions(
       signal_keys.push(key)
     }
   }
+  // stored_in_payload 收到的是**源字段名**，这里也必须收集源字段名（pair.1），
+  // 不能收集扩展键（pair.0）——否则 themeId/v2_hovering 等会同时进专用载荷与 raw。
   let decor_keys : Array[String] = []
   for pair in decor_map() {
     if map.contains(pair.1) {
-      decor_keys.push(pair.0)
+      decor_keys.push(pair.1)
     }
   }
   let render_keys : Array[String] = []
   for pair in render_map() {
     if map.contains(pair.1) {
-      render_keys.push(pair.0)
+      render_keys.push(pair.1)
     }
   }
   let stored_ad_keys : Array[String] = []

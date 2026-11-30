@@ -76,7 +76,7 @@ fn mk_record(
         size_px: size,
         color_argb: color,
         opacity: None,
-        bold: None,
+        gradient: None, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text(text), }),

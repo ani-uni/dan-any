@@ -108,7 +108,7 @@ test "内嵌载体：编解码往返 + lossy 哨兵 + 空串" {
         size_px: None,
         color_argb: Some(4294967295U),
         opacity: None,
-        bold: None,
+        gradient: None, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("你好") }),

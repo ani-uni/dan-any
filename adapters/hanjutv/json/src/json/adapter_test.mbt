@@ -224,17 +224,21 @@ test "sc 补不透明 alpha → color_argb（纯色三条）" {
 }
 
 ///|
-test "色彩渐变：color_argb 取起始色，并记 FieldLoss" {
+test "色彩渐变：color_argb 取起始色 + 标准 TextGradient，不再记 FieldLoss" {
   let b = import_text(real_envelope)
   // #FFA33F → #FBEA72
   let r = by_id(b, "454498282")
-  assert_eq(
-    r.data.unwrap().appearance.unwrap().font.unwrap().color_argb,
-    Some(@sem.rgb_to_argb(16753471U)),
-  )
-  assert_eq(r.data.unwrap().appearance.unwrap().font.unwrap().color_argb, Some(4294943551U))
+  let font = r.data.unwrap().appearance.unwrap().font.unwrap()
+  assert_eq(font.color_argb, Some(@sem.rgb_to_argb(16753471U)))
+  assert_eq(font.color_argb, Some(4294943551U))
+  // 标准渐变（2026-12-01 D9）：两色端 + 默认水平方向
+  let g = font.gradient.unwrap()
+  assert_eq(g.stops.length(), 2)
+  assert_eq(g.stops[0].color_argb, 4294943551U)
+  assert_eq(g.stops[1].color_argb, 4294699634U)
+  assert_eq(g.angle_deg, None)
   let losses = b.preservation.unwrap().field_losses
-  assert_true(losses.any(l => l.field_path == "[2].ec"))
+  assert_false(losses.any(l => l.field_path == "[2].ec"))
 }
 
 ///|
@@ -365,7 +369,7 @@ test "原始字节整块内嵌（EXACT_BYTE）且记录级 Ordinal 定位" {
 }
 
 ///|
-test "纯色条目 EXACT_SEMANTIC，渐变条目 PARTIAL" {
+test "纯色与渐变条目均为 EXACT_SEMANTIC（渐变已进标准语义）" {
   let b = import_text(real_envelope)
   // 纯色 + 无任何损失 → EXACT_SEMANTIC
   let plain = origin_of(b, "454190929")
@@ -373,11 +377,11 @@ test "纯色条目 EXACT_SEMANTIC，渐变条目 PARTIAL" {
     plain.fidelity.unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
   )
-  // 渐变 → PARTIAL
+  // 渐变 → EXACT_SEMANTIC（标准 TextGradient 完整承载双色）
   let grad = origin_of(b, "454498282")
   assert_eq(
     grad.fidelity.unwrap().semantic_fidelity,
-    @v3.Fidelity::FIDELITY_PARTIAL,
+    @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
   )
 }
 
@@ -533,7 +537,7 @@ test "跨格式记录内嵌 dan_any（无损往返）" {
       classification: Some({ tags: [] }),
       appearance: Some({
         placement: @v3.Placement::PLACEMENT_BOTTOM,
-        font: Some({ size_px: Some(24U), color_argb: Some(0xFF00FF00U), opacity: None, bold: None }),
+        font: Some({ size_px: Some(24U), color_argb: Some(0xFF00FF00U), opacity: None, gradient: None, bold: None }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text("外来弹幕") }),
       send_time: None,
@@ -716,7 +720,7 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.Placement::PLACEMENT_TOP,
-      font: Some({ size_px: None, color_argb: Some(0xFF00FF00U), opacity: None, bold: None }),
+      font: Some({ size_px: None, color_argb: Some(0xFF00FF00U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("无来源一") }),
     send_time: None,
@@ -727,7 +731,7 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.Placement::PLACEMENT_SCROLL_RTL,
-      font: Some({ size_px: None, color_argb: Some(0xFFFF0000U), opacity: None, bold: None }),
+      font: Some({ size_px: None, color_argb: Some(0xFFFF0000U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("无来源二") }),
     send_time: None,
@@ -823,4 +827,16 @@ test "原生记录判定要求 hanjutv.json 格式（不误收同平台其它格
   }
   let out = export_text(batch)
   assert_true(out.contains("\"dan_any\":"))
+}
+
+///|
+test "Wrapped envelope 的 data.* 游标在导出时回填根级（不静默丢失）" {
+  let b = import_text(
+    "{\"data\":{\"rescode\":9,\"more\":1,\"danmus\":[{\"did\":1,\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":1}]}}",
+  )
+  let out = export_text(b)
+  let root = @jsonlib.parse(out)
+  guard root is @jsonlib.Json::Object(m)
+  assert_eq(m.get("rescode"), Some(@jsonlib.Json::number(9.0)))
+  assert_eq(m.get("more"), Some(@jsonlib.Json::number(1.0)))
 }

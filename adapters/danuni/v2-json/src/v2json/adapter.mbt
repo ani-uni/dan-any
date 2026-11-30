@@ -54,14 +54,25 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn info(self) 
 }
 
 ///|
-/// 检测：根为 JSON 数组即视为候选（提示性，解析仍可能失败）
+/// 检测：根为 JSON 数组，且至少一个对象带 v2/v1 独有字段
+/// （`SOID`/`senderID`/`progress`/`pool`/`attr`/`DMID`/`extraStr`）。
+/// 空数组也算候选（合法空集合）；但任意裸数组——dplayer / artplayer / animeko——
+/// 不再被误判为本格式。
 pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
   let result : Result[Bool, Error] = Ok(
     match @json.parse(bytes_to_string(bytes)) {
-      @json.Json::Array(_) => true
+      @json.Json::Array(arr) =>
+        arr.length() == 0 || arr.any(item => {
+          match item {
+            @json.Json::Object(m) =>
+              ["SOID", "senderID", "progress", "pool", "attr", "DMID", "extraStr"]
+                .any(k => m.contains(k))
+            _ => false
+          }
+        })
       _ => false
     },
   ) catch {
@@ -129,10 +140,20 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       Some(@json.Json::Number(n, ..)) => n
       _ => 0.0
     }
-    let progress_ms = if is_v1 && progress_n > 0.0 {
+    let progress_ms : Int = if is_v1 && progress_n > 0.0 {
       @common.migrate_v1_progress(progress_n)
     } else {
       progress_n.to_int()
+    }
+    // 负数与 uint32 溢出必须显式拒绝（Double::to_int 饱和、Int32::to_uint 回绕）
+    let progress_ms_valid : Int = if (progress_ms.to_int64() >= 0L && progress_ms.to_int64() <= 4294967295L) {
+      progress_ms
+    } else {
+      losses.push({
+        field_path: "[\{index}].progress",
+        reason: "progress=\{progress_n} 超出 uint32 毫秒范围，时间置空（不截断/不回绕）",
+      })
+      0
     }
     let mode = match map.get("mode") {
       Some(@json.Json::Number(n, ..)) => n.to_int()
@@ -281,7 +302,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
       }
     }
     let data : @v3.Danmaku = {
-      time: Some({ position_ms: progress_ms.to_uint(), duration_ms: None, }),
+      time: if progress_n >= 0.0 && progress_n <= 4294967295.0 {
+        Some({ position_ms: progress_ms_valid.to_uint(), duration_ms: None, })
+      } else {
+        None
+      },
       author: Some({
         id: Some(sender_identifier(sender_str, self.default_domain)),
       }),
@@ -292,7 +317,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
           size_px: Some(fontsize),
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

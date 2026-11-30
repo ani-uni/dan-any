@@ -374,8 +374,8 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
       })
     }
     let pos_raw = int_or(pbf(b, 10), 0)
-    if @sem.placement_to_content_type(placement) != pos_raw && placement !=
-      @v3.PLACEMENT_UNSPECIFIED {
+    // 官方渲染读 contentType；比较原始 position 与原始 contentType
+    if ct_raw != pos_raw && placement != @v3.PLACEMENT_UNSPECIFIED {
       losses.push({
         field_path: "\{tag}.position",
         reason: "position=\{pos_raw} 与 contentType=\{ct_raw} 不一致；以 contentType 为准",
@@ -392,19 +392,13 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
         @sem.IQIYI_DEF_COLOR
       }
     }
-    // 渐变弹幕（colorInfo.type=1）：color_argb 无法表达渐变 → 用首色 + FieldLoss
+    // 渐变弹幕（colorInfo.type=1）→ 标准 TextGradient（2026-12-01 D9）。
+    // colorInfo.details 最多 16 色；完整 JSON 仍进 iqiyi.raw。
     let color_info = pbf(b, 63)
-    if color_info != "" {
-      match gradient_first_color(color_info) {
-        Some(fc) =>
-          if fc != color {
-            losses.push({
-              field_path: "\{tag}.colorInfo",
-              reason: "渐变色无法表达为单一 color_argb，取首色 #\{@sem.format_color_hex(fc)}；完整 colorInfo 保留于 iqiyi.raw",
-            })
-          }
-        None => ()
-      }
+    let gradient = gradient_from_color_info(color_info)
+    match gradient {
+      Some(_) => () // 渐变已经是标准语义，不再记 FieldLoss
+      None => ()
     }
     // ---- 高级/特效 ----
     let effect_raw = int_or(pbf(b, 46), 0)
@@ -435,7 +429,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
           size_px: None,
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),
@@ -554,9 +548,9 @@ fn sort_ints(a : Array[Int]) -> Array[Int] {
 }
 
 ///|
-/// 从 colorInfo JSON 取渐变首色（type=1 且 details 非空才有效）
-fn gradient_first_color(color_info : String) -> UInt32? {
-  let r : Result[UInt32?, Error] = try Ok(
+/// colorInfo.details 的全部色标 → 标准 TextGradient（type=1 且 ≥2 色才有效）。
+fn gradient_from_color_info(color_info : String) -> @v3.TextGradient? {
+  let r : Result[@v3.TextGradient?, Error] = try Ok(
     match @json.parse(color_info) {
       @json.Json::Object(m) => {
         let is_gradient = match m.get("type") {
@@ -572,15 +566,39 @@ fn gradient_first_color(color_info : String) -> UInt32? {
             _ => ""
           }
           match @json.parse(details) {
-            @json.Json::Array(arr) =>
-              if arr.is_empty() {
-                None
-              } else {
-                match arr[0] {
-                  @json.Json::String(c) => @sem.parse_color_argb(c)
-                  _ => None
+            @json.Json::Array(arr) => {
+              let colors : Array[UInt32] = []
+              for item in arr {
+                match item {
+                  @json.Json::String(c) =>
+                    match @sem.parse_color_argb(c) {
+                      Some(argb) => colors.push(argb)
+                      None => ()
+                    }
+                  _ => ()
                 }
               }
+              match @color.gradient_even(colors) {
+                Some(g) => {
+                  // orientation "90deg" → 标准 angle_deg=90
+                  let angle = match m.get("orientation") {
+                    Some(@json.Json::String(a)) =>
+                      if a.has_suffix("deg") {
+                        @json_ext.parse_int64_str(a.substring(end=a.length() - 3))
+                      } else {
+                        None
+                      }
+                    _ => None
+                  }
+                  let out : @v3.TextGradient = {
+                    stops: g.stops,
+                    angle_deg: angle.map(i => i.to_uint()),
+                  }
+                  Some(out)
+                }
+                None => None
+              }
+            }
             _ => None
           }
         }

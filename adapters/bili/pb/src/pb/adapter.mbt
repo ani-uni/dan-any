@@ -318,9 +318,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
         placement: @sem.mode_to_placement(mode),
         font: Some({
           size_px: Some(e.fontsize.to_uint()),
-          color_argb: Some(e.color),
+          color_argb: Some(@sem.rgb_to_argb(e.color)),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

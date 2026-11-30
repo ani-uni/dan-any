@@ -204,7 +204,7 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
         size_px: None,
         color_argb: Some(4278190080U | 16711935U),
         opacity: None,
-        bold: None,
+        gradient: None, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("hi") }),

@@ -93,7 +93,7 @@ test "内嵌记录编解码与摘要复核" {
     classification: Some({ tags: [] }),
     appearance: Some({
       placement: @v3.PLACEMENT_SCROLL_RTL,
-      font: Some({ size_px: Some(25U), color_argb: Some(255U), opacity: None, bold: None }),
+      font: Some({ size_px: Some(25U), color_argb: Some(255U), opacity: None, gradient: None, bold: None }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("hi") }),
     send_time: None,

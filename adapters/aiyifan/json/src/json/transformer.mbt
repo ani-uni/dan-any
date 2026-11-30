@@ -226,12 +226,12 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
     }
     // color：原串优先（保留大小写与 6/8 位形态），否则按 ARGB 格式化
     let mut wrote_color = false
-    match ext_str(style, "color_raw") {
-      Some(raw_color) =>
-        if raw_color != "" {
-          overrides["color"] = @jsonlib.Json::string(raw_color)
-          wrote_color = true
-        }
+    // 用「键是否存在」判定，而不是值非空：空串是官方合法原值
+    match style.get("color_raw") {
+      Some(v) => {
+        overrides["color"] = v
+        wrote_color = true
+      }
       None => ()
     }
     if !wrote_color {

@@ -49,7 +49,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn detect(
 ) -> Bool {
   let r : Result[Bool, Error] = Ok(
     match @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes)) {
-      _ => true
+      // 生成的 PB reader 对空字节/无关字节也会成功返回默认值 → 必须要求正向证据
+      r => r.danmakus.length() > 0
     },
   ) catch {
     _ => Ok(false)
@@ -189,7 +190,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
           size_px: Some(fontsize),
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

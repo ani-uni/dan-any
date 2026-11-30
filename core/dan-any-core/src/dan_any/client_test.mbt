@@ -32,18 +32,12 @@ test "ClientInfo：JSON 往返无损（键名 impl 而非 MoonBit 字段名 impl
 }
 
 ///|
-test "ClientInfo：描述串与 dan-any 产物判定" {
+test "ClientInfo：描述串" {
   let i = @dan_any.ClientInfo::for_transformer("dan_any.transformer.ddplay-json", "0.1.0", "1")
   assert_eq(
     i.describe(),
     "dan-any (mbt) 0.1.0 / transformer dan_any.transformer.ddplay-json 0.1.0",
   )
-  assert_true(i.is_dan_any())
-  // 缺 client 时回退看 transformer 前缀
-  let legacy = @dan_any.ClientInfo::make("", "", "", "dan_any.transformer.bili-pb", "0.1.0", "")
-  assert_true(legacy.is_dan_any())
-  let foreign = @dan_any.ClientInfo::make("other", "rs", "1", "other.transformer", "1", "")
-  assert_true(!foreign.is_dan_any())
 }
 
 ///|
@@ -153,4 +147,14 @@ test "is_upgrade_lossy：升级标记 ∧ 语义有损才成立" {
     extensions: [],
   }
   assert_true(!@dan_any.is_upgrade_lossy(native_origin))
+}
+
+///|
+test "ClientInfo：缺字段的 JSON 不当作本实现产物（无旧口径兼容）" {
+  assert_true(@dan_any.ClientInfo::from_json("{}") is None)
+  assert_true(
+    @dan_any.ClientInfo::from_json(
+      "{\"client\":\"dan-any\",\"transformer\":\"dan_any.transformer.bili-pb\"}",
+    ) is None,
+  )
 }

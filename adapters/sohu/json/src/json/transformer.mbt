@@ -43,30 +43,6 @@ fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
 }
 
 ///|
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let s : String = try {
-                @utf8.decode(b)
-              } catch {
-                _ => ""
-              }
-              s
-            }
-            @v3.DanmakuContent_Body::RichText(_) | @v3.DanmakuContent_Body::NotSet => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 fn color_decimal(rec : @v3.DanmakuRecord) -> String? {
   match rec.data {
     Some(d) =>
@@ -315,7 +291,7 @@ fn native_item(
   exts : Array[@v3.ExtensionPayload],
 ) -> @jsonlib.Json {
   let out = raw_item_of(exts)
-  out["c"] = @jsonlib.Json::string(content_text(rec))
+  out["c"] = @jsonlib.Json::string(@text.record_text(rec))
   // v：记录有标准时间才覆盖；raw 里非法/缺失的 v 原样保留（不把“超界”改写成 0）
   let has_time = match rec.data {
     Some(d) =>
@@ -358,7 +334,7 @@ fn rebuilt_item(
   obj_of([
     ("dd", dd),
     ("uid", @jsonlib.Json::string(uid)),
-    ("c", @jsonlib.Json::string(content_text(rec))),
+    ("c", @jsonlib.Json::string(@text.record_text(rec))),
     ("star", signal_json(exts, "star")),
     ("t", t_json(rec, origin, exts, default_color)),
     ("v", num_int(position_seconds(rec))),

@@ -30,7 +30,7 @@ test "真实样本导入：字段沿用 bili 口径，来源身份全部翻译�
   assert_eq(d0.time.unwrap().position_ms, 241199U)
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
   assert_eq(d0.appearance.unwrap().font.unwrap().size_px, Some(25U))
-  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb, Some(16777215U))
+  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb, Some(4294967295U))
   assert_eq(d0.content.unwrap().body, @v3.DanmakuContent_Body::Text("2333"))
   assert_eq(d0.author.unwrap().id.unwrap().domain, "bstar")
   assert_eq(d0.author.unwrap().id.unwrap().id, "fd193570")

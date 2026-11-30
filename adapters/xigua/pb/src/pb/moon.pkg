@@ -8,6 +8,8 @@ import {
   "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   "ani-uni/dan-any-adapter-xigua-common/sem" @sem,
+  "ani-uni/dan-any-util-adapter-common/text" @text,
+  "ani-uni/dan-any-util-adapter-common/color" @color,
   "ani-uni/dan-any-proto/com/ixigua/danmaku/pb" @xpb,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/encoding/utf8" @utf8,

@@ -231,12 +231,23 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
         }
       _ => None
     }
-    let gradient_multi = match map.get("gradient_colors") {
-      Some(@jsonlib.Json::Array(a)) => a.length() > 1
-      _ => false
-    }
-    if gradient_multi {
-      losses.push({ field_path: "\{tag}.gradient_colors", reason: "多色渐变只保留首色（=text_color），其余不进标准语义" })
+    // 多色渐变 → 标准 TextGradient（2026-12-01 D9）。
+    let gradient : @v3.TextGradient? = match map.get("gradient_colors") {
+      Some(@jsonlib.Json::Array(a)) => {
+        let colors : Array[UInt32] = []
+        for j in a {
+          match j {
+            @jsonlib.Json::String(s) =>
+              match @sem.text_color_to_argb(s) {
+                Some(c) => colors.push(c)
+                None => ()
+              }
+            _ => ()
+          }
+        }
+        @color.gradient_even(colors)
+      }
+      _ => None
     }
     let author_id = author_id_of(map)
     let author : @v3.Author? = if author_id == "" {
@@ -263,7 +274,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
       classification: Some({ tags: [] }),
       appearance: Some({
         placement: @sem.placement_scroll(),
-        font: Some({ size_px: None, color_argb, opacity: None, bold: None }),
+        font: Some({ size_px: None, color_argb, opacity: None, gradient, bold: None }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time: None,

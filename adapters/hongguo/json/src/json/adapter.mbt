@@ -467,7 +467,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
       classification: Some({ tags: [] }),
       appearance: Some({
         placement,
-        font: Some({ size_px: None, color_argb: None, opacity: None, bold: None }),
+        font: Some({ size_px: None, color_argb: None, opacity: None, gradient: None, bold: None }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time,

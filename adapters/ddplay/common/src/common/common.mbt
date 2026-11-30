@@ -131,6 +131,10 @@ pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
         if dot_seen {
           frac.push(d)
         } else {
+          // 先按 uint32 上限比较再乘（避免 Int64 回绕把超大秒数变成合法值）
+          if int_part > 4294967L || (int_part == 4294967L && d > 295) {
+            return None
+          }
           int_part = int_part * 10L + d.to_int64()
         }
       }

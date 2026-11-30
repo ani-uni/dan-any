@@ -139,13 +139,17 @@ test "真实样本 235 条网关合并：7 种 type 与 17 条渐变精确核对
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
-  // 全部损失都是双色渐变（17 条），没有别的失真来源
+  // 17 条双色渐变现在进标准 TextGradient，不再产生 FieldLoss
   let losses = batch.preservation.unwrap().field_losses
-  assert_eq(losses.length(), 17)
-  for l in losses {
-    assert_true(l.field_path.has_suffix(".v2_color"))
-    assert_true(l.reason.has_prefix("双色渐变"))
+  assert_eq(losses.length(), 0)
+  let mut gradient_count = 0
+  for r in batch.records {
+    match r.data.unwrap().appearance.unwrap().font.unwrap().gradient {
+      Some(_) => gradient_count += 1
+      None => ()
+    }
   }
+  assert_eq(gradient_count, 17)
   // 位置分布：14 条非滚动（实测 v2_position 出现 14 次）
   let mut non_scroll = 0
   for r in batch.records {
@@ -178,14 +182,14 @@ test "真实样本 235 条：交互 53 + 高级 15、渐变记录降为 PARTIAL"
   // 交互 = type 3 → 53；高级 = 9+12+14+16+18 = 1+9+2+1+2 = 15
   assert_eq(interactive, 53)
   assert_eq(advanced, 15)
-  // 恰好 17 条记录因渐变降为 PARTIAL，其余 EXACT_SEMANTIC
+  // 渐变进标准语义后全部 EXACT_SEMANTIC
   let mut partial = 0
   for o in batch.origins {
     if o.fidelity.unwrap().semantic_fidelity == @v3.FIDELITY_PARTIAL {
       partial += 1
     }
   }
-  assert_eq(partial, 17)
+  assert_eq(partial, 0)
 }
 
 ///|
@@ -215,8 +219,16 @@ test "真实样本 235 条：导出往返零差异（含 17 条渐变完整双�
     )
     i += 1
   }
-  // 渐变再导入仍是 17 条损失（原始双端完整往返，判据不变）
-  assert_eq(again.preservation.unwrap().field_losses.length(), 17)
+  // 渐变再导入仍是 17 条标准 TextGradient（无 FieldLoss）
+  let mut gradient_count = 0
+  for r in again.records {
+    match r.data.unwrap().appearance.unwrap().font.unwrap().gradient {
+      Some(_) => gradient_count += 1
+      None => ()
+    }
+  }
+  assert_eq(gradient_count, 17)
+  assert_eq(again.preservation.unwrap().field_losses.length(), 0)
 }
 
 ///|

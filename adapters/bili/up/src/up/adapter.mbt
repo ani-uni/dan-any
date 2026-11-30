@@ -248,18 +248,18 @@ pub impl @adapter_api.DanmakuAdapter for BiliUpAdapter with fn import_bytes(
     let color : UInt = match jstr(m, "color") {
       Some(hex) =>
         match @sem.parse_hex_color(hex) {
-          Some(v) => v
+          Some(v) => @sem.rgb_to_argb(v)
           None => {
             losses.push({
               field_path: "\{tag}.color",
               reason: "颜色 \"\{hex}\" 非法，回退 0xffffff",
             })
-            UP_DEF_COLOR
+            @sem.rgb_to_argb(UP_DEF_COLOR)
           }
         }
       None => {
         losses.push({ field_path: "\{tag}.color", reason: "color 缺失，回退 0xffffff", })
-        UP_DEF_COLOR
+        @sem.rgb_to_argb(UP_DEF_COLOR)
       }
     }
     // ---- 语义体 ----
@@ -288,7 +288,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliUpAdapter with fn import_bytes(
           size_px: Some(fontsize),
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

@@ -274,7 +274,9 @@ pub fn seconds_to_ms(s : String) -> UInt32? {
 ///|
 /// 毫秒 → 秒整数串（导出；官方 showTime 恒整数秒，取最近秒、半值向上）
 pub fn ms_to_seconds_str(ms : UInt32) -> String {
-  ((ms + 500U) / 1000U).to_string()
+  let q = ms / 1000U
+  let r = ms % 1000U
+  (if r >= 500U { q + 1U } else { q }).to_string()
 }
 
 ///|

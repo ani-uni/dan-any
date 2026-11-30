@@ -17,7 +17,7 @@ syntax = "proto3";
 //    生成根目录与其它包冲突，故取官方文件自带的 `java_package` 值作为 proto package
 //    （`com.danmaku.sdk.fetch.model`）——不是新造名字，只是把文件里已有的串提到 proto 层。
 // 2. 追加 2 个 dan-any 私有字段（1000/1001，见 BulletInfo 尾部注释），与 bili 兼容契约的
-//    `dan_any_ext=1000` / `dan_any_client=1000`（2026-11-30 号段修正后）同段。1000 段远高于
+//    `dan_any_ext=1000` / `dan_any_client=1001`（2026-11-30 号段修正后）同段。1000 段远高于
 //    官方已用字段号（最大 73），不会与官方后续加字段冲突；上游与旧客户端按 proto3 未知
 //    字段规则忽略它们。
 //

@@ -475,7 +475,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
           size_px: None,
           color_argb: Some(color),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content), }),
@@ -504,7 +504,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
       Some(t) => extensions.push(t)
       None => ()
     }
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
+    let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".") || l.field_path.has_prefix(tag + "[")) {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC

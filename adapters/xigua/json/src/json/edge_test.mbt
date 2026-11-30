@@ -64,7 +64,8 @@ test "颜色大小写/非法/多色渐变" {
   assert_eq(batch.records.length(), 1)
   let app = batch.records[0].data.unwrap().appearance.unwrap()
   assert_eq(app.font.unwrap().color_argb, Some(4289401549U))
-  assert_true(batch.preservation.unwrap().field_losses.any(l => l.field_path.contains("gradient_colors")))
+  assert_true(app.font.unwrap().gradient.is_some())
+  assert_false(batch.preservation.unwrap().field_losses.any(l => l.field_path.contains("gradient_colors")))
 }
 
 ///|

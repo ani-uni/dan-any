@@ -427,7 +427,7 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
           size_px: None,
           color_argb,
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),

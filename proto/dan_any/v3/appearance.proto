@@ -13,12 +13,33 @@ enum Placement {
   PLACEMENT_BOTTOM = 4;     // 底部静置（bili mode 4）
 }
 
+// 渐变色标。线性渐变按 stops 顺序渲染。
+// position_permille 缺省表示沿渐变方向等距分布（第 i 个色标位于
+// i / (stops.length - 1)）；设置时 0..1000 对应 0%..100%。
+message ColorStop {
+  uint32 color_argb = 1;                 // 0xAARRGGBB
+  optional uint32 position_permille = 2; // 0..1000
+}
+
+// 文字渐变色（发送者选择的配色，2026-12-01 定案 D9）。
+// 吸收各平台的"起止双色 / 多色调色板"：hanjutv sc/ec、tencent gradient_colors、
+// mgtv color_left/color_right、youku gradientColors(+Positions)、migu colorList、
+// iqiyi colorInfo.details、xigua gradient_colors、maiduidui colorList。
+// 未设置 gradient 时以 color_argb 为准；设置时 color_argb 仍是单色回退值
+// （渲染端不支持渐变时使用），通常等于 stops[0].color_argb。
+message TextGradient {
+  repeated ColorStop stops = 1;  // 至少 2 个；顺序即渲染顺序
+  optional uint32 angle_deg = 2; // CSS 角度：0=向上、90=向右、180=向下、270=向左；
+  // 缺省等价 90（水平向右）。平台原生角度串/方向坐标同时保留在扩展载荷中。
+}
+
 // 字体样式：发送者选择的渲染属性；未设置的属性由渲染端决定。
 message FontStyle {
   optional uint32 size_px = 1;    // 字号（像素）
-  optional uint32 color_argb = 2; // 颜色 0xAARRGGBB
+  optional uint32 color_argb = 2; // 颜色 0xAARRGGBB（单色/渐变回退色）
   optional uint32 opacity = 3;    // 不透明度百分比 0-100
   optional bool bold = 4;
+  TextGradient gradient = 5;      // 文字渐变色（2026-12-01 新增）
 }
 
 // 渲染外观。仅描述"发送者选择的"标准语义；

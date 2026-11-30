@@ -13,33 +13,6 @@ pub(all) enum XiguaPbExportPolicy {
 }
 
 ///|
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let r : Result[String, Error] = try {
-                Ok(@utf8.decode(b.clamped_view()))
-              } catch {
-                _ => Err(Failure("bad utf8"))
-              }
-              match r {
-                Ok(s) => s
-                Err(_) => ""
-              }
-            }
-            _ => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 fn position_i64(rec : @v3.DanmakuRecord) -> Int64 {
   match rec.data {
     Some(d) =>
@@ -108,14 +81,41 @@ fn has_raw(origin : @v3.OriginRecord?) -> Bool {
   }
 }
 
+
+///|
+/// 标准 gradient.stops → xigua 的 0xRRGGBB 串数组（供跨格式导出）
+fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[String] {
+  let out : Array[String] = []
+  match rec.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.gradient {
+                Some(g) =>
+                  for stop in g.stops {
+                    out.push(@sem.argb_to_text_color(stop.color_argb))
+                  }
+                None => ()
+              }
+            None => ()
+          }
+        None => ()
+      }
+    None => ()
+  }
+  out
+}
 ///|
 /// 单条记录 → PB Danmaku
 fn danmaku_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaPbExportPolicy) -> @xpb.Danmaku {
   let d : @xpb.Danmaku = Default::default()
   d.danmaku_id = record_id_i64(rec)
-  d.text = content_text(rec)
+  d.text = @text.record_text(rec)
   d.offset_time = position_i64(rec)
   d.text_color = color_text(rec)
+  d.gradient_colors = gradient_colors_text(rec)
   let ui : @xpb.UserInfo = Default::default()
   ui.user_id = author_i64(rec)
   d.user_info = Some(ui)

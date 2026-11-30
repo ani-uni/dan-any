@@ -31,26 +31,6 @@ pub(all) enum MiguEnvelope {
 
 ///|
 /// 解析字节为 JSON（失败 → None，供 detect 使用）
-fn parse_json_opt(bytes : Bytes) -> @jsonlib.Json? {
-  let text : String = try {
-    @utf8.decode(bytes.clamped_view())
-  } catch {
-    _ => return None
-  }
-  if text == "" {
-    return None
-  }
-  let parsed : Result[@jsonlib.Json, Error] = try {
-    Ok(@jsonlib.parse(text))
-  } catch {
-    _ => Err(Failure("json parse failed"))
-  }
-  match parsed {
-    Ok(j) => Some(j)
-    Err(_) => None
-  }
-}
-
 ///|
 /// 判据：对象是咪咕 item 形态 —— `msg` + `playtime` + `type` + `textcolor` + `uid`
 fn is_migu_item(o : Map[String, @jsonlib.Json]) -> Bool {
@@ -112,7 +92,7 @@ fn detect_envelope_inner(root : @jsonlib.Json) -> MiguEnvelope? {
 ///|
 /// 对外识别入口
 pub fn detect_envelope(bytes : Bytes) -> MiguEnvelope? {
-  match parse_json_opt(bytes) {
+  match @jsonutil.parse_json_opt(bytes) {
     Some(j) => detect_envelope_inner(j)
     None => None
   }

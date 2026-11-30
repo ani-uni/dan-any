@@ -811,6 +811,7 @@ fn import_native(
   }
   // ---- 颜色（gradient_colors[0] 才是主色）----
   let mut color_argb : UInt32? = None
+  let mut gradient : @v3.TextGradient? = None
   let mut style : SpotStyle? = None
   match jstr_opt(map, "content_style") {
     Some(s) =>
@@ -826,16 +827,14 @@ fn import_native(
                   reason: "content_style 主色 \"\{st.primary}\" 不是合法 6 位 hex，不置 color_argb（原始串保留于 tencent.color）",
                 })
             }
+            // 双色渐变进标准 TextGradient（2026-12-01 D9）；不再记 FieldLoss。
             if st.gradient.length() >= 2 {
               let l = @sem.parse_hex_rgb(st.gradient[0])
               let r = @sem.parse_hex_rgb(st.gradient[1])
               match (l, r) {
                 (Some(lv), Some(rv)) =>
                   if @sem.is_gradient(lv, rv) {
-                    losses.push({
-                      field_path: "\{tag}.content_style.gradient_colors",
-                      reason: "双色渐变无法用单色表达；color_argb 取左端，完整双端保留于 tencent.color",
-                    })
+                    gradient = Some(@color.gradient_two(lv, rv))
                   }
                 _ => ()
               }
@@ -868,7 +867,7 @@ fn import_native(
         color_argb,
         // 格式无透明度字段
         opacity: None,
-        bold: None,
+        gradient, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),

@@ -61,7 +61,13 @@ fn int_like(v : @jsonlib.Json?) -> Int64? {
         if code < 0x30 || code > 0x39 {
           return None
         }
-        v = v * 10L + (code - 0x30).to_int64()
+        let digit = (code - 0x30).to_int64()
+        // 先检查再乘：避免长串回绕成小合法值绕过 uint32 边界检查
+        if v > 922337203685477580L ||
+          (v == 922337203685477580L && digit > 7L) {
+          return None
+        }
+        v = v * 10L + digit
       }
       Some(v)
     }
@@ -403,7 +409,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
       classification: Some({ tags: [] }),
       appearance: Some({
         placement,
-        font: Some({ size_px, color_argb, opacity: None, bold: None }),
+        font: Some({ size_px, color_argb, opacity: None, gradient: None, bold: None }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time,

@@ -43,30 +43,6 @@ fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
 }
 
 ///|
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let s : String = try {
-                @utf8.decode(b)
-              } catch {
-                _ => ""
-              }
-              s
-            }
-            @v3.DanmakuContent_Body::RichText(_) | @v3.DanmakuContent_Body::NotSet => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 fn position_ms(rec : @v3.DanmakuRecord) -> UInt32? {
   match rec.data {
     Some(d) =>
@@ -119,8 +95,8 @@ fn raw_replay_ok(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
 ) -> Bool {
-  if value_text_of(raw.get("content")) != content_text(rec) &&
-    value_text_of(nested_of(raw, ["common", "content"]).get("text")) != content_text(rec) {
+  if value_text_of(raw.get("content")) != @text.record_text(rec) &&
+    value_text_of(nested_of(raw, ["common", "content"]).get("text")) != @text.record_text(rec) {
     return false
   }
   let time_field = if env_kind == "web" {
@@ -203,7 +179,7 @@ fn native_item(
   // 语义重生成（raw 损坏或已被编辑）：以 raw 为底覆盖映射字段，其余未知键保留。
   let out = raw
   if env_kind == "web" {
-    out["content"] = @jsonlib.Json::string(content_text(rec))
+    out["content"] = @jsonlib.Json::string(@text.record_text(rec))
     match position_ms(rec) {
       Some(ms) => out["offset_time_ms"] = @jsonlib.Json::string(@sem.fmt_ms(ms))
       None => ()
@@ -212,9 +188,9 @@ fn native_item(
   } else {
     let common = nested_of(out, ["common", "content"])
     if common.size() > 0 {
-      common["text"] = @jsonlib.Json::string(content_text(rec))
+      common["text"] = @jsonlib.Json::string(@text.record_text(rec))
     } else {
-      out["text"] = @jsonlib.Json::string(content_text(rec))
+      out["text"] = @jsonlib.Json::string(@text.record_text(rec))
     }
     let expand = nested_of(out, ["expand"])
     if expand.size() > 0 {
@@ -258,7 +234,7 @@ fn rebuilt_item(
       ("offset_time", @jsonlib.Json::string((ms_num.to_int64() / 1000L).to_string())),
       ("offset_time_ms", @jsonlib.Json::string(ms)),
       ("id", @jsonlib.Json::string(sid)),
-      ("content", @jsonlib.Json::string(content_text(rec))),
+      ("content", @jsonlib.Json::string(@text.record_text(rec))),
     ])
   } else {
     let pos = match position_ms(rec) {
@@ -277,7 +253,7 @@ fn rebuilt_item(
       ("offset_time", @jsonlib.Json::number(pos.to_double())),
       ("danmaku_position_type", position),
     ])
-    let content = obj_of([("text", @jsonlib.Json::string(content_text(rec)))])
+    let content = obj_of([("text", @jsonlib.Json::string(@text.record_text(rec)))])
     let common = obj_of([("content", content)])
     let pairs : Array[(String, @jsonlib.Json)] = [
       ("comment_id", @jsonlib.Json::string(sid)),

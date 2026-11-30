@@ -157,13 +157,13 @@ test "导出：color 优先回放原串（保留 8 位形态与大小写）" {
 }
 
 ///|
-test "导出：源侧 color 为空串 → 不写 color（不合成白色）" {
+test "导出：源侧 color 为空串 → 原样回放空串（不合成白色、不丢键）" {
   let items = info_of(parse(export(tx_import_web())))
   // 第 7、8 条源侧 color=""（实测 57/2986 条）
   let i7 = item_obj(items[7])
-  assert_true(i7.get("color") is None)
+  assert_eq(@json_ext.jstr(i7, "color"), Some(""))
   let i8 = item_obj(items[8])
-  assert_true(i8.get("color") is None)
+  assert_eq(@json_ext.jstr(i8, "color"), Some(""))
 }
 
 ///|

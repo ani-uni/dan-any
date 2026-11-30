@@ -145,13 +145,31 @@ fn item_of(
         Some(v) => out.push(("fs", v))
         None => out.push(("fs", num(5.0)))
       }
-      // ---- sc / ec：原值优先，其次由 color_argb 反推（sc=ec=纯色）----
+      // ---- sc / ec：原值优先；否则由标准 gradient/color_argb 反推 ----
       let color_rgb : @jsonlib.Json? = match d.appearance {
         Some(a) =>
           match a.font {
             Some(f) =>
               match f.color_argb {
                 Some(argb) => Some(num(@sem.rgb_of(argb).to_int64().to_double()))
+                None => None
+              }
+            None => None
+          }
+        None => None
+      }
+      // 标准渐变 → ec（无原始值时）；两色端都从 gradient.stops 取
+      let gradient_rgb : @jsonlib.Json? = match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.gradient {
+                Some(g) =>
+                  if g.stops.length() >= 2 {
+                    Some(num(@sem.rgb_of(g.stops[1].color_argb).to_int64().to_double()))
+                  } else {
+                    None
+                  }
                 None => None
               }
             None => None
@@ -169,9 +187,13 @@ fn item_of(
       match ext_num(exts, "ec") {
         Some(v) => out.push(("ec", v))
         None =>
-          match sc_json {
+          match gradient_rgb {
             Some(v) => out.push(("ec", v))
-            None => ()
+            None =>
+              match sc_json {
+                Some(v) => out.push(("ec", v))
+                None => ()
+              }
           }
       }
       // ---- tp：原值优先，其次由 placement 反推 ----
@@ -313,9 +335,15 @@ fn export_with_policy(
   }
   let root_pairs : Array[(String, @jsonlib.Json)] = []
   for key in ["rescode", "ts", "lastId", "nextAxis", "more"] {
+    // Wrapped envelope 的 data.* 游标：顶层没有同名键时用它回填，
+    // 不再静默丢失（顶层值优先，冲突时保留顶层）。
     match doc.get(key) {
       Some(v) => root_pairs.push((key, v))
-      None => ()
+      None =>
+        match doc.get("data_" + key) {
+          Some(v) => root_pairs.push((key, v))
+          None => ()
+        }
     }
   }
   // 官方响应恒含 rescode/more：缺失时补默认，保证产物可被自己的 detect 识别且形状合法

@@ -45,8 +45,10 @@ fn jnum(n : Int) -> @json.Json {
 }
 
 ///|
+/// >2^53 的 Int64 走 Double 会丢失精度（官方 id 实测 42087546390839299），
+/// 扩展载荷里一律以十进制字符串保留原值。
 fn jnum64(n : Int64) -> @json.Json {
-  @json.Json::number(n.to_double())
+  @json.Json::string(n.to_string())
 }
 
 ///|
@@ -142,7 +144,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliCommandAdapter with fn import_bytes
     "bili.view.meta",
     @json_ext.jobj([
       ("state", jnum(view.state)),
-      ("count", @json.Json::number(view.count.to_double())),
+      ("count", @json.Json::string(view.count.to_string())),
       ("special_dms", @json.Json::array(specials)),
     ])
     .stringify(),
@@ -209,9 +211,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliCommandAdapter with fn import_bytes
         placement: @v3.PLACEMENT_UNSPECIFIED, // command 卡片位置由 extra 坐标表达
         font: Some({
           size_px: Some(25U),
-          color_argb: Some(16777215U),
+          color_argb: Some(@sem.rgb_to_argb(16777215U)),
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Native(utf8(c.content)), }),

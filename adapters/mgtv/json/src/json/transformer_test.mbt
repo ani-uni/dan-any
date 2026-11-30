@@ -623,3 +623,64 @@ test "回归：v1/v2 升级产物 + 有损 → 导出强制 lossy 标记" {
   // 升级产物 + 有损 → 必须带 lossy 标记
   assert_true(@utf8.decode(out.clamped_view()).contains("\"lossy\""))
 }
+
+///|
+test "回归：专用载荷与 raw 不重复归属（v2_color/themeId/v2_hovering）" {
+  let json_src = "{\"status\":0,\"data\":{\"items\":[{\"ids\":\"1\",\"type\":0,\"uid\":1,\"uuid\":\"u\",\"content\":\"x\",\"time\":1000,\"v2_color\":{\"color_left\":{\"r\":255,\"g\":0,\"b\":0},\"color_right\":{\"r\":-1,\"g\":-1,\"b\":-1}},\"themeId\":\"t1\",\"v2_hovering\":3,\"v2_up_count\":2}]}}"
+  let batch = adapter().import_bytes(@utf8.encode(json_src), idp())
+  let raw = @json_ext.read_ext_object(batch.origins[0], @sem.MGTV_EXT_RAW)
+  assert_false(raw.contains("v2_color"))
+  assert_false(raw.contains("themeId"))
+  assert_false(raw.contains("v2_hovering"))
+  assert_false(raw.contains("v2_up_count"))
+}
+
+///|
+test "编辑标准颜色后导出以编辑值为准（不被 raw 覆盖）" {
+  let json_src = "{\"status\":0,\"data\":{\"items\":[{\"ids\":\"1\",\"type\":0,\"uid\":1,\"uuid\":\"u\",\"content\":\"x\",\"time\":1000,\"v2_color\":{\"color_left\":{\"r\":255,\"g\":255,\"b\":255},\"color_right\":{\"r\":-1,\"g\":-1,\"b\":-1}}}]}}"
+  let batch = adapter().import_bytes(@utf8.encode(json_src), idp())
+  let rec0 = batch.records[0]
+  let d0 = rec0.data.unwrap()
+  let font0 = d0.appearance.unwrap().font.unwrap()
+  let edited_font : @v3.FontStyle = {
+    ..font0,
+    color_argb: Some(0xFFFF0000U),
+  }
+  let edited : @v3.Danmaku = {
+    ..d0,
+    appearance: Some({ placement: d0.appearance.unwrap().placement, font: Some(edited_font) }),
+  }
+  let b2 : @v3.ImportBatch = {
+    ..batch,
+    records: [{ ..rec0, data: Some(edited) }],
+  }
+  let out = @adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), b2)
+  let text = @utf8.decode(out.clamped_view())
+  assert_true(text.contains("\"color_left\":{\"r\":255,\"g\":0,\"b\":0}"))
+  assert_false(text.contains("\"color_left\":{\"r\":255,\"g\":255,\"b\":255}"))
+}
+
+///|
+test "编辑标准渐变后导出双端以编辑值为准" {
+  let json_src = "{\"status\":0,\"data\":{\"items\":[{\"ids\":\"1\",\"type\":0,\"uid\":1,\"uuid\":\"u\",\"content\":\"x\",\"time\":1000,\"v2_color\":{\"color_left\":{\"r\":255,\"g\":255,\"b\":255},\"color_right\":{\"r\":0,\"g\":0,\"b\":0}}}]}}"
+  let batch = adapter().import_bytes(@utf8.encode(json_src), idp())
+  let rec0 = batch.records[0]
+  let d0 = rec0.data.unwrap()
+  let font0 = d0.appearance.unwrap().font.unwrap()
+  let edited_font : @v3.FontStyle = {
+    ..font0,
+    gradient: Some(@color.gradient_two(0xFFFF0000U, 0xFF00FF00U)),
+  }
+  let edited : @v3.Danmaku = {
+    ..d0,
+    appearance: Some({ placement: d0.appearance.unwrap().placement, font: Some(edited_font) }),
+  }
+  let b2 : @v3.ImportBatch = {
+    ..batch,
+    records: [{ ..rec0, data: Some(edited) }],
+  }
+  let out = @adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), b2)
+  let text = @utf8.decode(out.clamped_view())
+  assert_true(text.contains("\"color_left\":{\"r\":255,\"g\":0,\"b\":0}"))
+  assert_true(text.contains("\"color_right\":{\"r\":0,\"g\":255,\"b\":0}"))
+}

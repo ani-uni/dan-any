@@ -190,7 +190,12 @@ pub fn parse_decimal_seconds_ms(raw : String) -> UInt32? {
         if seen_dot {
           frac_digits.push(c.to_int() - 48)
         } else {
-          int_part = int_part * 10L + (c.to_int() - 48).to_int64()
+          let digit = (c.to_int() - 48).to_int64()
+          if int_part > 429496L ||
+            (int_part == 429496L && digit > 7L) {
+            return None
+          }
+          int_part = int_part * 10L + digit
           int_digits += 1
         }
       _ => return None
@@ -272,10 +277,12 @@ pub fn parse_rgb_decimal(raw : String) -> UInt32? {
   while i < t.length() {
     match t.get_char(i) {
       Some(c) if c >= '0' && c <= '9' => {
-        v = v * 10L + (c.to_int() - 48).to_int64()
-        if v > TUCAO_RGB_MAX {
+        let digit = (c.to_int() - 48).to_int64()
+        if v > TUCAO_RGB_MAX / 10L ||
+          (v == TUCAO_RGB_MAX / 10L && digit > TUCAO_RGB_MAX % 10L) {
           return None
         }
+        v = v * 10L + digit
       }
       _ => return None
     }

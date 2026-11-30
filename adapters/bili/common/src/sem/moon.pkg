@@ -8,4 +8,5 @@ import {
   "moonbitlang/core/json" @json,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
   "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/x/time" @time,
 }

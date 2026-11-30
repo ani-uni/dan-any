@@ -41,31 +41,6 @@ fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
 }
 
 ///|
-/// 标准语义正文 → 字符串
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let s : String = try {
-                @utf8.decode(b)
-              } catch {
-                _ => ""
-              }
-              s
-            }
-            _ => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 /// 标准语义 position_ms → 浮点秒串（保留 3 位毫秒）
 fn start_text(rec : @v3.DanmakuRecord) -> String {
   match rec.data {
@@ -182,7 +157,7 @@ fn value_text_of(v : @jsonlib.Json?) -> String {
 /// 原生 raw 回放前逐字段核对（防编辑后旧 raw 覆盖新语义）。
 /// 只核对我们映射到标准语义的 8 个键；其余 8 键始终从 raw 保留。
 fn raw_replay_ok(raw : Map[String, @jsonlib.Json], rec : @v3.DanmakuRecord) -> Bool {
-  if value_text_of(raw.get("txt")) != content_text(rec) {
+  if value_text_of(raw.get("txt")) != @text.record_text(rec) {
     return false
   }
   if value_text_of(raw.get("start")) != start_text(rec) {
@@ -310,7 +285,7 @@ fn item_of(
       // 逐字段按标准语义覆盖；其余 8 键保留原值（含颜色大小写原串在一致时保留）
       overlay_pair(pairs, "uid", @jsonlib.Json::string(uid_text(rec)))
       overlay_pair(pairs, "start", json_number_text(start_text(rec)))
-      overlay_pair(pairs, "txt", @jsonlib.Json::string(content_text(rec)))
+      overlay_pair(pairs, "txt", @jsonlib.Json::string(@text.record_text(rec)))
       overlay_pair(pairs, "color", @jsonlib.Json::string(color_text(rec)))
       overlay_pair(pairs, "font", @jsonlib.Json::string(font_text(rec)))
       overlay_pair(pairs, "position", json_number_text(position_text(rec)))
@@ -349,7 +324,7 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
   [
     ("uid", @jsonlib.Json::string(uid_text(rec))),
     ("start", json_number_text(start_text(rec))),
-    ("txt", @jsonlib.Json::string(content_text(rec))),
+    ("txt", @jsonlib.Json::string(@text.record_text(rec))),
     ("color", @jsonlib.Json::string(color_text(rec))),
     ("font", @jsonlib.Json::string(font_text(rec))),
     ("type", @jsonlib.Json::string("txt")),

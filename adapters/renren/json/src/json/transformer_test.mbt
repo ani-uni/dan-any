@@ -130,7 +130,7 @@ test "原生记录不含 dan_any 载体" {
   assert_false(out.contains("dan_any"))
 }
 
-test "原生 p 原串优先，即使标准语义被改动也不重排 p" {
+test "原生 p 未编辑时原串回放（键序与畸形形态保真）" {
   let batch = timport(minimal_item)
   let out = texport(batch)
   assert_true(out.contains("\"p\":\"0.000,1,25,16777215,0,0,1,2,0,0,0\""))
@@ -185,7 +185,7 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
         size_px: Some(25U),
         color_argb: Some(4278190335U),
         opacity: Some(80U),
-        bold: Some(true),
+        gradient: None, bold: Some(true),
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("跨格式") }),
@@ -260,4 +260,26 @@ test "transformer info" {
   assert_eq(info.id, "dan_any.transformer.renren-json")
   assert_eq(info.format, "renren.json")
   assert_eq(info.version, "0.1.0")
+}
+
+
+test "原生 p 在标准语义被编辑后重生成（不覆盖编辑）" {
+  let batch = timport(minimal_item)
+  // 编辑正文与时间
+  let rec0 = batch.records[0]
+  let d0 = rec0.data.unwrap()
+  let edited : @v3.Danmaku = {
+    ..d0,
+    content: Some({ body: @v3.DanmakuContent_Body::Text("edited") }),
+    time: Some({ position_ms: 5000U, duration_ms: None }),
+  }
+  let edited_batch : @v3.ImportBatch = {
+    ..batch,
+    records: [{ ..rec0, data: Some(edited) }],
+  }
+  let out = texport(edited_batch)
+  assert_true(out.contains("\"d\":\"edited\""))
+  // p[0] 从 0.000 改为 5.000
+  assert_true(out.contains("\"p\":\"5.000,"))
+  assert_false(out.contains("\"p\":\"0.000,"))
 }

@@ -239,12 +239,14 @@ test "真实样本：无 # 颜色 FDA5D9 解析" {
   assert_eq(color_of(rec), Some(4294813145U))
 }
 
-test "真实样本：渐变取首色 + FieldLoss" {
+test "真实样本：渐变取首色 + 标准 TextGradient（不再记 FieldLoss）" {
   let batch = import_text(real_envelope)
   let rec = by_id(batch, "16406327351738562416826")
   assert_eq(color_of(rec), Some(4294627994U))
+  let font = rec.data.unwrap().appearance.unwrap().font.unwrap()
+  assert_true(font.gradient.is_some())
   let losses = batch.preservation.unwrap().field_losses
-  assert_true(losses.any(l => l.field_path.contains("colorList")))
+  assert_false(losses.any(l => l.field_path.contains("colorList")))
 }
 
 test "真实样本：tsl → send_time" {

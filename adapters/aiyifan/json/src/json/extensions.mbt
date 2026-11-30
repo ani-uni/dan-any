@@ -108,15 +108,14 @@ fn build_extensions(
   //      大小写也会被归一，只有原串能保证往返字节一致（youku property_raw 同款教训）。
   //      color 键本身不进 raw（它是内层语义字段，导出侧单独回放）----
   match map.get("color") {
+    // 空串也是合法原值（实测 57/2986 条），必须无条件保留，否则导出丢键
     Some(@jsonlib.Json::String(s)) =>
-      if s != "" {
-        push_to(
-          by_type,
-          @sem.AIYIFAN_EXT_STYLE,
-          "color_raw",
-          @jsonlib.Json::string(s),
-        )
-      }
+      push_to(
+        by_type,
+        @sem.AIYIFAN_EXT_STYLE,
+        "color_raw",
+        @jsonlib.Json::string(s),
+      )
     // 非字符串畸形值：标准语义拿不到颜色，必须回落 raw（top_payload_of 对 color 返回空串，
     // 不在这里补就永久丢失）
     Some(v) => push_to(by_type, @sem.AIYIFAN_EXT_RAW, "color", v)

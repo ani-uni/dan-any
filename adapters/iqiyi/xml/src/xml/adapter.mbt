@@ -393,8 +393,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     }
     // position 与 contentType 不一致（官方渲染读 contentType）
     let pos_raw = int_or(f(b, "position"), 0)
-    if @sem.placement_to_content_type(placement) != pos_raw &&
-      placement != @v3.PLACEMENT_UNSPECIFIED {
+    // 官方渲染读 contentType；比较原始 position 与原始 contentType
+    // （之前拿规范化 placement 反过来比 position，导致 8/8 误报、0/8 漏报）
+    if ct_raw != pos_raw && placement != @v3.PLACEMENT_UNSPECIFIED {
       losses.push({
         field_path: "\{tag}.position",
         reason: "position=\{pos_raw} 与 contentType=\{ct_raw} 不一致；v3 以 contentType 为准，原值保留于 iqiyi.position",
@@ -447,7 +448,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
           color_argb: Some(color),
           // opacity 0-10 无官方语义，v3 尺度是 0-100 → 不发
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),

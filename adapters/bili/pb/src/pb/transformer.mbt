@@ -278,7 +278,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
         None => 25
       },
       color: match color_argb {
-        Some(v) => v
+        Some(v) => @sem.argb_to_rgb(v)
         None => 16777215U
       },
       mid_hash,

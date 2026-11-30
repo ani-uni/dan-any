@@ -388,13 +388,15 @@ pub fn channel_is_valid(v : Int) -> Bool {
 }
 
 ///|
-/// r/g/b 三通道 → 0xRRGGBB；任一通道非法（含 -1 哨兵与非整数值）返回 None。
-/// 对应 v2 `rgbToColor`（v2 的 `clampColor` 只在单色分支生效，双色分支右端 -1 未校验）。
+/// r/g/b 三通道 → **不透明 ARGB** 0xAARRGGBB（v3 FontStyle.color_argb 的约定）。
+/// 任一通道非法（含 -1 哨兵与非整数值）返回 None。
+/// 注意：不能直接返回 0xRRGGBB —— alpha=0 会让渲染端把弹幕当全透明
+/// （与 bili 适配器同一教训，见 bili-common/sem.mbt `rgb_to_argb`）。
 pub fn rgb_to_color(r : Int, g : Int, b : Int) -> UInt32? {
   if !channel_is_valid(r) || !channel_is_valid(g) || !channel_is_valid(b) {
     return None
   }
-  Some((((r << 16) | (g << 8)) | b).to_uint())
+  Some(0xFF000000U | (((r << 16) | (g << 8)) | b).to_uint())
 }
 
 ///|

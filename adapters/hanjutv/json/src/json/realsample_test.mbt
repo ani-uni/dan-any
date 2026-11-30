@@ -36,10 +36,27 @@ test "回归：全部记录通过 validate_record" {
 }
 
 ///|
-test "回归：4 组官方渐变全部识别为渐变（6 条）" {
+test "回归：4 组官方渐变全部进标准 TextGradient（6 条）" {
   let b = import_r()
-  let losses = b.preservation.unwrap().field_losses
-  let grad_count = losses.filter(l => l.field_path.has_suffix(".ec")).length()
+  let mut grad_count = 0
+  for r in b.records {
+    match r.data {
+      Some(d) =>
+        match d.appearance {
+          Some(app) =>
+            match app.font {
+              Some(f) =>
+                match f.gradient {
+                  Some(_) => grad_count += 1
+                  None => ()
+                }
+              None => ()
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
   assert_eq(grad_count, 6)
 }
 

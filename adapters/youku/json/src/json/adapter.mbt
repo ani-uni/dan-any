@@ -402,7 +402,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
           color_argb,
           // 官方两客户端都不读 propertis.alpha
           opacity: None,
-          bold: None,
+          gradient: None, bold: None,
         }),
       }),
       content: Some({

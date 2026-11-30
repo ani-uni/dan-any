@@ -370,13 +370,23 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         None
       }
     }
-    // 渐变色弹幕：colorList 长度 ≥2 → 标准侧只有一个 color_argb，必须显式记损失
-    // （全数组已在 maiduidui.style，导出可还原）
-    if @sem.is_gradient(clen) {
-      losses.push({
-        field_path: "\{tag}.colorList",
-        reason: "colorList 长度 \{clen} 是官方渐变配色方案（barrageUuid=8/9）；v3 FontStyle 无渐变位，color_argb 取首色（全数组保留于 maiduidui.style）",
-      })
+    // 多色渐变 → 标准 TextGradient（2026-12-01 D9）；全数组仍在 maiduidui.style。
+    let gradient : @v3.TextGradient? = match map.get("colorList") {
+      Some(@jsonlib.Json::Array(a)) => {
+        let colors : Array[UInt32] = []
+        for item in a {
+          match item {
+            @jsonlib.Json::String(hex) =>
+              match @sem.parse_hex_rgb(hex) {
+                Some(rgb) => colors.push(@sem.rgb_to_argb(@sem.rgb_to_uint(rgb)))
+                None => ()
+              }
+            _ => ()
+          }
+        }
+        @color.gradient_even(colors)
+      }
+      _ => None
     }
     // ---- 计数：likeNum / unLikeNum，**不发 WeightSignal** ----
     for key in ["likeNum", "unLikeNum"] {
@@ -421,7 +431,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
           color_argb,
           // 透明度是客户端设置
           opacity: None,
-          bold: None,
+          gradient, bold: None,
         }),
       }),
       content: Some({

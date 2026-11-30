@@ -309,9 +309,15 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
         }
       }
     }
-    if d.gradient_colors.length() > 1 {
-      losses.push({ field_path: "\{tag}.gradient_colors", reason: "多色渐变只保留首色（PB 原始值在 raw）" })
+    // 多色渐变 → 标准 TextGradient（2026-12-01 D9）。
+    let gradient_color_argbs : Array[UInt32] = []
+    for s in d.gradient_colors {
+      match @sem.text_color_to_argb(s) {
+        Some(c) => gradient_color_argbs.push(c)
+        None => ()
+      }
     }
+    let gradient = @color.gradient_even(gradient_color_argbs)
     let src_id = d.danmaku_id.to_string()
     let author_id = match d.user_info {
       Some(ui) => ui.user_id.to_string()
@@ -331,7 +337,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
       classification: Some({ tags: [] }),
       appearance: Some({
         placement: @sem.placement_scroll(),
-        font: Some({ size_px: None, color_argb, opacity: None, bold: None }),
+        font: Some({ size_px: None, color_argb, opacity: None, gradient, bold: None }),
       }),
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time: None,

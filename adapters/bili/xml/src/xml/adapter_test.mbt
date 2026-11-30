@@ -32,7 +32,7 @@ test "XML 导入：字段映射与时间十进制精确舍入" {
   assert_eq(d0.author.unwrap().id.unwrap(), { domain: "bili", id: "f5b70f3d", })
   assert_eq(d0.send_time.unwrap().seconds, 1516810212L)
   assert_eq(d0.send_time.unwrap().nanos, 0) // 秒级源归一
-  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 16777215U)
+  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb.unwrap(), 4294967295U)
   // 底部
   let d1 = batch.records[1].data.unwrap()
   assert_eq(d1.appearance.unwrap().placement, @v3.PLACEMENT_BOTTOM)
@@ -227,9 +227,9 @@ fn foreign_batch() -> @v3.ImportBatch raise {
       placement: @v3.PLACEMENT_TOP,
       font: Some({
         size_px: Some(18U),
-        color_argb: Some(255U),
+        color_argb: Some(4278190080U),
         opacity: None,
-        bold: None,
+        gradient: None, bold: None,
       }),
     }),
     content: Some({ body: @v3.DanmakuContent_Body::Text("外来弹幕"), }),
@@ -257,7 +257,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let out = transformer.export_bytes(foreign_batch())
   let text = @utf8.decode(out.clamped_view())
   // 语义转换结果：placement TOP → mode 5、SUBTITLE → pool 1、作者/时间写入 p
-  assert_true(text.contains("1.23400,5,18,255,1672574400,1,sn123,foreign-1,0"))
+  assert_true(text.contains("1.23400,5,18,0,1672574400,1,sn123,foreign-1,0"))
   // 内嵌 dan_any attr 存在（非 lossy）
   assert_true(text.contains("dan_any=\""))
   assert_true(!text.contains("dan_any=\"lossy\""))
@@ -276,7 +276,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   // 字号/颜色/时间/正文全部还原
   assert_eq(d.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
   assert_eq(d.appearance.unwrap().font.unwrap().size_px.unwrap(), 18U)
-  assert_eq(d.appearance.unwrap().font.unwrap().color_argb.unwrap(), 255U)
+  assert_eq(d.appearance.unwrap().font.unwrap().color_argb.unwrap(), 4278190080U)
   assert_eq(d.time.unwrap().position_ms, 1234U)
   assert_eq(d.send_time.unwrap().seconds, 1672574400L)
   match d.content.unwrap().body {

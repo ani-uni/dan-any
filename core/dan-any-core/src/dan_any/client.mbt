@@ -114,14 +114,6 @@ pub fn ClientInfo::describe(self : ClientInfo) -> String {
 }
 
 ///|
-/// 是否由 dan-any 自身产出（client 字段匹配，或旧口径缺失时看 transformer 前缀）
-pub fn ClientInfo::is_dan_any(self : ClientInfo) -> Bool {
-  self.client == CLIENT ||
-  self.transformer.has_prefix("\{CLIENT}.") ||
-  self.transformer.has_prefix("dan_any.")
-}
-
-///|
 /// JSON 编码（PB `dan_any_client` 与 ddplay/baha 根级 `dan_any` 键共用）
 pub fn ClientInfo::to_json(self : ClientInfo) -> String raise {
   let m : Map[String, @json.Json] = Map::new()
@@ -152,20 +144,26 @@ pub fn ClientInfo::from_json(text : String) -> Self? {
   }
   match parsed {
     Ok(@json.Json::Object(m)) => {
-      let get = fn(k : String) -> String {
+      // 结构化产物的六个字段恒存在：缺任一字段视为非本实现产物，
+      // 不为旧口径/手写 JSON 做缺省填充（v3 未发布，无旧产物需要兼容）。
+      let get = fn(k : String) -> String? {
         match m.get(k) {
-          Some(@json.Json::String(s)) => s
-          _ => ""
+          Some(@json.Json::String(s)) => Some(s)
+          _ => None
         }
       }
-      Some(ClientInfo::make(
+      match (
         get("client"),
         get("impl"),
         get("version"),
         get("transformer"),
         get("transformer_version"),
         get("data"),
-      ))
+      ) {
+        (Some(client), Some(impl_), Some(version), Some(transformer), Some(tv), Some(data)) =>
+          Some(ClientInfo::make(client, impl_, version, transformer, tv, data))
+        _ => None
+      }
     }
     _ => None
   }

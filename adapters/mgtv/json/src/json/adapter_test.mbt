@@ -28,6 +28,12 @@ test "detect：与其它适配器的 JSON 形态互不误判" {
   assert_false(a.detect(@utf8.encode("{\"count\":0,\"comments\":[]}")))
   // artplayer：裸数组
   assert_false(a.detect(@utf8.encode("[{\"text\":\"x\",\"time\":1}]")))
+  // leshi：{"code":200,"data":{"items":[]}} —— 无 status
+  assert_false(a.detect(@utf8.encode("{\"code\":200,\"data\":{\"items\":[]}}")))
+  // hongguo：{"isSuccess":true,"data":{"items":[...]}} —— 无 status
+  assert_false(
+    a.detect(@utf8.encode("{\"isSuccess\":true,\"data\":{\"items\":[{\"content\":\"x\"}]}}")),
+  )
   // getctlbarrage（芒果配置接口）：有 status 有 data，但 items 不是数组
   assert_false(
     a.detect(@utf8.encode("{\"status\":0,\"data\":{\"switcher\":true}}")),
@@ -182,7 +188,7 @@ test "真实样本：保真等级（无损失记录为 EXACT_SEMANTIC，字节 E
 test "颜色：纯色（右端 -1）→ color_argb，无 FieldLoss" {
   let batch = cdn_adapter().import_bytes(@utf8.encode(sample_color()), det_idp())
   let d0 = batch.records[0].data.unwrap()
-  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb, Some(16777215U))
+  assert_eq(d0.appearance.unwrap().font.unwrap().color_argb, Some(4294967295U))
   // 纯色不算渐变损失
   assert_true(
     !batch
@@ -198,13 +204,15 @@ test "颜色：纯色（右端 -1）→ color_argb，无 FieldLoss" {
 }
 
 ///|
-test "颜色：双色渐变 → color_argb 取左端 + FieldLoss + 双端完整保留" {
+test "颜色：双色渐变 → color_argb 取左端 + 标准 TextGradient + 双端完整保留" {
   let batch = cdn_adapter().import_bytes(@utf8.encode(sample_color()), det_idp())
   let d1 = batch.records[1].data.unwrap()
   // 左端 117,223,255 → 0x75DFFF
-  assert_eq(d1.appearance.unwrap().font.unwrap().color_argb, Some(7725055U))
+  assert_eq(d1.appearance.unwrap().font.unwrap().color_argb, Some(4285915135U))
+  let font = d1.appearance.unwrap().font.unwrap()
+  assert_eq(font.gradient.unwrap().stops.length(), 2)
   let losses = batch.preservation.unwrap().field_losses
-  assert_true(losses.iter().any(l => l.field_path == "[1].v2_color"))
+  assert_false(losses.iter().any(l => l.field_path == "[1].v2_color"))
   // 双端原样保留
   let c1 = @json_ext.read_ext_object(batch.origins[1], @sem.MGTV_EXT_COLOR)
   let left = match c1.get("color_left") {
@@ -217,10 +225,10 @@ test "颜色：双色渐变 → color_argb 取左端 + FieldLoss + 双端完整�
     _ => abort("missing color_right")
   }
   assert_eq(@json_ext.jint(right, "r"), Some(196))
-  // 该记录语义保真降为 PARTIAL
+  // 渐变进标准语义，语义保真保持 EXACT_SEMANTIC
   assert_eq(
     batch.origins[1].fidelity.unwrap().semantic_fidelity,
-    @v3.FIDELITY_PARTIAL,
+    @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
 
@@ -348,4 +356,45 @@ test "content 为空串的记录被跳过（标准模型拒绝 EMPTY_TEXT）" {
       _ => ()
     }
   }
+}
+
+
+///|
+test "颜色：color_argb 与渐变 stops 均为不透明 ARGB（alpha=FF）" {
+  let batch = cdn_adapter().import_bytes(@utf8.encode(sample_color()), det_idp())
+  let f0 = batch.records[0].data.unwrap().appearance.unwrap().font.unwrap()
+  assert_eq(f0.color_argb, Some(0xFFFFFFFFU))
+  let f1 = batch.records[1].data.unwrap().appearance.unwrap().font.unwrap()
+  assert_eq(f1.color_argb, Some(0xFF75DFFFU))
+  let g = f1.gradient.unwrap()
+  assert_eq(g.stops[0].color_argb, 0xFF75DFFFU)
+  assert_eq(g.stops[1].color_argb, 0xFFC47CFFU)
+}
+
+///|
+test "time 缺失/非法：导出不伪造 0（重导入仍是 None + FieldLoss）" {
+  let src = "{\"status\":0,\"data\":{\"items\":[{\"ids\":\"1\",\"type\":0,\"uid\":1,\"uuid\":\"u\",\"content\":\"无时间\"}]}}"
+  let batch = cdn_adapter().import_bytes(@utf8.encode(src), det_idp())
+  assert_eq(batch.records[0].data.unwrap().time, None)
+  let out = @adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), batch)
+  let text = @utf8.decode(out.clamped_view())
+  assert_false(text.contains("\"time\":0"))
+  // 重导入仍无时间，且保留 FieldLoss
+  let again = cdn_adapter().import_bytes(out, det_idp())
+  assert_eq(again.records[0].data.unwrap().time, None)
+  assert_true(again.preservation.unwrap().field_losses.any(l => l.field_path == "[0].time"))
+}
+
+///|
+test "v2_position 越界：导出回放原值（不写成 0 变回滚动）" {
+  let src = "{\"status\":0,\"data\":{\"items\":[{\"ids\":\"1\",\"type\":0,\"uid\":1,\"uuid\":\"u\",\"content\":\"x\",\"time\":1,\"v2_position\":9}]}}"
+  let batch = cdn_adapter().import_bytes(@utf8.encode(src), det_idp())
+  assert_eq(
+    batch.records[0].data.unwrap().appearance.unwrap().placement,
+    @v3.PLACEMENT_UNSPECIFIED,
+  )
+  let out = @adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), batch)
+  let text = @utf8.decode(out.clamped_view())
+  assert_true(text.contains("\"v2_position\":9"))
+  assert_false(text.contains("\"v2_position\":0"))
 }

@@ -23,6 +23,9 @@
 //                          ++ alg ++ u32_be digest_len ++ value
 //         3 native: u32_be len ++ 原始字节
 //     0x0B send_time        : presence | i64_be seconds ++ i32_be nanos
+//     0x0C gradient         : presence | (u32_be stop_count ++ stop*
+//                              ++ presence(angle)|u32_be)
+//                             stop = u32_be color_argb ++ presence(position)|u32_be
 //   END: 0x00 0xFF
 //
 // digest = sha256(canonical_bytes)；content_digest.algorithm = "sha256"。
@@ -198,6 +201,24 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
       buf.write_byte(b'\x01')
       write_i64_be(buf, ts.seconds)
       write_i32_be(buf, ts.nanos)
+    }
+    None => buf.write_byte(b'\x00')
+  }
+  // 0x0C gradient（与其他 optional 字段同构：总是写 tag + presence）
+  buf.write_byte(b'\x0C')
+  let gradient = match font {
+    Some(f) => f.gradient
+    None => None
+  }
+  match gradient {
+    Some(g) => {
+      buf.write_byte(b'\x01')
+      write_u32_be(buf, g.stops.length().to_uint())
+      for stop in g.stops {
+        write_u32_be(buf, stop.color_argb)
+        write_opt_u32(buf, stop.position_permille)
+      }
+      write_opt_u32(buf, g.angle_deg)
     }
     None => buf.write_byte(b'\x00')
   }

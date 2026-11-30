@@ -229,7 +229,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
     let content_style : String = match ext_str(color_ext, "content_style_raw") {
       Some(s) => s
       None => {
-        // 导入侧解析出了内容但没有原始串（旧产物/跨格式来源）：
+        // 导入侧解析出了内容但没有原始串（跨格式来源）：
         // 用已存的 gradient（含右端）+ position + extras 重建，避免丢双色与配色 ID。
         let pairs : Array[(String, @jsonlib.Json)] = []
         match ext_raw(color_ext, "gradient") {

@@ -254,7 +254,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
         None => XML_DEF_FONTSIZE.to_string()
       },
       match color_argb {
-        Some(v) => v.to_string()
+        Some(v) => @sem.argb_to_rgb(v).to_string()
         None => XML_DEF_COLOR.to_string()
       },
       ctime_s,

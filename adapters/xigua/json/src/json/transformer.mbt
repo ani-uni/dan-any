@@ -56,29 +56,6 @@ fn overlay_pair(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonl
 }
 
 ///|
-fn content_text(rec : @v3.DanmakuRecord) -> String {
-  match rec.data {
-    Some(d) =>
-      match d.content {
-        Some(c) =>
-          match c.body {
-            @v3.DanmakuContent_Body::Text(s) => s
-            @v3.DanmakuContent_Body::Native(b) => {
-              let r : Result[String, Error] = try { Ok(@utf8.decode(b.clamped_view())) } catch { _ => Err(Failure("bad utf8")) }
-              match r {
-                Ok(s) => s
-                Err(_) => ""
-              }
-            }
-            _ => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-}
-
-///|
 fn position_text(rec : @v3.DanmakuRecord) -> String {
   match rec.data {
     Some(d) =>
@@ -126,6 +103,32 @@ fn author_id_text(rec : @v3.DanmakuRecord) -> String {
   }
 }
 
+
+///|
+/// 标准 gradient.stops → xigua 的 0xRRGGBB 串数组（供跨格式导出）
+fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[@jsonlib.Json] {
+  let out : Array[@jsonlib.Json] = []
+  match rec.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.gradient {
+                Some(g) =>
+                  for stop in g.stops {
+                    out.push(@jsonlib.Json::string(@sem.argb_to_text_color(stop.color_argb)))
+                  }
+                None => ()
+              }
+            None => ()
+          }
+        None => ()
+      }
+    None => ()
+  }
+  out
+}
 ///|
 /// 跨格式/无来源默认 item（官方 26 键中核心键 + 常用空值键）
 fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
@@ -133,7 +136,7 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
   [
     ("danmaku_id", @jsonlib.Json::string(rec.id)),
     ("item_id", @jsonlib.Json::string("")),
-    ("text", @jsonlib.Json::string(content_text(rec))),
+    ("text", @jsonlib.Json::string(@text.record_text(rec))),
     ("offset_time", @jsonlib.Json::string(position_text(rec))),
     ("digg_count", @jsonlib.Json::string("0")),
     ("bury_count", @jsonlib.Json::string("0")),
@@ -147,7 +150,7 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
     ("score", @jsonlib.Json::number(0.0)),
     ("position_type", @jsonlib.Json::number(0.0)),
     ("parent_danmaku_id", @jsonlib.Json::string("0")),
-    ("gradient_colors", @jsonlib.Json::array([])),
+    ("gradient_colors", @jsonlib.Json::array(gradient_colors_text(rec))),
     ("danmakuType", @jsonlib.Json::number(0.0)),
   ]
 }
@@ -172,7 +175,7 @@ fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaEx
   if route.is_native && raw.length() > 0 {
     let mut pairs = payload_of(origin.unwrap().extensions, @sem.XIGUA_EXT_RAW)
     if !raw_replay_ok(rec, raw) {
-      pairs = overlay_pair(pairs, "text", @jsonlib.Json::string(content_text(rec)))
+      pairs = overlay_pair(pairs, "text", @jsonlib.Json::string(@text.record_text(rec)))
       pairs = overlay_pair(pairs, "offset_time", @jsonlib.Json::string(position_text(rec)))
       pairs = overlay_pair(pairs, "text_color", @jsonlib.Json::string(color_text(rec)))
       pairs = overlay_pair(pairs, "danmaku_id", @jsonlib.Json::string(rec.id))

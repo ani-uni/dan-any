@@ -62,6 +62,11 @@ interface SemanticDanmaku {
   fontColorArgb?: number;
   fontOpacity?: number;
   fontBold?: boolean;
+  // 2026-12-01 D9：渐变色标；仅设置时写出 0x0C 段
+  gradient?: {
+    stops: { colorArgb: number; positionPermille?: number }[];
+    angleDeg?: number;
+  };
   tags: number[]; // 枚举数值
   content:
     | { kind: "text"; text: string }
@@ -142,6 +147,18 @@ function semanticDigestV1Text(d: Omit<SemanticDanmaku, "content"> & { content: {
   w.strField(d.content.text);
   w.byte(0x0b).presence(d.sendTime !== undefined);
   if (d.sendTime) w.i64be(d.sendTime.seconds).i32be(d.sendTime.nanos);
+  // 0x0C gradient（与其他 optional 字段同构：总是写 tag + presence）
+  w.byte(0x0c).presence(d.gradient !== undefined);
+  if (d.gradient !== undefined) {
+    w.u32be(d.gradient.stops.length);
+    for (const stop of d.gradient.stops) {
+      w.u32be(stop.colorArgb);
+      w.presence(stop.positionPermille !== undefined);
+      if (stop.positionPermille !== undefined) w.u32be(stop.positionPermille);
+    }
+    w.presence(d.gradient.angleDeg !== undefined);
+    if (d.gradient.angleDeg !== undefined) w.u32be(d.gradient.angleDeg);
+  }
   w.byte(0x00).byte(0xff);
   return sha256hex(w.bytes());
 }
@@ -175,7 +192,7 @@ test("Semantic Digest v1：最小弹幕跨语言一致", () => {
     tags: [],
     content: { kind: "text", text: "hi" },
   });
-  expect(digest).toBe("77e25b94799194948ef25f58c8f877d048f5ab9faa6a68b3793627cbcf877635");
+  expect(digest).toBe("b53616f9e9d58f57b8df62e2174ce11dbef213d38f0ea318ad63ec4682a34489");
 });
 
 test("Semantic Digest v1：全字段（中文/tags 排序/send_time）跨语言一致", () => {
@@ -192,7 +209,7 @@ test("Semantic Digest v1：全字段（中文/tags 排序/send_time）跨语言�
     content: { kind: "text", text: "你好弹幕" },
     sendTime: { seconds: 1764312000n, nanos: 0 },
   });
-  expect(digest).toBe("8cd5d5718909139fe25fb2d7a8f3bf938108675180790106b300fba1d405ee05");
+  expect(digest).toBe("95cee39c461d7f108d6815d1c2c8c0013c9e1e4a2edba98b9ae0d8303cee549c");
 });
 
 test("Semantic Digest v1：tags 排序去重后不变", () => {
@@ -228,4 +245,23 @@ test("OriginID v1：平台规范化一致 + 不同 domain 不冲突", () => {
   expect(originIdV1("bilibili", { danmakuId: "123" })).not.toBe(
     originIdV1("youku", { danmakuId: "123" }),
   );
+});
+
+
+test("Semantic Digest v1：渐变色跨语言一致（0x0C 段）", () => {
+  const digest = semanticDigestV1Text({
+    positionMs: 1000,
+    placement: 1,
+    fontColorArgb: 0xffff0000,
+    gradient: {
+      stops: [
+        { colorArgb: 0xffff0000 },
+        { colorArgb: 0xff0000ff },
+      ],
+    },
+    tags: [],
+    content: { kind: "text", text: "hi" },
+  });
+  // 与 core/dan-any-core/src/digest/semantic_test.mbt 的 with_grad 向量一致
+  expect(digest).toBe("b70b87a9d9348b5d66cf2a88c6a7ff41bb52195b6d5cd82181471d3e6d19e43f");
 });

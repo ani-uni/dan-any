@@ -53,7 +53,7 @@ fn sample_bundle() -> @v3.DanmakuBundle {
               size_px: Some(25U),
               color_argb: Some(16777215U),
               opacity: None,
-              bold: None,
+              gradient: None, bold: None,
             }),
           }),
           content: Some({ body: @v3.DanmakuContent_Body::Text("空降 1:05"), }),
