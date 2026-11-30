@@ -1,0 +1,649 @@
+// 红果短剧弹幕 JSON 导出转换器。
+//
+// 原形态：
+// - Web：{isSuccess:true, data:{items:[...], has_more, next_cursor,...}}
+// - App：{code:0, data:{data_list:[{comment:{...}}],extra,common_list_info}}
+// 导入时 doc 扩展记录原形态与原始键序，导出按原键序重建。
+//
+// 三条路由：
+// 1. 带 hongguo 来源且非内嵌还原标记 → 原生 item 原样回放（raw 优先）
+// 2. 内嵌还原标记 / 无来源 / 跨格式来源 → Embed 内嵌 hex(DanmakuRecord)
+// 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
+
+///|
+/// 导出策略
+#derive(Eq)
+pub(all) enum HongguoExportPolicy {
+  /// 默认：原生记录直转，非原生记录内嵌（Embed）
+  Default
+  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
+  Lossy
+}
+
+///|
+struct RouteInfo {
+  is_native : Bool
+  lossy : Bool
+}
+
+///|
+/// 判定一条记录的导出路由。
+fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
+  match origin {
+    None => { is_native: false, lossy: false }
+    Some(o) => {
+      let restored = o.extensions.any(e => e.payload_type == @sem.HONGGUO_EXT_RESTORED)
+      let native = o.platform == @sem.HONGGUO_PLATFORM &&
+        o.format == "hongguo.json" &&
+        !restored
+      let lossy = @sem.is_upgrade_lossy(o)
+      { is_native: native, lossy }
+    }
+  }
+}
+
+///|
+fn content_text(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Text(s) => s
+            @v3.DanmakuContent_Body::Native(b) => {
+              let s : String = try {
+                @utf8.decode(b)
+              } catch {
+                _ => ""
+              }
+              s
+            }
+            @v3.DanmakuContent_Body::RichText(_) | @v3.DanmakuContent_Body::NotSet => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn position_ms(rec : @v3.DanmakuRecord) -> UInt32? {
+  match rec.data {
+    Some(d) =>
+      match d.time {
+        Some(t) => Some(t.position_ms)
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn placement_rec(rec : @v3.DanmakuRecord) -> @v3.Placement? {
+  match rec.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) => Some(a.placement)
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn ts_of_rec(rec : @v3.DanmakuRecord) -> @protobuf.Timestamp? {
+  match rec.data {
+    Some(d) => d.send_time
+    None => None
+  }
+}
+
+///|
+fn source_id(origin : @v3.OriginRecord?, rec : @v3.DanmakuRecord) -> String {
+  match origin {
+    Some(o) =>
+      match o.source_danmaku {
+        Some(sd) => if sd.id == "" { rec.id } else { sd.id }
+        None => rec.id
+      }
+    None => rec.id
+  }
+}
+
+///|
+/// 原生 item 的字段是否仍与标准语义一致（防下游编辑被旧 raw 覆盖）。
+/// 逐字段核对：正文、时间、位置（App）、源 ID、send_time（App）。
+fn raw_replay_ok(
+  env_kind : String,
+  raw : Map[String, @jsonlib.Json],
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> Bool {
+  if value_text_of(raw.get("content")) != content_text(rec) &&
+    value_text_of(nested_of(raw, ["common", "content"]).get("text")) != content_text(rec) {
+    return false
+  }
+  let time_field = if env_kind == "web" {
+    value_text_of(raw.get("offset_time_ms"))
+  } else {
+    value_text_of(nested_of(raw, ["expand"]).get("offset_time"))
+  }
+  match position_ms(rec) {
+    Some(ms) =>
+      if time_field != @sem.fmt_ms(ms) {
+        return false
+      }
+    None => if time_field != "" {
+      return false
+    }
+  }
+  if env_kind == "app" {
+    match placement_rec(rec) {
+      Some(p) =>
+        match @sem.placement_to_position(p) {
+          Some(n) =>
+            if value_text_of(nested_of(raw, ["expand"]).get("danmaku_position_type")) != n.to_string() {
+              return false
+            }
+          None => return false
+        }
+      None => ()
+    }
+    match ts_of_rec(rec) {
+      Some(ts) =>
+        if value_text_of(raw.get("create_timestamp")) != @sem.timestamp_to_unix_seconds(ts).to_string() {
+          return false
+        }
+      None => ()
+    }
+  }
+  match source_id(origin, rec) {
+    sid =>
+      if sid == rec.id {
+        true
+      } else {
+        false
+      }
+  }
+}
+
+///|
+fn value_text_of(v : @jsonlib.Json?) -> String {
+  match v {
+    Some(j) => value_text(j)
+    None => ""
+  }
+}
+
+///|
+fn nested_of(map : Map[String, @jsonlib.Json], keys : Array[String]) -> Map[String, @jsonlib.Json] {
+  let mut cur = map
+  for key in keys {
+    let next = match cur.get(key) {
+      Some(@jsonlib.Json::Object(m)) => m
+      _ => return Map([])
+    }
+    cur = next
+  }
+  cur
+}
+
+///|
+/// 原生 item：以 raw 为底，逐字段核对一致才回放（编辑过的按语义重生成）。
+fn native_item(
+  env_kind : String,
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  exts : Array[@v3.ExtensionPayload],
+) -> @jsonlib.Json {
+  let raw = raw_item_of(exts)
+  if raw.size() > 0 && raw_replay_ok(env_kind, raw, rec, origin) {
+    return obj_of_map(raw)
+  }
+  // 语义重生成（raw 损坏或已被编辑）：以 raw 为底覆盖映射字段，其余未知键保留。
+  let out = raw
+  if env_kind == "web" {
+    out["content"] = @jsonlib.Json::string(content_text(rec))
+    match position_ms(rec) {
+      Some(ms) => out["offset_time_ms"] = @jsonlib.Json::string(@sem.fmt_ms(ms))
+      None => ()
+    }
+    out["id"] = @jsonlib.Json::string(source_id(origin, rec))
+  } else {
+    let common = nested_of(out, ["common", "content"])
+    if common.size() > 0 {
+      common["text"] = @jsonlib.Json::string(content_text(rec))
+    } else {
+      out["text"] = @jsonlib.Json::string(content_text(rec))
+    }
+    let expand = nested_of(out, ["expand"])
+    if expand.size() > 0 {
+      match position_ms(rec) {
+        Some(ms) => expand["offset_time"] = @jsonlib.Json::number(ms.to_double())
+        None => ()
+      }
+      match placement_rec(rec) {
+        Some(p) =>
+          match @sem.placement_to_position(p) {
+            Some(n) => expand["danmaku_position_type"] = @jsonlib.Json::number(n.to_double())
+            None => ()
+          }
+        None => ()
+      }
+    }
+    out["comment_id"] = @jsonlib.Json::string(source_id(origin, rec))
+    match ts_of_rec(rec) {
+      Some(ts) => out["create_timestamp"] = @jsonlib.Json::number(@sem.timestamp_to_unix_seconds(ts).to_double())
+      None => ()
+    }
+  }
+  obj_of_map(out)
+}
+
+///|
+/// 跨格式 item：按官方键序重建（Web 4 键；App 最小 comment 形态）。
+fn rebuilt_item(
+  env_kind : String,
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> @jsonlib.Json {
+  let sid = source_id(origin, rec)
+  if env_kind == "web" {
+    let ms_num = match position_ms(rec) {
+      Some(v) => v
+      None => 0U
+    }
+    let ms = @sem.fmt_ms(ms_num)
+    obj_of([
+      ("offset_time", @jsonlib.Json::string((ms_num.to_int64() / 1000L).to_string())),
+      ("offset_time_ms", @jsonlib.Json::string(ms)),
+      ("id", @jsonlib.Json::string(sid)),
+      ("content", @jsonlib.Json::string(content_text(rec))),
+    ])
+  } else {
+    let pos = match position_ms(rec) {
+      Some(v) => v
+      None => 0U
+    }
+    let position = match placement_rec(rec) {
+      Some(p) =>
+        match @sem.placement_to_position(p) {
+          Some(n) => @jsonlib.Json::number(n.to_double())
+          None => @jsonlib.Json::number(0.0)
+        }
+      None => @jsonlib.Json::number(0.0)
+    }
+    let expand = obj_of([
+      ("offset_time", @jsonlib.Json::number(pos.to_double())),
+      ("danmaku_position_type", position),
+    ])
+    let content = obj_of([("text", @jsonlib.Json::string(content_text(rec)))])
+    let common = obj_of([("content", content)])
+    let pairs : Array[(String, @jsonlib.Json)] = [
+      ("comment_id", @jsonlib.Json::string(sid)),
+      ("common", common),
+      ("expand", expand),
+    ]
+    match ts_of_rec(rec) {
+      Some(ts) => pairs.push(("create_timestamp", @jsonlib.Json::number(@sem.timestamp_to_unix_seconds(ts).to_double())))
+      None => ()
+    }
+    obj_of(pairs)
+  }
+}
+
+///|
+/// 导出单条记录为官方 item。
+fn item_of(
+  env_kind : String,
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  policy : HongguoExportPolicy,
+) -> @jsonlib.Json raise {
+  let info = route_of(origin)
+  let force_lossy = policy is HongguoExportPolicy::Lossy
+  let lossy = force_lossy || info.lossy
+  let exts = match origin {
+    Some(o) => o.extensions
+    None => []
+  }
+  let base = if info.is_native && raw_item_of(exts).size() > 0 {
+    native_item(env_kind, rec, origin, exts)
+  } else {
+    rebuilt_item(env_kind, rec, origin)
+  }
+  match base {
+    @jsonlib.Json::Object(m) => {
+      if lossy {
+        m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.HONGGUO_LOSSY_FLAG)
+      } else if !info.is_native {
+        m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
+      }
+      obj_of_map(m)
+    }
+    _ => base
+  }
+}
+
+///|
+/// 从 batch 中找 doc 扩展（只挂第一条 origin）
+fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+  for o in batch.origins {
+    for e in o.extensions {
+      if e.payload_type == @sem.HONGGUO_EXT_DOC {
+        return read_doc(o.extensions)
+      }
+    }
+  }
+  Map([])
+}
+
+///|
+/// 按原始键序重建 data 对象；条目数组放在原位。
+fn build_data(
+  data_extra : Map[String, @jsonlib.Json],
+  order : Array[String],
+  item_key : String,
+  items : Array[@jsonlib.Json],
+  doc : Map[String, @jsonlib.Json],
+) -> @jsonlib.Json {
+  let pairs : Array[(String, @jsonlib.Json)] = []
+  let mut items_written = false
+  for key in order {
+    if key == item_key {
+      pairs.push((key, @jsonlib.Json::array(items)))
+      items_written = true
+      continue
+    }
+    match data_extra.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  let rest : Array[String] = []
+  for key in data_extra.keys() {
+    let mut known = false
+    for k in order {
+      if k == key {
+        known = true
+      }
+    }
+    if !known {
+      rest.push(key)
+    }
+  }
+  rest.sort()
+  for key in rest {
+    match data_extra.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  if order.length() > 0 {
+    if !items_written {
+      pairs.push((item_key, @jsonlib.Json::array(items)))
+    }
+    return obj_of(pairs)
+  }
+  // 无 doc（跨格式批次）：官方默认 data
+  if doc_is_app(doc) {
+    obj_of([
+      ("data_list", @jsonlib.Json::array(items)),
+      ("extra", obj_of([("next_query_danmaku_list_time", @jsonlib.Json::number(30000.0))])),
+      ("common_list_info", obj_of([("cursor", @jsonlib.Json::string("")), ("has_more", @jsonlib.Json::boolean(false))])),
+    ])
+  } else {
+    obj_of([
+      ("items", @jsonlib.Json::array(items)),
+      ("has_more", @jsonlib.Json::boolean(false)),
+      ("next_query_time_ms", @jsonlib.Json::string("60000")),
+      ("next_offset", @jsonlib.Json::number(0.0)),
+    ])
+  }
+}
+
+///|
+fn doc_is_app(doc : Map[String, @jsonlib.Json]) -> Bool {
+  match doc.get("envelope") {
+    Some(@jsonlib.Json::String(s)) => s == "app"
+    _ => false
+  }
+}
+
+///|
+/// 按原始键序重建根对象。
+fn build_root(
+  doc : Map[String, @jsonlib.Json],
+  env_kind : String,
+  data_json : @jsonlib.Json,
+) -> @jsonlib.Json {
+  let root_extra = doc_object(doc, "root_extra")
+  let order = doc_root_order(doc)
+  if order.length() == 0 {
+    if env_kind == "app" {
+      return obj_of([
+        ("code", @jsonlib.Json::number(0.0)),
+        ("message", @jsonlib.Json::string("success")),
+        ("data", data_json),
+      ])
+    }
+    return obj_of([
+      ("isSuccess", @jsonlib.Json::boolean(true)),
+      ("data", data_json),
+    ])
+  }
+  let pairs : Array[(String, @jsonlib.Json)] = []
+  let mut data_written = false
+  for key in order {
+    if key == "data" {
+      pairs.push((key, data_json))
+      data_written = true
+      continue
+    }
+    match root_extra.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  let rest : Array[String] = []
+  for key in root_extra.keys() {
+    let mut known = false
+    for k in order {
+      if k == key {
+        known = true
+      }
+    }
+    if !known {
+      rest.push(key)
+    }
+  }
+  rest.sort()
+  for key in rest {
+    match root_extra.get(key) {
+      Some(v) => pairs.push((key, v))
+      None => ()
+    }
+  }
+  if !data_written {
+    pairs.push(("data", data_json))
+  }
+  obj_of(pairs)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: "dan_any.transformer.hongguo-json",
+    version: HONGGUO_ADAPTER_VERSION,
+    format: "hongguo.json",
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, HongguoExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于"强制有损"路径）
+pub fn HongguoJsonAdapter::export_with_policy(
+  self : HongguoJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HongguoExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : HongguoJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HongguoExportPolicy,
+) -> Bytes raise {
+  let doc = doc_from_batch(batch)
+  let env_kind = match doc_envelope(doc) {
+    "app" => "app"
+    _ => "web"
+  }
+  let item_key = if env_kind == "app" { "data_list" } else { "items" }
+  let link_map : Map[String, String] = Map::new()
+  let ordinal_map : Map[String, Int] = Map::new()
+  for l in batch.origin_links {
+    match l.origins {
+      [] => ()
+      first => {
+        if !link_map.contains(l.record_id) {
+          link_map[l.record_id] = first[0].origin_id
+        }
+        match first[0].locator {
+          Some(r) =>
+            match r.locator {
+              @v3.RecordLocator_Locator::Ordinal(u) =>
+                if !ordinal_map.contains(l.record_id) {
+                  ordinal_map[l.record_id] = u.reinterpret_as_int()
+                }
+              _ => ()
+            }
+          None => ()
+        }
+      }
+    }
+  }
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  for o in batch.origins {
+    origin_by_id[o.id] = o
+    for s in read_skipped(o.extensions) {
+      skipped.push(s)
+    }
+  }
+  let by_index : Map[Int, @jsonlib.Json] = Map([])
+  let mut max_index = -1
+  let skipped_trailing : Array[@jsonlib.Json] = []
+  for (i, item) in skipped {
+    if by_index.contains(i) {
+      skipped_trailing.push(item)
+    } else {
+      by_index[i] = item
+    }
+    if i > max_index {
+      max_index = i
+    }
+  }
+  let trailing : Array[@jsonlib.Json] = []
+  for rec in batch.records {
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    let item = item_of(env_kind, rec, origin, policy)
+    match ordinal_map.get(rec.id) {
+      Some(i) => {
+        if by_index.contains(i) {
+          trailing.push(item)
+        } else {
+          by_index[i] = item
+        }
+        if i > max_index {
+          max_index = i
+        }
+      }
+      None => trailing.push(item)
+    }
+  }
+  let item_json : Array[@jsonlib.Json] = []
+  let mut i = 0
+  while i <= max_index {
+    match by_index.get(i) {
+      Some(item) => item_json.push(item)
+      None => ()
+    }
+    i = i + 1
+  }
+  for item in trailing {
+    item_json.push(item)
+  }
+  for item in skipped_trailing {
+    item_json.push(item)
+  }
+  // App：data_list 元素需要把 doc 里保存的非 comment 键合回
+  let final_items = if env_kind == "app" {
+    let extras = doc_data_list_extras(doc)
+    let out : Array[@jsonlib.Json] = []
+    let mut idx = 0
+    while idx < item_json.length() {
+      let item = item_json[idx]
+      if idx < extras.length() {
+        match extras[idx] {
+          @jsonlib.Json::Object(em) =>
+            match (em.get("extra"), em.get("order")) {
+              (Some(@jsonlib.Json::Object(extra)), Some(@jsonlib.Json::Array(order))) => {
+                let pairs : Array[(String, @jsonlib.Json)] = []
+                for k in order {
+                  match k {
+                    @jsonlib.Json::String(key) =>
+                      if key == "comment" {
+                        pairs.push((key, item))
+                      } else {
+                        match extra.get(key) {
+                          Some(v) => pairs.push((key, v))
+                          None => ()
+                        }
+                      }
+                    _ => ()
+                  }
+                }
+                out.push(obj_of(pairs))
+              }
+              _ => out.push(obj_of([("comment", item)]))
+            }
+          _ => out.push(obj_of([("comment", item)]))
+        }
+      } else {
+        out.push(obj_of([("comment", item)]))
+      }
+      idx += 1
+    }
+    out
+  } else {
+    item_json
+  }
+  let data = build_data(doc_object(doc, "data_extra"), doc_data_order(doc), item_key, final_items, doc)
+  let root = build_root(doc, env_kind, data)
+  utf8(root.stringify())
+}
+
+///|
+/// 未使用参数哨兵（media_id 由调用方注入，导出不强制使用）
+fn unused_of(of : HongguoJsonAdapter) -> Unit {
+  let _ = of
+}

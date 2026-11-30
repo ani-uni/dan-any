@@ -47,4 +47,6 @@ members = [
   "adapters/sohu/json",
   "adapters/tucao/common",
   "adapters/tucao/xml",
+  "adapters/hongguo/common",
+  "adapters/hongguo/json",
 ]
