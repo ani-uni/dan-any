@@ -37,4 +37,6 @@ members = [
   "adapters/aiyifan/json",
   "adapters/hanjutv/common",
   "adapters/hanjutv/json",
+  "adapters/maiduidui/common",
+  "adapters/maiduidui/json",
 ]
