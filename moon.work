@@ -39,4 +39,6 @@ members = [
   "adapters/hanjutv/json",
   "adapters/maiduidui/common",
   "adapters/maiduidui/json",
+  "adapters/migu/common",
+  "adapters/migu/json",
 ]
