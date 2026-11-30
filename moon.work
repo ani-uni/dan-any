@@ -51,4 +51,7 @@ members = [
   "adapters/hongguo/json",
   "adapters/leshi/common",
   "adapters/leshi/json",
+  "adapters/xigua/common",
+  "adapters/xigua/json",
+  "adapters/xigua/pb",
 ]

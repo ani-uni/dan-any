@@ -1,0 +1,330 @@
+// 西瓜视频（xigua / ixigua.com）弹幕 JSON 适配器。
+// 字段语义与去向见 adapters/xigua/common/src/sem/sem.mbt 头注释字段去向总表。
+// 信封判别见 envelopes.mbt，扩展载荷划分见 extensions.mbt。
+//
+// 输入：{start_time,end_time,count,data[],base_resp,default_input}
+//       或 {base_resp,data[],has_more,next_offset_time}（page_list JSON）
+// 保真：原始字节整块内嵌附件（EXACT_BYTE），记录级 Ordinal；整条 item 进 xigua.raw。
+// 位置恒滚动；text_scale/duration/score/digg_count/parent_danmaku_id 不进标准语义。
+
+///|
+pub const XIGUA_JSON_ID : String = "dan_any.adapter.xigua-json"
+
+///|
+const XIGUA_ADAPTER_VERSION : String = "0.1.0"
+
+///|
+/// xigua JSON 适配器
+#derive(Eq)
+pub struct XiguaJsonAdapter {
+  media_id : String
+}
+
+///|
+pub fn XiguaJsonAdapter::new() -> Self {
+  { media_id: "", }
+}
+
+///|
+pub fn XiguaJsonAdapter::with_media_id(media_id : String) -> Self {
+  { media_id, }
+}
+
+///|
+/// JSON 值 → 十进制文本（字符串原样，数字用 repr 防 Double 噪声）。
+fn value_text(v : @jsonlib.Json) -> String {
+  match v {
+    @jsonlib.Json::String(s) => s
+    @jsonlib.Json::Number(n, repr~) => match repr {
+      Some(r) => r
+      None => n.to_string()
+    }
+    _ => ""
+  }
+}
+
+///|
+/// 从 user_info 取 user_id。
+fn author_id_of(map : Map[String, @jsonlib.Json]) -> String {
+  match map.get("user_info") {
+    Some(@jsonlib.Json::Object(ui)) => match ui.get("user_id") {
+      Some(v) => value_text(v)
+      None => ""
+    }
+    _ => ""
+  }
+}
+
+///|
+/// media_id：item_id（每条相同），或调用方注入值。
+fn media_id_of(map : Map[String, @jsonlib.Json]) -> String {
+  match map.get("item_id") {
+    Some(v) => value_text(v)
+    None => ""
+  }
+}
+
+pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  { id: XIGUA_JSON_ID, version: XIGUA_ADAPTER_VERSION, format: "xigua.json", }
+}
+
+pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn detect(
+  self,
+  bytes : Bytes,
+) -> Bool {
+  match detect_envelope(bytes) {
+    Some(_) => true
+    None => false
+  }
+}
+
+pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  let env = match detect_envelope(bytes) {
+    Some(e) => e
+    None => raise @adapter_api.AdapterError::UnsupportedFormat
+  }
+  let items = match items_of(env, bytes) {
+    Some(a) => a
+    None => raise @adapter_api.AdapterError::MalformedInput("data 不是数组或 null")
+  }
+  let doc = doc_fields(bytes)
+  let order = doc_key_order(bytes)
+  let doc_ext = doc_extension(doc, order)
+  let notes : Array[String] = [
+    "官方 Web（pc-3004.pretty.js:4394-4404）只读 danmaku_id/text/offset_time/digg_count/action_status/parent_danmaku_id/user_info.user_id；字号/透明度/速度/区域是全局设置",
+    "引擎 danmu.js（engine-6961.pretty.js:1147）mode 只认 top/bottom，其余一律滚动；发送端 position_type=0 硬编码 → 位置恒 SCROLL_RTL",
+    "官方 APK 9.8.2 模型：text_color 是 0xRRGGBB 字符串（真实上屏），text_scale(float) 无渲染消费点、score 无权重公式 → 不发 size_px/WeightSignal",
+    "position_type 枚举值被编译期内联、线上样本全 0 → 不猜位置、不兼容社区口径",
+    "parent_danmaku_id 官方 Web 只作 UI 回复标记、引擎不消费 → 不建 DanmakuRelation",
+    "count 常大于 data.length（线上 2335 vs 2297），不当条数",
+  ]
+
+  let records : Array[@v3.DanmakuRecord] = []
+  let origins : Array[@v3.OriginRecord] = []
+  let links : Array[@v3.OriginLink] = []
+  let losses : Array[@v3.FieldLoss] = []
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  let mut index = 0
+  for item in items {
+    let tag = "[\{index}]"
+    let original = item
+    let map = match item {
+      @jsonlib.Json::Object(m) => m
+      _ => {
+        losses.push({ field_path: tag, reason: "非对象元素，已跳过" })
+        skipped.push((index, original))
+        index += 1
+        continue
+      }
+    }
+    // 反向转换器载体
+    let dan_any_str = match map.get(@sem.XIGUA_DAN_ANY_FIELD) {
+      Some(@jsonlib.Json::String(s)) => s
+      Some(_) =>
+        raise @adapter_api.AdapterError::MalformedInput(
+          "xigua \{tag} dan_any 字段非字符串（内嵌载体已损坏）",
+        )
+      None => ""
+    }
+    match @sem.decode_dan_any(dan_any_str) {
+      @sem.DanAnyDecodeResult::Lossy =>
+        raise @adapter_api.AdapterError::LossyReimportRejected("xigua \{tag} 有损转换产物不允许反向还原")
+      @sem.DanAnyDecodeResult::Invalid(reason) =>
+        raise @adapter_api.AdapterError::MalformedInput("xigua \{tag} \{reason}")
+      @sem.DanAnyDecodeResult::Restored(restored) => {
+        let src_id = match map.get("danmaku_id") {
+          Some(v) => value_text(v)
+          None => ""
+        }
+        let origin_id = @identity.origin_id_v1(
+          @sem.XIGUA_PLATFORM,
+          media_id=if self.media_id != "" { self.media_id } else { media_id_of(map) },
+          danmaku_id=if src_id == "" { restored.id } else { src_id },
+          author_id="",
+        )
+        let restored_tip : @v3.ExtensionPayload = {
+          platform: @sem.XIGUA_PLATFORM,
+          payload_type: @sem.XIGUA_EXT_RESTORED,
+          version: 1U,
+          data: utf8("{\"carrier\":\"dan_any\"}"),
+        }
+        let exts = build_extensions(map, [restored_tip])
+        origins.push({
+          id: origin_id,
+          platform: @sem.XIGUA_PLATFORM,
+          format: "xigua.json",
+          source_media: Some({ platform: @sem.XIGUA_PLATFORM, media_id: if self.media_id != "" { self.media_id } else { media_id_of(map) } }),
+          source_danmaku: Some({ domain: @sem.XIGUA_PLATFORM, id: src_id }),
+          source_author: None,
+          adapter_id: XIGUA_JSON_ID,
+          adapter_version: XIGUA_ADAPTER_VERSION,
+          fidelity: Some({
+            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
+            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
+          }),
+          imported_at_ms: None,
+          extensions: exts,
+        })
+        links.push({
+          record_id: restored.id,
+          origins: [{
+            origin_id,
+            locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()) }),
+            raw: None,
+          }],
+        })
+        records.push(restored)
+        index += 1
+        continue
+      }
+      @sem.DanAnyDecodeResult::Empty => ()
+    }
+    // 正文
+    let content = match map.get("text") {
+      Some(@jsonlib.Json::String(s)) => s
+      _ => {
+        losses.push({ field_path: "\{tag}.text", reason: "正文缺失或非字符串，已跳过" })
+        skipped.push((index, original))
+        index += 1
+        continue
+      }
+    }
+    if content.trim() == "" {
+      losses.push({ field_path: "\{tag}.text", reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留" })
+      skipped.push((index, original))
+      index += 1
+      continue
+    }
+    // 时间（毫秒）
+    let position_ms = match map.get("offset_time") {
+      Some(v) => {
+        let text = value_text(v)
+        match @sem.offset_ms_to_position_ms(text) {
+          Some(ms) => Some(ms)
+          None => {
+            losses.push({ field_path: "\{tag}.offset_time", reason: "offset_time 不是 0..4294967295 的毫秒，时间置空" })
+            None
+          }
+        }
+      }
+      None => {
+        losses.push({ field_path: "\{tag}.offset_time", reason: "缺 offset_time，时间置空" })
+        None
+      }
+    }
+    // 颜色
+    let color_argb = match map.get("text_color") {
+      Some(@jsonlib.Json::String(s)) if s != "" =>
+        match @sem.text_color_to_argb(s) {
+          Some(c) => Some(c)
+          None => {
+            losses.push({ field_path: "\{tag}.text_color", reason: "text_color 不是 0xRRGGBB，颜色置空（原文在 raw）" })
+            None
+          }
+        }
+      _ => None
+    }
+    let gradient_multi = match map.get("gradient_colors") {
+      Some(@jsonlib.Json::Array(a)) => a.length() > 1
+      _ => false
+    }
+    if gradient_multi {
+      losses.push({ field_path: "\{tag}.gradient_colors", reason: "多色渐变只保留首色（=text_color），其余不进标准语义" })
+    }
+    let author_id = author_id_of(map)
+    let author : @v3.Author? = if author_id == "" {
+      None
+    } else {
+      Some({ id: Some({ domain: @sem.XIGUA_PLATFORM, id: author_id }) })
+    }
+    let src_id = match map.get("danmaku_id") {
+      Some(v) => value_text(v)
+      None => ""
+    }
+    let record_id = if src_id != "" {
+      src_id
+    } else {
+      losses.push({ field_path: tag, reason: "源弹幕 ID 缺失，记录 id 由 RecordIdProvider 生成" })
+      idp.new_record_id()
+    }
+    let data_sem : @v3.Danmaku = {
+      time: match position_ms {
+        Some(ms) => Some({ position_ms: ms, duration_ms: None })
+        None => None
+      },
+      author,
+      classification: Some({ tags: [] }),
+      appearance: Some({
+        placement: @sem.placement_scroll(),
+        font: Some({ size_px: None, color_argb, opacity: None, bold: None }),
+      }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
+      send_time: None,
+    }
+    records.push({
+      id: record_id,
+      data: Some(data_sem),
+      content_digest: Some(@digest.semantic_digest(data_sem)),
+    })
+    let media = if self.media_id != "" { self.media_id } else { media_id_of(map) }
+    let origin_id = @identity.origin_id_v1(
+      @sem.XIGUA_PLATFORM,
+      media_id=media,
+      danmaku_id=if src_id == "" { record_id } else { src_id },
+      author_id="",
+    )
+    let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag + ".") || l.field_path == tag) {
+      @v3.Fidelity::FIDELITY_PARTIAL
+    } else {
+      @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
+    }
+    origins.push({
+      id: origin_id,
+      platform: @sem.XIGUA_PLATFORM,
+      format: "xigua.json",
+      source_media: Some({ platform: @sem.XIGUA_PLATFORM, media_id: media }),
+      source_danmaku: Some({ domain: @sem.XIGUA_PLATFORM, id: src_id }),
+      source_author: if author_id == "" { None } else { Some({ domain: @sem.XIGUA_PLATFORM, id: author_id }) },
+      adapter_id: XIGUA_JSON_ID,
+      adapter_version: XIGUA_ADAPTER_VERSION,
+      fidelity: Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      }),
+      imported_at_ms: None,
+      extensions: build_extensions(map, []),
+    })
+    links.push({
+      record_id,
+      origins: [{
+        origin_id,
+        locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()) }),
+        raw: None,
+      }],
+    })
+    index += 1
+  }
+  if origins.length() > 0 {
+    origins[0].extensions.push(doc_ext)
+    match skipped_extension(skipped) {
+      Some(s) => origins[0].extensions.push(s)
+      None => ()
+    }
+  }
+  {
+    records,
+    origins,
+    origin_links: links,
+    attachments: [{ sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes }],
+    preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
+    weight_signals: [],
+  }
+}

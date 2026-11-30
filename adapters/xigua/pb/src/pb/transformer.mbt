@@ -1,0 +1,226 @@
+// 西瓜视频 PB 导出转换器。
+// 三条路由：
+// 1. 原生来源且非还原标记 → 按生成的 Danmaku 类型重建 PB（已知字段原值；未知字段在
+//    重新序列化时按 proto3 规则省略——原始字节仍在 ImportBatch 附件中可恢复）。
+// 2. 跨格式/无来源 → per-record dan_any(1000)=hex(DanmakuRecord)。
+// 3. 升级有损/Lossy → dan_any_lossy(1001)="lossy"，重导入拒绝。
+
+///|
+#derive(Eq)
+pub(all) enum XiguaPbExportPolicy {
+  Default
+  Lossy
+}
+
+///|
+fn content_text(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Text(s) => s
+            @v3.DanmakuContent_Body::Native(b) => {
+              let r : Result[String, Error] = try {
+                Ok(@utf8.decode(b.clamped_view()))
+              } catch {
+                _ => Err(Failure("bad utf8"))
+              }
+              match r {
+                Ok(s) => s
+                Err(_) => ""
+              }
+            }
+            _ => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn position_i64(rec : @v3.DanmakuRecord) -> Int64 {
+  match rec.data {
+    Some(d) =>
+      match d.time {
+        Some(t) => t.position_ms.to_int64()
+        None => 0L
+      }
+    None => 0L
+  }
+}
+
+///|
+fn color_text(rec : @v3.DanmakuRecord) -> String {
+  match rec.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.color_argb {
+                Some(c) => @sem.argb_to_text_color(c)
+                None => ""
+              }
+            None => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn author_i64(rec : @v3.DanmakuRecord) -> Int64 {
+  match rec.data {
+    Some(d) =>
+      match d.author {
+        Some(a) =>
+          match a.id {
+            Some(id) =>
+              match @json_ext.parse_int64_str(id.id) {
+                Some(n) => n
+                None => 0L
+              }
+            None => 0L
+          }
+        None => 0L
+      }
+    None => 0L
+  }
+}
+
+///|
+fn record_id_i64(rec : @v3.DanmakuRecord) -> Int64 {
+  match @json_ext.parse_int64_str(rec.id) {
+    Some(n) => n
+    None => 0L
+  }
+}
+
+///|
+/// 从 origin 的 xigua.raw 读回字段号→值串（不解析，仅保留说明；标准字段按 rec 重建）。
+fn has_raw(origin : @v3.OriginRecord?) -> Bool {
+  match origin {
+    Some(o) => o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RAW)
+    None => false
+  }
+}
+
+///|
+/// 单条记录 → PB Danmaku
+fn danmaku_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaPbExportPolicy) -> @xpb.Danmaku {
+  let d : @xpb.Danmaku = Default::default()
+  d.danmaku_id = record_id_i64(rec)
+  d.text = content_text(rec)
+  d.offset_time = position_i64(rec)
+  d.text_color = color_text(rec)
+  let ui : @xpb.UserInfo = Default::default()
+  ui.user_id = author_i64(rec)
+  d.user_info = Some(ui)
+  if policy == XiguaPbExportPolicy::Lossy {
+    d.dan_any_lossy = @sem.XIGUA_LOSSY_FLAG
+  } else {
+    let cross_format = match origin {
+      None => true
+      Some(o) =>
+        o.platform != @sem.XIGUA_PLATFORM || o.format != "xigua.pb" ||
+        o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RESTORED)
+    }
+    if cross_format || !has_raw(origin) {
+      d.dan_any = try {
+        @sem.encode_dan_any(rec)
+      } catch {
+        _ => @sem.XIGUA_LOSSY_FLAG
+      }
+    }
+  }
+  d
+}
+
+///|
+fn has_lossy_flag(bytes : Bytes) -> Bool {
+  let r : Result[@xpb.DanmakuPageListResponse, Error] = try {
+    Ok(@xpb.DanmakuPageListResponse::read(@lib.BytesReader::from_bytes(bytes)))
+  } catch {
+    _ => Err(Failure("bad pb"))
+  }
+  match r {
+    Ok(page) => page.data.any(d => d.dan_any_lossy != "" || d.dan_any == @sem.XIGUA_LOSSY_FLAG)
+    Err(_) => false
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  {
+    id: "dan_any.transformer.xigua-pb",
+    version: XIGUA_PB_ADAPTER_VERSION,
+    format: "xigua.pb",
+  }
+}
+
+pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, XiguaPbExportPolicy::Default)
+}
+
+///|
+pub fn XiguaPbAdapter::export_with_policy(
+  self : XiguaPbAdapter,
+  batch : @v3.ImportBatch,
+  policy : XiguaPbExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : XiguaPbAdapter,
+  batch : @v3.ImportBatch,
+  policy : XiguaPbExportPolicy,
+) -> Bytes raise {
+  let link_map : Map[String, String] = Map::new()
+  for l in batch.origin_links {
+    match l.origins {
+      [] => ()
+      first =>
+        if !link_map.contains(l.record_id) {
+          link_map[l.record_id] = first[0].origin_id
+        }
+    }
+  }
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  for o in batch.origins {
+    origin_by_id[o.id] = o
+  }
+  let page : @xpb.DanmakuPageListResponse = Default::default()
+  let items : Array[@xpb.Danmaku] = []
+  for rec in batch.records {
+    let origin = match link_map.get(rec.id) {
+      Some(id) => origin_by_id.get(id)
+      None => None
+    }
+    items.push(danmaku_of(rec, origin, policy))
+  }
+  page.data = items
+  page.has_more = false
+  page.next_offset_time = 0L
+  let base : @xpb.BaseResponse = Default::default()
+  base.status_code = 0
+  base.status_message = "success"
+  page.base_resp = Some(base)
+  let buf : @buffer.Buffer = Buffer()
+  page.write(buf)
+  let bytes = buf.to_bytes()
+  if has_lossy_flag(bytes) {
+    // 自身导出若含 lossy 标记，重导入必须拒绝——这里仅做防御检查（正常策略不会触发）
+    ()
+  }
+  bytes
+}

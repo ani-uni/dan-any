@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+// 西瓜视频（ixigua / xigua）弹幕 PB 契约（xigua.pb）。
+//
+// == 来源（2026-11-30，从官方 APK 逆向编写，非官方原始 .proto）==
+// - APK：com.ss.android.article.video 9.8.2（APKPure，80,608,793 字节，
+//   SHA-256 bc57cf4efeaef2eb7e874c5934146d335bfd674dbdaf3d056d09b607a95e774e，
+//   ByteDance 签名，未整体加壳；详见仓库外 xigua-research/apk/apk-research.md）。
+// - 字段名 / 字段号 / wire type 来自生成类 `com.ixigua.danmaku.pb.VideoDanmaku.java`
+//   与各子消息 *Info.java 的 `writeTo(CodedOutputByteBufferNano)`：
+//   Danmaku 类自身 23 字段（tag 1..23），GetDanmakuResponse tag 1..6，
+//   DanmakuPageListResponse tag 1/2/3/101，UserInfo tag 1..14/16/17/51..56。
+// - APK 内不存在原始 `.proto` 源文件（find . -name '*.proto' = 0），GitHub 按
+//   `extension:proto` + 官方字段名搜索亦 0 命中 → 按用户定案从生成类逆向编写。
+// - 线上 PB 样本交叉验证：`GET https://api.ixigua.com/vapp/danmaku/page_list/v1/
+//   ?group_id=6551333775337325060&offset_time=0&format=proto` 返回
+//   application/x-protobuf，50 条 Danmaku；独立 wire 解码器逐字段统计：
+//   top-level 只有 tag 1/2/3/101，Danmaku 内只出现 tag 1/2/3/4/5/8/13，
+//   **全部落在本定义内，零未知字段号**（样本在 xigua-research/evidence/pb/）。
+//
+// == 与官方生成类的差异（仅结构性、可审计）==
+// 1. 增加 proto package `com.ixigua.danmaku.pb`（生成类无 proto package；
+//    protoc-gen-mbt 需要 package 决定生成目录）。
+// 2. 追加 dan-any 私有字段 1000/1001（见 Danmaku 尾部），远高于官方最大字段号 23，
+//    不改任何官方字段号；未知字段按 proto3 规则忽略，原样由适配器 raw 兜底。
+// 3. JSON 通道（/vapp/danmaku/list/v1/?format=json）的 Gson 模型有
+//    `collision_type`/`move_type`/`skin_type` 三个字段不在 PB Danmaku 内，
+//    它们只出现在 JSON 载体（本契约不虚构 PB 字段号）。
+//
+// == 使用注意 ==
+// - `offset_time` 单位：线上实测与 JSON 通道一致为**毫秒**（page_list 游标
+//   next_offset_time 同为毫秒；请求 offset_time=300000 返回首条 300197）。
+// - `text_color` 是字符串（线上 JSON 见 "0xRRGGBB"，page_list 首桶为空串），
+//   `text_scale` 是 float 且 APK 渲染层无任何消费点 → 不映射为字号。
+// - `position_type` 枚举值被编译期内联，APK 只有 `==1 降级为 2` 分支，
+//   线上样本全 0 → 适配器不映射位置，恒 SCROLL_RTL。
+// - 解压 / 格式识别不在适配器内：本契约按已解码的 protobuf 字节使用。
+// - 未知字段原样进扩展 raw，私有字段只用 1000+ 段。
+
+package com.ixigua.danmaku.pb;
+
+message BaseResponse {
+  int32 status_code = 1;
+  string status_message = 2;
+  // toast_message 仅 JSON 载体见；PB 生成类未建模，保持缺失。
+}
+
+message AuthorInfo {
+  bool is_author = 1;
+  string quality_author_desc = 2;
+  int32 author_type = 3;
+  int64 author_id = 4;
+  string last_title = 5;
+}
+
+message UserExtendInfo {
+  // APK 生成类只见 tag 4/5，前 3 号留空（不占用）。
+  string share_url = 4;
+  int64 user_extend_id = 5;
+}
+
+message UserInfo {
+  int64 user_id = 1;
+  string name = 2;
+  string avatar_url = 3;
+  bool follow = 4;
+  int64 followers_count = 5;
+  int64 following_count = 6;
+  bool user_verified = 7;
+  string verified_content = 8;
+  string description = 9;
+  string user_auth_info = 10;
+  int64 media_id = 11;
+  int64 ugc_publish_media_id = 12;
+  string user_decoration = 13;
+  int64 fans_count = 14;
+  int64 get_digged_count = 16;
+  string auth_verified_info = 17;
+  AuthorInfo author_info = 51;
+  UserExtendInfo extend_info = 52;
+  int64 cursor = 53;
+  string author_desc = 56;
+}
+
+message Discipulus {
+  string title = 1;
+  int32 level = 2;
+  string brand_url = 3;
+}
+
+message AvatarTagInfo {
+  string fontColor = 1;
+  string startColor = 2;
+  string endColor = 3;
+  string text = 4;
+}
+
+message CoupletInfo {
+  int64 secondCoupletId = 1;
+  int32 aILevel = 2;
+}
+
+message Danmaku {
+  int64 danmaku_id = 1;
+  int64 item_id = 2;
+  string text = 3;
+  int64 offset_time = 4;
+  int64 digg_count = 5;
+  int64 bury_count = 6;
+  int64 device_id = 7;
+  UserInfo user_info = 8;
+  int32 action_status = 9;
+  string text_color = 10;
+  float text_scale = 11;
+  int64 duration = 12;
+  bool show_digg_num = 13;
+  double score = 14;
+  int32 position_type = 15;
+  Discipulus discipulus = 16;
+  int32 digg_style = 17;
+  AvatarTagInfo avatarTag = 18;
+  int32 danmakuType = 19;
+  repeated string gradient_colors = 20;
+  int32 source = 21;
+  CoupletInfo couplet_info = 22;
+  int64 parent_danmaku_id = 23;
+
+  // dan-any 私有扩展（反向转换器无损/有损载体），官方字段号最大 23，1000+ 不冲突。
+  string dan_any = 1000;
+  string dan_any_lossy = 1001;
+}
+
+message GetDanmakuResponse {
+  int64 start_time = 1;
+  int64 end_time = 2;
+  int64 count = 3;
+  repeated Danmaku data = 4;
+  BaseResponse base_resp = 5;
+  string default_input = 6;
+}
+
+message DanmakuPageListResponse {
+  repeated Danmaku data = 1;
+  bool has_more = 2;
+  int64 next_offset_time = 3;
+  BaseResponse base_resp = 101;
+}
