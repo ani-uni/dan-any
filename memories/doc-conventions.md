@@ -12,4 +12,4 @@
 - `AdapterInfo = { id, version, platform, carrier, format_version?, source? }`；`id` 不透明；
   `format_string()` 与模块后缀对应；`source` 仅平台+载体不足时加（`bili-pb-command`/`bili-json-up`，
   而 `animeko-sqlite`、`bili-pb` 的 source 为 None）。
-- 组件经主包子路径发布：`@ani-uni/dan-any/components/<component>` 等，不单独发包。
+- adapter 经主包干净子路径发布：`@dan-uni/dan-any/adapters/<platform>/<format>` 等。

@@ -1,7 +1,7 @@
 // P2/P5 conformance：TS 侧独立实现（interop/lib/canonical.ts）与 MoonBit 固定向量交叉验证。
 // 规范向量同时发布在 conformance/vectors/（vectors.test.ts 直接读取）。
-// 运行: cd interop && bun test conformance.test.ts
-import { test, expect } from "bun:test";
+// 运行: cd interop && vp test conformance.test.ts
+import { test, expect } from "vite-plus/test";
 import { semanticDigestV1, originIdV1 } from "./lib/canonical.js";
 
 test("Semantic Digest v1：最小弹幕跨语言一致", () => {

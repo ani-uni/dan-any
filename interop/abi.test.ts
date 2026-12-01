@@ -1,10 +1,10 @@
 // P5 ABI v1 一致性测试：
-// - JS 绑定（bindings/js/dist/api.js，Uint8Array 直通）与 WASM 绑定（loader + .wasm）
+// - JS 绑定（bindings/js/moonbit-dist/api.js，Uint8Array 直通）与 WASM 绑定（loader + .wasm）
 //   对同一 Request 产生逐字节相同的 Response；
 // - Request/Response 由 @bufbuild/protobuf 编码，验证跨语言（TS ↔ MoonBit）协议一致；
 // - 覆盖 ECHO / VALIDATE / DEDUPE / MERGE / SIMILAR / 错误路径。
-// 运行：cd interop && bun test abi.test.ts（需先 ./scripts/build-js.sh && ./scripts/build-wasm.sh）
-import { test, expect } from "bun:test";
+// 运行：cd interop && vp test abi.test.ts（需先 ./scripts/build-js.sh && ./scripts/build-wasm.sh）
+import { test, expect } from "vite-plus/test";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
 import {
   RequestSchema,
@@ -25,10 +25,10 @@ import { AppearanceSchema } from "./gen/dan_any/v3/appearance_pb.js";
 import { readFile } from "node:fs/promises";
 
 // ---- 加载两种绑定 ----
-const js = await import("../bindings/js/dist/api.js");
+const js = await import("../bindings/js/moonbit-dist/api.js");
 const { loadDanAnyFromFile } = await import("../bindings/wasm/loader.mjs");
 const wasm = await loadDanAnyFromFile(
-  new URL("../bindings/wasm/dist/dan-any.wasm", import.meta.url).pathname,
+  new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url).pathname,
 );
 
 // ---- 构造记录 ----

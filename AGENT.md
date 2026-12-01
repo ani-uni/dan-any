@@ -6,18 +6,26 @@
 ## 常用命令
 
 ```sh
+./scripts/generate-code.sh          # 生成全部自动生成代码（不入库），任何构建/测试前先跑
 moon check
 moon test                          # native
 moon test --target js|wasm|wasm-gc
 ./scripts/check-toolchain.sh
 ./scripts/check-generated.sh
 ./scripts/check-adapter-independence.sh
-./scripts/check-components.sh
-cd interop && bun test
+./scripts/check-exports.sh
+(cd interop && vp install && vp test)
 ```
 
-构建：`./scripts/build-cli.sh`、`./scripts/build-js.sh`、`./scripts/build-wasm.sh`、
-`./scripts/build-components.sh`。
+构建：`./scripts/build-npm.sh`（两个 npm 包）、`./scripts/build-cli.sh`、
+`./scripts/build-js.sh`、`./scripts/build-wasm.sh`、`./scripts/build-exports.sh`。构建脚本会先自动生成代码。
+
+npm 依赖用 `vp install` / `vp add` 管理（pnpm）；直接运行 TS/JS 脚本用
+`vpx <file>`（例如 `vpx scripts/wasm-abi-driver.mjs`）。
+
+Git hooks（`.vite-hooks/`）在 `pre-commit` / `post-merge` / `post-rewrite` / 切分支
+`post-checkout` 自动跑 `generate-code.sh`；`DAN_ANY_SKIP_CODEGEN=1` 跳过。CI 跑
+`./scripts/ci.sh`。
 
 ## 硬性规则
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# 提交前自动生成代码（生成物不入库）。DAN_ANY_SKIP_CODEGEN=1 可跳过。
+[ "${DAN_ANY_SKIP_CODEGEN:-0}" = "1" ] && exit 0
+root=$(git rev-parse --show-toplevel)
+exec "$root/scripts/generate-code.sh"

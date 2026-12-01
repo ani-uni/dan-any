@@ -8,6 +8,7 @@ const STATUS_REQUEST_DECODE : Int32 = -1
 const STATUS_BATCH_DECODE : Int32 = -2
 const STATUS_UNSUPPORTED_OP : Int32 = -3
 const STATUS_INTERNAL : Int32 = -4
+const STATUS_CONVERT_ERROR : Int32 = -5
 
 const DEFAULT_SIMILAR_THRESHOLD : Double = 0.75
 
@@ -54,6 +55,8 @@ fn error_response(status : Int32, message : String) -> @abiv1.Response {
     error: Some(message),
     detect: None,
     component_result: None,
+          convert_result: None,
+          exported_bytes: None,
   }
 }
 
@@ -160,6 +163,36 @@ fn detect_via_components(input : Bytes, options : @parserproto.DetectOptions?) -
 
 ///| import_parsed 错误归一
 
+///| 组件调用器适配为 (component_id, input) -> result，供组件桥接 Registry 使用
+fn component_caller(id : String, input : Bytes) -> Bytes? {
+  component_call(id, encode_component_request(input, id, None))
+}
+
+///| Request.input_selection → @converter.InputAdapterSelection
+fn to_input_selection(sel : @abiv1.InputSelection?) -> @converter.InputAdapterSelection {
+  match sel {
+    None => @converter.InputAdapterSelection::Auto
+    Some(s) =>
+      match s.kind {
+        @abiv1.InputSelection_Kind::NotSet => @converter.InputAdapterSelection::Auto
+        @abiv1.InputSelection_Kind::Auto(_) => @converter.InputAdapterSelection::Auto
+        @abiv1.InputSelection_Kind::Platform(p) => @converter.InputAdapterSelection::PlatformAuto(p)
+        @abiv1.InputSelection_Kind::ExplicitAdapterId(id) => @converter.InputAdapterSelection::Explicit(id)
+        @abiv1.InputSelection_Kind::Group(g) => @converter.InputAdapterSelection::GroupAuto(g.adapter_ids)
+      }
+  }
+}
+
+///| 从 Request.adapter_registrations 构造组件桥接 Registry
+fn registry_for_request(req : @abiv1.Request) -> @adapter_api.Registry {
+  registry_from_registrations(req.adapter_registrations, component_caller)
+}
+
+///|
+fn convert_response_error(message : String) -> @abiv1.Response {
+  error_response(STATUS_CONVERT_ERROR, message)
+}
+
 ///| 处理一个已解码请求（可能 raise：batch 解码在调用处捕获）
 fn process_request(req : @abiv1.Request) -> @abiv1.Response {
   let batch = match decode_batch(req.batch) {
@@ -176,6 +209,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: None,
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -199,6 +234,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         error: None,
         detect: None,
         component_result: None,
+          convert_result: None,
+          exported_bytes: None,
       }
     }
     @abiv1.OP_DEDUPE => {
@@ -224,6 +261,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: None,
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -269,6 +308,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: None,
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -301,6 +342,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: None,
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -323,6 +366,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         error: None,
         detect: Some(buf.to_bytes()),
         component_result: None,
+          convert_result: None,
+          exported_bytes: None,
       }
     }
     @abiv1.OP_PARSE_IMPORT => {
@@ -348,6 +393,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: None,
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -365,8 +412,86 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           error: None,
           detect: None,
           component_result: Some(result),
+          convert_result: None,
+          exported_bytes: None,
         }
         None => error_response(STATUS_UNSUPPORTED_OP, "unknown component: \{component_id}")
+      }
+    }
+    @abiv1.OP_CONVERT => {
+      let output = match req.output_adapter_id {
+        Some(id) if id != "" => id
+        _ => return convert_response_error("OP_CONVERT 需要 output_adapter_id")
+      }
+      let registry = registry_for_request(req)
+      let ts = match req.created_at_ms {
+        Some(v) => v.reinterpret_as_int64()
+        None => 0L
+      }
+      let idp = @identity.DeterministicRecordIdProvider::new(ts)
+      let selection = to_input_selection(req.input_selection)
+      let options = match req.detect_options {
+        Some(o) => o
+        None => @parserproto.DetectOptions::DetectOptions()
+      }
+      let result = try @converter.convert(
+        req.input_bytes,
+        selection,
+        output,
+        registry,
+        idp,
+        options,
+      ) catch {
+        e => return convert_response_error(e.message())
+      }
+      {
+        status: STATUS_OK,
+        batch: None,
+        errors: [],
+        error: None,
+        detect: None,
+        component_result: None,
+        convert_result: Some({
+          bytes: result.bytes,
+          input_adapter_id: result.input_adapter_id,
+          input_format: result.input_format,
+          output_transformer_id: result.output_transformer_id,
+          output_format: result.output_format,
+        }),
+        exported_bytes: None,
+      }
+    }
+    @abiv1.OP_EXPORT => {
+      let output_id = match req.output_adapter_id {
+        Some(id) if id != "" => id
+        _ => return convert_response_error("OP_EXPORT 需要 output_adapter_id")
+      }
+      let batch = match decode_batch(req.batch) {
+        Ok(b) => b
+        Err(_) => return error_response(STATUS_BATCH_DECODE, "batch decode failed")
+      }
+      let registry = registry_for_request(req)
+      let transformer : &@adapter_api.DanmakuTransformer = if output_id == "auto" || output_id == "dan_any.adapter.auto" {
+        try @converter.infer_transformer(batch, registry) catch {
+          e => return convert_response_error(e.message())
+        }
+      } else {
+        try @converter.resolve_transformer(output_id, registry) catch {
+          e => return convert_response_error(e.message())
+        }
+      }
+      let bytes = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
+        e => return convert_response_error(e.to_string())
+      }
+      {
+        status: STATUS_OK,
+        batch: None,
+        errors: [],
+        error: None,
+        detect: None,
+        component_result: None,
+        convert_result: None,
+        exported_bytes: Some(bytes),
       }
     }
     _ => error_response(STATUS_UNSUPPORTED_OP, "unsupported op")

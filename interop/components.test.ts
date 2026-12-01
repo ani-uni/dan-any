@@ -1,11 +1,11 @@
 // P6 组件测试：加载真实组件 JS，注册到主包，完成 detect/import/export 链路。
-import { test, expect } from "bun:test";
+import { test, expect } from "vite-plus/test";
 import { fromBinary } from "@bufbuild/protobuf";
 import { ResponseSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
 import { ImportBatchSchema } from "./gen/dan_any/v3/bundle_pb.js";
 
-const main = await import("../bindings/js/dist/api.js");
-const bili = await import("../bindings/js/dist/components/bili-xml/component.js");
+const main = await import("../bindings/js/moonbit-dist/api.js");
+const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
 
 test("组件导出面完整（info/detect/import/export）", () => {
   expect(typeof bili.component_info).toBe("function");

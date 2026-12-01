@@ -7,13 +7,14 @@
     "REQUEST_DECODE_ERROR": -1,
     "BATCH_DECODE_ERROR": -2,
     "UNSUPPORTED_OP": -3,
-    "INTERNAL_ERROR": -4
+    "INTERNAL_ERROR": -4,
+    "CONVERT_ERROR": -5
   },
   "transport_status": {
     "OK": 0,
     "FAILED": -1
   },
-  "ops": ["OP_ECHO", "OP_VALIDATE", "OP_DEDUPE", "OP_MERGE", "OP_SIMILAR"],
+  "ops": ["OP_ECHO", "OP_VALIDATE", "OP_DEDUPE", "OP_MERGE", "OP_SIMILAR", "OP_DETECT", "OP_PARSE_IMPORT", "OP_COMPONENT_CALL", "OP_CONVERT", "OP_EXPORT"],
   "exports": [
     "dan_any_abi_version",
     "dan_any_alloc",

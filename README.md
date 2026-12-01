@@ -9,7 +9,7 @@
 - **Transformer**：将标准记录导出为目标格式。
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
 - **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
-- **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter（`core/dan-any-converter`）。
+- **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
 - **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
 - **Detaolu 插件**：黑/白名单、时间窗相似聚类与代表记录，支持按权重过滤（`plugins/detaolu`）。
@@ -44,36 +44,52 @@ moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
 `group:id1,id2`（给定组内检测，按顺序优先）或直接写 adapter id；缺省按 `auto`
 （提供 `--platform` 时按 `platform:<平台>`）。
 
-## JavaScript
+## JavaScript（`@dan-uni/dan-any`）
 
 ```sh
-./scripts/build-js.sh           # → bindings/js/dist（ESM + TypeScript 声明）
+./scripts/build-npm.sh            # 自动生成代码 + 两个 npm 包（或分步：build-js/build-wasm/...）
+```
+
+```sh
+./scripts/build-js.sh             # MoonBit JS 产物 → bindings/js/moonbit-dist
+./scripts/build-exports.sh js     # core/adapters/plugins 子路径产物
+(cd bindings/js && vp install && vp pack)  # npm 包 → bindings/js/dist
+```
+
+自动生成的代码不入库，构建脚本会先运行 `./scripts/generate-code.sh`。
+
+友好 API 使用 TS 原生类型（`string` / JSON / `File` / `ArrayBuffer` / `Buffer` / `Uint8Array`）。
+`File` 的文件名参与格式识别收窄。主入口不内置任何 adapter，组件由宿主显式注册：
+
+```js
+import { createClient } from "@dan-uni/dan-any";
+import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
+
+const client = createClient();
+client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
+const batch = client.importBatch(file, "dan_any.adapter.bili-xml", { filename: file.name });
+```
+
+`convert` 走 ABI `OP_CONVERT`（MoonBit core 内完成识别/导入/导出），adapter 由调用方通过
+`options.adapters` 显式注入；`./adapters/all` 子路径提供全体内置 adapter 的显式注册表。
+
+## WebAssembly（`@ani-uni/dan-any`）
+
+```sh
+./scripts/build-npm.sh            # 推荐：自动生成代码 + 两个 npm 包
+./scripts/build-wasm.sh           # → bindings/wasm/moonbit-dist/dan-any.wasm
+./scripts/build-exports.sh wasm   # core/adapters/plugins 子路径 wasm 产物
+(cd bindings/wasm && vp install && vp pack)  # npm 包 → bindings/wasm/dist
 ```
 
 ```js
-import { dan_any_detect, dan_any_import, dan_any_register_component } from "@ani-uni/dan-any";
+import { initDanAny } from "@ani-uni/dan-any";
+const client = await initDanAny(fetch(wasmUrl)); // 唯一差异：初始化是异步的
 ```
 
-输入/输出为 protobuf 二进制（`dan_any.abi.v1.Request` / `Response`）。
-adapter 以组件形式加载，组件作为主包子路径导入：
-
-```js
-import * as bili from "@ani-uni/dan-any/components/bili-xml";
-dan_any_register_component("dan_any.adapter.bili-xml", (payload) => {
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-  return bili.component_import(payload.subarray(4 + view.getUint32(0, false)));
-});
-```
-
-## WebAssembly
-
-```sh
-./scripts/build-wasm.sh         # → bindings/wasm/dist/dan-any.wasm
-./scripts/build-components.sh   # → bindings/components/dist/<name>/
-```
-
-加载器与导出函数见 `bindings/wasm/loader.mjs`、`bindings/wasm/README.md`。
-WASM-GC 产物由 `moon build --target wasm-gc --release` 生成。
+初始化后 API 与 JS 版完全等效。WASM 线性内存后端不提供执行中回调宿主组件的能力，
+组件驱动 op（detect/import/convert/export）走同一 `bindings/abi` 分发编译出的 MoonBit 核心；
+纯 ABI op 走已加载的 WASM 模块。底层的 7 个标量 ABI 与加载器见 `bindings/wasm/README.md`。
 
 ## 贡献
 

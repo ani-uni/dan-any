@@ -4,12 +4,30 @@ target/
 *.mbti.bak
 _build/
 
+# 自动生成代码（由 scripts/generate-code.sh 重新生成，不入库）
+generated/
+**/pkg.generated.mbti
+interop/gen/
+bindings/exports/
+bindings/js/src/ts/exports/
+bindings/wasm/src/ts/exports/
+bindings/js/moonbit-dist/
+bindings/wasm/moonbit-dist/
+bindings/npm-shared/src/gen/
+bindings/npm-shared/src/*.d.ts
+bindings/npm-shared/src/*.d.ts.map
+
 # protoc generated snapshot temp
 *.gen.tmp
 
-# Node / JS interop
+# Node / JS
 node_modules/
 dist/
+bun.lock
+bun.lockb
+
+# Vite+ hook dispatcher（用户 hooks 在 .vite-hooks/ 下，需入库）
+.vite-hooks/_/
 
 # Editor
 .vscode/

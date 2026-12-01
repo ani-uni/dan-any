@@ -1,6 +1,6 @@
 // P0 跨语言互验（计划 §10 第 7/8 项）：TS（@bufbuild/protobuf, proto-es）↔ MoonBit wasm ABI。
-// 运行: cd interop && bun test
-import { test, expect } from "bun:test";
+// 运行: cd interop && vp test
+import { test, expect } from "vite-plus/test";
 import { readFile } from "node:fs/promises";
 import {
   create,

@@ -1,12 +1,12 @@
-// WASM ABI v1 冒烟驱动（bun / node 均可）。
-// 用法: bun scripts/wasm-abi-driver.mjs [path/to/dan-any.wasm]
+// WASM ABI v1 冒烟驱动。
+// 用法: vpx scripts/wasm-abi-driver.mjs [path/to/dan-any.wasm]
 // 覆盖：版本、生命周期、ECHO 往返、release 后可复用。
 // 完整语义/错误码测试见 interop/abi.test.ts（TS + @bufbuild/protobuf）。
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { loadDanAny } from "../bindings/wasm/loader.mjs";
 
-const wasmPath = process.argv[2] ?? "bindings/wasm/dist/dan-any.wasm";
+const wasmPath = process.argv[2] ?? "bindings/wasm/moonbit-dist/dan-any.wasm";
 const abi = await loadDanAny(await readFile(wasmPath));
 
 // 1. 版本

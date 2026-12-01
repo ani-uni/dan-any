@@ -1,7 +1,7 @@
 // P5 Conformance Suite：读取 conformance/vectors/*.json，用 TS 独立实现复算。
 // MoonBit 侧测试断言同一组固定值（digest/origin/time），两边互为交叉验证。
-// 运行：cd interop && bun test vectors.test.ts
-import { test, expect } from "bun:test";
+// 运行：cd interop && vp test vectors.test.ts
+import { test, expect } from "vite-plus/test";
 import { readFile } from "node:fs/promises";
 import {
   semanticDigestV1,

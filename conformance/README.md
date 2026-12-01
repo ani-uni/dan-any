@@ -14,7 +14,7 @@
 
 ## 使用方式
 
-- **TS / Node**：`cd interop && bun test vectors.test.ts`（读取本目录 JSON，用独立实现复算）。
+- **TS / Node**：`cd interop && vp test vectors.test.ts`（读取本目录 JSON，用独立实现复算）。
 - **MoonBit**：`moon test`（`digest` / `identity` / `time` 包的测试断言同一组固定值）。
 - **外部语言**：读取 JSON，按各文件 `spec` 字段描述的规范实现，输出必须逐字节一致。
 
@@ -58,4 +58,4 @@
 
 1. 在对应 JSON 的 `cases` 追加用例；
 2. 在 MoonBit 测试中追加同一固定值断言；
-3. `cd interop && bun test vectors.test.ts` 与 `moon test` 都必须通过。
+3. `cd interop && vp test vectors.test.ts` 与 `moon test` 都必须通过。

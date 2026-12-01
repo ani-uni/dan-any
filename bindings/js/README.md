@@ -1,27 +1,38 @@
-# @ani-uni/dan-any（JS）
+# @dan-uni/dan-any（JS）
 
-dan-any 的 ESM 构建产物，输入/输出为 protobuf 二进制
-（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）。
+dan-any v3 的 JS 绑定。TS 友好对象 API，输入输出支持 `string` / JSON / `File` /
+`ArrayBuffer` / `Buffer` / `Uint8Array`；`File` 的文件名参与格式识别收窄。
 
 ## 使用
 
 ```js
-import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { RequestSchema, ResponseSchema, Op } from "./gen/dan_any/abi/v1/abi_pb.js";
-import { dan_any_js_process } from "@ani-uni/dan-any";
+import { createClient } from "@dan-uni/dan-any";
+import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
 
-const request = toBinary(RequestSchema, create(RequestSchema, {
-  op: Op.ECHO,
-  batch: batchBytes, // dan_any.v3.ImportBatch 编码
-}));
-const response = fromBinary(ResponseSchema, dan_any_js_process(request));
-if (response.status !== 0) throw new Error(`status=${response.status}`);
+const client = createClient();
+client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
+const batch = client.importBatch(input, "dan_any.adapter.bili-xml");
+const out = client.exportBatch(batch, "dan_any.transformer.bili-xml", [
+  {
+    id: "dan_any.adapter.bili-xml",
+    platform: "bili",
+    carrier: "xml",
+    canExport: true,
+    exportComponentId: "dan_any.transformer.bili-xml",
+  },
+]);
 ```
 
-adapter 以组件形式加载：`dan_any_register_component(id, handler)` 注册后调用
-`dan_any_import(input, id, codecHint)`。`Bytes` 映射为 `Uint8Array`，无运行时依赖；
-浏览器可直接使用（纯 ESM）。
+主入口提供：`abiVersion` / `process`（底层 Request→Response 二进制）、`detect` /
+`importBatch` / `exportBatch` / `convert` / `validate` / `dedupe` / `merge` / `similar` /
+`registerAdapterComponent` / `registerComponentModule`。
 
-支持的操作：`OP_ECHO` / `OP_VALIDATE` / `OP_DEDUPE` / `OP_MERGE` / `OP_SIMILAR` /
-`OP_DETECT` / `OP_PARSE_IMPORT` / `OP_COMPONENT_CALL`。状态码与语义见
-`bindings/wasm/README.md`。
+`convert` 发送 `OP_CONVERT`，转换逻辑在 MoonBit core 里完成；adapter 由调用方通过
+`options.adapters` 显式注入（主入口不内置任何 adapter）。`./adapters/all` 子路径提供
+全体内置 adapter 的显式注册表。
+
+底层仍是 ABI v1（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）；
+`process` 与所有 schema 均从主入口导出，供高级用法直接构造二进制请求。
+
+子路径：`./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、
+`./gen/*`。状态与 op 语义见 WASM 包 README。

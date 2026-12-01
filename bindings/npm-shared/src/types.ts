@@ -1,0 +1,86 @@
+// dan-any npm 公共类型。JS 与 WASM 两个包共用；除初始化外 API 完全一致。
+
+import type { ImportBatch } from "./gen/dan_any/v3/bundle_pb.js";
+import type { DetectResult } from "./gen/dan_any/parser/v1/parser_pb.js";
+import type { ConvertResult } from "./gen/dan_any/abi/v1/abi_pb.js";
+
+/** 可作为输入的二进制来源。File 会附带文件名用于格式识别收窄。 */
+export type BinaryInput =
+  | string
+  | Uint8Array
+  | ArrayBuffer
+  | ArrayBufferView
+  | File
+  | Blob
+  | Record<string, unknown>;
+
+/** 适配器选择：auto / 平台内 / 组内 / 显式 adapter id。 */
+export type AdapterSelection =
+  | "auto"
+  | { platform: string }
+  | { group: string[] }
+  | { adapter: string }
+  | string;
+
+export interface DetectOptionsInit {
+  platformHint?: string;
+  adapterId?: string;
+  codecHint?: "unknown" | "none" | "gzip" | "zlib" | "deflate" | "brotli";
+  filename?: string;
+  url?: string;
+  contentType?: string;
+  contentEncoding?: string;
+  allowSlow?: boolean;
+}
+
+export interface ImportOptionsInit extends DetectOptionsInit {}
+
+export interface ConvertOptionsInit {
+  from?: AdapterSelection;
+  to: string;
+  detectOptions?: DetectOptionsInit;
+  /** 宿主显式注入的 adapter 描述；主入口不内置任何 adapter。 */
+  adapters?: AdapterRegistrationInit[];
+  createdAtMs?: bigint;
+}
+
+export interface AdapterRegistrationInit {
+  id: string;
+  componentId?: string;
+  detectComponentId?: string;
+  exportComponentId?: string;
+  version?: string;
+  platform: string;
+  carrier: string;
+  formatVersion?: string;
+  source?: string;
+  canDetect?: boolean;
+  canImport?: boolean;
+  canExport?: boolean;
+}
+
+/** 组件：帧解包后的回调（payload 为 u32_be(id_len)+id+input）。 */
+export type ComponentHandler = (payload: Uint8Array) => Uint8Array | undefined;
+
+export interface ComponentModule {
+  component_info?: () => Uint8Array;
+  component_detect?: (bytes: Uint8Array) => number;
+  component_import?: (bytes: Uint8Array) => Uint8Array;
+  component_export?: (bytes: Uint8Array) => Uint8Array;
+}
+
+export interface DanAnyClient {
+  abiVersion(): number;
+  /** 底层 ABI：Request 二进制 → Response 二进制。 */
+  process(request: Uint8Array): Uint8Array;
+  detect(input: BinaryInput, options?: DetectOptionsInit): DetectResult;
+  importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): ImportBatch;
+  exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[]): Uint8Array;
+  convert(input: BinaryInput, options: ConvertOptionsInit): ConvertResult;
+  validate(batch: ImportBatch | Uint8Array): string[];
+  dedupe(batch: ImportBatch | Uint8Array, options?: { createdAtMs?: bigint }): ImportBatch;
+  merge(batch: ImportBatch | Uint8Array, options?: { lifetimeMs?: number; createdAtMs?: bigint }): ImportBatch;
+  similar(batch: ImportBatch | Uint8Array, options?: { threshold?: number; createdAtMs?: bigint }): ImportBatch;
+  registerAdapterComponent(id: string, handler: ComponentHandler): void;
+  registerComponentModule(id: string, component: ComponentModule): void;
+}

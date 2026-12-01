@@ -5,6 +5,7 @@
 ## 提交前
 
 ```sh
+./scripts/generate-code.sh         # 自动生成代码不入库，提交前/构建前先跑
 moon check
 moon test
 moon test --target js
@@ -13,15 +14,28 @@ moon test --target wasm-gc
 ./scripts/check-toolchain.sh
 ./scripts/check-generated.sh
 ./scripts/check-adapter-independence.sh
-./scripts/check-components.sh
-cd interop && bun test
+./scripts/check-exports.sh
+(cd interop && vp install && vp test)
+(cd bindings/js && vp check && vp pack)
+(cd bindings/wasm && vp check && vp pack)
 ```
+
+自动生成的代码（`generated/`、`*.mbti`、`interop/gen/`、`bindings/exports/`、
+`bindings/*/src/ts/exports/`、`bindings/npm-shared/src/gen/`、`moonbit-dist/`、`dist/`）
+全部不入库，由 `./scripts/generate-code.sh` 重新生成。
+
+Git hooks（`.vite-hooks/`，`vp hooks enable` 安装）会在 `pre-commit`、`post-merge`、
+`post-rewrite`、切分支的 `post-checkout` 自动运行 `generate-code.sh`；`DAN_ANY_SKIP_CODEGEN=1`
+可跳过。首次 clone 后先跑一次 `./scripts/generate-code.sh`（或 `vp install` 触发 `prepare`）。
+CI 直接运行 `./scripts/ci.sh`（先生成代码，再跑全部检查）。
+
+npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run <script>`；
+直接运行 TS/JS 脚本用 `vpx <file>`。测试用 `vp test`（vitest）。
 
 ## 代码约定
 
 - 不手改 `generated/`。改 `.proto` 后跑 `./scripts/generate-proto.sh`，再跑
-  `./scripts/check-generated.sh`；该脚本会删 tracked `pkg.generated.mbti`，跑完用
-  `git checkout -- <deleted>` 恢复。
+  `./scripts/check-generated.sh` 确认可复现。生成物与 `*.mbti` 均不入库。
 - 新增 adapter 必须是独立子包，只依赖 proto/core/util-common/同平台 common 与第三方库；
   依赖规则由 `check-adapter-independence.sh` 校验。
 - Adapter 只接收已解压字节；解压与格式识别属于 `core/dan-any-core/src/parser`。
@@ -80,9 +94,13 @@ cd interop && bun test
 
 ### npm 产物
 
-- 核心：`@ani-uni/dan-any`（JS）、`@ani-uni/dan-any-wasm`、`@ani-uni/dan-any-wasm-gc`。
-- 组件经主包子路径导出，不单独发包：`@ani-uni/dan-any/components/<component>`、
-  `@ani-uni/dan-any-wasm/components/<component>`、`@ani-uni/dan-any-wasm-gc/components/<component>`。
+- JS：`@dan-uni/dan-any`（vite-plus 打包，TS 友好对象 API）。
+- WASM：`@ani-uni/dan-any`（同一 API，初始化异步）。
+- 两者都以干净路径导出子包：`./core/<name>`、`./adapters/<platform>/<format>`、
+  `./plugins/<name>`、`./adapters/all`（显式注册表，主入口不自动加载）、`./gen/*`。
+- 子包清单 `scripts/exports-manifest.tsv`；薄包装由 `scripts/generate-exports.py` 生成，
+  构建 `scripts/build-exports.sh`，一致性检查 `scripts/check-exports.sh`。
+- MoonBit 产物先构建到 `bindings/{js,wasm}/moonbit-dist/`，`vp pack` 输出 `dist/`。
 
 ## 文档规范
 

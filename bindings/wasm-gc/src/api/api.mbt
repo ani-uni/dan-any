@@ -61,6 +61,9 @@ pub fn dan_any_detect(
     adapter_id: None,
     component_id: None,
     component_payload: Bytes::make(0, b'\x00'),
+    input_selection: None,
+    output_adapter_id: None,
+    adapter_registrations: [],
   }
   @abi.handle_request(encode_request(req))
 }
@@ -95,6 +98,9 @@ pub fn dan_any_import(
     adapter_id: Some(adapter_id),
     component_id: None,
     component_payload: Bytes::make(0, b'\x00'),
+    input_selection: None,
+    output_adapter_id: None,
+    adapter_registrations: [],
   }
   @abi.handle_request(encode_request(req))
 }
@@ -113,6 +119,9 @@ pub fn dan_any_call_component(component_id : String, payload : Bytes) -> Bytes {
     adapter_id: None,
     component_id: Some(component_id),
     component_payload: payload,
+    input_selection: None,
+    output_adapter_id: None,
+    adapter_registrations: [],
   }
   @abi.handle_request(encode_request(req))
 }

@@ -6,6 +6,16 @@
     "@bufbuild/protobuf": "^2.14.1"
   },
   "devDependencies": {
-    "@bufbuild/protoc-gen-es": "^2.14.1"
+    "@bufbuild/protoc-gen-es": "^2.14.1",
+    "vite-plus": "^0.1.24",
+    "typescript": "^6.0.3"
+  },
+  "scripts": {
+    "test": "vp test",
+    "test:watch": "vp test watch"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@latest",
+    "vitest": "npm:@voidzero-dev/vite-plus-test@latest"
   }
 }

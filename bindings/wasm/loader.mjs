@@ -30,9 +30,7 @@ export async function loadDanAny(source) {
   }
   const version = e.dan_any_abi_version();
   if (version !== ABI_VERSION) {
-    throw new Error(
-      `dan-any ABI 版本不匹配：loader=${ABI_VERSION}，模块=${version}`,
-    );
+    throw new Error(`dan-any ABI 版本不匹配：loader=${ABI_VERSION}，模块=${version}`);
   }
   return {
     abiVersion: () => version,

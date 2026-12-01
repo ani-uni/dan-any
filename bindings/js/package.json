@@ -1,22 +1,93 @@
 {
-  "name": "@ani-uni/dan-any",
+  "name": "@dan-uni/dan-any",
   "version": "3.0.0-alpha.0",
-  "description": "dan-any v3 core (ABI v1): danmaku data model & processing, protobuf binary in/out",
-  "type": "module",
-  "main": "./dist/api.js",
-  "types": "./dist/api.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/api.d.ts",
-      "import": "./dist/api.js"
-    },
-    "./components/*": "./dist/components/*/component.js",
-    "./package.json": "./package.json"
-  },
+  "description": "dan-any v3 JS bindings: friendly TypeScript API over the MoonBit core (protobuf / ImportBatch).",
+  "license": "LGPL-3.0-or-later",
   "files": [
     "dist",
+    "moonbit-dist",
     "README.md"
   ],
+  "type": "module",
   "sideEffects": false,
-  "license": "LGPL-3.0-or-later"
+  "exports": {
+    ".": "./dist/index.js",
+    "./package.json": "./package.json",
+    "./gen/*": "./dist/gen/*",
+    "./core/adapter_api": "./dist/exports/core/adapter_api/index.js",
+    "./core/bundle": "./dist/exports/core/bundle/index.js",
+    "./core/converter": "./dist/exports/core/converter/index.js",
+    "./core/dan_any": "./dist/exports/core/dan_any/index.js",
+    "./core/digest": "./dist/exports/core/digest/index.js",
+    "./core/identity": "./dist/exports/core/identity/index.js",
+    "./core/json_ext": "./dist/exports/core/json_ext/index.js",
+    "./core/parser": "./dist/exports/core/parser/index.js",
+    "./core/processing": "./dist/exports/core/processing/index.js",
+    "./core/provenance": "./dist/exports/core/provenance/index.js",
+    "./core/storage": "./dist/exports/core/storage/index.js",
+    "./core/time": "./dist/exports/core/time/index.js",
+    "./core/validation": "./dist/exports/core/validation/index.js",
+    "./plugins/curation": "./dist/exports/plugins/curation/index.js",
+    "./plugins/ad-offset": "./dist/exports/plugins/ad-offset/index.js",
+    "./plugins/detaolu": "./dist/exports/plugins/detaolu/index.js",
+    "./plugins/weight-formula": "./dist/exports/plugins/weight-formula/index.js",
+    "./adapters/all": "./dist/exports/adapters/all/index.js",
+    "./adapters/aiyifan/json": "./dist/exports/adapters/aiyifan/json/index.js",
+    "./adapters/animeko/json": "./dist/exports/adapters/animeko/json/index.js",
+    "./adapters/animeko/sqlite": "./dist/exports/adapters/animeko/sqlite/index.js",
+    "./adapters/artplayer/json": "./dist/exports/adapters/artplayer/json/index.js",
+    "./adapters/baha/json": "./dist/exports/adapters/baha/json/index.js",
+    "./adapters/bili/json-up": "./dist/exports/adapters/bili/json-up/index.js",
+    "./adapters/bili/pb-bstar": "./dist/exports/adapters/bili/pb-bstar/index.js",
+    "./adapters/bili/pb-command": "./dist/exports/adapters/bili/pb-command/index.js",
+    "./adapters/bili/pb": "./dist/exports/adapters/bili/pb/index.js",
+    "./adapters/bili/xml": "./dist/exports/adapters/bili/xml/index.js",
+    "./adapters/danuni/v2-json": "./dist/exports/adapters/danuni/v2-json/index.js",
+    "./adapters/danuni/v2-pb": "./dist/exports/adapters/danuni/v2-pb/index.js",
+    "./adapters/danuni/v3-bundle": "./dist/exports/adapters/danuni/v3-bundle/index.js",
+    "./adapters/ddplay/json": "./dist/exports/adapters/ddplay/json/index.js",
+    "./adapters/dplayer/json": "./dist/exports/adapters/dplayer/json/index.js",
+    "./adapters/hanjutv/json": "./dist/exports/adapters/hanjutv/json/index.js",
+    "./adapters/hongguo/json": "./dist/exports/adapters/hongguo/json/index.js",
+    "./adapters/iqiyi/pb": "./dist/exports/adapters/iqiyi/pb/index.js",
+    "./adapters/iqiyi/xml": "./dist/exports/adapters/iqiyi/xml/index.js",
+    "./adapters/leshi/json": "./dist/exports/adapters/leshi/json/index.js",
+    "./adapters/maiduidui/json": "./dist/exports/adapters/maiduidui/json/index.js",
+    "./adapters/mgtv/json": "./dist/exports/adapters/mgtv/json/index.js",
+    "./adapters/migu/json": "./dist/exports/adapters/migu/json/index.js",
+    "./adapters/renren/json": "./dist/exports/adapters/renren/json/index.js",
+    "./adapters/sohu/json": "./dist/exports/adapters/sohu/json/index.js",
+    "./adapters/tencent/json": "./dist/exports/adapters/tencent/json/index.js",
+    "./adapters/tencent/pb": "./dist/exports/adapters/tencent/pb/index.js",
+    "./adapters/tucao/xml": "./dist/exports/adapters/tucao/xml/index.js",
+    "./adapters/vod/json": "./dist/exports/adapters/vod/json/index.js",
+    "./adapters/xigua/json": "./dist/exports/adapters/xigua/json/index.js",
+    "./adapters/xigua/pb": "./dist/exports/adapters/xigua/pb/index.js",
+    "./adapters/youku/json": "./dist/exports/adapters/youku/json/index.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "sh ../../scripts/generate-code.sh && vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check",
+    "prepublishOnly": "vp run build",
+    "prepare": "vp config",
+    "build:pack": "vp pack"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.14.1"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/core": "^0.18.3",
+    "@types/node": "^25.9.3",
+    "typescript": "^6.0.3",
+    "vite-plus": "^0.1.24"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@latest",
+    "vitest": "npm:@voidzero-dev/vite-plus-test@latest"
+  }
 }

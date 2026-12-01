@@ -1,0 +1,6 @@
+#!/bin/sh
+# 仅切换分支时自动生成代码（文件级 checkout 不触发）。
+[ "$3" = "1" ] || exit 0
+[ "${DAN_ANY_SKIP_CODEGEN:-0}" = "1" ] && exit 0
+root=$(git rev-parse --show-toplevel)
+exec "$root/scripts/generate-code.sh"

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 PLUGIN="interop/node_modules/.bin/protoc-gen-es"
 if [ ! -x "$PLUGIN" ]; then
-  echo "缺少 $PLUGIN —— 请先在 interop/ 执行 bun install" >&2
+  echo "缺少 $PLUGIN —— 请先在 interop/ 执行 vp install" >&2
   exit 1
 fi
 

@@ -1,0 +1,72 @@
+// npm 包友好 API 互验：JS 包与 WASM 包除初始化外 API 等效。
+import { test, expect } from "vite-plus/test";
+import { readFile } from "node:fs/promises";
+
+const jsPkg = await import("../bindings/js/dist/index.js");
+const wasmPkg = await import("../bindings/wasm/dist/index.js");
+const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
+
+const wasmBytes = await readFile(new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url));
+const wasmClient = await wasmPkg.initDanAny(wasmBytes);
+const jsClient = jsPkg.createClient();
+
+const A = "dan_any.adapter.bili-xml";
+const T = "dan_any.transformer.bili-xml";
+
+function registerComponents(client: any) {
+  client.registerAdapterComponent(A, (p: Uint8Array) => {
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    return bili.component_import(p.subarray(4 + v.getUint32(0, false)));
+  });
+  client.registerAdapterComponent(T, (p: Uint8Array) => {
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    return bili.component_export(p.subarray(4 + v.getUint32(0, false)));
+  });
+}
+registerComponents(jsClient);
+registerComponents(wasmClient);
+
+const xml = '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">client test</d></i>';
+const registrations = [{
+  id: A, platform: "bili", carrier: "xml",
+  canDetect: true, canImport: true, canExport: true,
+  detectComponentId: A, exportComponentId: T,
+}];
+
+test("JS 与 WASM client：abiVersion 一致", () => {
+  expect(jsClient.abiVersion()).toBe(1);
+  expect(wasmClient.abiVersion()).toBe(1);
+});
+
+test("JS 与 WASM client：importBatch 逐字节一致", () => {
+  const j = jsClient.importBatch(xml, A, { codecHint: "none" });
+  const w = wasmClient.importBatch(xml, A, { codecHint: "none" });
+  const jb = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, j);
+  const wb = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, w);
+  expect(Buffer.from(jb).equals(Buffer.from(wb))).toBe(true);
+});
+
+test("JS 与 WASM client：convert 逐字节一致", () => {
+  const opts = { from: "auto" as const, to: T, adapters: registrations, detectOptions: { codecHint: "none" as const } };
+  const j = jsClient.convert(xml, opts);
+  const w = wasmClient.convert(xml, opts);
+  expect(j.inputAdapterId).toBe(w.inputAdapterId);
+  expect(Buffer.from(j.bytes).equals(Buffer.from(w.bytes))).toBe(true);
+});
+
+test("JS 与 WASM client：process 底层 ECHO 逐字节一致", () => {
+  const req = jsPkg.toBinary(jsPkg.RequestSchema, jsPkg.create(jsPkg.RequestSchema, {
+    op: jsPkg.Op.ECHO,
+    batch: jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, jsPkg.create(jsPkg.v3.ImportBatchSchema, {})),
+  }));
+  expect(Buffer.from(jsClient.process(req)).equals(Buffer.from(wasmClient.process(req)))).toBe(true);
+});
+
+test("子路径 import smoke：adapters/bili/xml、plugins/curation、core/parser", async () => {
+  const biliSub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+  expect(typeof biliSub.importBatch).toBe("function");
+  const cur = await import("../bindings/js/dist/exports/plugins/curation/index.js");
+  expect(typeof cur.available).toBe("function");
+  const parser = await import("../bindings/js/dist/exports/core/parser/index.js");
+  expect(typeof parser.available).toBe("function");
+});
