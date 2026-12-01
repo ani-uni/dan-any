@@ -9,6 +9,7 @@
 - **Transformer**：将标准记录导出为目标格式。
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
 - **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
+- **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter（`core/dan-any-converter`）。
 - **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 
 支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立模块）；
@@ -19,7 +20,9 @@
 ```sh
 moon run cli/src/main -- detect <file>
 moon run cli/src/main -- import <file> -o batch.binpb
+moon run cli/src/main -- export batch.binpb -o out.xml
 moon run cli/src/main -- export batch.binpb --adapter dan_any.adapter.bili-xml -o out.xml
+moon run cli/src/main -- convert in.xml --from auto --to dan_any.adapter.danuni-v2-json -o out.json
 ```
 
 也可直接通过 moonx 运行：
@@ -29,7 +32,13 @@ moonx ani-uni/dan-any-cli/main@<version> detect <file>
 ```
 
 `detect` 按文件识别格式；`import` 支持 `--platform`/`--adapter`/`--codec` 指定；
-`export` 需要 `--adapter`。`-o` 缺省时输出到 stdout。
+`export` 未指定 `--adapter`（或指定 `auto`）时按 ImportBatch 来源自动选择输出 adapter；
+也可显式指定 adapter。`-o` 缺省时输出到 stdout。
+
+`convert` 直接把输入文件转成目标格式；`--to` 指定输出 adapter（也接受 transformer id / 裸 slug）。
+`--from` 选择输入 adapter：`auto`（全量检测）、`platform:<平台>`（平台内检测）、
+`group:id1,id2`（给定组内检测，按顺序优先）或直接写 adapter id；缺省按 `auto`
+（提供 `--platform` 时按 `platform:<平台>`）。
 
 ## JavaScript
 

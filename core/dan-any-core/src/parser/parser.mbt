@@ -113,11 +113,13 @@ fn sort_candidates(candidates : Array[@parserproto.FormatCandidate]) -> Unit {
 }
 
 
-///| 模式①：仅文件，全量扫描所有已注册 adapter（耗时路径）。
-pub fn detect_all(
+///| 解压后按给定 adapter 顺序检测；`sorted=true` 时按置信度/id 排序（模式①）。
+fn detect_candidates(
   bytes : Bytes,
+  adapter_ids : Array[String],
   registry : @adapter_api.Registry,
   options : @parserproto.DetectOptions,
+  sorted : Bool,
 ) -> @parserproto.DetectResult {
   let codec = resolve_codec(bytes, options.codec_hint, options.source_hint)
   let normalized = match decompress(bytes, codec) {
@@ -132,17 +134,18 @@ pub fn detect_all(
       }
   }
   let candidates : Array[@parserproto.FormatCandidate] = []
-  for info in registry.list() {
-    // 平台收窄（模式②）：仅在 platform_hint 存在时过滤
-    match options.platform_hint {
-      Some(p) =>
-        if info.platform != p {
-          continue
+  for id in adapter_ids {
+    match registry.get(id) {
+      Some(adapter) => {
+        let info = adapter.info()
+        // 平台收窄（模式②）：仅在 platform_hint 存在时过滤
+        match options.platform_hint {
+          Some(p) =>
+            if info.platform != p {
+              continue
+            }
+          None => ()
         }
-      None => ()
-    }
-    match registry.get(info.id) {
-      Some(adapter) =>
         if adapter.detect(normalized) {
           candidates.push({
             adapter_id: info.id,
@@ -153,10 +156,13 @@ pub fn detect_all(
             evidence: "adapter.detect() 命中",
           })
         }
+      }
       None => ()
     }
   }
-  sort_candidates(candidates)
+  if sorted {
+    sort_candidates(candidates)
+  }
   {
     candidates,
     codec,
@@ -164,6 +170,26 @@ pub fn detect_all(
     normalized_size: normalized.length(),
     error: None,
   }
+}
+
+///| 模式①：仅文件，全量扫描所有已注册 adapter（耗时路径）。
+pub fn detect_all(
+  bytes : Bytes,
+  registry : @adapter_api.Registry,
+  options : @parserproto.DetectOptions,
+) -> @parserproto.DetectResult {
+  let ids = registry.list().map(info => info.id)
+  detect_candidates(bytes, ids, registry, options, true)
+}
+
+///| 组内 auto：只检测给定 adapter（保留给定顺序，便于调用方按优先级选择）。
+pub fn detect_group(
+  bytes : Bytes,
+  adapter_ids : Array[String],
+  registry : @adapter_api.Registry,
+  options : @parserproto.DetectOptions,
+) -> @parserproto.DetectResult {
+  detect_candidates(bytes, adapter_ids, registry, options, false)
 }
 
 ///| 模式②：文件 + 平台（platform_hint 必填）。

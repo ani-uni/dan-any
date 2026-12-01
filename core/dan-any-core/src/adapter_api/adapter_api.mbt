@@ -68,11 +68,12 @@ pub(open) trait DanmakuTransformer {
 /// 显式注册表：只注册需要的适配器，不强制加载全部实现（计划 §8）
 pub struct Registry {
   adapters : Map[String, &DanmakuAdapter]
+  transformers : Map[String, &DanmakuTransformer]
 }
 
 ///|
 pub fn Registry::new() -> Self {
-  { adapters: Map([]), }
+  { adapters: Map([]), transformers: Map([]) }
 }
 
 ///|
@@ -90,6 +91,24 @@ pub fn Registry::get(self : Registry, id : String) -> &DanmakuAdapter? {
 /// 已注册适配器列表（注册序）
 pub fn Registry::list(self : Registry) -> Array[AdapterInfo] {
   self.adapters.values().map(a => a.info()).collect()
+}
+
+///|
+/// 注册导出转换器（`info().id` 为 transformer id）
+pub fn Registry::register_transformer(self : Registry, transformer : &DanmakuTransformer) -> Unit {
+  self.transformers[transformer.info().id] = transformer
+}
+
+///|
+/// 按 transformer id 取已注册转换器
+pub fn Registry::get_transformer(self : Registry, id : String) -> &DanmakuTransformer? {
+  self.transformers.get(id)
+}
+
+///|
+/// 已注册转换器列表（注册序）
+pub fn Registry::list_transformers(self : Registry) -> Array[AdapterInfo] {
+  self.transformers.values().map(t => t.info()).collect()
 }
 
 ///| 依次尝试所有已注册适配器的 detect，返回首个命中的适配器（无则 None）。

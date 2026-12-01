@@ -25,7 +25,7 @@ function feedWasm(bytes: Uint8Array): { status: number; result: Uint8Array } {
   e.dan_any_release();
   e.dan_any_alloc(bytes.length);
   for (let i = 0; i < bytes.length; i++) e.dan_any_input_write_byte(i, bytes[i]);
-  const status = e.dan_any_process(bytes.length);
+  const status = e.dan_any_poc_process(bytes.length);
   const len = e.dan_any_result_len();
   const result = new Uint8Array(len);
   for (let i = 0; i < len; i++) result[i] = e.dan_any_result_read_byte(i);

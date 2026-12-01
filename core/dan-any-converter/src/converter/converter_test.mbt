@@ -1,0 +1,183 @@
+// 直接转换器测试：四种输入选择 + 输出解析 + 错误路径。
+
+///|
+fn make_options() -> @parserproto.DetectOptions {
+  {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: Some(@parserproto.CODEC_NONE),
+    allow_slow: Some(true),
+  }
+}
+
+///|
+#derive(Eq)
+struct FakeAdapter {
+  id : String
+  platform : String
+  prefix : String
+}
+
+///|
+fn FakeAdapter::new(id : String, platform : String, prefix : String) -> Self {
+  { id, platform, prefix }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for FakeAdapter with fn info(self) {
+  {
+    id: self.id,
+    version: "1",
+    platform: self.platform,
+    carrier: "json",
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for FakeAdapter with fn detect(self, bytes : Bytes) -> Bool {
+  let text = try @utf8.decode(bytes.clamped_view()) catch {
+    _ => return false
+  }
+  text.has_prefix(self.prefix)
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for FakeAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  ignore(self)
+  ignore(bytes)
+  ignore(idp)
+  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+}
+
+///|
+#derive(Eq)
+struct FakeTransformer {
+  id : String
+}
+
+///|
+fn FakeTransformer::new(id : String) -> Self {
+  { id, }
+}
+
+///|
+impl @adapter_api.DanmakuTransformer for FakeTransformer with fn info(self) {
+  {
+    id: self.id,
+    version: "1",
+    platform: "fake",
+    carrier: "json",
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuTransformer for FakeTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  ignore(batch)
+  @utf8.encode("out:\{self.id}")
+}
+
+///|
+fn make_registry() -> @adapter_api.Registry {
+  let reg = @adapter_api.Registry::new()
+  reg.register(FakeAdapter::new("dan_any.adapter.aaa-json", "aaa", "A"))
+  reg.register(FakeAdapter::new("dan_any.adapter.bbb-json", "bbb", "B"))
+  reg.register_transformer(FakeTransformer::new("dan_any.transformer.aaa-json"))
+  reg.register_transformer(FakeTransformer::new("dan_any.transformer.bbb-json"))
+  reg
+}
+
+///|
+fn idp() -> @identity.DeterministicRecordIdProvider {
+  @identity.DeterministicRecordIdProvider::new(1L)
+}
+
+///|
+test "Auto：全量检测并选排序首位" {
+  let result = convert(
+    @utf8.encode("B-payload"),
+    Auto,
+    "dan_any.adapter.aaa-json",
+    make_registry(),
+    idp(),
+    make_options(),
+  )
+  assert_eq(result.input_adapter_id, "dan_any.adapter.bbb-json")
+  assert_eq(result.output_transformer_id, "dan_any.transformer.aaa-json")
+  assert_eq(@utf8.decode(result.bytes.clamped_view()), "out:dan_any.transformer.aaa-json")
+}
+
+///|
+test "PlatformAuto：只检测指定平台" {
+  let result = convert(
+    @utf8.encode("B-payload"),
+    PlatformAuto("bbb"),
+    "dan_any.adapter.bbb-json",
+    make_registry(),
+    idp(),
+    make_options(),
+  )
+  assert_eq(result.input_adapter_id, "dan_any.adapter.bbb-json")
+}
+
+///|
+test "Explicit：直接指定，不依赖 detect 的排序" {
+  let result = convert(
+    @utf8.encode("A-payload"),
+    Explicit("dan_any.adapter.aaa-json"),
+    "dan_any.transformer.bbb-json",
+    make_registry(),
+    idp(),
+    make_options(),
+  )
+  assert_eq(result.input_adapter_id, "dan_any.adapter.aaa-json")
+  assert_eq(result.output_transformer_id, "dan_any.transformer.bbb-json")
+}
+
+///|
+test "GroupAuto：只检测组内，保留组内顺序" {
+  let result = convert(
+    @utf8.encode("BA"),
+    GroupAuto(["dan_any.adapter.bbb-json", "dan_any.adapter.aaa-json"]),
+    "dan_any.adapter.aaa-json",
+    make_registry(),
+    idp(),
+    make_options(),
+  )
+  assert_eq(result.input_adapter_id, "dan_any.adapter.bbb-json")
+}
+
+///|
+test "无候选 / 未注册输入 / 未注册输出 → 错误" {
+  let reg = make_registry()
+  let options = make_options()
+  let r1 : Result[@converter.ConvertResult, ConvertError] = Ok(
+    convert(@utf8.encode("?"), Auto, "aaa-json", reg, idp(), options),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(r1 is Err(NoInputAdapter(_)))
+  let r2 : Result[@converter.ConvertResult, ConvertError] = Ok(
+    convert(@utf8.encode("A"), Explicit("nope"), "aaa-json", reg, idp(), options),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(r2 is Err(InputAdapterNotFound(_)))
+  let r3 : Result[@converter.ConvertResult, ConvertError] = Ok(
+    convert(@utf8.encode("A"), Auto, "nope", reg, idp(), options),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(r3 is Err(OutputAdapterNotFound(_)))
+}

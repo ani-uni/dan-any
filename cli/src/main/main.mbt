@@ -1,4 +1,4 @@
-// dan-any v3 CLI：detect / import / export。
+// dan-any v3 CLI：detect / import / export / convert。
 // 静态链接全部内置 adapter；复用 core/parser 的三模式解析。
 
 const EXIT_USAGE : Int32 = 2
@@ -20,6 +20,11 @@ fn make_registry() -> @adapter_api.Registry {
   reg.register(@danuni_json.DanuniV2JsonAdapter::new())
   reg.register(@danuni_pb.DanuniV2PbAdapter::new())
   reg.register(@danuni_bundle.DanuniV3BundleAdapter::new())
+  reg.register_transformer(@bili_xml.BiliXmlTransformer::new())
+  reg.register_transformer(@bili_pb.BiliPbTransformer::new())
+  reg.register_transformer(@danuni_json.DanuniV2JsonTransformer::new())
+  reg.register_transformer(@danuni_pb.DanuniV2PbTransformer::new())
+  reg.register_transformer(@danuni_bundle.DanuniV3BundleTransformer::new())
   reg
 }
 
@@ -123,7 +128,10 @@ fn usage() -> Unit {
   println("usage: dan-any <detect|import|export> <file> [options]")
   println("  detect <file> [--platform X] [--adapter ID] [--codec gzip|zlib|deflate|brotli|none] [--slow]")
   println("  import <file> [--platform X] [--adapter ID] [--codec C] [-o out.binpb]")
-  println("  export <in.binpb> --adapter ID [-o out.file]")
+  println("  export <in.binpb> [--adapter ID|auto] [-o out.file]")
+  println("  convert <file> --to ADAPTER [--from auto|platform:<p>|group:id1,id2|ID] [--platform X] [--codec C] [-o out.file]")
+  println("    输入选择：auto=全量检测；platform:<p>=平台内检测；group:id1,id2=组内检测（逗号分隔，无空格）；ID=直接指定")
+  println("    --to 支持 adapter id / transformer id / 裸 slug")
 }
 
 ///| parse_for 的错误归一
@@ -203,35 +211,72 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       write_output(opts.get("o"), buf.to_bytes())
       EXIT_USAGE - 2
     }
-    "export" => {
-      let adapter_id = match opts.get("adapter") {
-        Some(a) => a
-        None => raise CliError::Usage("export 需要 --adapter ID")
+    "convert" => {
+      let bytes = try @fs.read_file_to_bytes(path) catch {
+        _ => raise CliError::Format("无法读取文件: \{path}")
       }
+      let output = match opts.get("to") {
+        Some(a) => a
+        None => match opts.get("transformer") {
+          Some(a) => a
+          None => raise CliError::Usage("convert 需要 --to ADAPTER 或 --transformer ID")
+        }
+      }
+      let input_spec = opts.get("from")
+      let platform_hint = opts.get("platform")
+      let selection : @converter.InputAdapterSelection = match input_spec {
+        None => match platform_hint {
+          Some(p) => @converter.InputAdapterSelection::PlatformAuto(p)
+          None => @converter.InputAdapterSelection::Auto
+        }
+        Some(spec) =>
+          if spec == "auto" {
+            @converter.InputAdapterSelection::Auto
+          } else if spec.has_prefix("platform:") {
+            @converter.InputAdapterSelection::PlatformAuto(spec[9:].to_owned())
+          } else if spec.has_prefix("group:") {
+            let group = spec[6:].to_owned()
+            let ids = group.split(",").map(id => id.trim().to_owned()).collect()
+            @converter.InputAdapterSelection::GroupAuto(ids)
+          } else {
+            @converter.InputAdapterSelection::Explicit(spec)
+          }
+      }
+      let options = options_of(opts)
+      let idp = @identity.DeterministicRecordIdProvider::new(@env.now().reinterpret_as_int64())
+      let result : @converter.ConvertResult = try @converter.convert(
+        bytes,
+        selection,
+        output,
+        make_registry(),
+        idp,
+        options,
+      ) catch {
+        e => raise CliError::Format(@converter.ConvertError::message(e))
+      }
+      write_output(opts.get("o"), result.bytes)
+      EXIT_USAGE - 2
+    }
+    "export" => {
       let bytes = try @fs.read_file_to_bytes(path) catch {
         _ => raise CliError::Format("无法读取文件: \{path}")
       }
       let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch {
         _ => raise CliError::Format("输入不是合法 ImportBatch")
       }
-      let out = if adapter_id == "dan_any.adapter.bili-xml" {
-        try @adapter_api.DanmakuTransformer::export_bytes(@bili_xml.BiliXmlTransformer::new(), batch) catch {
-          e => raise CliError::Import(e.to_string())
-        }
-      } else if adapter_id == "dan_any.adapter.danuni-v2-json" {
-        try @adapter_api.DanmakuTransformer::export_bytes(@danuni_json.DanuniV2JsonTransformer::new(), batch) catch {
-          e => raise CliError::Import(e.to_string())
-        }
-      } else if adapter_id == "dan_any.adapter.danuni-v2-pb" {
-        try @adapter_api.DanmakuTransformer::export_bytes(@danuni_pb.DanuniV2PbTransformer::new(), batch) catch {
-          e => raise CliError::Import(e.to_string())
-        }
-      } else if adapter_id == "dan_any.adapter.danuni-v3-bundle" {
-        try @adapter_api.DanmakuTransformer::export_bytes(@danuni_bundle.DanuniV3BundleTransformer::new(), batch) catch {
-          e => raise CliError::Import(e.to_string())
-        }
-      } else {
-        raise CliError::Usage("该 adapter 的导出尚未在 CLI 中接入: \{adapter_id}")
+      let adapter_id = opts.get("adapter")
+      let transformer : &@adapter_api.DanmakuTransformer = match adapter_id {
+        Some(id) if id != "auto" =>
+          try @converter.resolve_transformer(id, make_registry()) catch {
+            e => raise CliError::Usage(@converter.ConvertError::message(e))
+          }
+        _ =>
+          try @converter.infer_transformer(batch, make_registry()) catch {
+            e => raise CliError::Usage(@converter.ConvertError::message(e))
+          }
+      }
+      let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
+        e => raise CliError::Import(e.to_string())
       }
       write_output(opts.get("o"), out)
       EXIT_USAGE - 2
