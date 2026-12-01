@@ -113,7 +113,7 @@ fn mk_link(
 /// 构造权重信号
 fn mk_signal(
   record_id : String,
-  value : UInt32,
+  value : Double,
   algorithm_id : String,
   algorithm_version : String,
   computed_at_ms : UInt64?,

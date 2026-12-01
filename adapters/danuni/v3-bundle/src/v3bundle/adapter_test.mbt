@@ -27,7 +27,7 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     weight_signals: [
       {
         target_record_id: "rec-v3-1",
-        value: 8U,
+        value: 0.8,
         algorithm_id: "dan_any.test",
         algorithm_version: "1",
         computed_at_ms: None,
@@ -49,7 +49,7 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     batch.records[0].content_digest.unwrap().value,
   )
   // weight_signals 直通
-  assert_eq(reimported.weight_signals[0].value, 8U)
+  assert_eq(reimported.weight_signals[0].value, 0.8)
   // 验证闸门：构造 content 缺失的非法 bundle → 拒绝导入
   let bad_record : @v3.DanmakuRecord = {
     id: "bad-1",

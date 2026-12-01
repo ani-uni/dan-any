@@ -35,9 +35,7 @@ test "真实样本导入：字段沿用 bili 口径，来源身份全部翻译�
   assert_eq(d0.author.unwrap().id.unwrap().domain, "bstar")
   assert_eq(d0.author.unwrap().id.unwrap().id, "fd193570")
   assert_eq(d0.send_time.unwrap().seconds, 1675702424L)
-  assert_eq(batch.weight_signals.length(), 2)
-  assert_eq(batch.weight_signals[0].value, 5U)
-  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.bstar.convert")
+  assert_eq(batch.weight_signals.length(), 0)
   let o0 = batch.origins[0]
   assert_eq(o0.platform, "bstar")
   assert_eq(o0.format, "bili.pb.bstar")

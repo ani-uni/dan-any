@@ -137,7 +137,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
-      None => weight_by_record[s.target_record_id] = s.value.to_string()
+      None => weight_by_record[s.target_record_id] = (s.value * 100.0).to_uint().to_string()
     }
   }
   let mut chatid = "0"

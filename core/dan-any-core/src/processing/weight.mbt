@@ -1,87 +1,93 @@
-// 权重信号决议与重算（计划 §6.5，D2）。
-// 语义体不动；信号叠加共存；有效值按「算法类别优先级 + 同类 computed_at 最新」决议。
-// 重算算法由 Host 注入（反馈/ML 等），核心只提供接口与信号产出。
+// 权重信号决议与重算（D2）。
+// 多信号共存；有效权重由聚合策略决议。公式插件负责产出 0..1 信号。
 
 ///|
-/// 算法类别优先级：按 algorithm_id 前缀匹配，靠前者优先；未匹配归最低优先级。
+/// 权重聚合策略。
+#derive(Eq, Debug)
+pub(all) enum WeightAggregation {
+  Max
+  Sum
+  WeightedAvg
+}
+
+///|
+/// 权重决议策略：按 algorithm_id 前缀过滤 + 聚合。
 #derive(Eq, Debug)
 pub(all) struct WeightPolicy {
-  priority : Array[String]
+  prefixes : Array[String]
+  aggregation : WeightAggregation
 }
 
 ///|
-/// 默认策略：ML 重算 > 用户反馈 > 平台导入转换
 pub fn WeightPolicy::default() -> Self {
-  { priority: ["danuni.ml", "danuni.feedback", "dan_any"], }
+  { prefixes: [], aggregation: WeightAggregation::Max, }
 }
 
 ///|
-pub fn WeightPolicy::new(priority : Array[String]) -> Self {
-  { priority, }
+pub fn WeightPolicy::new(prefixes : Array[String], aggregation : WeightAggregation) -> Self {
+  { prefixes, aggregation, }
 }
 
 ///|
-/// 决议结果（可追溯胜出信号的算法与版本）
+/// 决议结果（可追溯有效值、参与信号来源）
 #derive(Eq, Debug)
 pub(all) struct EffectiveWeight {
-  value : UInt32
+  value : Double
   algorithm_id : String
-  algorithm_version : String
-  computed_at_ms : UInt64?
+  source_algorithm_ids : Array[String]
 }
 
-///|
-/// 算法类别序号：命中优先级列表的下标，未匹配返回列表长度（最低）
-fn category_rank(algorithm_id : String, policy : WeightPolicy) -> Int32 {
-  let mut i = 0
-  for prefix in policy.priority {
-    if algorithm_id.has_prefix(prefix) {
-      return i
-    }
-    i += 1
+///| algorithm_id 是否命中前缀（空前缀表示全部）
+fn matches_prefix(id : String, prefixes : Array[String]) -> Bool {
+  if prefixes.length() == 0 {
+    return true
   }
-  policy.priority.length()
+  for p in prefixes {
+    if id.has_prefix(p) {
+      return true
+    }
+  }
+  false
 }
 
-///| 有效权重决议。
+///| 把值夹到 0..1
+fn clamp01(v : Double) -> Double {
+  if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
 
-///| 规则：类别优先级高者胜；同类别内 computed_at 最新者胜（缺省视为 0）；
-
-///|
-/// 完全并列时输入顺序靠后者胜（确定性由输入顺序保证）。
+///| 多信号聚合决议。
 pub fn resolve_weight(
   record_id : String,
   signals : Array[@v3.WeightSignal],
   policy : WeightPolicy,
 ) -> EffectiveWeight? {
-  let mut best : EffectiveWeight? = None
-  let mut best_rank = 0
-  let mut best_time = 0UL
+  let values : Array[Double] = []
+  let ids : Array[String] = []
   for s in signals {
-    if s.target_record_id != record_id {
-      continue
-    }
-    let rank = category_rank(s.algorithm_id, policy)
-    let t = match s.computed_at_ms {
-      Some(v) => v
-      None => 0UL
-    }
-    let better = match best {
-      None => true
-      Some(_) => rank < best_rank || (rank == best_rank && t >= best_time)
-    }
-    if better {
-      best = Some({
-        value: s.value,
-        algorithm_id: s.algorithm_id,
-        algorithm_version: s.algorithm_version,
-        computed_at_ms: s.computed_at_ms,
-      })
-      best_rank = rank
-      best_time = t
-    }
+    if s.target_record_id != record_id { continue }
+    if !matches_prefix(s.algorithm_id, policy.prefixes) { continue }
+    values.push(clamp01(s.value))
+    ids.push(s.algorithm_id)
   }
-  best
+  if values.length() == 0 { return None }
+  let mut result = 0.0
+  match policy.aggregation {
+    Max =>
+      for v in values { if v > result { result = v } }
+    Sum =>
+      for v in values { result += v }
+    WeightedAvg =>
+      for v in values { result += v }
+  }
+  if policy.aggregation is WeightAggregation::WeightedAvg {
+    result = result / values.length().to_double()
+  }
+  result = clamp01(result)
+  Some(EffectiveWeight::{
+    value: result,
+    algorithm_id: "dan_any.processing.weight.resolve",
+    source_algorithm_ids: ids,
+  })
 }
 
 ///|
@@ -90,24 +96,21 @@ pub fn effective_weight(
   record_id : String,
   signals : Array[@v3.WeightSignal],
   policy : WeightPolicy,
-) -> UInt32? {
+) -> Double? {
   match resolve_weight(record_id, signals, policy) {
     Some(w) => Some(w.value)
     None => None
   }
 }
 
-///| 权重重算算法（Host 注入：用户反馈、ML 等）。
-
-///|
-/// 返回 None 表示该记录不产出信号（不参与决议）。
+///| 权重重算算法（Host 注入）。
 pub(open) trait WeightAlgorithm {
   fn info(self : Self) -> AlgorithmInfo
   fn compute(
     self : Self,
     record : @v3.DanmakuRecord,
     origins : Array[@v3.OriginRecord],
-  ) -> UInt32?
+  ) -> Double?
 }
 
 ///|

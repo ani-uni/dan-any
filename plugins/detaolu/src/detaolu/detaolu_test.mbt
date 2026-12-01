@@ -27,6 +27,8 @@ fn config() -> @v3.DetaoluConfig {
     blacklist: [],
     cross_mode: true,
     keep_whitelist_untouched: false,
+    min_weight: 0.0,
+    weight_prefixes: [],
   }
 }
 

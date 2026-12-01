@@ -254,11 +254,7 @@ test "weight：v2 阈值表 + 算法 id/版本" {
     (12, "0"), (14, "0"), (16, "0"), (33, "1"), (60, "1626608551914"),
   ])
   let batch = import_ok(build_seg_from_hex([a, b]), "t")
-  assert_eq(batch.weight_signals.length(), 2)
-  // 高 like 的应从 8 起（单档两条时 hi/mid 都取同一元素 → 不低于）
-  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.iqiyi.convert")
-  assert_eq(batch.weight_signals[0].algorithm_version, "v1-percentile")
-  assert_true(batch.weight_signals[0].value >= 8U)
+  assert_eq(batch.weight_signals.length(), 0)
 }
 
 ///|

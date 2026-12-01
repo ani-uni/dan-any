@@ -103,7 +103,7 @@ fn sample_bundle() -> @v3.DanmakuBundle {
     weight_signals: [
       {
         target_record_id: "018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
-        value: 8U,
+        value: 0.8,
         algorithm_id: "dan_any.bili-convert",
         algorithm_version: "1.0.0",
         computed_at_ms: Some(1764312000000UL),

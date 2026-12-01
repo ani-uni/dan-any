@@ -30,8 +30,8 @@ message DanmakuRelation {
 // 明确不参与 Semantic Digest。
 message WeightSignal {
   string target_record_id = 1;
-  uint32 value = 2;                   // 文档化尺度（v1 沿用 bili 参照 0-12，高=更显著）
-  string algorithm_id = 3;            // 如 "dan_any.bili.convert" / "danuni.feedback" / "danuni.ml"
+  double value = 2;                   // 归一化权重 0..1
+  string algorithm_id = 3;            // 产出该信号的公式/算法标识
   string algorithm_version = 4;
   optional uint64 computed_at_ms = 5; // 过程元数据
 }

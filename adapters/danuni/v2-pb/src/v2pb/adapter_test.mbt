@@ -70,7 +70,7 @@ test "v2 PB 导入：字段映射、ctime、扩展与 tags" {
   guard! d1.content.unwrap().body is @v3.DanmakuContent_Body::Native(_)
   assert_true(d1.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   // weight signal
-  assert_eq(batch.weight_signals[0].value, 8U)
+  assert_eq(batch.weight_signals.length(), 0)
   // 原始 binpb 内嵌
   assert_eq(batch.attachments[0].data, bytes)
   // 全部记录通过验证
@@ -97,7 +97,7 @@ test "v2 PB 导出往返：decode 回读语义一致" {
   assert_eq(d0.progress, 65000)
   assert_eq(d0.mode, @danuniv1.MODE_NORMAL_UNSPECIFIED)
   assert_eq(d0.pool, @danuniv1.POOL_SUB)
-  assert_eq(d0.weight, 8)
+  assert_eq(d0.weight, 0)
   assert_eq(d0.platform, Some("bili"))
   // extra 原样还原
   guard! d0.extra is Some(extra)

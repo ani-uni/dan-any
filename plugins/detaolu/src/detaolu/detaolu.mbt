@@ -261,8 +261,17 @@ pub fn detaolu(
   let decisions : Array[@v3.FilterDecision] = []
   let kept : Array[@v3.DanmakuRecord] = []
   let mut dropped_count : UInt = 0U
+  let ctx = @processing.FilterContext::from_batch(
+    batch.records, batch.origins, batch.origin_links, batch.weight_signals,
+    @processing.WeightPolicy::new(config.weight_prefixes, @processing.WeightAggregation::Max),
+  )
   for r in batch.records {
     let text = text_of(r)
+    let weight_value : Double = match ctx.weight_by_record.get(r.id) {
+      Some(w) => w.value
+      None => 0.0
+    }
+    let low_weight = config.min_weight > 0.0 && weight_value < config.min_weight
     if rule_matches(text, config.blacklist) {
       dropped_count += 1U
       decisions.push(@v3.FilterDecision::{
@@ -270,6 +279,14 @@ pub fn detaolu(
         kept: false,
         rule_id: Some("blacklist"),
         reason: Some("hit blacklist"),
+      })
+    } else if low_weight {
+      dropped_count += 1U
+      decisions.push(@v3.FilterDecision::{
+        record_id: r.id,
+        kept: false,
+        rule_id: Some("min_weight"),
+        reason: Some("weight below threshold"),
       })
     } else {
       kept.push(r)

@@ -6,7 +6,6 @@
 pub const DANUNI_V2_PB_ID : String = "dan_any.adapter.danuni-v2-pb"
 
 ///|
-const DANUNI_PB_IMPORT_ALGO : String = "danuni.v2.import"
 
 ///|
 const PB_ADAPTER_VERSION : String = "0.1.0"
@@ -272,13 +271,6 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
           raw: None,
         },
       ],
-    })
-    signals.push({
-      target_record_id: record_id,
-      value: d.weight.reinterpret_as_uint(),
-      algorithm_id: DANUNI_PB_IMPORT_ALGO,
-      algorithm_version: PB_ADAPTER_VERSION,
-      computed_at_ms: None,
     })
     index += 1
   }

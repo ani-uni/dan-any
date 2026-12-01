@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+enum WeightRuleKind {
+  WEIGHT_RULE_UNSPECIFIED = 0;
+  WEIGHT_RULE_DIRECT = 1;
+  WEIGHT_RULE_LOG2 = 2;
+  WEIGHT_RULE_THRESHOLD = 3;
+  WEIGHT_RULE_LINEAR = 4;
+}
+
+enum WeightAggregation {
+  WEIGHT_AGG_UNSPECIFIED = 0;
+  WEIGHT_AGG_MAX = 1;
+  WEIGHT_AGG_SUM = 2;
+  WEIGHT_AGG_WEIGHTED_AVG = 3;
+}
+
+message WeightRule {
+  WeightRuleKind kind = 1;
+  string platform = 2;
+  string signal_key = 3;
+  double scale = 4;
+  double offset = 5;
+  double threshold = 6;
+  double weight = 7;
+  double min_value = 8;
+  double max_value = 9;
+}
+
+message WeightFormulaConfig {
+  WeightAggregation aggregation = 1;
+  repeated WeightRule rules = 2;
+  string algorithm_id = 3;
+  string algorithm_version = 4;
+}
+
+message EffectiveWeight {
+  double value = 1;
+  string algorithm_id = 2;
+  repeated string source_algorithm_ids = 3;
+}
+
+message WeightFormulaReport {
+  EffectiveWeight effective = 1;
+  uint32 signal_count = 2;
+  uint32 rule_count = 3;
+}

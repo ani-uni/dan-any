@@ -107,8 +107,6 @@ test "command 导入：Native 内容 / ADVANCED+PROTECTED tags / 东八区 ctime
       assert_eq(@utf8.decode(text.clamped_view()), "关注弹幕")
     _ => assert_true(false)
   }
-  // weight = 11（v2 command 投影）
-  assert_eq(batch.weight_signals[0].value, 11U)
   // #UP# 无 ctime → send_time 缺失 + PARTIAL
   assert_true(batch.records[1].data.unwrap().send_time is None)
   assert_eq(

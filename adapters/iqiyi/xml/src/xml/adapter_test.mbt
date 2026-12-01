@@ -309,11 +309,7 @@ test "扩展载荷：原始字段与 userInfo 全量保留" {
 test "weight：v2 阈值表（同档按百分位分 8/9/10）" {
   let batch = import_ok(EDGE_XML, "t")
   // 样本 1 与 2 为 scoreLevel 1/2 各一条 → 单条时 > 分位不可达 → 最低档
-  assert_eq(batch.weight_signals.length(), 2)
-  assert_eq(batch.weight_signals[0].value, 8U)
-  assert_eq(batch.weight_signals[1].value, 5U)
-  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.iqiyi.convert")
-  assert_eq(batch.weight_signals[0].algorithm_version, "v1-percentile")
+  assert_eq(batch.weight_signals.length(), 0)
 }
 
 ///|
@@ -369,7 +365,7 @@ test "坏颜色回退 0xFFFFFF + FieldLoss；空 uid → anonymous" {
 test "分档外的 scoreLevel 不发 WeightSignal" {
   let batch = import_ok(EDGE_XML, "t")
   // 第 3 条 scoreLevel=9 → 无信号
-  assert_eq(batch.weight_signals.length(), 2)
+  assert_eq(batch.weight_signals.length(), 0)
 }
 
 ///|

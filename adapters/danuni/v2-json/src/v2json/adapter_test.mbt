@@ -61,14 +61,14 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展：extra / attr / platform 原样保留
-  assert_eq(o.extensions.length(), 3)
+  assert_eq(o.extensions.length(), 4)
   let ext_types = o.extensions.map(e => e.payload_type)
   assert_true(ext_types.contains("danuni.v2.extra"))
   assert_true(ext_types.contains("danuni.v2.attr"))
   assert_true(ext_types.contains("danuni.v2.platform"))
+  assert_true(ext_types.contains("danuni.v2.signals"))
   // weight signal
-  assert_eq(batch.weight_signals[0].value, 8U)
-  assert_eq(batch.weight_signals[0].algorithm_id, "danuni.v2.import")
+  assert_eq(batch.weight_signals.length(), 0)
   // 原始字节内嵌（EXACT_BYTE）
   assert_eq(batch.attachments[0].data, v2_sample_bytes())
   // 导入产物通过语义验证
@@ -169,7 +169,7 @@ test "v2 JSON 导出往返：语义字段与扩展还原" {
   assert_eq(dmid, "abcd1234")
   // weight 还原
   guard! obj.get("weight") is Some(@json.Json::Number(weight, ..))
-  assert_eq(weight, 8.0)
+  assert_eq(weight, 0.0)
 }
 
 ///|

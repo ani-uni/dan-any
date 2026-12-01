@@ -93,7 +93,7 @@ test "过滤：权重下限 + 平台上下文" {
   let o1 = mk_origin("o1", "bili", "adapter", @v3.FIDELITY_EXACT_SEMANTIC, [])
   let o2 = mk_origin("o2", "youku", "adapter", @v3.FIDELITY_EXACT_SEMANTIC, [])
   let links = [mk_link("a", "o1", 0U), mk_link("b", "o2", 0U)]
-  let signals = [mk_signal("a", 8U, "dan_any.bili.convert", "1", None)]
+  let signals = [mk_signal("a", 0.8, "dan_any.bili.convert", "1", None)]
   let ctx = FilterContext::from_batch(
     [r1, r2],
     [o1, o2],
@@ -101,7 +101,7 @@ test "过滤：权重下限 + 平台上下文" {
     signals,
     WeightPolicy::default(),
   )
-  let wf : &Filter = WeightAtLeastFilter::new(5U)
+  let wf : &Filter = WeightAtLeastFilter::new(0.5)
   let out = apply_filter([r1, r2], wf, ctx)
   assert_eq(out.kept.length(), 1)
   assert_eq(out.kept[0].id, "a")

@@ -174,13 +174,6 @@ test "PB seg 导入：字段映射 / placement / tags / attr 三段规则" {
   // 记录 3：指令池 → TAG_INTERACTIVE（pool=3 与 attr bit19 双来源）
   let tags3 = batch.records[3].data.unwrap().classification.unwrap().tags
   assert_true(tags3.contains(@v3.Tag::TAG_INTERACTIVE))
-  // 指令池 weight 缺省回填 1（v2 Pools.Ix 规则）
-  let w3 = batch.weight_signals
-    .iter()
-    .filter(s => s.target_record_id == "42087546390839299")
-    .collect()
-  assert_eq(w3.length(), 1)
-  assert_eq(w3[0].value, 1U)
   // 记录 4：底部
   assert_eq(
     batch.records[4].data.unwrap().appearance.unwrap().placement,

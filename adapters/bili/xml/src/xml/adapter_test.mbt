@@ -69,11 +69,8 @@ test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
   // 字幕池 → TAG_SUBTITLE
   let tags3 = batch.records[3].data.unwrap().classification.unwrap().tags
   assert_eq(tags3, [@v3.Tag::TAG_SUBTITLE])
-  // weight 信号
-  assert_eq(batch.weight_signals.length(), 6)
-  assert_eq(batch.weight_signals[0].value, 10U)
-  assert_eq(batch.weight_signals[0].algorithm_id, "dan_any.bili.convert")
-  assert_eq(batch.weight_signals[0].target_record_id, "4210753616")
+  // weight 由公式插件统一生成；adapter 不产出 WeightSignal
+  assert_eq(batch.weight_signals.length(), 0)
   // 扩展：origin_mode（原始 mode/pool）
   let ext_types0 : Array[String] = batch.origins[0].extensions
     .iter()
@@ -421,7 +418,7 @@ test "v1/v2 升级标记：导出时仅运行时检出有损的记录带显式 l
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
   // 干净行（EXACT_SEMANTIC）→ 直接还原，无标记
-  assert_true(out.contains("5.50000,1,25,16777215,1584268892,0,abc,111,5"))
+  assert_true(out.contains("5.50000,1,25,16777215,1584268892,0,abc,111,0"))
   assert_true(!out.contains("abc,111,5\" dan_any"))
   // 有损行（PARTIAL）→ dan_any="lossy" 显式标记
   assert_true(out.contains("dan_any=\"lossy\""))
@@ -675,4 +672,17 @@ test "导出/导入：文本内 CR 保真" {
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
   assert_true(out.contains("a&#13;b"))
+}
+
+///|
+test "XML 无 p8 权重段：合法输入，不产出信号扩展" {
+  let xml = "<?xml version=\"1.0\"?><i><chatserver>x</chatserver><chatid>1</chatid><d p=\"1,1,25,16777215,0,0,mid,dmid\">x</d></i>"
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(1L)
+  let batch = adapter.import_bytes(@utf8.encode(xml), idp)
+  assert_eq(batch.records.length(), 1)
+  let origins = batch.origins[0]
+  for ext in origins.extensions {
+    assert_true(ext.payload_type != @sem.BILI_EXT_SIGNALS)
+  }
 }

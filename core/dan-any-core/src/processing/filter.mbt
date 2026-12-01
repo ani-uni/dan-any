@@ -284,11 +284,11 @@ pub impl Filter for PlatformFilter with fn evaluate(self, record, ctx) {
 /// 有效权重下限过滤（无权重视为不满足）
 #derive(Eq, Debug)
 pub(all) struct WeightAtLeastFilter {
-  min_value : UInt32
+  min_value : Double
 }
 
 ///|
-pub fn WeightAtLeastFilter::new(min_value : UInt32) -> Self {
+pub fn WeightAtLeastFilter::new(min_value : Double) -> Self {
   { min_value, }
 }
 

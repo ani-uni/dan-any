@@ -42,7 +42,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
-      None => weight_by_record[s.target_record_id] = s.value
+      None => weight_by_record[s.target_record_id] = (s.value * 100.0).to_uint()
     }
   }
   let danmakus : Array[@danuniv1.Danmaku] = []

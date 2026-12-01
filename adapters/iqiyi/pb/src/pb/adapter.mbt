@@ -454,15 +454,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
       p2,
       p3,
     )
-    if score_level >= 1 && score_level <= 3 {
-      signals.push({
-        target_record_id: record_id,
-        value: weight.reinterpret_as_uint(),
-        algorithm_id: @sem.IQIYI_WEIGHT_ALGO,
-        algorithm_version: @sem.IQIYI_WEIGHT_ALGO_VERSION,
-        computed_at_ms: None,
-      })
-    }
+    ignore(weight)
     let extensions = build_origin_extensions(b, base_extensions)
     // tag 形如 "[7]"；必须带上分隔点，否则 "[7]" 会误命中 "[70].x" 这类前缀
     let tag_prefix = tag + "."

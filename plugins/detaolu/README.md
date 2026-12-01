@@ -19,6 +19,7 @@ API：`detaolu(batch, config, idp, created_at_ms) -> DetaoluOutcome`。返回的
 | | `blacklist` | 命中后直接丢弃并写入 `FilterDecision` |
 | | `cross_mode` | 为 false 时不同 placement 不合并 |
 | | `keep_whitelist_untouched` | 白名单记录是否保持原样（不合并） |
+| | `min_weight` / `weight_prefixes` | 可选低权重过滤阈值与参与决议的算法前缀；0 表示不启用 |
 | `DetaoluRegexRule` | `pattern` / `is_regex` | 规则文本与是否正则；当前按字面子串匹配 |
 | `DetaoluReport` | `input_count` / `kept_count` / `dropped_count` / `merged_count` | 输入、保留、删除、合并数 |
 | | `clusters` | 每个合并簇的统计 |

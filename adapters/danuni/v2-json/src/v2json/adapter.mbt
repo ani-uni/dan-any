@@ -12,7 +12,6 @@
 pub const DANUNI_V2_JSON_ID : String = "dan_any.adapter.danuni-v2-json"
 
 ///|
-const DANUNI_IMPORT_ALGO : String = "danuni.v2.import"
 
 ///|
 const ADAPTER_VERSION : String = "0.1.0"
@@ -401,18 +400,16 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
         },
       ],
     })
-    // ---- weight → WeightSignal（映射规范 §4）----
-    let weight = match map.get("weight") {
-      Some(@json.Json::Number(n, ..)) => n.to_uint()
-      _ => 0U
+    match map.get("weight") {
+      Some(@json.Json::Number(n, ..)) =>
+        extensions.push({
+          platform: soid_domain,
+          payload_type: "danuni.v2.signals",
+          version: 1U,
+          data: utf8(@json_ext.jobj([("weight", @json.Json::number(n))]).stringify()),
+        })
+      _ => ()
     }
-    signals.push({
-      target_record_id: record_id,
-      value: weight,
-      algorithm_id: DANUNI_IMPORT_ALGO,
-      algorithm_version: ADAPTER_VERSION,
-      computed_at_ms: None,
-    })
     index += 1
   }
   {

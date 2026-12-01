@@ -24,6 +24,8 @@ message DetaoluConfig {
   repeated DetaoluRegexRule blacklist = 9;
   bool cross_mode = 10;
   bool keep_whitelist_untouched = 11;
+  double min_weight = 12;
+  repeated string weight_prefixes = 13;
 }
 
 message DetaoluClusterStats {

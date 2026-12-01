@@ -18,7 +18,6 @@ const PB_COMMAND_ADAPTER_VERSION : String = "0.1.0"
 
 ///|
 /// v2 command 弹幕权重投影常量（对齐 v2 command-grpc.ts weight=11）
-const CMD_WEIGHT_V2 : UInt = 11U
 
 ///|
 #derive(Eq)
@@ -241,14 +240,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
       )
     }
     extensions.push(view_meta_ext)
-    // ---- weight（v2 command 投影常量 11，对齐 command-grpc.ts）----
-    signals.push({
-      target_record_id: record_id,
-      value: CMD_WEIGHT_V2,
-      algorithm_id: @sem.BILI_WEIGHT_ALGO,
-      algorithm_version: PB_COMMAND_ADAPTER_VERSION,
-      computed_at_ms: None,
-    })
     // ---- 来源 ----
     let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL

@@ -12,7 +12,8 @@
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter（`core/dan-any-converter`）。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
 - **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
-- **Detaolu 插件**：黑/白名单、时间窗相似聚类与代表记录（`plugins/detaolu`）。
+- **Detaolu 插件**：黑/白名单、时间窗相似聚类与代表记录，支持按权重过滤（`plugins/detaolu`）。
+- **权重公式插件**：从信号扩展按配置计算 0..1 权重（`plugins/weight-formula`）。
 - **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 
 支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立子包）；

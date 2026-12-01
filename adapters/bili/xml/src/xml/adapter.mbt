@@ -261,21 +261,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           None => ()
         }
         // 还原路径：p[8] 为导出填充（如 "0"）时不发信号——weight 是内嵌记录的 sidecar，不入内嵌
-        match pp.weight_s {
-          Some(w) =>
-            match seg_to_int(w) {
-              Some(v) if v > 0 =>
-                signals.push({
-                  target_record_id: record_id,
-                  value: v.reinterpret_as_uint(),
-                  algorithm_id: @sem.BILI_WEIGHT_ALGO,
-                  algorithm_version: XML_ADAPTER_VERSION,
-                  computed_at_ms: None,
-                })
-              _ => ()
-            }
-          None => ()
-        }
         origins.push({
           id: origin_id,
           platform: @sem.BILI_PLATFORM,
@@ -460,36 +445,23 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         @json_ext.jobj([("mode", jnum(mode)), ("pool", jnum(pool))]).stringify(),
       ),
     )
+    match pp.weight_s {
+      Some(w) => {
+        let weight_json = match seg_to_int(w) {
+          Some(v) => jnum(v)
+          None => @json.Json::string(w)
+        }
+        extensions.push(ext(
+          @sem.BILI_PLATFORM,
+          @sem.BILI_EXT_SIGNALS,
+          @json_ext.jobj([("weight", weight_json), ("weight_raw", @json.Json::string(w))]).stringify(),
+        ))
+      }
+      None => ()
+    }
     extensions.push(ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data))
     match upgrade_tip_ext {
       Some(t) => extensions.push(t)
-      None => ()
-    }
-    // ---- weight ----
-    match pp.weight_s {
-      Some(w) =>
-        match seg_to_int(w) {
-          Some(v) =>
-            if v >= 0 {
-              signals.push({
-                target_record_id: record_id,
-                value: v.reinterpret_as_uint(),
-                algorithm_id: @sem.BILI_WEIGHT_ALGO,
-                algorithm_version: XML_ADAPTER_VERSION,
-                computed_at_ms: None,
-              })
-            } else {
-              losses.push({
-                field_path: "\{tag}.p[8]",
-                reason: "weight 为负，信号未生成",
-              })
-            }
-          None =>
-            losses.push({
-              field_path: "\{tag}.p[8]",
-              reason: "weight 非法，信号未生成",
-            })
-        }
       None => ()
     }
     // ---- 来源 ----

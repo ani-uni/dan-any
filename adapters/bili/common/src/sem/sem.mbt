@@ -37,6 +37,10 @@ pub const BILI_EXT_RESTORED : String = "bili.restored_carrier"
 pub const BILI_WEIGHT_ALGO : String = "dan_any.bili.convert"
 
 ///|
+/// bili 原始权重/互动信号（weight / like_count / attr.high_like）
+pub const BILI_EXT_SIGNALS : String = "bili.signals"
+
+///|
 /// 线上 bili 颜色是 24 位 RGB（无 alpha）；v3 color_argb 是 0xAARRGGBB，
 /// 导入必须补 0xFF，否则渲染端会把所有弹幕当全透明。
 pub const BILI_OPAQUE_ALPHA : UInt32 = 4278190080U

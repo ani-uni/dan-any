@@ -183,15 +183,12 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
               )
             }
             extensions.push(seg_meta_ext)
-            // 还原路径：行 weight 为导出填充（=0）时不发信号——weight 是 sidecar，不入内嵌
             if e.weight > 0 {
-              signals.push({
-                target_record_id: record_id,
-                value: e.weight.reinterpret_as_uint(),
-                algorithm_id: @sem.BILI_WEIGHT_ALGO,
-                algorithm_version: PB_ADAPTER_VERSION,
-                computed_at_ms: None,
-              })
+              extensions.push(ext(
+                @sem.BILI_PLATFORM,
+                @sem.BILI_EXT_SIGNALS,
+                @json_ext.jobj([("weight", jnum(e.weight))]).stringify(),
+              ))
             }
             origins.push({
               id: origin_id,
@@ -377,22 +374,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       )
     }
     extensions.push(seg_meta_ext)
-    // ---- weight（pool=3 且缺省 → 1，v2 Pools.Ix 规则对齐）----
-    let mut wv = if e.weight >= 0 { e.weight.reinterpret_as_uint() } else { 0U }
-    if e.weight == 0 && e.pool == 3 {
-      wv = 1U
-      notes.push("\{tag} 指令池弹幕 weight 缺省回填 1（v2 Pools.Ix 规则）")
-    }
-    if e.weight < 0 {
-      losses.push({ field_path: "\{tag}.weight", reason: "weight 为负，信号值按 0 处理", })
-    }
-    signals.push({
-      target_record_id: record_id,
-      value: wv,
-      algorithm_id: @sem.BILI_WEIGHT_ALGO,
-      algorithm_version: PB_ADAPTER_VERSION,
-      computed_at_ms: None,
-    })
     // ---- 来源 ----
     let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL
