@@ -3,6 +3,7 @@ members = [
   "generated/dan-any-proto",
   "core/dan-any-core",
   "core/dan-any-converter",
+  "plugins/curation",
   "bindings/abi",
   "bindings/wasm",
   "bindings/wasm-gc",
