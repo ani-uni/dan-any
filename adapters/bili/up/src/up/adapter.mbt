@@ -372,5 +372,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliUpAdapter with fn import_bytes(
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
+    relations: [],
+    merge_groups: [],
   }
 }

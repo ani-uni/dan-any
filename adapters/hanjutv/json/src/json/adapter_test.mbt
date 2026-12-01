@@ -554,6 +554,8 @@ test "跨格式记录内嵌 dan_any（无损往返）" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = export_text(batch)
   assert_true(out.contains("\"dan_any\":"))
@@ -746,6 +748,8 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let once = export_text(batch)
   let back = import_text(once)
@@ -824,6 +828,8 @@ test "原生记录判定要求 hanjutv.json 格式（不误收同平台其它格
     attachments: b.attachments,
     preservation: b.preservation,
     weight_signals: b.weight_signals,
+    relations: [],
+    merge_groups: [],
   }
   let out = export_text(batch)
   assert_true(out.contains("\"dan_any\":"))

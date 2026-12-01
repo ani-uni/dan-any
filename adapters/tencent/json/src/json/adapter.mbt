@@ -457,6 +457,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       ],
       preservation: Some({ field_losses: [], note: Some(notes.join("\n")) }),
       weight_signals: [],
+      relations: [],
+      merge_groups: [],
     }
   }
   let items = match root_map.get("barrage_list") {
@@ -582,6 +584,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
 }
 

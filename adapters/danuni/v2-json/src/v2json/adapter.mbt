@@ -419,6 +419,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
+    relations: [],
+    merge_groups: [],
   }
 }
 

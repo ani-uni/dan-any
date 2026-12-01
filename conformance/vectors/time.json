@@ -1,0 +1,27 @@
+{
+  "spec": "decimal seconds -> milliseconds; exact decimal parse, round half away from zero; invalid -> null",
+  "cases": [
+    { "input": "0", "ms": 0 },
+    { "input": "1", "ms": 1000 },
+    { "input": "1.5", "ms": 1500 },
+    { "input": "12.345", "ms": 12345 },
+    { "input": "123456789", "ms": 123456789000 },
+    { "input": "1.0005", "ms": 1001 },
+    { "input": "1.0006", "ms": 1001 },
+    { "input": "1.0004999", "ms": 1000 },
+    { "input": "0.0005", "ms": 1 },
+    { "input": "0.0004999", "ms": 0 },
+    { "input": "12.3456", "ms": 12346 },
+    { "input": "0.9999999", "ms": 1000 },
+    { "input": "9223372036854775807", "ms": null },
+    { "input": "9223372036854776", "ms": null },
+    { "input": "-1", "ms": null },
+    { "input": "1e3", "ms": null },
+    { "input": "1.", "ms": null },
+    { "input": ".5", "ms": null },
+    { "input": " 1", "ms": null },
+    { "input": "1 ", "ms": null },
+    { "input": "1.2.3", "ms": null },
+    { "input": "", "ms": null }
+  ]
+}

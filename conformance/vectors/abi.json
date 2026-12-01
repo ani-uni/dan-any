@@ -1,0 +1,26 @@
+{
+  "abi_version": 1,
+  "proto": "proto/dan_any/abi/v1/abi.proto",
+  "status_codes": {
+    "OK": 0,
+    "VALIDATION_ISSUES": 1,
+    "REQUEST_DECODE_ERROR": -1,
+    "BATCH_DECODE_ERROR": -2,
+    "UNSUPPORTED_OP": -3,
+    "INTERNAL_ERROR": -4
+  },
+  "transport_status": {
+    "OK": 0,
+    "FAILED": -1
+  },
+  "ops": ["OP_ECHO", "OP_VALIDATE", "OP_DEDUPE", "OP_MERGE", "OP_SIMILAR"],
+  "exports": [
+    "dan_any_abi_version",
+    "dan_any_alloc",
+    "dan_any_input_write_byte",
+    "dan_any_process",
+    "dan_any_result_len",
+    "dan_any_result_read_byte",
+    "dan_any_release"
+  ]
+}

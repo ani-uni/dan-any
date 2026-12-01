@@ -97,6 +97,8 @@ fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
 }
 

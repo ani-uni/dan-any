@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+// dan-any ABI v1（计划 §7）：JS 与 WASM 绑定共用的请求/响应协议。
+// 宿主把 Request 编码为二进制交给绑定，绑定返回 Response 二进制；
+// 业务状态在 Response.status，传输层不抛异常（WASM 侧以标量状态码返回）。
+package dan_any.abi.v1;
+
+// 操作类型
+enum Op {
+  OP_UNSPECIFIED = 0;
+  OP_ECHO = 1;     // ImportBatch 解码 → 重编码（codec 往返，conformance 用）
+  OP_VALIDATE = 2; // 校验全部记录（问题写入 errors）
+  OP_DEDUPE = 3;   // 精确去重标注（relations 追加，origins 合并视图）
+  OP_MERGE = 4;    // v2 语义合并（返回合并视图 + merge_groups + relations）
+  OP_SIMILAR = 5;  // 相似关系标注（relations 追加）
+}
+
+// 请求
+message Request {
+  Op op = 1;
+  bytes batch = 2;                   // dan_any.v3.ImportBatch 编码
+  optional uint32 lifetime_ms = 3;   // OP_MERGE：合并时间窗（0 = 不合并）
+  optional double threshold = 4;     // OP_SIMILAR：置信度阈值（缺省 0.75）
+  optional uint64 created_at_ms = 5; // 过程元数据；OP_MERGE 同时作为 UUIDv7 时间种子
+}
+
+// 响应
+// status：0 = OK；1 = VALIDATION_ISSUES；-1 = REQUEST_DECODE_ERROR；
+//         -2 = BATCH_DECODE_ERROR；-3 = UNSUPPORTED_OP；-4 = INTERNAL_ERROR
+message Response {
+  int32 status = 1;
+  optional bytes batch = 2;   // 结果 ImportBatch（ECHO/DEDUPE/MERGE/SIMILAR）
+  repeated string errors = 3; // OP_VALIDATE 的问题（"record_id: CODE@path: message"）
+  optional string error = 4;  // 传输/解码/内部错误说明
+}

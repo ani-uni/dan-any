@@ -292,6 +292,8 @@ test "导出：无字号/倒序/时间形态 + SCROLL_LTR 折叠为 0" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = transformer.export_bytes(manual)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()), preserve_number_repr=true)
@@ -382,6 +384,8 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let adapter : &@adapter_api.DanmakuAdapter = @json.DplayerJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(

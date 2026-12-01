@@ -311,6 +311,8 @@ pub fn map_batch_import(
     attachments: batch.attachments,
     preservation,
     weight_signals: batch.weight_signals.map(s => map_signal(s, true)),
+    relations: [],
+    merge_groups: [],
   }
 }
 
@@ -326,6 +328,8 @@ pub fn map_batch_export(batch : @v3.ImportBatch) -> @v3.ImportBatch raise {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: batch.weight_signals,
+    relations: [],
+    merge_groups: [],
   }
 }
 

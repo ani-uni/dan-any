@@ -109,6 +109,8 @@ fn sample_bundle() -> @v3.DanmakuBundle {
         computed_at_ms: Some(1764312000000UL),
       },
     ],
+    relations: [],
+    merge_groups: [],
   }
 }
 
@@ -137,6 +139,8 @@ test "ImportBatch 往返（Adapter 产物形态，含 PreservationReport）" {
       note: Some("秒级发送时间归一为 Timestamp(nanos=0)"),
     }),
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let buf : @buffer.Buffer = Buffer()
   batch.write(buf)

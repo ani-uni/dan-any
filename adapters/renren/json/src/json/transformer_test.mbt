@@ -120,6 +120,8 @@ test "删除全部记录后导出空数组，不复活原始附件" {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   assert_eq(texport(filtered), "[]")
 }
@@ -166,6 +168,8 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(stripped)
   assert_true(out.contains("dan_any"))
@@ -203,6 +207,8 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(batch)
   assert_true(out.contains("\"p\":\"5.000,1,25,255,0,0,u1,foreign-1,0,0,0\""))

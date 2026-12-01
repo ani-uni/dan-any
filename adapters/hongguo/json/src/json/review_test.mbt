@@ -62,6 +62,8 @@ test "原生 Web item 编辑正文后导出写新正文（不回放旧 raw）" {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: batch.weight_signals,
+    relations: [],
+    merge_groups: [],
   }
   let out = review_export(edited)
   assert_true(out.contains("编辑后的正文"))
@@ -95,6 +97,8 @@ test "App 原生 item 编辑时间后导出写新 offset_time" {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: batch.weight_signals,
+    relations: [],
+    merge_groups: [],
   }
   let out = review_export(edited)
   assert_true(out.contains("\"offset_time\":99999"))
@@ -125,6 +129,8 @@ test "原生 origin 但 raw 缺失：退回官方键序重建（不伪造字段�
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = review_export(naked)
   for key in ["\"offset_time\"", "\"offset_time_ms\"", "\"id\"", "\"content\""] {

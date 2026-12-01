@@ -306,6 +306,8 @@ test "反向转换器：无来源记录 → Embed 内嵌，重导入无损还原
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = (@adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), orphan))
   let text = @utf8.decode(out.clamped_view())
@@ -339,6 +341,8 @@ test "反向转换器：Lossy 模式 → 产物带 lossy 标记，重导入被�
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
     MgtvJsonTransformer::with_options(@sem.MgtvEmbedMode::Lossy),
@@ -366,6 +370,8 @@ test "导出：空 batch 产出合法空信封" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = @utf8.decode(
     (@adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), empty)).clamped_view(),
@@ -541,6 +547,8 @@ test "回归：Embed 记录二次导出仍保留 TAG_ADVANCED（不降级为普�
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(
     MgtvJsonTransformer::new(), orphan,

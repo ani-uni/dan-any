@@ -90,6 +90,8 @@ test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t = BstarPbTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -127,6 +129,8 @@ test "Lossy 策略：重导入被拒绝" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t = BstarPbTransformer::with_options(true, BstarEmbedMode::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -165,6 +169,8 @@ test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" 
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t = BstarPbTransformer::new()
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(t, batch)

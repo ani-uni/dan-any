@@ -256,6 +256,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       ],
       preservation: Some({ field_losses: [], note: Some(notes.join("\n")) }),
       weight_signals: [],
+      relations: [],
+      merge_groups: [],
     }
   }
   let source_media : @v3.MediaIdentifier = {
@@ -355,6 +357,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
 }
 

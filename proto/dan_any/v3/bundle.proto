@@ -32,6 +32,10 @@ message DanmakuBundle {
   repeated OriginLink origin_links = 4;
   repeated BlobAttachment attachments = 5;
   repeated WeightSignal weight_signals = 6;
+  // 处理标注（P4，2026-12-01）：去重/相似/衍生/交互关系。
+  // 关系是标注而非语义，不参与 Semantic Digest；不物理删除记录。
+  repeated DanmakuRelation relations = 7;
+  repeated MergeGroup merge_groups = 8;
 }
 
 // Adapter 导入产物（计划 §6.3）：标准记录、来源、关联、Blob 引用与保真报告。
@@ -43,4 +47,6 @@ message ImportBatch {
   repeated BlobAttachment attachments = 4;
   PreservationReport preservation = 5;
   repeated WeightSignal weight_signals = 6; // v2 weight 等平台分数的落点（2026-11-28 P3 增加）
+  repeated DanmakuRelation relations = 7;   // P4：处理标注（Adapter 导入时为空）
+  repeated MergeGroup merge_groups = 8;     // P4：merge 操作记录（Adapter 导入时为空）
 }

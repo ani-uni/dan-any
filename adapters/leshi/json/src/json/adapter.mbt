@@ -486,6 +486,8 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
 }
 

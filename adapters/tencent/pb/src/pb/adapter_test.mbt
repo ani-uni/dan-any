@@ -117,6 +117,8 @@ test "回归 I1：PB 缺 time 不伪造 0" {
     attachments: src.attachments,
     preservation: src.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t : &@adapter_api.DanmakuTransformer = TencentPbTransformer::new()
   let out = t.export_bytes(batch)
@@ -318,6 +320,8 @@ test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
     attachments: src.attachments,
     preservation: src.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t : &@adapter_api.DanmakuTransformer = TencentPbTransformer::new()
   let out = t.export_bytes(batch)
@@ -343,6 +347,8 @@ test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
     attachments: src.attachments,
     preservation: src.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let t : &@adapter_api.DanmakuTransformer = TencentPbTransformer::with_options(
     @sem.TencentEmbedMode::Lossy,

@@ -135,6 +135,8 @@ test "export：无 animeko 来源 → 内嵌载体" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let items = items_in(export_of(foreign, @sem.AnimekoEmbedMode::Embed))
   for item in items {
@@ -155,6 +157,8 @@ test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = export_of(foreign, @sem.AnimekoEmbedMode::Lossy)
   let items = items_in(out)

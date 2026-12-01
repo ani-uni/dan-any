@@ -128,6 +128,8 @@ test "export：无来源记录 Embed → dan_any 内嵌可无损还原" {
     attachments: b1.attachments,
     preservation: b1.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = export_of(orphan, @sem.YoukuEmbedMode::Embed)
   let arr = items_in(out)
@@ -153,6 +155,8 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
     attachments: b1.attachments,
     preservation: b1.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = export_of(orphan, @sem.YoukuEmbedMode::Lossy)
   let arr = items_in(out)
@@ -219,6 +223,8 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
@@ -268,6 +274,8 @@ test "回归 C1：跨格式 origin 必须写 dan_any 载体（不能当原生 yo
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }

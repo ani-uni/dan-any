@@ -1,0 +1,9 @@
+import {
+  "ani-uni/dan-any-proto/dan_any/abi/v1" @abiv1,
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-core/processing" @processing,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-core/validation" @validation,
+  "moonbitlang/protobuf" @lib,
+  "moonbitlang/core/buffer" @buffer,
+}

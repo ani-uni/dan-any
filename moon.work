@@ -1,7 +1,9 @@
 members = [
   "generated/dan-any-proto",
   "core/dan-any-core",
+  "bindings/abi",
   "bindings/wasm",
+  "bindings/js",
   "utils/adapter-common",
   "adapters/danuni/common",
   "adapters/danuni/v2-json",
@@ -18,6 +20,8 @@ members = [
   "adapters/baha/json",
   "adapters/dplayer/common",
   "adapters/dplayer/json",
+  "adapters/vod/common",
+  "adapters/vod/json",
   "adapters/artplayer/common",
   "adapters/artplayer/json",
   "adapters/iqiyi/common",
@@ -56,3 +60,4 @@ members = [
   "adapters/xigua/pb",
   "adapters/bstar/pb",
 ]
+

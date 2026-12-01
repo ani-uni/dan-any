@@ -1,0 +1,55 @@
+// <平台> <格式> 适配器（dan-any v3 独立包模板）。
+// 字段映射表（填写后删除本提示）：
+// | 平台字段 | v3 去向 |
+// |---|---|
+// | ... | ... |
+
+const ADAPTER_ID : String = "dan_any.adapter.<platform>-<format>"
+const ADAPTER_VERSION : String = "0.1.0"
+
+///|
+pub struct MyAdapter {}
+
+///|
+pub fn MyAdapter::new() -> Self {
+  {}
+}
+
+///| 元信息
+pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn info(self) {
+  {
+    id: ADAPTER_ID,
+    version: ADAPTER_VERSION,
+    format: "<platform>.<format>",
+  }
+}
+
+///| 格式检测（宽松但避免误判；命中仍须真正解析）
+pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn detect(
+  self,
+  bytes : Bytes,
+) -> Bool {
+  // TODO: 结构特征检查（不要只看“能解码”）
+  ignore(bytes)
+  false
+}
+
+///| 导入：原始字节 → ImportBatch
+pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn import_bytes(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.ImportBatch raise {
+  ignore(idp)
+  // TODO:
+  // 1. 解析 bytes；失败 → raise @adapter_api.AdapterError::MalformedInput("...")
+  // 2. 每条记录：
+  //    - 标准语义（time/content/appearance/classification/author/send_time）
+  //    - content_digest = @digest.semantic_digest(data)
+  //    - 原始字段进 OriginRecord.extensions（payload_type = "<platform>.<name>"）
+  //    - 原始字节内嵌 attachments（EXACT_BYTE）+ locator
+  //    - weight → WeightSignal
+  //    - 记录必须通过 @validation.validate_record
+  // 3. 返回 ImportBatch
+  raise @adapter_api.AdapterError::UnsupportedFormat
+}

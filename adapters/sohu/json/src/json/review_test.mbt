@@ -76,6 +76,8 @@ test "多分片合并：Ordinal 冲突不丢记录" {
     attachments,
     preservation: a.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(combined)
   let b2 = import_text(out)
@@ -98,6 +100,8 @@ test "dfopt.c 非白：跨格式白色记录显式写 c，不写 df" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(naked)
   assert_true(out.contains("\"dfopt\":{\"c\":\"16711680\""))
@@ -140,6 +144,8 @@ test "原生 origin 但 raw 缺失：退回 15 键重建" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(batch)
   // 15 键齐全（重建路径），正文与时间保留

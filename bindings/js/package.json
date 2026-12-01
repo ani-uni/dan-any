@@ -1,0 +1,21 @@
+{
+  "name": "@dan-uni/dan-any",
+  "version": "3.0.0-alpha.0",
+  "description": "dan-any v3 core (ABI v1): danmaku data model & processing, protobuf binary in/out",
+  "type": "module",
+  "main": "./dist/api.js",
+  "types": "./dist/api.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/api.d.ts",
+      "import": "./dist/api.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "license": "LGPL-3.0-or-later"
+}

@@ -88,6 +88,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
     attachments: bundle.attachments,
     preservation: None, // v3 原生数据的保真信息已在 OriginRecord 内
     weight_signals: bundle.weight_signals,
+    relations: bundle.relations,
+    merge_groups: bundle.merge_groups,
   }
 }
 
@@ -126,6 +128,8 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn e
     origin_links: batch.origin_links,
     attachments: batch.attachments,
     weight_signals: batch.weight_signals,
+    relations: batch.relations,
+    merge_groups: batch.merge_groups,
   }
   let buf : @buffer.Buffer = Buffer()
   bundle.write(buf)

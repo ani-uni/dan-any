@@ -61,6 +61,8 @@ test "OriginID：平台标识规范化（大小写/空白）结果一致" {
   let a = origin_id_v1(" Bilibili ", danmaku_id="123")
   let b = origin_id_v1("bilibili", danmaku_id="123")
   assert_eq(a, b)
+  // 固定向量（conformance/vectors/origin_id.json 的 platform-normalized 用例）
+  assert_eq(a, "739326fa5c6adea14f0a9c34f6b1efb06cce0de9ef5ceb0f966be0aec9cb7e3f")
 }
 
 ///|
@@ -68,6 +70,8 @@ test "OriginID：不同 domain 不冲突" {
   let a = origin_id_v1("bilibili", danmaku_id="123")
   let b = origin_id_v1("youku", danmaku_id="123")
   assert_not_eq(a, b)
+  // 固定向量（conformance/vectors/origin_id.json 的 different-domain 用例）
+  assert_eq(b, "7fb05975fd507b5cfab07b91059ca99ed50adda565338749177a8b25554a5b93")
 }
 
 ///|

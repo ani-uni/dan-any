@@ -2,15 +2,40 @@
 
 ///|
 test "v3 bundle 导入导出直通 + 验证闸门" {
-  // 构造 bundle（复用 v2json 导入产物 → v3 transformer 导出）
-  let v2_bytes = utf8_of(
-    "[{\"SOID\":\"123456@bili\",\"progress\":65000,\"mode\":0,\"fontsize\":25,\"color\":16777215,\"senderID\":\"midhash-x@bili\",\"content\":\"v3 直通\",\"ctime\":\"2023-01-01T12:00:00.000Z\",\"weight\":8,\"pool\":1,\"attr\":[\"Protect\"],\"platform\":\"bili\",\"DMID\":\"rec-v3-1\"}]",
-  )
-  let v2a : &@adapter_api.DanmakuAdapter = @v2json.DanuniV2JsonAdapter::new()
+  // 手工构造 ImportBatch（不依赖其它 adapter 模块）
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
   )
-  let batch = v2a.import_bytes(v2_bytes, idp)
+  let record : @v3.DanmakuRecord = {
+    id: "rec-v3-1",
+    data: Some({
+      time: Some({ position_ms: 65000U, duration_ms: None }),
+      author: Some({ id: Some({ domain: "bili", id: "midhash-x" }) }),
+      classification: Some({ tags: [@v3.Tag::TAG_SUBTITLE, @v3.Tag::TAG_PROTECTED] }),
+      appearance: Some({ placement: @v3.PLACEMENT_SCROLL_RTL, font: None }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text("v3 直通") }),
+      send_time: None,
+    }),
+    content_digest: Some({ algorithm: "sha256", value: Bytes::make(32, b'\x01') }),
+  }
+  let batch : @v3.ImportBatch = {
+    records: [record],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [
+      {
+        target_record_id: "rec-v3-1",
+        value: 8U,
+        algorithm_id: "dan_any.test",
+        algorithm_version: "1",
+        computed_at_ms: None,
+      },
+    ],
+    relations: [],
+    merge_groups: [],
+  }
   let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
   let bundle_bytes = v3t.export_bytes(batch)
   // bundle → ImportBatch
@@ -48,6 +73,8 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let bad_bundle = v3t.export_bytes(bad_batch)
   let result : Result[@v3.ImportBatch, Error] = Ok(
@@ -59,11 +86,6 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
 }
 
 ///|
-fn utf8_of(s : String) -> Bytes {
-  @utf8.encode(s)
-}
-
-///|
 test "不支持的 format_version 显式拒绝（未发布阶段不做版本兼容）" {
   let bundle : @v3.DanmakuBundle = {
     header: Some({ format_version: 2U, title: None, media: [] }),
@@ -72,6 +94,8 @@ test "不支持的 format_version 显式拒绝（未发布阶段不做版本兼�
     origin_links: [],
     attachments: [],
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let buf = @buffer.Buffer()
   bundle.write(buf)

@@ -248,6 +248,8 @@ fn foreign_batch() -> @v3.ImportBatch raise {
     attachments: [],
     preservation: None,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
 }
 

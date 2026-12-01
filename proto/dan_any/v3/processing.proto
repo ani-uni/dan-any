@@ -31,7 +31,37 @@ message DanmakuRelation {
 message WeightSignal {
   string target_record_id = 1;
   uint32 value = 2;                   // 文档化尺度（v1 沿用 bili 参照 0-12，高=更显著）
-  string algorithm_id = 3;            // 如 "dan_any.bili-convert" / "danuni.feedback" / "danuni.ml"
+  string algorithm_id = 3;            // 如 "dan_any.bili.convert" / "danuni.feedback" / "danuni.ml"
   string algorithm_version = 4;
   optional uint64 computed_at_ms = 5; // 过程元数据
+}
+
+// 合并组（P4，2026-12-01）：记录一次 merge 操作的参与者与统计。
+// 合并产物是派生记录（非导入），通过 DanmakuRelation(RELATION_DERIVED) 指向成员；
+// 本消息保存 v2 extra.danuni.merge 的兼容统计。不参与 Semantic Digest。
+message MergeGroup {
+  string merged_record_id = 1;      // 合并产物记录 id
+  repeated string member_ids = 2;   // 参与合并的原始记录（按合并输入顺序）
+  repeated string senders = 3;      // 去重后的发送者标识（"id@domain"，v2 merge.senders 语义）
+  uint32 member_count = 4;          // 成员数（v2 merge.count）
+  uint32 duration_ms = 5;           // 末成员 position - 首成员 position（v2 merge.duration）
+  string algorithm_id = 6;          // "dan_any.processing.merge"
+  string algorithm_version = 7;
+}
+
+// 过滤决策（P4）：单条记录的保留/丢弃与命中的规则。不物理删除记录。
+message FilterDecision {
+  string record_id = 1;
+  bool kept = 2;
+  optional string rule_id = 3; // 导致丢弃的规则 id（kept=true 时缺省）
+  optional string reason = 4;
+}
+
+// 过滤报告（P4）：一次过滤操作的完整决策与算法标识。
+message FilterReport {
+  repeated FilterDecision decisions = 1;
+  string algorithm_id = 2;
+  string algorithm_version = 3;
+  uint32 kept_count = 4;
+  uint32 dropped_count = 5;
 }

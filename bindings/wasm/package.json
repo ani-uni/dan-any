@@ -1,0 +1,17 @@
+{
+  "name": "@dan-uni/dan-any-wasm",
+  "version": "3.0.0-alpha.0",
+  "description": "dan-any v3 core as WebAssembly (ABI v1) with loader",
+  "type": "module",
+  "exports": {
+    "./loader": "./loader.mjs",
+    "./dan-any.wasm": "./dist/dan-any.wasm"
+  },
+  "files": [
+    "dist",
+    "loader.mjs",
+    "ABI.md"
+  ],
+  "sideEffects": false,
+  "license": "LGPL-3.0-or-later"
+}

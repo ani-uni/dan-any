@@ -145,6 +145,8 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
     attachments: batch.attachments,
     preservation: batch.preservation,
     weight_signals: [],
+    relations: [],
+    merge_groups: [],
   }
   let out = texport(stripped)
   assert_true(out.contains("dan_any"))

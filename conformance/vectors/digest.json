@@ -1,0 +1,56 @@
+{
+  "spec": "dan_any:content:v1",
+  "description": "Semantic Digest v1 固定向量。输入为语义字段投影（见 core/dan-any-core/src/digest/semantic.mbt 头注释）；tags 输入故意乱序以验证规范化排序。",
+  "cases": [
+    {
+      "name": "min",
+      "input": {
+        "position_ms": 1000,
+        "duration_ms": null,
+        "author": null,
+        "placement": 0,
+        "font": null,
+        "gradient": null,
+        "tags": [],
+        "content": { "kind": "text", "text": "hi" },
+        "send_time": null
+      },
+      "sha256": "b53616f9e9d58f57b8df62e2174ce11dbef213d38f0ea318ad63ec4682a34489"
+    },
+    {
+      "name": "full",
+      "input": {
+        "position_ms": 123456,
+        "duration_ms": 4000,
+        "author": { "domain": "bili", "id": "midhash-x" },
+        "placement": 2,
+        "font": { "size_px": 25, "color_argb": 16777215, "opacity": 80, "bold": true },
+        "gradient": null,
+        "tags": [2, 1],
+        "content": { "kind": "text", "text": "你好弹幕" },
+        "send_time": { "seconds": 1764312000, "nanos": 0 }
+      },
+      "sha256": "95cee39c461d7f108d6815d1c2c8c0013c9e1e4a2edba98b9ae0d8303cee549c"
+    },
+    {
+      "name": "gradient",
+      "input": {
+        "position_ms": 1000,
+        "duration_ms": null,
+        "author": null,
+        "placement": 1,
+        "font": { "color_argb": 4294901760 },
+        "gradient": {
+          "stops": [
+            { "color_argb": 4294901760 },
+            { "color_argb": 4278190335 }
+          ]
+        },
+        "tags": [],
+        "content": { "kind": "text", "text": "hi" },
+        "send_time": null
+      },
+      "sha256": "b70b87a9d9348b5d66cf2a88c6a7ff41bb52195b6d5cd82181471d3e6d19e43f"
+    }
+  ]
+}

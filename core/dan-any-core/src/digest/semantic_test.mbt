@@ -188,6 +188,11 @@ test "Semantic Digest：gradient 参与摘要（缺失与设置均显式编码�
   )
   let dg = semantic_digest(with_grad).value
   assert_true(dg != semantic_digest(base).value)
+  // 固定向量（conformance/vectors/digest.json 的 gradient 用例）
+  assert_eq(
+    hex_of(dg),
+    "b70b87a9d9348b5d66cf2a88c6a7ff41bb52195b6d5cd82181471d3e6d19e43f",
+  )
   // 改一个色标 → digest 变化
   let changed : @v3.Danmaku = {
     ..with_grad,

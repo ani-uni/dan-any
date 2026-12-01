@@ -1,0 +1,39 @@
+{
+  "spec": "dan_any:origin:v1 = sha256(prefix + len-prefixed(platform_normalized, danmaku_id, media_id, author_id)); platform = trim + ASCII lower",
+  "cases": [
+    {
+      "name": "bilibili-full",
+      "input": {
+        "platform": "bilibili",
+        "media_id": "BV1xx411c7mD",
+        "danmaku_id": "123456789",
+        "author_id": "midhash-abc"
+      },
+      "id": "6fb82b6cac5cd81a827d7166ace885912f7bbea47974c43c4d2b4548ff53e148"
+    },
+    {
+      "name": "platform-normalized",
+      "input": {
+        "platform": " Bilibili ",
+        "danmaku_id": "123"
+      },
+      "id": "739326fa5c6adea14f0a9c34f6b1efb06cce0de9ef5ceb0f966be0aec9cb7e3f"
+    },
+    {
+      "name": "platform-lower",
+      "input": {
+        "platform": "bilibili",
+        "danmaku_id": "123"
+      },
+      "id": "739326fa5c6adea14f0a9c34f6b1efb06cce0de9ef5ceb0f966be0aec9cb7e3f"
+    },
+    {
+      "name": "different-domain",
+      "input": {
+        "platform": "youku",
+        "danmaku_id": "123"
+      },
+      "id": "7fb05975fd507b5cfab07b91059ca99ed50adda565338749177a8b25554a5b93"
+    }
+  ]
+}

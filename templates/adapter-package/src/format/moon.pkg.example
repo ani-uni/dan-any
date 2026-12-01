@@ -1,0 +1,11 @@
+import {
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-core/adapter_api" @adapter_api,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-core/digest" @digest,
+  "ani-uni/dan-any-core/validation" @validation,
+  "ani-uni/dan-any-core/time" @time,
+  "moonbitlang/protobuf" @lib,
+  "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}
