@@ -28,7 +28,7 @@ pub fn parse_json_opt(bytes : Bytes) -> @jsonlib.Json? {
 ///|
 /// 键值对数组 → JSON 对象（保序；转调 core json_ext.jobj）
 pub fn obj_of(pairs : Array[(String, @jsonlib.Json)]) -> @jsonlib.Json {
-  let m : Map[String, @jsonlib.Json] = Map::new()
+  let m : Map[String, @jsonlib.Json] = Map([])
   for pair in pairs {
     m[pair.0] = pair.1
   }

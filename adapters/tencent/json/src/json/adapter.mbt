@@ -74,19 +74,15 @@ fn jnum(n : Int) -> @jsonlib.Json {
 }
 
 ///|
-fn jnum64(n : Int64) -> @jsonlib.Json {
-  @jsonlib.Json::number(n.to_double())
-}
-
-///|
 /// 元信息
 pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: TENCENT_JSON_ID,
     version: TENCENT_JSON_ADAPTER_VERSION,
-    format: "tencent.json",
+    platform: "tencent", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -101,6 +97,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Object(root) =>
@@ -184,7 +181,7 @@ fn jfloat_opt(m : Map[String, @jsonlib.Json], key : String) -> Double? {
 /// 字符串 → Double（只在整串确实是一个数字时成功）
 fn try_parse_number(s : String) -> Double? {
   let r : Result[Double?, Error] = try Ok(
-    match @jsonlib.parse(s.trim().to_string()) {
+    match @jsonlib.parse(s.trim().to_owned()) {
       @jsonlib.Json::Number(d, ..) => {
         let out : Double? = Some(d)
         out
@@ -214,19 +211,6 @@ fn push_if_num(pairs : Array[(String, @jsonlib.Json)], key : String, v : Int?) -
 
 ///|
 /// 只在值非零时写入 Int64
-fn push_if_num64(
-  pairs : Array[(String, @jsonlib.Json)],
-  key : String,
-  v : Int64?,
-) -> Unit {
-  match v {
-    Some(x) =>
-      if x != 0L {
-        pairs.push((key, jnum64(x)))
-      }
-    None => ()
-  }
-}
 
 ///|
 /// 只在字符串非空时写入
@@ -276,7 +260,7 @@ fn push_raw(
 
 ///|
 /// `content_style` 解析结果
-struct SpotStyle {
+priv struct SpotStyle {
   /// 主色（gradient_colors[0] 或 color 兜底）
   primary : String
   /// gradient_colors（原始 2 元素，可缺）
@@ -348,7 +332,7 @@ fn parse_content_style(s : String) -> SpotStyle? {
 
 ///|
 /// 单条弹幕的导入结果（records / origins / links 各一条）
-struct ImportedOne {
+priv struct ImportedOne {
   record : @v3.DanmakuRecord
   origin : @v3.OriginRecord
   link : @v3.OriginLink
@@ -453,7 +437,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       origins: [origin],
       origin_links: [],
       attachments: [
-        { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+        { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
       ],
       preservation: Some({ field_losses: [], note: Some(notes.join("\n")) }),
       weight_signals: [],
@@ -580,7 +564,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
@@ -600,7 +584,7 @@ fn restored_one(
   source_media : @v3.MediaIdentifier,
   upgrade_tip_ext : @v3.ExtensionPayload?,
   losses : Array[@v3.FieldLoss],
-) -> (@v3.OriginRecord, @v3.OriginLink) raise {
+) -> (@v3.OriginRecord, @v3.OriginLink) {
   let id_str = match json_to_int64(map.get("id")) {
     Some(v) => v.to_string()
     None => ""
@@ -659,7 +643,7 @@ fn restored_one(
       {
         origin_id,
         locator: Some({
-          locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+          locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
         }),
         raw: None,
       },
@@ -721,7 +705,7 @@ fn import_native(
   source_media : @v3.MediaIdentifier,
   upgrade_tip_ext : @v3.ExtensionPayload?,
   losses : Array[@v3.FieldLoss],
-) -> ImportedOne? raise {
+) -> ImportedOne? {
   // ---- 内容（空文本跳过）----
   let content = match jstr_opt(map, "content") {
     Some(s) => s
@@ -926,7 +910,7 @@ fn import_native(
       {
         origin_id,
         locator: Some({
-          locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+          locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
         }),
         raw: None,
       },

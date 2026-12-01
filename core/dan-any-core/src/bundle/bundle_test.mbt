@@ -158,13 +158,13 @@ test "附件校验约定：sha256(data) 必须与附件头一致（读取方职�
   let digest = @crypto.sha256(att.data)
   let att2 : @v3.BlobAttachment = {
     ..att,
-    sha256: Bytes::from_fixedarray(digest),
+    sha256: Bytes::from_array(digest),
   }
   let bundle2 : @v3.DanmakuBundle = { ..bundle, attachments: [att2], }
   let decoded = decode_bundle(encode_bundle(bundle2))
   // 读取方校验：sha256(data) == 头中身份
   let recomputed = @crypto.sha256(decoded.attachments[0].data)
-  assert_eq(Bytes::from_fixedarray(recomputed), decoded.attachments[0].sha256)
+  assert_eq(Bytes::from_array(recomputed), decoded.attachments[0].sha256)
 }
 
 ///|
@@ -197,8 +197,8 @@ test "RecordLocator byte_range 定位往返（uint64）" {
   let decoded = @v3.OriginLink::read(
     @lib.BytesReader::from_bytes(buf.to_bytes()),
   )
-  guard decoded.origins[0].locator is Some(loc)
-  guard loc.locator is @v3.RecordLocator_Locator::ByteRange(rng)
+  guard! decoded.origins[0].locator is Some(loc)
+  guard! loc.locator is @v3.RecordLocator_Locator::ByteRange(rng)
   assert_eq(rng.offset, 128UL)
   assert_eq(rng.length, 256UL)
 }

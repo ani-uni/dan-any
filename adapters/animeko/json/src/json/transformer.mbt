@@ -26,7 +26,7 @@ pub const ANIMEKO_JSON_TRANSFORMER_ID : String = "dan_any.transformer.animeko-js
 const ANIMEKO_TRANSFORMER_VERSION : String = "0.1.0"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct AnimekoJsonTransformer {
   embed : @sem.AnimekoEmbedMode
 }
@@ -38,17 +38,18 @@ pub fn AnimekoJsonTransformer::new() -> Self {
 
 ///|
 pub fn AnimekoJsonTransformer::with_options(embed : @sem.AnimekoEmbedMode) -> Self {
-  { embed }
+  { embed, }
 }
 
 ///|
 pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: ANIMEKO_JSON_TRANSFORMER_ID,
     version: ANIMEKO_TRANSFORMER_VERSION,
-    format: "animeko.json",
+    platform: "animeko", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -63,7 +64,7 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → animeko origin（只认 animeko，保留首个）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     if origin_by_record.contains(link.record_id) {
       continue
@@ -87,11 +88,11 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
     let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
     let raw : Map[String, @jsonlib.Json] = match origin {
       Some(o) => @json_ext.read_ext_object(o, @sem.ANIMEKO_EXT_RAW)
-      None => Map::new()
+      None => Map([])
     }
     let raw_info : Map[String, @jsonlib.Json] = match raw.get("danmakuInfo") {
       Some(@jsonlib.Json::Object(m)) => m
-      _ => Map::new()
+      _ => Map([])
     }
     let item : Array[(String, @jsonlib.Json)] = []
     // ---- id ----

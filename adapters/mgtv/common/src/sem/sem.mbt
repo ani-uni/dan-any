@@ -396,7 +396,7 @@ pub fn rgb_to_color(r : Int, g : Int, b : Int) -> UInt32? {
   if !channel_is_valid(r) || !channel_is_valid(g) || !channel_is_valid(b) {
     return None
   }
-  Some(0xFF000000U | (((r << 16) | (g << 8)) | b).to_uint())
+  Some(0xFF000000U | (((r << 16) | (g << 8)) | b).reinterpret_as_uint())
 }
 
 ///|
@@ -515,7 +515,7 @@ pub const MGTV_EXT_RESTORED : String = "mgtv.restored_carrier"
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum MgtvEmbedMode {
   Embed
   Lossy
@@ -539,7 +539,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

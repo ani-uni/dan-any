@@ -49,8 +49,8 @@ test "边界：负时间/超界/空文本跳过，未知字段保留，缺 id �
 
 test "边界：lossy 载体整体拒绝" {
   match try_import_edge(boundary_lossy) {
-    Err(@adapter_api.AdapterError::LossyReimportRejected) => ()
-    other => fail("expect LossyReimportRejected")
+    Err(@adapter_api.AdapterError::LossyReimportRejected(_)) => ()
+    _ => fail("expect LossyReimportRejected")
   }
 }
 

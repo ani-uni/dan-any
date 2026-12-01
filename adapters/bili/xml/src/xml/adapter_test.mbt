@@ -91,16 +91,16 @@ test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
       let slice = data[br.offset.to_int():br.offset.to_int() +
         br.length.to_int()]
       assert_true(
-        @utf8.decode(slice.clamped_view()).starts_with("<d p=\"9.02100"),
+        @utf8.decode(slice.clamped_view()).has_prefix("<d p=\"9.02100"),
       )
-      assert_true(@utf8.decode(slice.clamped_view()).ends_with("</d>"))
+      assert_true(@utf8.decode(slice.clamped_view()).has_suffix("</d>"))
     }
     _ => assert_true(false)
   }
   // 附件 sha256 与原始字节一致
   assert_eq(
     batch.attachments[0].sha256,
-    Bytes::from_fixedarray(@crypto.sha256(bytes)),
+    Bytes::from_array(@crypto.sha256(bytes)),
   )
 }
 
@@ -218,7 +218,7 @@ fn find_sub(s : String, needle : String) -> Int32? {
 
 ///|
 /// 反向转换器测试辅助：构造无 bili 来源的外来标准记录批次
-fn foreign_batch() -> @v3.ImportBatch raise {
+fn foreign_batch() -> @v3.ImportBatch {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 1234U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "baha", id: "sn123", }), }),
@@ -336,9 +336,9 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   // 篡改 dan_any hex 的首位有效字符（保持 hex 合法 → 解码成功 → 摘要不匹配）
   let start = find_sub(text, "dan_any=\"").unwrap() + "dan_any=\"".length()
   // dan_any hex 以 'a' 开头（DanmakuRecord 字段号 1 的 tag 字节 0x0a）→ 改成 'b'
-  let tampered = text.substring(start=0, end=start).to_string() +
+  let tampered = text[:start].to_owned() +
     "b" +
-    text.substring(start=start + 1).to_string()
+    text[start + 1:].to_owned()
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,

@@ -50,7 +50,8 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: BILI_PB_ID, version: PB_ADAPTER_VERSION, format: "bili.pb", }
+  ignore(self)
+  { id: BILI_PB_ID, version: PB_ADAPTER_VERSION, platform: "bili", carrier: "pb", format_version: None, source: None, }
 }
 
 ///|
@@ -59,6 +60,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = Ok(
     match @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(bytes)) {
       reply => reply.elems.length() > 0 || reply.state != 0
@@ -78,6 +80,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.ImportBatch raise {
+  ignore(self)
   let reply = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(bytes))
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
@@ -107,7 +110,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     for c in reply.colorful_src {
       srcs.push(
         @json_ext.jobj([
-          ("type", jnum(c.type_.to_enum().0.to_int())),
+          ("type", jnum(c.type_.to_enum().0.reinterpret_as_int())),
           ("src", @json.Json::string(c.src)),
         ]),
       )
@@ -184,7 +187,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
             if e.weight > 0 {
               signals.push({
                 target_record_id: record_id,
-                value: e.weight.to_uint(),
+                value: e.weight.reinterpret_as_uint(),
                 algorithm_id: @sem.BILI_WEIGHT_ALGO,
                 algorithm_version: PB_ADAPTER_VERSION,
                 computed_at_ms: None,
@@ -217,7 +220,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
                 {
                   origin_id,
                   locator: Some({
-                    locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                    locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
                   }),
                   raw: None,
                 },
@@ -260,7 +263,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
         "\{tag}.progress 超出 uint32 范围（计划 §5.2 显式报错）",
       )
     } else {
-      Some(e.progress.to_uint())
+      Some(e.progress.reinterpret_as_uint())
     }
     let send_time : @protobuf.Timestamp? = if e.ctime != 0L {
       Some(@sem.ts_from_seconds(e.ctime))
@@ -317,7 +320,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       appearance: Some({
         placement: @sem.mode_to_placement(mode),
         font: Some({
-          size_px: Some(e.fontsize.to_uint()),
+          size_px: Some(e.fontsize.reinterpret_as_uint()),
           color_argb: Some(@sem.rgb_to_argb(e.color)),
           opacity: None,
           gradient: None, bold: None,
@@ -365,8 +368,8 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     if e.type_ != 0 {
       elem_fields.push(("type", jnum(e.type_)))
     }
-    if e.dm_from.to_enum().0.to_int() != 0 {
-      elem_fields.push(("dm_from", jnum(e.dm_from.to_enum().0.to_int())))
+    if e.dm_from.to_enum().0.reinterpret_as_int() != 0 {
+      elem_fields.push(("dm_from", jnum(e.dm_from.to_enum().0.reinterpret_as_int())))
     }
     if elem_fields.length() > 0 {
       extensions.push(
@@ -375,7 +378,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     }
     extensions.push(seg_meta_ext)
     // ---- weight（pool=3 且缺省 → 1，v2 Pools.Ix 规则对齐）----
-    let mut wv = if e.weight >= 0 { e.weight.to_uint() } else { 0U }
+    let mut wv = if e.weight >= 0 { e.weight.reinterpret_as_uint() } else { 0U }
     if e.weight == 0 && e.pool == 3 {
       wv = 1U
       notes.push("\{tag} 指令池弹幕 weight 缺省回填 1（v2 Pools.Ix 规则）")
@@ -423,7 +426,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -436,7 +439,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,

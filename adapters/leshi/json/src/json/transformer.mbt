@@ -19,7 +19,7 @@ pub(all) enum LeshiExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -427,10 +427,11 @@ fn build_root(doc : Map[String, @jsonlib.Json], data : @jsonlib.Json) -> @jsonli
 pub impl @adapter_api.DanmakuTransformer for LeshiJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.leshi-json",
     version: LESHI_ADAPTER_VERSION,
-    format: "leshi.json",
+    platform: "leshi", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -448,7 +449,7 @@ pub fn LeshiJsonAdapter::export_with_policy(
   self : LeshiJsonAdapter,
   batch : @v3.ImportBatch,
   policy : LeshiExportPolicy,
-) -> Bytes raise {
+) -> Bytes {
   export_with_policy(self, batch, policy)
 }
 
@@ -457,11 +458,11 @@ fn export_with_policy(
   of : LeshiJsonAdapter,
   batch : @v3.ImportBatch,
   policy : LeshiExportPolicy,
-) -> Bytes raise {
+) -> Bytes {
   let _ = of
   let doc = doc_from_batch(batch)
-  let link_map : Map[String, String] = Map::new()
-  let ordinal_map : Map[String, Int] = Map::new()
+  let link_map : Map[String, String] = Map([])
+  let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -483,7 +484,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   let skipped : Array[(Int, @jsonlib.Json)] = []
   for o in batch.origins {
     origin_by_id[o.id] = o

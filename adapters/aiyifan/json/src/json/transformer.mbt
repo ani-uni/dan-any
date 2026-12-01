@@ -43,7 +43,7 @@ pub const AIYIFAN_JSON_TRANSFORMER_ID : String = "dan_any.transformer.aiyifan-js
 const AIYIFAN_TRANSFORMER_VERSION : String = "0.1.0"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct AiyifanJsonTransformer {
   embed : @sem.AiyifanEmbedMode
 }
@@ -55,17 +55,18 @@ pub fn AiyifanJsonTransformer::new() -> Self {
 
 ///|
 pub fn AiyifanJsonTransformer::with_options(embed : @sem.AiyifanEmbedMode) -> Self {
-  { embed }
+  { embed, }
 }
 
 ///|
 pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: AIYIFAN_JSON_TRANSFORMER_ID,
     version: AIYIFAN_TRANSFORMER_VERSION,
-    format: "aiyifan.json",
+    platform: "aiyifan", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -140,7 +141,7 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → aiyifan origin（只认 aiyifan，且保留首个——多条来源时不能绑到别平台）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     if origin_by_record.contains(link.record_id) {
       continue
@@ -289,11 +290,8 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
               Some(m) if m.media_id != "" =>
                 match m.media_id.find("_") {
                   Some(idx) => {
-                    let lid_s = m.media_id.substring(start=0, end=idx)
-                    let vid_s = m.media_id.substring(
-                      start=idx + 1,
-                      end=m.media_id.length(),
-                    )
+                    let lid_s = m.media_id[:idx].to_owned()
+                    let vid_s = m.media_id[idx + 1:].to_owned()
                     match @json_ext.parse_int64_str(lid_s) {
                       Some(v) =>
                         overrides["lid"] = @jsonlib.Json::number(v.to_double())

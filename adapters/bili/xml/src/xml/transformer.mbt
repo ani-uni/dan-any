@@ -26,7 +26,7 @@
 pub const BILI_XML_TRANSFORMER_ID : String = "dan_any.transformer.bili-xml"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct BiliXmlTransformer {
   /// 跳过 command 弹幕（默认 true，v2 skipBiliCommand 对齐）
   skip_command : Bool
@@ -52,10 +52,11 @@ pub fn BiliXmlTransformer::with_options(
 pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: BILI_XML_TRANSFORMER_ID,
     version: XML_ADAPTER_VERSION,
-    format: "bili.xml",
+    platform: "bili", carrier: "xml", format_version: None, source: None,
   }
 }
 
@@ -122,7 +123,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record → origin / weight 索引
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -132,7 +133,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
       }
     }
   }
-  let weight_by_record : Map[String, String] = Map::new()
+  let weight_by_record : Map[String, String] = Map([])
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()

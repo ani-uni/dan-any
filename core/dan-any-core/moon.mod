@@ -4,9 +4,9 @@ version = "0.1.0"
 
 readme = ""
 
-repository = ""
+repository = "https://github.com/ani-uni/dan-any"
 
-license = ""
+license = "LGPL-3.0-or-later"
 
 keywords = [ ]
 
@@ -19,4 +19,5 @@ import {
   "moonbitlang/protobuf@0.2.0",
   "moonbitlang/x@0.5.9",
   "moonbitstack/moonbase@0.5.1",
+  "moonbitstack/moonzip@0.4.1",
 }

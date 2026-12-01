@@ -142,7 +142,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
@@ -174,7 +174,7 @@ pub fn client_info(
 
 ///|
 /// 反向转换器内嵌模式（与 youku/baha 同构）
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum AnimekoEmbedMode {
   Embed
   Lossy

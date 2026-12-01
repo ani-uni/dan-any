@@ -26,14 +26,14 @@ pub struct MemoryBlobStore {
 
 ///|
 pub fn MemoryBlobStore::new() -> Self {
-  { blobs: Map::new(), }
+  { blobs: Map([]), }
 }
 
 ///|
 pub impl BlobStore for MemoryBlobStore with fn put(self, bytes : Bytes) -> Bytes raise {
   let key = @crypto.bytes_to_hex_string(@crypto.sha256(bytes))
   self.blobs[key] = bytes
-  Bytes::from_fixedarray(@crypto.sha256(bytes))
+  Bytes::from_array(@crypto.sha256(bytes))
 }
 
 ///|
@@ -43,7 +43,7 @@ pub impl BlobStore for MemoryBlobStore with fn get(self, sha256 : Bytes) -> Byte
     Some(bytes) => {
       // 内容寻址读取必须校验 Digest（计划 §3）
       let recomputed = @crypto.sha256(bytes)
-      if Bytes::from_fixedarray(recomputed) != sha256 {
+      if Bytes::from_array(recomputed) != sha256 {
         raise BlobStoreError::DigestMismatch(sha256)
       }
       bytes

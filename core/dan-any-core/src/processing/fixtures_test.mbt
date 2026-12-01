@@ -19,9 +19,9 @@ fn mk_data(
   let author_obj : @v3.Author? = match author {
     Some(a) => {
       let parts = a.split("@").collect()
-      let id = parts[0].to_string()
+      let id = parts[0].to_owned()
       let domain = if parts.length() > 1 {
-        parts[1].to_string()
+        parts[1].to_owned()
       } else {
         "dan_any"
       }
@@ -47,7 +47,7 @@ fn mk_record(
   position : UInt32,
   author : String?,
   tags : Array[@v3.Tag],
-) -> @v3.DanmakuRecord raise {
+) -> @v3.DanmakuRecord {
   let data = mk_data(text, position, author, tags)
   { id, data: Some(data), content_digest: Some(@digest.semantic_digest(data)), }
 }

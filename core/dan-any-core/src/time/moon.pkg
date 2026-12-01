@@ -1,1 +1,2 @@
 // 时间规范：无外部依赖。
+warnings = "-test_unqualified_package-unused_package"

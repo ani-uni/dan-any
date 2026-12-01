@@ -803,7 +803,7 @@ fn count_substring(hay : String, needle : String) -> Int32 {
 
 ///|
 /// 拼一条最小可导入的 iqiyi XML
-fn one_bullet(content_id : String, content : String) -> String raise {
+fn one_bullet(content_id : String, content : String) -> String {
   "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>\{content_id}</contentId><content>\{content}</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
 }
 

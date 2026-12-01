@@ -4,7 +4,6 @@ import {
   "ani-uni/dan-any-core/adapter_api" @adapter_api,
   "ani-uni/dan-any-core/identity" @identity,
   "ani-uni/dan-any-core/digest" @digest,
-  "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   "ani-uni/dan-any-adapter-tencent-common/sem" @sem,
   "ani-uni/dan-any-util-adapter-common/color" @color,
@@ -14,6 +13,8 @@ import {
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,
   "moonbitlang/protobuf" @libpb,
-  "ani-uni/dan-any-proto/bilibili/community/service/dm/v1" @bilidm,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
+  "ani-uni/dan-any-core/validation" @validation,
+  "ani-uni/dan-any-proto/bilibili/community/service/dm/v1" @bilidm,
 }
+warnings = "-test_unqualified_package-unused_package"

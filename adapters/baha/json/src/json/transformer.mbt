@@ -41,7 +41,7 @@
 pub const BAHA_JSON_TRANSFORMER_ID : String = "dan_any.transformer.baha-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct BahaJsonTransformer {
   /// 无 baha 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
@@ -63,10 +63,11 @@ pub fn BahaJsonTransformer::with_options(embed : @common.BahaEmbedMode) -> Self 
 pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: BAHA_JSON_TRANSFORMER_ID,
     version: BAHA_ADAPTER_VERSION,
-    format: "baha.json",
+    platform: "baha", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -90,7 +91,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -199,7 +200,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
     // ---- sn / userid（扩展原始值优先）----
     let extra = match origin {
       Some(o) => @json_ext.read_ext_object(o, @common.BAHA_EXT_EXTRA)
-      None => Map::new()
+      None => Map([])
     }
     let ext_sn = ext_int(extra, "sn")
     let sn : Int = match ext_sn {

@@ -107,7 +107,8 @@ fn info_vid(info : Map[String, @jsonlib.Json]) -> String {
 pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: SOHU_JSON_ID, version: SOHU_ADAPTER_VERSION, format: "sohu.json", }
+  ignore(self)
+  { id: SOHU_JSON_ID, version: SOHU_ADAPTER_VERSION, platform: "sohu", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -115,6 +116,7 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -501,7 +503,7 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

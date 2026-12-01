@@ -3,7 +3,7 @@
 
 ///|
 /// 辅助：编码为 Bytes
-fn encode_record(msg : @poc.TestRecord) -> Bytes raise {
+fn encode_record(msg : @pocproto.TestRecord) -> Bytes raise {
   let buf : @buffer.Buffer = (Buffer() : @buffer.Buffer)
   msg.write(buf)
   buf.to_bytes()
@@ -11,21 +11,21 @@ fn encode_record(msg : @poc.TestRecord) -> Bytes raise {
 
 ///|
 /// 辅助：从 Bytes 解码
-fn decode_record(bytes : Bytes) -> @poc.TestRecord raise {
-  @poc.TestRecord::read(@lib.BytesReader::from_bytes(bytes))
+fn decode_record(bytes : Bytes) -> @pocproto.TestRecord raise {
+  @pocproto.TestRecord::read(@lib.BytesReader::from_bytes(bytes))
 }
 
 ///|
 test "全字段往返：编码 → 解码 → 相等（覆盖 string/uint32/optional/repeated/map/enum/WKT/oneof-text）" {
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "rec-001",
     position_ms: 123456U,
     duration_ms: Some(65000U),
     tags: ["a", "b", "字幕"],
     labels: { "lang": "zh", "src": "bili" },
-    kind: @poc.TEST_KIND_TEXT,
+    kind: @pocproto.TEST_KIND_TEXT,
     created_at: Some(@protobuf.Timestamp::{ seconds: 1764312000L, nanos: 0, }),
-    content: @poc.TestRecord_Content::Text("你好弹幕"),
+    content: @pocproto.TestRecord_Content::Text("你好弹幕"),
   }
   let bytes = encode_record(msg)
   let decoded = decode_record(bytes)
@@ -35,15 +35,15 @@ test "全字段往返：编码 → 解码 → 相等（覆盖 string/uint32/opti
 ///|
 test "oneof bytes 分支：Native(Bytes) 往返" {
   let payload : Bytes = Bytes::from_array([0x00, 0xff, 0x10, 0x7f])
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "rec-002",
     position_ms: 1U,
     duration_ms: None,
     tags: [],
     labels: {},
-    kind: @poc.TEST_KIND_NATIVE,
+    kind: @pocproto.TEST_KIND_NATIVE,
     created_at: None,
-    content: @poc.TestRecord_Content::Native(payload),
+    content: @pocproto.TestRecord_Content::Native(payload),
   }
   let decoded = decode_record(encode_record(msg))
   guard! decoded.content is Native(b)
@@ -52,32 +52,32 @@ test "oneof bytes 分支：Native(Bytes) 往返" {
 
 ///|
 test "oneof NotSet：未设置分支往返保持" {
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "rec-003",
     position_ms: 0U,
     duration_ms: None,
     tags: [],
     labels: {},
-    kind: @poc.TEST_KIND_UNSPECIFIED,
+    kind: @pocproto.TEST_KIND_UNSPECIFIED,
     created_at: None,
-    content: @poc.TestRecord_Content::NotSet,
+    content: @pocproto.TestRecord_Content::NotSet,
   }
   let decoded = decode_record(encode_record(msg))
-  assert_eq(decoded.content, @poc.TestRecord_Content::NotSet)
+  assert_eq(decoded.content, @pocproto.TestRecord_Content::NotSet)
 }
 
 ///|
 test "optional 存在性：Some(0) 与 None 在 proto3 零值下必须区分" {
   let encode = (duration_ms : UInt32?) => {
-    let msg : @poc.TestRecord = {
+    let msg : @pocproto.TestRecord = {
       id: "x",
       position_ms: 0U,
       duration_ms,
       tags: [],
       labels: {},
-      kind: @poc.TEST_KIND_UNSPECIFIED,
+      kind: @pocproto.TEST_KIND_UNSPECIFIED,
       created_at: None,
-      content: @poc.TestRecord_Content::NotSet,
+      content: @pocproto.TestRecord_Content::NotSet,
     }
     encode_record(msg)
   }
@@ -89,15 +89,15 @@ test "optional 存在性：Some(0) 与 None 在 proto3 零值下必须区分" {
 
 ///|
 test "map 字段往返" {
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "m",
     position_ms: 5U,
     duration_ms: None,
     tags: [],
     labels: { "k1": "v1", "k2": "中文值", "k3": "" },
-    kind: @poc.TEST_KIND_UNSPECIFIED,
+    kind: @pocproto.TEST_KIND_UNSPECIFIED,
     created_at: None,
-    content: @poc.TestRecord_Content::NotSet,
+    content: @pocproto.TestRecord_Content::NotSet,
   }
   let decoded = decode_record(encode_record(msg))
   assert_eq(decoded.labels.get("k1"), Some("v1"))
@@ -114,11 +114,11 @@ test "未知枚举值：open enum 生成 Unknown 变体，decode 保留不丢失
   @lib.write_enum(buf, @lib.Enum(99U))
   let bytes = buf.to_bytes()
   let decoded = decode_record(bytes)
-  guard! decoded.kind is @poc.TestKind::Unknown(e)
+  guard! decoded.kind is @pocproto.TestKind::Unknown(e)
   assert_eq(e.0, 99U)
   // 再编码后未知值不丢失（转发语义由 Unknown 变体支撑）
   let re_decoded = decode_record(encode_record(decoded))
-  guard! re_decoded.kind is @poc.TestKind::Unknown(e2)
+  guard! re_decoded.kind is @pocproto.TestKind::Unknown(e2)
   assert_eq(e2.0, 99U)
 }
 
@@ -161,15 +161,15 @@ test "畸形输入：length 前缀超过剩余字节必须抛错而非返回半�
 
 ///|
 test "空消息与空字段：全默认值往返" {
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "",
     position_ms: 0U,
     duration_ms: None,
     tags: [],
     labels: {},
-    kind: @poc.TEST_KIND_UNSPECIFIED,
+    kind: @pocproto.TEST_KIND_UNSPECIFIED,
     created_at: None,
-    content: @poc.TestRecord_Content::NotSet,
+    content: @pocproto.TestRecord_Content::NotSet,
   }
   let decoded = decode_record(encode_record(msg))
   assert_eq(decoded.id, "")

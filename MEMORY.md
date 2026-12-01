@@ -1,0 +1,7 @@
+# Memory Index
+
+- [MoonBit 工具链](memories/moonbit-toolchain.md) — 版本锁定、代码生成、漂移检查、四目标测试
+- [MoonBit 易踩坑](memories/moonbit-pitfalls.md) — 语法/工具链限制，写码前必读
+- [Adapter 约定](memories/adapter-conventions.md) — 独立模块、无解压、保真、扩展载荷、验证
+- [CLI 与组件](memories/cli-and-components.md) — CLI 入口、组件 ABI、包坐标
+- [文档与命名规范](memories/doc-conventions.md) — README/CONTRIBUTOR/AGENT 分工、md 禁项、命名与 AdapterInfo 规则

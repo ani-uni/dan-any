@@ -223,11 +223,7 @@ test "encode/decode 往返（内容摘要复核）" {
     e => Err(e)
   }
   let enc = enc.unwrap()
-  let decoded : Result[@dan_any.DanAnyDecodeResult, Error] = try {
-    Ok(@sem.decode_dan_any(enc))
-  } catch {
-    e => Err(e)
-  }
+  let decoded : Result[@dan_any.DanAnyDecodeResult, Error] = Ok(@sem.decode_dan_any(enc))
   match decoded.unwrap() {
     @dan_any.DanAnyDecodeResult::Restored(got) => assert_eq(got.id, "rec1")
     _ => fail("decode should restore")

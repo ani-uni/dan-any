@@ -34,15 +34,6 @@ fn texport_policy(batch : @v3.ImportBatch, p : MiguExportPolicy) -> String raise
   }
 }
 
-///|
-fn ttry_export(batch : @v3.ImportBatch) -> Result[String, Error] {
-  try {
-    Ok(texport(batch))
-  } catch {
-    e => Err(e)
-  }
-}
-
 test "导出：官方响应形状（code/message/body.result）" {
   let batch = timport_text(real_envelope)
   let out = texport(batch)
@@ -160,6 +151,6 @@ test "transformer info" {
   let t : &@adapter_api.DanmakuTransformer = a
   let info = @adapter_api.DanmakuTransformer::info(t)
   assert_eq(info.id, "dan_any.transformer.migu-json")
-  assert_eq(info.format, "migu.json")
+  assert_eq(info.format_string(), "migu.json")
   assert_eq(info.version, "0.1.0")
 }

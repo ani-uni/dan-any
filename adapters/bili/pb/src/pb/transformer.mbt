@@ -6,7 +6,7 @@
 // 对齐 v2 BiliGrpcTransformer 导出行为（普通弹幕往返；mode/pool/attr 从扩展还原）。
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct BiliPbTransformer {
   /// 跳过 command 弹幕（默认 true；command 卡片不可映射进 seg 格式）
   skip_command : Bool
@@ -32,10 +32,11 @@ pub fn BiliPbTransformer::with_options(
 pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.bili-pb",
     version: PB_ADAPTER_VERSION,
-    format: "bili.pb",
+    platform: "bili", carrier: "pb", format_version: None, source: None,
   }
 }
 
@@ -77,7 +78,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -87,7 +88,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
       }
     }
   }
-  let weight_by_record : Map[String, UInt] = Map::new()
+  let weight_by_record : Map[String, UInt] = Map([])
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
@@ -217,7 +218,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
             }
             match ext_int(m, "dm_from") {
               Some(v) =>
-                dm_from = @bilidm.DmFromType::from_enum(@lib.Enum(v.to_uint()))
+                dm_from = @bilidm.DmFromType::from_enum(@lib.Enum(v.reinterpret_as_uint()))
               None => ()
             }
           }
@@ -269,12 +270,12 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
     elems.push({
       id: dmid,
       progress: match d.time {
-        Some(t) => t.position_ms.to_int()
+        Some(t) => t.position_ms.reinterpret_as_int()
         None => 0
       },
       mode,
       fontsize: match size_px {
-        Some(v) => v.to_int()
+        Some(v) => v.reinterpret_as_int()
         None => 25
       },
       color: match color_argb {
@@ -288,7 +289,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
         None => 0L
       },
       weight: match weight_by_record.get(r.id) {
-        Some(w) => w.to_int()
+        Some(w) => w.reinterpret_as_int()
         None => 0
       },
       action: "",

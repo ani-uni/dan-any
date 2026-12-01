@@ -1,5 +1,5 @@
 {
-  "name": "@dan-uni/dan-any",
+  "name": "@ani-uni/dan-any",
   "version": "3.0.0-alpha.0",
   "description": "dan-any v3 core (ABI v1): danmaku data model & processing, protobuf binary in/out",
   "type": "module",
@@ -10,6 +10,7 @@
       "types": "./dist/api.d.ts",
       "import": "./dist/api.js"
     },
+    "./components/*": "./dist/components/*/component.js",
     "./package.json": "./package.json"
   },
   "files": [

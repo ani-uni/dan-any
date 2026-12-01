@@ -61,7 +61,8 @@ fn utf8(s : String) -> Bytes {
 
 ///|
 pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn info(self) -> @adapter_api.AdapterInfo {
-  { id: IQIYI_XML_ID, version: IQIYI_XML_ADAPTER_VERSION, format: "iqiyi.xml", }
+  ignore(self)
+  { id: IQIYI_XML_ID, version: IQIYI_XML_ADAPTER_VERSION, platform: "iqiyi", carrier: "xml", format_version: None, source: None, }
 }
 
 ///|
@@ -70,11 +71,12 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = Ok(
     match bytes_to_string(bytes) {
       s => {
         let head = if s.length() > 4096 {
-          s.substring(start=0, end=4096).to_string()
+          s[:4096].to_owned()
         } else {
           s
         }
@@ -164,16 +166,6 @@ fn fu(b : IqiyiXmlBullet, name : String) -> String {
 
 ///|
 /// 全部原始字段 → JSON（实体解码后的值；未单独建模的字段全在此）
-fn raw_fields_json(b : IqiyiXmlBullet) -> @json.Json {
-  let pairs : Array[(String, @json.Json)] = []
-  for k in b.fields.keys() {
-    match b.fields.get(k) {
-      Some(v) => pairs.push((k, @json.Json::string(v)))
-      None => ()
-    }
-  }
-  @json_ext.jobj(pairs)
-}
 
 ///|
 pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
@@ -475,7 +467,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     if score_level >= 1 && score_level <= 3 {
       signals.push({
         target_record_id: record_id,
-        value: weight.to_uint(),
+        value: weight.reinterpret_as_uint(),
         algorithm_id: @sem.IQIYI_WEIGHT_ALGO,
         algorithm_version: @sem.IQIYI_WEIGHT_ALGO_VERSION,
         computed_at_ms: None,
@@ -531,7 +523,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,

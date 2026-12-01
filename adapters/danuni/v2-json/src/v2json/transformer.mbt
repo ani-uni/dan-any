@@ -18,10 +18,11 @@ pub fn DanuniV2JsonTransformer::new() -> Self {
 pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.danuni-v2-json",
     version: ADAPTER_VERSION,
-    format: "danuni.v2.json",
+    platform: "danuni", carrier: "json", format_version: Some("v2"), source: None,
   }
 }
 
@@ -31,7 +32,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -42,7 +43,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
     }
   }
   // weight：record_id → 最新 signal 值（computed_at 缺省视为最早）
-  let weight_by_record : Map[String, UInt32] = Map::new()
+  let weight_by_record : Map[String, UInt32] = Map([])
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
@@ -73,7 +74,7 @@ fn record_to_json(
   }
   let origin = origin_by_record.get(r.id)
   // ---- 还原扩展字段 ----
-  let mut extra_json : @json.Json = @json.Json::object(Map::new())
+  let mut extra_json : @json.Json = @json.Json::object(Map([]))
   let stored_attr : Array[String] = []
   let mut platform_str : String? = None
   let mut sem_lossy = false
@@ -185,7 +186,7 @@ fn record_to_json(
     None => 0U
   }
   // ---- 组装（字段序与 v2 全量输出一致）----
-  let obj : Map[String, @json.Json] = Map::new()
+  let obj : Map[String, @json.Json] = Map([])
   obj["SOID"] = @json.Json::string("\{soid_id}@\{soid_domain}")
   obj["progress"] = @json.Json::number(progress_ms.to_double())
   obj["mode"] = @json.Json::number(mode.to_double())
@@ -233,7 +234,7 @@ fn ts_to_iso_utc(ts : @protobuf.Timestamp) -> String raise {
   let s = zoned.to_string()
   // 形态：YYYY-MM-DDTHH:MM:SS[.fff]Z
   if s.length() > 0 && s.get_char(s.length() - 1) == Some('Z') {
-    let body = s.substring(end=s.length() - 1)
+    let body = s[:s.length() - 1].to_owned()
     let dot = body.find(".")
     match dot {
       Some(_) => s

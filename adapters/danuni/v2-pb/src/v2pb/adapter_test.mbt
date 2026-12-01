@@ -67,7 +67,7 @@ test "v2 PB 导入：字段映射、ctime、扩展与 tags" {
   assert_eq(d0.send_time.unwrap().seconds, 1672574400L)
   // 第二条：extra.bili.adv → modeExtCheck 强制 Ext
   let d1 = batch.records[1].data.unwrap()
-  guard d1.content.unwrap().body is @v3.DanmakuContent_Body::Native(_)
+  guard! d1.content.unwrap().body is @v3.DanmakuContent_Body::Native(_)
   assert_true(d1.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   // weight signal
   assert_eq(batch.weight_signals[0].value, 8U)
@@ -100,9 +100,9 @@ test "v2 PB 导出往返：decode 回读语义一致" {
   assert_eq(d0.weight, 8)
   assert_eq(d0.platform, Some("bili"))
   // extra 原样还原
-  guard d0.extra is Some(extra)
+  guard! d0.extra is Some(extra)
   let parsed = @json.parse(extra)
-  guard parsed is @json.Json::Object(m)
+  guard! parsed is @json.Json::Object(m)
   assert_true(m.contains("danuni"))
   // 第二条强制 Ext 后导出 mode=4
   assert_eq(resp.danmakus[1].mode, @danuniv1.MODE_EXT)
@@ -147,9 +147,9 @@ test "v1 PB 特征：extra_v1 存在 → DMID 重新生成 + 迁移" {
   // extra_v1 → 迁移后 dmid 数字 → 字符串
   let ext = batch.origins[0].extensions[0]
   let parsed = @json.parse(bytes_to_string3(ext.data))
-  guard parsed is @json.Json::Object(m)
-  guard m.get("bili") is Some(@json.Json::Object(bili))
-  guard bili.get("dmid") is Some(@json.Json::String(s))
+  guard! parsed is @json.Json::Object(m)
+  guard! m.get("bili") is Some(@json.Json::Object(bili))
+  guard! bili.get("dmid") is Some(@json.Json::String(s))
   assert_eq(s, "123")
 }
 

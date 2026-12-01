@@ -68,7 +68,8 @@ fn utf8(s : String) -> Bytes {
 pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: ARTPLAYER_JSON_ID, version: ARTPLAYER_ADAPTER_VERSION, format: "artplayer.json", }
+  ignore(self)
+  { id: ARTPLAYER_JSON_ID, version: ARTPLAYER_ADAPTER_VERSION, platform: "artplayer", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -77,6 +78,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Array(arr) =>
@@ -149,7 +151,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
 ) -> @v3.ImportBatch raise {
   let root = @jsonlib.parse(bytes_to_string(bytes), preserve_number_repr=true)
   let (items, root_map) = match root {
-    @jsonlib.Json::Array(arr) => (arr, Map::new())
+    @jsonlib.Json::Array(arr) => (arr, Map([]))
     @jsonlib.Json::Object(m) =>
       match m.get("danmuku") {
         Some(@jsonlib.Json::Array(arr)) => (arr, m)
@@ -356,7 +358,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -432,7 +434,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       _ => false
     }
     let has_style = match map.get("style") {
-      Some(@jsonlib.Json::Object(obj)) => obj.size() > 0
+      Some(@jsonlib.Json::Object(obj)) => obj.length() > 0
       _ => false
     }
     let is_advanced = has_border || has_style
@@ -518,7 +520,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -532,7 +534,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: [],

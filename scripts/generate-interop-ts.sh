@@ -1,6 +1,6 @@
 #!/bin/sh
 # 重新生成 interop 的 TS protobuf 绑定（protoc-gen-es）。
-# 与 scripts/generate-proto.sh 的 proto 源同源；package 名为 dan_any.v3.poc。
+# 与 scripts/generate-proto.sh 同源：全部 dan_any proto + compat proto。
 # 用法: ./scripts/generate-interop-ts.sh
 set -e
 cd "$(dirname "$0")/.."
@@ -18,7 +18,7 @@ protoc \
   --es_out=interop/gen \
   --es_opt=target=ts \
   -I proto \
-  proto/dan_any/v3/poc.proto
+  $(find proto/dan_any proto/compat -name "*.proto" | sort)
 
 echo "interop TS generated:"
-find interop/gen -type f | sort
+find interop/gen -type f | sort | head -20

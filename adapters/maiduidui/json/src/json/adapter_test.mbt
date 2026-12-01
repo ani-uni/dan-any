@@ -367,7 +367,7 @@ test "导入：role* 恒空 → 不进 role 载荷、author 不伪造 name" {
   let batch = import_text(real_envelope)
   let o = origin_of(batch, "74265743")
   let role = ext(o, "maiduidui.role")
-  assert_eq(0, role.size())
+  assert_eq(0, role.length())
   // 空串进 raw（官方确实发了空串）
   let raw = ext(o, "maiduidui.raw")
   assert_true(raw.contains("roleUuid"))

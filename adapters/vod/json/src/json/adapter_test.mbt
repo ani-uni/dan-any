@@ -121,7 +121,7 @@ test "审查I4：异常样本导入：未知 mode/坏颜色/空文本 FieldLoss"
   assert_eq(batch.records.length(), 2) // sys1/sys2 跳过、空文本跳过、未知mode/坏色+合法保留
   // records[0] 是 [2] 未知mode+"red" 坏色那条；[3] 空文本跳过、[4] 合法
   let r0 = batch.records[0]
-  guard r0.data.unwrap().content.unwrap().body
+  guard! r0.data.unwrap().content.unwrap().body
     is @v3.DanmakuContent_Body::Text(t0)
   assert_true(t0.contains("未知")) // 确认取的是坏色那条
   let f0 = r0.data.unwrap().appearance.unwrap().font.unwrap()

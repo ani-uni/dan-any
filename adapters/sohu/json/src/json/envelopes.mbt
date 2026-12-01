@@ -211,7 +211,7 @@ pub fn doc_of(env : SohuEnvelope) -> Map[String, @jsonlib.Json] {
   out["envelope"] = @jsonlib.Json::string(envelope_kind(env))
   let root = root_object(env)
   let info = info_object(env)
-  if root.size() > 0 {
+  if root.length() > 0 {
     let root_pairs : Array[(String, @jsonlib.Json)] = []
     let root_order : Array[@jsonlib.Json] = []
     for key in root.keys() {

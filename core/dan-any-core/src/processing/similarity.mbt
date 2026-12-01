@@ -89,6 +89,7 @@ fn author_key_of(d : @v3.Danmaku) -> String? {
 
 ///|
 pub impl SimilarityAlgorithm for SimpleSimilarity with fn info(self) {
+  ignore(self)
   { id: SIMILARITY_ALGO_ID, version: SIMILARITY_ALGO_VERSION, }
 }
 

@@ -322,7 +322,7 @@ pub fn doc_of(env : HongguoEnvelope) -> Map[String, @jsonlib.Json] {
     HongguoEnvelope::Web(_) => "items"
     HongguoEnvelope::App(_) => "data_list"
   }
-  if root.size() > 0 {
+  if root.length() > 0 {
     let root_pairs : Array[(String, @jsonlib.Json)] = []
     let root_order : Array[@jsonlib.Json] = []
     for key in root.keys() {

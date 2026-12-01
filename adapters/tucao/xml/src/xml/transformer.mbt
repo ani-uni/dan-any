@@ -15,7 +15,7 @@
 pub const TUCAO_XML_TRANSFORMER_ID : String = "dan_any.transformer.tucao-xml"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct TucaoXmlTransformer {
   /// 无 tucao 来源记录的语义转换模式
   embed : @sem.TucaoEmbedMode
@@ -35,10 +35,13 @@ pub fn TucaoXmlTransformer::with_options(embed : @sem.TucaoEmbedMode) -> Self {
 pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: TUCAO_XML_TRANSFORMER_ID,
     version: XML_ADAPTER_VERSION,
-    format: XML_FORMAT,
+    platform: "tucao",
+    carrier: "xml",
+    format_version: None, source: None,
   }
 }
 
@@ -92,7 +95,7 @@ fn raw_mode_of(o : @v3.OriginRecord) -> Int32? {
 ///|
 /// XML 文本转义（& < >；其余原样）
 fn escape_text(s : String) -> String {
-  let out = StringBuilder::new()
+  let out = StringBuilder()
   for ch in s {
     match ch {
       '&' => out.write_string("&amp;")
@@ -107,7 +110,7 @@ fn escape_text(s : String) -> String {
 ///|
 /// XML 属性值转义（在文本转义基础上补单/双引号）
 fn escape_attr(s : String) -> String {
-  let out = StringBuilder::new()
+  let out = StringBuilder()
   for ch in s {
     match ch {
       '&' => out.write_string("&amp;")
@@ -241,7 +244,7 @@ pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record → origin 索引（取第一条链接）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {

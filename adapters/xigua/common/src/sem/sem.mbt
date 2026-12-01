@@ -169,8 +169,8 @@ fn hex_nibble(ch : Char) -> Int? {
 /// `0xRRGGBB` / `RRGGBB`（大小写不敏感）→ 0xFFRRGGBB；空串/非法→None。
 /// 官方 Web 不解析颜色，CCZJ 取 text_color 去 0x 后按 16 进制解析（灰白/红常见）。
 pub fn text_color_to_argb(s : String) -> UInt32? {
-  let t = if s.starts_with("0x") || s.starts_with("0X") {
-    s.substring(start=2,)
+  let t = if s.has_prefix("0x") || s.has_prefix("0X") {
+    s[2:].to_owned()
   } else {
     s
   }
@@ -218,7 +218,7 @@ pub fn placement_scroll() -> @v3.Placement {
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

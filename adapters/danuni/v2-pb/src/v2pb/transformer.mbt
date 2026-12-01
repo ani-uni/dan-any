@@ -15,10 +15,11 @@ pub fn DanuniV2PbTransformer::new() -> Self {
 pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(
   self,
 ) {
+  ignore(self)
   {
     id: "dan_any.transformer.danuni-v2-pb",
     version: PB_ADAPTER_VERSION,
-    format: "danuni.v2.binpb",
+    platform: "danuni", carrier: "binpb", format_version: Some("v2"), source: None,
   }
 }
 
@@ -27,7 +28,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -37,7 +38,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
       }
     }
   }
-  let weight_by_record : Map[String, UInt32] = Map::new()
+  let weight_by_record : Map[String, UInt32] = Map([])
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
       Some(_) => ()
@@ -173,21 +174,21 @@ fn record_to_pb(
   {
     soid,
     dmid: r.id,
-    progress: progress_ms.to_int(),
+    progress: progress_ms.reinterpret_as_int(),
     mode: pb_mode(mode),
     fontsize: match size_px {
-      Some(v) => v.to_int()
+      Some(v) => v.reinterpret_as_int()
       None => 25
     },
     color: match color_argb {
-      Some(v) => v.to_int()
+      Some(v) => v.reinterpret_as_int()
       None => 16777215
     },
     sender_id,
     content,
     ctime: d.send_time,
     weight: match weight_by_record.get(r.id) {
-      Some(w) => w.to_int()
+      Some(w) => w.reinterpret_as_int()
       None => 0
     },
     pool: pb_pool(pool),
@@ -200,12 +201,12 @@ fn record_to_pb(
 
 ///|
 /// v2 mode 数字 → PB Mode 枚举
-fn pb_mode(mode : Int32) -> @danuniv1.Mode raise {
-  @danuniv1.Mode::from_enum(@lib.Enum(mode.to_uint()))
+fn pb_mode(mode : Int32) -> @danuniv1.Mode {
+  @danuniv1.Mode::from_enum(@lib.Enum(mode.reinterpret_as_uint()))
 }
 
 ///|
 /// v2 pool 数字 → PB Pool 枚举
-fn pb_pool(pool : Int32) -> @danuniv1.Pool raise {
-  @danuniv1.Pool::from_enum(@lib.Enum(pool.to_uint()))
+fn pb_pool(pool : Int32) -> @danuniv1.Pool {
+  @danuniv1.Pool::from_enum(@lib.Enum(pool.reinterpret_as_uint()))
 }

@@ -47,7 +47,7 @@ pub fn build_extensions(
   map : Map[String, @jsonlib.Json],
   base : Array[@v3.ExtensionPayload],
 ) -> Array[@v3.ExtensionPayload] {
-  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map::new()
+  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map([])
   for key in signal_keys() {
     match map.get(key) {
       Some(v) => push_to(by_type, @sem.LESHI_EXT_SIGNALS, key, v)
@@ -205,7 +205,7 @@ pub fn find_in_payloads(
 ///|
 /// doc 扩展（只挂第一条记录）
 pub fn doc_extension(doc : Map[String, @jsonlib.Json]) -> @v3.ExtensionPayload? {
-  if doc.size() == 0 {
+  if doc.length() == 0 {
     return None
   }
   Some(leshi_ext(@sem.LESHI_EXT_DOC, obj_of_map(doc).stringify()))

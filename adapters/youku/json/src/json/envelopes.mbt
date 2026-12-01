@@ -194,7 +194,7 @@ pub fn items_of(env : YoukuEnvelope) -> Array[@jsonlib.Json]? {
 /// 不能丢：这些是官方 envelope 的一等字段（code/cost/scm/extendData…），
 /// 与 mgtv.doc / tencent.doc 同构处理。
 pub fn doc_of(env : YoukuEnvelope) -> Map[String, @jsonlib.Json] {
-  let out : Map[String, @jsonlib.Json] = Map::new()
+  let out : Map[String, @jsonlib.Json] = Map([])
   let root = match env {
     YoukuEnvelope::MtopEnvelope(r) => r
     YoukuEnvelope::MtopInner(r) => r

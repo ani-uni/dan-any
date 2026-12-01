@@ -1,0 +1,19 @@
+pkgtype(kind: "executable")
+
+import {
+  "ani-uni/dan-any-proto/dan_any/parser/v1" @parser,
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-core/adapter_api" @adapter_api,
+  "ani-uni/dan-any-core/parser" @core_parser,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-adapter-bili-xml/xml" @bili_xml,
+  "ani-uni/dan-any-adapter-bili-pb/pb" @bili_pb,
+  "ani-uni/dan-any-adapter-danuni-v2-json/v2json" @danuni_json,
+  "ani-uni/dan-any-adapter-danuni-v2-pb/v2pb" @danuni_pb,
+  "ani-uni/dan-any-adapter-danuni-v3-bundle/v3bundle" @danuni_bundle,
+  "moonbitlang/protobuf" @lib,
+  "moonbitlang/core/env" @env,
+  "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/x/fs" @fs,
+  "moonbitlang/x/crypto" @crypto,
+}

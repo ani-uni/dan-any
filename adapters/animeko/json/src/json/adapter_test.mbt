@@ -140,7 +140,7 @@ test "import：原始字节整块内嵌（EXACT_BYTE）+ 记录级 EXACT_SEMANTI
   assert_eq(b.attachments[0].data, bytes)
   assert_eq(
     b.attachments[0].sha256,
-    Bytes::from_fixedarray(@crypto.sha256(bytes)),
+    Bytes::from_array(@crypto.sha256(bytes)),
   )
   for o in b.origins {
     let f = o.fidelity.unwrap()
@@ -149,7 +149,7 @@ test "import：原始字节整块内嵌（EXACT_BYTE）+ 记录级 EXACT_SEMANTI
   }
   for i, link in b.origin_links {
     match link.origins[0].locator.unwrap().locator {
-      @v3.RecordLocator_Locator::Ordinal(n) => assert_eq(n, i.to_uint())
+      @v3.RecordLocator_Locator::Ordinal(n) => assert_eq(n, i.reinterpret_as_uint())
       _ => fail("locator 应为 Ordinal")
     }
   }

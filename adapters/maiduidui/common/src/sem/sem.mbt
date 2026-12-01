@@ -373,7 +373,7 @@ pub fn has_emoji_token(content : String) -> Bool {
   // String::find 无 from 参数：先定位首个定界符，再对剩余子串定位第二个。
   match content.find(d) {
     Some(i) => {
-      let rest = content.substring(start=i + 2)
+      let rest = content[i + 2:].to_owned()
       match rest.find(d) {
         Some(_) => true
         None => false
@@ -441,7 +441,7 @@ pub const MAIDUIDUI_LOSSY_FLAG : String = @dan_any.LOSSY
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

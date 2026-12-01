@@ -294,7 +294,8 @@ fn app_media_id(map : Map[String, @jsonlib.Json]) -> String {
 pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: HONGGUO_JSON_ID, version: HONGGUO_ADAPTER_VERSION, format: "hongguo.json", }
+  ignore(self)
+  { id: HONGGUO_JSON_ID, version: HONGGUO_ADAPTER_VERSION, platform: "hongguo", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -302,6 +303,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -548,7 +550,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

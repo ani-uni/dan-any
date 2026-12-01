@@ -5,3 +5,4 @@ import {
   "moonbitlang/core/json" @jsonlib,
   "moonbitlang/core/encoding/utf8",
 }
+warnings = "-test_unqualified_package-unused_package"

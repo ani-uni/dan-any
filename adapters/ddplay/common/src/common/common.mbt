@@ -115,7 +115,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
 /// 不走浮点累计（计划 §5.2）；负值/非法/超出 UInt32 返回 None。
 /// 与 bili-common/sem.parse_decimal_seconds_ms 同算法（本包自含实现）。
 pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
-  let text = s.trim().to_string()
+  let text = s.trim().to_owned()
   let len = text.length()
   if len == 0 {
     return None
@@ -201,7 +201,7 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum DdplayEmbedMode {
   Embed
   Lossy
@@ -234,13 +234,13 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 ///|
 /// 解析 comment.dan_any 字段（hex(DanmakuRecord protobuf)）。
 /// Restored 结果已复核 semantic_digest(data) == content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
 ///|
 /// bytes 版解码（内嵌载体直接携带 protobuf 字节时用）
-pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult {
   @dan_any.decode_embedded_bytes(bytes)
 }
 

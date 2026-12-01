@@ -33,7 +33,7 @@
 pub const IQIYI_XML_TRANSFORMER_ID : String = "dan_any.transformer.iqiyi-xml"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct IqiyiXmlTransformer {
   /// 无 iqiyi 来源记录的语义转换模式
   embed : @sem.IqiyiEmbedMode
@@ -53,25 +53,23 @@ pub fn IqiyiXmlTransformer::with_options(embed : @sem.IqiyiEmbedMode) -> Self {
 pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: IQIYI_XML_TRANSFORMER_ID,
     version: IQIYI_XML_ADAPTER_VERSION,
-    format: "iqiyi.xml",
+    platform: "iqiyi", carrier: "xml", format_version: None, source: None,
   }
 }
 
 ///|
 /// 是否携带指定扩展
-fn has_ext(o : @v3.OriginRecord, payload_type : String) -> Bool {
-  o.extensions.iter().any(e => e.payload_type == payload_type)
-}
 
 ///|
 /// 读扩展 JSON 对象
 fn read_ext_obj(
   o : @v3.OriginRecord,
   payload_type : String,
-) -> Map[String, @json.Json]? raise {
+) -> Map[String, @json.Json]? {
   for e in o.extensions {
     if e.payload_type == payload_type {
       let r : Result[Map[String, @json.Json]?, Error] = Ok(
@@ -102,7 +100,7 @@ fn jstr(m : Map[String, @json.Json], key : String) -> String? {
 
 ///|
 /// iqiyi.extra（记录级原始字段）中的字段值
-fn extra_field(o : @v3.OriginRecord, key : String) -> String? raise {
+fn extra_field(o : @v3.OriginRecord, key : String) -> String? {
   match read_ext_obj(o, @sem.IQIYI_EXT_RAW) {
     Some(m) => jstr(m, key)
     None => None
@@ -114,7 +112,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -243,9 +241,9 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_RAW) {
           Some(m) => m
-          None => Map::new()
+          None => Map([])
         }
-      None => Map::new()
+      None => Map([])
     }
     // ---- 反向转换器载体 ----
     let has_iqiyi_origin = match origin {
@@ -270,17 +268,17 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_USER) {
           Some(m) => m
-          None => Map::new()
+          None => Map([])
         }
-      None => Map::new()
+      None => Map([])
     }
     let min_version_map : Map[String, @json.Json] = match origin {
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_MIN_VERSION) {
           Some(m) => m
-          None => Map::new()
+          None => Map([])
         }
-      None => Map::new()
+      None => Map([])
     }
     rows.push({
       content_id,

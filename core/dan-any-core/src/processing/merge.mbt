@@ -49,7 +49,7 @@ pub(all) struct MergeOutcome {
 
 ///|
 /// 内部：合并组状态
-struct MergeGroupState {
+priv struct MergeGroupState {
   base : @v3.DanmakuRecord
   mut last_position : UInt32
   members : Array[@v3.DanmakuRecord]
@@ -58,7 +58,7 @@ struct MergeGroupState {
 
 ///|
 /// 内部：输出槽位（保持排序后的首次出现顺序）
-enum MergeSlot {
+priv enum MergeSlot {
   Single(@v3.DanmakuRecord)
   Group(MergeGroupState)
 }
@@ -195,11 +195,11 @@ fn first_origin_by_record(
   origins : Array[@v3.OriginRecord],
   origin_links : Array[@v3.OriginLink],
 ) -> Map[String, @v3.OriginRecord] {
-  let by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in origins {
     by_id[o.id] = o
   }
-  let out : Map[String, @v3.OriginRecord] = Map::new()
+  let out : Map[String, @v3.OriginRecord] = Map([])
   for link in origin_links {
     for att in link.origins {
       match by_id.get(att.origin_id) {
@@ -233,7 +233,7 @@ fn build_merged(
   group : MergeGroupState,
   idp : &@identity.RecordIdProvider,
   created_at_ms : UInt64?,
-) -> (@v3.DanmakuRecord, @v3.MergeGroup, Array[@v3.DanmakuRelation]) raise {
+) -> (@v3.DanmakuRecord, @v3.MergeGroup, Array[@v3.DanmakuRelation]) {
   let base_data = group.base.data.unwrap()
   let tags = match base_data.classification {
     Some(c) => c.tags.copy()
@@ -268,7 +268,7 @@ fn build_merged(
     merged_record_id: merged_id,
     member_ids,
     senders: group.senders,
-    member_count: group.members.length().to_uint(),
+    member_count: group.members.length().reinterpret_as_uint(),
     duration_ms: duration.to_uint(),
     algorithm_id: MERGE_ALGO_ID,
     algorithm_version: MERGE_ALGO_VERSION,
@@ -303,7 +303,7 @@ pub fn merge_duplicates(
   idp : &@identity.RecordIdProvider,
   config : MergeConfig,
   created_at_ms : UInt64?,
-) -> MergeOutcome raise {
+) -> MergeOutcome {
   let origin_map = first_origin_by_record(origins, origin_links)
   let sorted = records.copy()
   sorted.sort_by(compare_records)
@@ -321,7 +321,7 @@ pub fn merge_duplicates(
       },
     }
   }
-  let buckets : Map[String, Array[MergeGroupState]] = Map::new()
+  let buckets : Map[String, Array[MergeGroupState]] = Map([])
   let slots : Array[MergeSlot] = []
   for r in sorted {
     match merge_key(r, origin_map.get(r.id)) {

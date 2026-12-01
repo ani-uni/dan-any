@@ -19,6 +19,8 @@ impl WeightAlgorithm for TestWeightAlgo with fn info(self) {
 
 ///|
 impl WeightAlgorithm for TestWeightAlgo with fn compute(self, record, origins) {
+  ignore(origins)
+  ignore(self)
   match record.data {
     Some(d) =>
       match d.time {

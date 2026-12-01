@@ -66,12 +66,6 @@ fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
 
 ///|
 /// 数值（Number）→ Double；字符串数字不接（官方发数字）
-fn jnum_opt(m : Map[String, @jsonlib.Json], key : String) -> Double? {
-  match m.get(key) {
-    Some(@jsonlib.Json::Number(n, ..)) => Some(n)
-    _ => None
-  }
-}
 
 ///|
 /// 数值（Number）→ Int64
@@ -113,10 +107,11 @@ fn src_danmaku_id(map : Map[String, @jsonlib.Json]) -> String {
 pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: HANJUTV_JSON_ID,
     version: HANJUTV_ADAPTER_VERSION,
-    format: "hanjutv.json",
+    platform: "hanjutv", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -126,6 +121,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -251,7 +247,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -271,7 +267,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
         continue
       }
     }
-    if content.trim().to_string() == "" {
+    if content.trim().to_owned() == "" {
       losses.push({
         field_path: "\{tag}.con",
         reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留",
@@ -450,7 +446,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -463,7 +459,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

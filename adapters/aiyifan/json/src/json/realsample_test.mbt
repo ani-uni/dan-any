@@ -333,9 +333,9 @@ test "real sample：媒体标识全部为 {lid}_{vid} 形态" {
       None => fail("应含 _")
     }
     assert_true(idx > 0)
-    assert_true(@json_ext.parse_int64_str(m.substring(start=0, end=idx)) is Some(_))
+    assert_true(@json_ext.parse_int64_str(m[:idx].to_owned()) is Some(_))
     assert_true(
-      @json_ext.parse_int64_str(m.substring(start=idx + 1, end=m.length())) is Some(_),
+      @json_ext.parse_int64_str(m[idx + 1:m.length()].to_owned()) is Some(_),
     )
   }
 }

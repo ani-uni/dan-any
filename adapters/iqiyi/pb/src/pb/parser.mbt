@@ -255,11 +255,11 @@ pub fn parse_iqiyi_pb(bytes : Bytes) -> PbSeg raise {
         continue
       }
       let inner = scan_fields(bf.bytes)
-      let fields : Map[Int, String] = Map::new()
-      let raw : Map[Int, Bytes] = Map::new()
-      let user : Map[Int, String] = Map::new()
-      let user_raw : Map[Int, Bytes] = Map::new()
-      let min_version : Map[Int, String] = Map::new()
+      let fields : Map[Int, String] = Map([])
+      let raw : Map[Int, Bytes] = Map([])
+      let user : Map[Int, String] = Map([])
+      let user_raw : Map[Int, Bytes] = Map([])
+      let min_version : Map[Int, String] = Map([])
       for x in inner {
         if x.number == 17 && x.wire == 2 {
           for uf in scan_fields(x.bytes) {
@@ -343,7 +343,7 @@ pub fn write_varint(out : @buffer.Buffer, v : UInt64) -> Unit {
 pub fn write_bytes_field(out : @buffer.Buffer, number : Int, data : Bytes) -> Unit {
   write_varint(out, (((number << 3) | 2)).to_uint64())
   write_varint(out, data.length().to_uint64())
-  out.write_bytes(data)
+  out.write_bytesview(data)
 }
 
 ///|

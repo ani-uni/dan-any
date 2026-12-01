@@ -128,7 +128,7 @@ fn build_extensions(
   map : Map[String, @jsonlib.Json],
   base : Array[@v3.ExtensionPayload],
 ) -> Array[@v3.ExtensionPayload] {
-  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map::new()
+  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map([])
   // ---- 顶层键静态分流 ----
   for key in map.keys() {
     let target = top_payload_of(key)

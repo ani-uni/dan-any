@@ -201,7 +201,7 @@ test "PB seg 导入：原始字节恢复 / seg meta / Ordinal 定位 / validate_
   assert_eq(batch.attachments[0].data, bytes)
   assert_eq(
     batch.attachments[0].sha256,
-    Bytes::from_fixedarray(@crypto.sha256(bytes)),
+    Bytes::from_array(@crypto.sha256(bytes)),
   )
   // seg meta 扩展内容：state + segment_rules
   let meta = batch.origins[0].extensions
@@ -306,7 +306,7 @@ test "detect：seg 与 command/view 响应区分" {
 
 ///|
 /// 反向转换器测试辅助：构造无 bili 来源的外来标准记录批次（作者 domain=baha）
-fn foreign_batch() -> @v3.ImportBatch raise {
+fn foreign_batch() -> @v3.ImportBatch {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 1234U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "baha", id: "sn123", }), }),
@@ -416,7 +416,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
     source_media: None,
     source_danmaku: Some({ domain: "bili", id: "42087546390839299", }),
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-command",
+    adapter_id: "dan_any.adapter.bili-pb-command",
     adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
@@ -631,12 +631,12 @@ test "产品标记：PB 导出写 dan_any_client（结构化 JSON），重导入
   // 产物客户端信息字段存在且为结构化 JSON（与 XML <dan_any> 同一口径）
   match reply.dan_any_client {
     Some(v) => {
-      guard @json.parse(v) is @json.Json::Object(m)
-      guard m.get("client") is Some(@json.Json::String(client))
+      guard! @json.parse(v) is @json.Json::Object(m)
+      guard! m.get("client") is Some(@json.Json::String(client))
       assert_eq(client, "dan-any")
-      guard m.get("impl") is Some(@json.Json::String(impl_))
+      guard! m.get("impl") is Some(@json.Json::String(impl_))
       assert_eq(impl_, "mbt")
-      guard m.get("transformer") is Some(@json.Json::String(tr))
+      guard! m.get("transformer") is Some(@json.Json::String(tr))
       assert_true(tr.contains("bili-pb"))
     }
     None => assert_true(false)

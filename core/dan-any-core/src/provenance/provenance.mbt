@@ -16,7 +16,7 @@ pub fn records_with_loss(
   origins : Array[@v3.OriginRecord],
   origin_links : Array[@v3.OriginLink],
 ) -> Array[String] {
-  let lossy_ids : Map[String, Bool] = Map::new()
+  let lossy_ids : Map[String, Bool] = Map([])
   for o in origins {
     match o.fidelity {
       Some(f) => if semantic_lossy(f) { lossy_ids[o.id] = true }
@@ -45,7 +45,7 @@ pub fn byte_exact(f : @v3.FidelitySummary) -> Bool {
 
 ///|
 /// 批量报告汇总：字节保留与语义保真分开统计（计划 §5.5：不得合并为单一 fidelity）
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct FidelityStats {
   total_records : Int32
   mut byte_exact : Int32
@@ -53,7 +53,7 @@ pub struct FidelityStats {
 }
 
 ///|
-pub fn fidelity_stats(origins : Array[@v3.OriginRecord]) -> FidelityStats raise {
+pub fn fidelity_stats(origins : Array[@v3.OriginRecord]) -> FidelityStats {
   let stats = {
     total_records: origins.length(),
     byte_exact: 0,

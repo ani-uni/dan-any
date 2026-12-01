@@ -37,7 +37,7 @@ test "基础导入：字段映射 / 扩展 / 来源 / 保真" {
   assert_eq(f0.color_argb.unwrap(), 16777215U)
   assert_eq(d0.author.unwrap().id.unwrap(), { domain: "baha", id: "alice" })
   assert_true(d0.send_time is None)
-  guard d0.content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
+  guard! d0.content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
   assert_eq(t0, "弹幕一")
   assert_true(d0.classification.unwrap().tags.is_empty())
   // 记录 1：顶部 / 大号 / 红
@@ -91,8 +91,8 @@ test "基础导入：字段映射 / 扩展 / 来源 / 保真" {
   assert_eq(raw_color.length(), 1)
   assert_true(@utf8.decode(raw_color[0].data.clamped_view()).contains("\"#FFFFFF\""))
   // 记录级 Ordinal 定位
-  guard batch.origin_links[0].origins[0].locator is Some(loc)
-  guard loc.locator is @v3.RecordLocator_Locator::Ordinal(i)
+  guard! batch.origin_links[0].origins[0].locator is Some(loc)
+  guard! loc.locator is @v3.RecordLocator_Locator::Ordinal(i)
   assert_eq(i, 0U)
   // 原始字节内嵌
   assert_eq(batch.attachments.length(), 1)
@@ -203,53 +203,53 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
+  guard! root is @jsonlib.Json::Object(m)
   // 产物客户端信息（根级 dan_any，结构化）
-  guard m.get("dan_any") is Some(@jsonlib.Json::Object(tip))
-  guard tip.get("client") is Some(@jsonlib.Json::String(client))
+  guard! m.get("dan_any") is Some(@jsonlib.Json::Object(tip))
+  guard! tip.get("client") is Some(@jsonlib.Json::String(client))
   assert_eq(client, "dan-any")
-  guard tip.get("impl") is Some(@jsonlib.Json::String(impl_))
+  guard! tip.get("impl") is Some(@jsonlib.Json::String(impl_))
   assert_eq(impl_, "mbt")
-  guard tip.get("data") is Some(@jsonlib.Json::String(tip_data))
+  guard! tip.get("data") is Some(@jsonlib.Json::String(tip_data))
   assert_eq(tip_data, "35412")
-  guard tip.get("transformer") is Some(@jsonlib.Json::String(tr))
+  guard! tip.get("transformer") is Some(@jsonlib.Json::String(tr))
   assert_true(tr.contains("baha-json"))
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
   assert_eq(arr.length(), 4)
-  guard data.get("totalCount") is Some(@jsonlib.Json::Number(tc, ..))
+  guard! data.get("totalCount") is Some(@jsonlib.Json::Number(tc, ..))
   assert_eq(tc, 4.0)
   // 记录 0 原样往返
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("sn") is Some(@jsonlib.Json::Number(sn0, ..))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("sn") is Some(@jsonlib.Json::Number(sn0, ..))
   assert_eq(sn0, 1001.0)
-  guard c0.get("text") is Some(@jsonlib.Json::String(text0))
+  guard! c0.get("text") is Some(@jsonlib.Json::String(text0))
   assert_eq(text0, "弹幕一")
-  guard c0.get("time") is Some(@jsonlib.Json::Number(t0, ..))
+  guard! c0.get("time") is Some(@jsonlib.Json::Number(t0, ..))
   assert_eq(t0, 123.0)
-  guard c0.get("color") is Some(@jsonlib.Json::String(col0))
+  guard! c0.get("color") is Some(@jsonlib.Json::String(col0))
   assert_eq(col0, "#FFFFFF")
-  guard c0.get("size") is Some(@jsonlib.Json::Number(sz0, ..))
+  guard! c0.get("size") is Some(@jsonlib.Json::Number(sz0, ..))
   assert_eq(sz0, 1.0)
-  guard c0.get("position") is Some(@jsonlib.Json::Number(p0, ..))
+  guard! c0.get("position") is Some(@jsonlib.Json::Number(p0, ..))
   assert_eq(p0, 0.0)
-  guard c0.get("userid") is Some(@jsonlib.Json::String(u0))
+  guard! c0.get("userid") is Some(@jsonlib.Json::String(u0))
   assert_eq(u0, "alice")
   // 带来源 → 无 dan_any 字段
   assert_true(c0.get("dan_any") is None)
   // 记录 3：userid 空（导入为 anonymous）→ 导出用扩展原始空串（v2 语义）
-  guard arr[3] is @jsonlib.Json::Object(c3)
-  guard c3.get("userid") is Some(@jsonlib.Json::String(u3))
+  guard! arr[3] is @jsonlib.Json::Object(c3)
+  guard! c3.get("userid") is Some(@jsonlib.Json::String(u3))
   assert_eq(u3, "")
   // 记录 1 位置/字号原始值还原（顶层 size=2 / position=1）
-  guard arr[1] is @jsonlib.Json::Object(c1)
-  guard c1.get("size") is Some(@jsonlib.Json::Number(sz1, ..))
+  guard! arr[1] is @jsonlib.Json::Object(c1)
+  guard! c1.get("size") is Some(@jsonlib.Json::Number(sz1, ..))
   assert_eq(sz1, 2.0)
-  guard c1.get("position") is Some(@jsonlib.Json::Number(p1, ..))
+  guard! c1.get("position") is Some(@jsonlib.Json::Number(p1, ..))
   assert_eq(p1, 1.0)
   // 记录 2 颜色（小写 hex 导入 → 大写输出；补零逻辑）
-  guard arr[2] is @jsonlib.Json::Object(c2)
-  guard c2.get("color") is Some(@jsonlib.Json::String(col2))
+  guard! arr[2] is @jsonlib.Json::Object(c2)
+  guard! c2.get("color") is Some(@jsonlib.Json::String(col2))
   assert_eq(col2, "#00FF00")
   // 往返 digest 一致
   let batch2 = adapter.import_bytes(out, idp)
@@ -269,7 +269,7 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
 
 ///|
 /// 无来源外来记录（bili 语义作者/发送时间；验证 Embed 内嵌还原保真）
-fn foreign_batch() -> @v3.ImportBatch raise {
+fn foreign_batch() -> @v3.ImportBatch {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 5000U, duration_ms: None }),
     author: Some({ id: Some({ domain: "bili", id: "midhash-x" }) }),
@@ -300,15 +300,15 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("dan_any") is Some(@jsonlib.Json::String(embedded))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("dan_any") is Some(@jsonlib.Json::String(embedded))
   assert_true(embedded != "lossy")
   assert_true(embedded.length() > 20)
   // 颜色补零验证
-  guard c0.get("color") is Some(@jsonlib.Json::String(col))
+  guard! c0.get("color") is Some(@jsonlib.Json::String(col))
   assert_eq(col, "#0000FF")
   // 重导入：无损还原
   let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::new()
@@ -337,11 +337,11 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
   )
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("dan_any") is Some(@jsonlib.Json::String(dv))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("dan_any") is Some(@jsonlib.Json::String(dv))
   assert_eq(dv, "lossy")
   let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -375,9 +375,7 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   let out = @utf8.decode(transformer.export_bytes(foreign_batch()).clamped_view())
   let needle = "\"dan_any\":\""
   let start = find_sub(out, needle).unwrap() + needle.length()
-  let tampered = out.substring(start=0, end=start).to_string() + "b" + out.substring(
-    start=start + 1,
-  ).to_string()
+  let tampered = out[:start].to_owned() + "b" + out[start + 1:].to_owned()
   let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -449,13 +447,13 @@ test "v1/v2 升级标记：仅运行时检出有损的记录带显式 lossy 标�
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   assert_true(c0.get("dan_any") is None)
-  guard arr[1] is @jsonlib.Json::Object(c1)
-  guard c1.get("dan_any") is Some(@jsonlib.Json::String(dv))
+  guard! arr[1] is @jsonlib.Json::Object(c1)
+  guard! c1.get("dan_any") is Some(@jsonlib.Json::String(dv))
   assert_eq(dv, "lossy")
   let raised = Ref(false)
   let r : Result[Unit, Error] = try {
@@ -488,10 +486,10 @@ test "原生 baha 行（无版本标记）运行时检出有损 → 导出不带
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   assert_true(c0.get("dan_any") is None)
 }
 
@@ -508,13 +506,13 @@ test "原始字节可从 bundle 附件逐字节恢复" {
   let att = batch.attachments[0]
   assert_eq(att.data, bytes)
   let digest = @crypto.sha256(bytes)
-  assert_eq(att.sha256, Bytes::from_fixedarray(digest))
+  assert_eq(att.sha256, Bytes::from_array(digest))
   assert_eq(@utf8.decode(att.data.clamped_view()), original)
 }
 
 ///|
 /// 编辑过时间/位置/字号的记录（来源扩展原始值与标准语义不一致）导出校验
-fn edited_batch() -> @v3.ImportBatch raise {
+fn edited_batch() -> @v3.ImportBatch {
   let data : @v3.Danmaku = {
     // 12349ms：最近 100ms 舍入 = 123（v2 截断同为 123）；12350ms 才是半值分界
     time: Some({ position_ms: 12350U, duration_ms: None }),
@@ -546,25 +544,25 @@ test "导出 time 半值远离零舍入（v2 截断的修复点）" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(edited_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   // 12350ms → 124（v2 ~~(12350/100)=123，会截断丢 50ms）
-  guard c0.get("time") is Some(@jsonlib.Json::Number(t, ..))
+  guard! c0.get("time") is Some(@jsonlib.Json::Number(t, ..))
   assert_eq(t, 124.0)
   // 无来源记录：size/position 由标准语义推导（28px→2、BOTTOM→2）
-  guard c0.get("size") is Some(@jsonlib.Json::Number(sz, ..))
+  guard! c0.get("size") is Some(@jsonlib.Json::Number(sz, ..))
   assert_eq(sz, 2.0)
-  guard c0.get("position") is Some(@jsonlib.Json::Number(p, ..))
+  guard! c0.get("position") is Some(@jsonlib.Json::Number(p, ..))
   assert_eq(p, 2.0)
-  guard c0.get("userid") is Some(@jsonlib.Json::String(u))
+  guard! c0.get("userid") is Some(@jsonlib.Json::String(u))
   assert_eq(u, "editor")
   // 记录 id 为纯数字 → sn 回退该值
-  guard c0.get("sn") is Some(@jsonlib.Json::Number(sn, ..))
+  guard! c0.get("sn") is Some(@jsonlib.Json::Number(sn, ..))
   assert_eq(sn, 9.0)
   // 无来源 → Embed 内嵌
-  guard c0.get("dan_any") is Some(@jsonlib.Json::String(_))
+  guard! c0.get("dan_any") is Some(@jsonlib.Json::String(_))
 }
 
 ///|
@@ -583,13 +581,13 @@ test "导出：来源扩展原始值与标准语义冲突时以标准语义为�
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("position") is Some(@jsonlib.Json::Number(p0, ..))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("position") is Some(@jsonlib.Json::Number(p0, ..))
   assert_eq(p0, 2.0)
-  guard c0.get("size") is Some(@jsonlib.Json::Number(sz0, ..))
+  guard! c0.get("size") is Some(@jsonlib.Json::Number(sz0, ..))
   assert_eq(sz0, 2.0)
 }
 
@@ -630,17 +628,17 @@ test "真实样本回归：官方 12 色全部补零往返 + 三档 size + 三�
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
   assert_eq(arr.length(), 12)
   let expected_colors = [
     "#0036FA", "#00C3FC", "#00FF91", "#A7FE39", "#B538FA", "#BEBEBE", "#FDE53D", "#FF0026",
     "#FF02D3", "#FF9496", "#FF9625", "#FFFFFF",
   ]
   for i in 0..<12 {
-    guard arr[i] is @jsonlib.Json::Object(ci)
-    guard ci.get("color") is Some(@jsonlib.Json::String(coli))
+    guard! arr[i] is @jsonlib.Json::Object(ci)
+    guard! ci.get("color") is Some(@jsonlib.Json::String(coli))
     assert_eq(coli, expected_colors[i])
     // 长度恒 7（"#" + 6 位）——这是 v2 bug 的直接防线
     assert_eq(coli.length(), 7)
@@ -665,18 +663,18 @@ test "真实样本回归：含换行符的文本原样保留（不 trim / 不规
   )
   let batch = adapter.import_bytes(@utf8.encode(sample), idp)
   assert_eq(batch.records.length(), 1)
-  guard batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
+  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
   assert_true(t.contains("\u{0a}"))
   assert_eq(t.length(), 7) // 4 个汉字 + 3 个换行符
   // 导出原样带回
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(data))
-  guard data.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("text") is Some(@jsonlib.Json::String(t0))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(data))
+  guard! data.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("text") is Some(@jsonlib.Json::String(t0))
   assert_eq(t0, t)
 }
 
@@ -729,7 +727,7 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<3002 {
     records.push({
-      id: "r\\{i}",
+      id: "r\{i}",
       data: Some(data_base),
       content_digest: Some(@digest.semantic_digest(data_base)),
     })
@@ -747,10 +745,10 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(d))
-  guard d.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard d.get("totalCount") is Some(@jsonlib.Json::Number(tc, ..))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(d))
+  guard! d.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! d.get("totalCount") is Some(@jsonlib.Json::Number(tc, ..))
   assert_eq(arr.length(), 3002)
   assert_eq(tc, 3002.0)
 }
@@ -779,7 +777,7 @@ test "超长文本：仅记提示，内容完整保留不截断不拆分" {
   let batch = adapter.import_bytes(@utf8.encode(sample), idp)
   // 未被丢弃、未被拆分：仍是 1 条完整记录
   assert_eq(batch.records.length(), 1)
-  guard batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
+  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
   assert_eq(t, text)
   assert_eq(@common.utf8_byte_len(t), @common.utf8_byte_len(text))
   // 不是损失：内容语义完整 → EXACT_SEMANTIC，且无 text 相关 FieldLoss
@@ -797,11 +795,11 @@ test "超长文本：仅记提示，内容完整保留不截断不拆分" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("data") is Some(@jsonlib.Json::Object(d))
-  guard d.get("danmu") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("text") is Some(@jsonlib.Json::String(t0))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(d))
+  guard! d.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("text") is Some(@jsonlib.Json::String(t0))
   assert_eq(t0, text)
 }
 
@@ -821,7 +819,7 @@ test "超长文本提示的适用范围：dan-any 产物同样不改变行为" {
   )
   let batch = adapter.import_bytes(@utf8.encode(sample), idp)
   assert_eq(batch.records.length(), 1)
-  guard batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
+  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
   assert_eq(t, text)
   assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
 }

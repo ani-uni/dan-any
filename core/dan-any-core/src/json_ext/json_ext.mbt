@@ -69,7 +69,7 @@ pub fn jint64(m : Map[String, @json.Json], key : String) -> Int64? {
 /// 十进制字符串 → Int64（容忍首尾空白与正负号；空串/含非数字 → None）。
 /// 收拢前在 6 个适配器包里各有一份，逻辑一致。
 pub fn parse_int64_str(s : String) -> Int64? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   let len = t.length()
   if len == 0 {
     return None
@@ -108,7 +108,7 @@ pub fn format_hex_color(color : UInt32) -> String {
   ]
   let mut out = "#"
   for shift in [20, 16, 12, 8, 4, 0] {
-    out = out + digits[((color >> shift) & 0xF).to_int()].to_string()
+    out = out + digits[((color >> shift) & 0xF).reinterpret_as_int()].to_string()
   }
   out
 }

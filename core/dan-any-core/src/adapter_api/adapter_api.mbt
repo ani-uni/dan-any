@@ -9,16 +9,19 @@
 
 ///|
 /// 适配器元信息
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) struct AdapterInfo {
-  id : String // 如 "dan_any.adapter.danuni-v2-json"
+  id : String // 不透明唯一标识，如 "dan_any.adapter.danuni-v2-json"
   version : String // 适配器实现版本
-  format : String // 格式标识，如 "danuni.v2.json"
+  platform : String // 来源平台/命名空间，如 "danuni"
+  carrier : String // 载体/载体格式，如 "json" / "pb" / "xml"
+  format_version : String? // 载体版本，如 danuni 的 "v2"/"v3"；无版本为 None
+  source : String? // 端点/来源细分，如 "segment"/"command"/"up"/"db"；文件导入为 None
 }
 
 ///|
 /// 适配器错误（结构化，计划 §6.2）
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) suberror AdapterError {
   UnsupportedFormat // detect 未通过 / 结构不符
   MalformedInput(String) // 输入畸形（带定位信息）
@@ -26,6 +29,18 @@ pub(all) suberror AdapterError {
   /// 有损转换产物（携带 dan-any 有损标记）的重导入被拒绝（2026-11-28 反向转换器定案：
   /// 有损转换的弹幕不允许反向还原，返回专门错误码）
   LossyReimportRejected(String)
+}
+
+///| 展示用格式标识：`platform.carrier` 或 `platform.version.carrier`
+pub fn AdapterInfo::format_string(self : AdapterInfo) -> String {
+  let base = match self.format_version {
+    Some(v) => "\{self.platform}.\{v}.\{self.carrier}"
+    None => "\{self.platform}.\{self.carrier}"
+  }
+  match self.source {
+    Some(s) => "\{base}.\{s}"
+    None => base
+  }
 }
 
 ///|
@@ -57,7 +72,7 @@ pub struct Registry {
 
 ///|
 pub fn Registry::new() -> Self {
-  { adapters: Map::new(), }
+  { adapters: Map([]), }
 }
 
 ///|

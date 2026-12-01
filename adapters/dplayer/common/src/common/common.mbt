@@ -88,7 +88,7 @@ pub fn placement_to_type(p : @v3.Placement) -> Int {
 /// 由调用方给出它的原文 repr 以保持精度）。非法/负/溢出返回 None。
 /// 与 bili-common/sem、ddplay/common 的十进制解析同算法（本包自含实现）。
 pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
-  let text = s.trim().to_string()
+  let text = s.trim().to_owned()
   let len = text.length()
   if len == 0 {
     return None
@@ -192,7 +192,7 @@ pub fn format_seconds(ms : UInt32) -> String {
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum DplayerEmbedMode {
   Embed
   Lossy
@@ -216,7 +216,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

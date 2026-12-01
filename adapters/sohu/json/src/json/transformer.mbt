@@ -21,7 +21,7 @@ pub(all) enum SohuExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -139,17 +139,6 @@ fn vid_json(media_id : String) -> @jsonlib.Json {
 
 ///|
 /// signals 里的整数原值（缺失/非数字 → 默认）
-fn signal_int(exts : Array[@v3.ExtensionPayload], key : String, fallback : Int64) -> Int64 {
-  match ext_value(exts, @sem.SOHU_EXT_SIGNALS, key) {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        n.to_int64()
-      } else {
-        fallback
-      }
-    _ => fallback
-  }
-}
 
 ///|
 fn signal_json(exts : Array[@v3.ExtensionPayload], key : String) -> @jsonlib.Json {
@@ -190,7 +179,6 @@ fn id_json(
 /// 原生导出的 `uid`：raw 原值优先（保留字符串/数字形态）
 fn uid_json(
   exts : Array[@v3.ExtensionPayload],
-  origin : @v3.OriginRecord?,
   rec : @v3.DanmakuRecord,
 ) -> @jsonlib.Json? {
   let uid = author_id(rec)
@@ -307,7 +295,7 @@ fn native_item(
   // i 是身份锚点：raw 缺失时补生成的记录 id（否则重导入身份会再变）
   out["i"] = id_json(exts, origin, rec)
   // uid：raw 原值优先（保留空串/非字符串/数字形态）；raw 缺失且无作者时不补
-  match uid_json(exts, origin, rec) {
+  match uid_json(exts, rec) {
     Some(v) => out["uid"] = v
     None => ()
   }
@@ -366,7 +354,7 @@ fn item_of(
     None => []
   }
   // 原生 origin 但 raw 缺失/损坏时退回官方 15 键重建（不让半截 item 流出去）
-  let base = if info.is_native && raw_item_of(exts).size() > 0 {
+  let base = if info.is_native && raw_item_of(exts).length() > 0 {
     native_item(rec, origin, exts)
   } else {
     rebuilt_item(rec, origin, exts, default_color)
@@ -532,10 +520,11 @@ fn build_root(
 pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.sohu-json",
     version: SOHU_ADAPTER_VERSION,
-    format: "sohu.json",
+    platform: "sohu", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -582,8 +571,8 @@ fn export_with_policy(
     Some(c) => c
     None => @sem.SOHU_DEFAULT_COLOR
   }
-  let link_map : Map[String, String] = Map::new()
-  let ordinal_map : Map[String, Int] = Map::new()
+  let link_map : Map[String, String] = Map([])
+  let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -605,7 +594,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   let skipped : Array[(Int, @jsonlib.Json)] = []
   for o in batch.origins {
     origin_by_id[o.id] = o

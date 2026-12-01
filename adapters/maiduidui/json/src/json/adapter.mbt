@@ -116,21 +116,16 @@ fn first_color_rgb(map : Map[String, @jsonlib.Json]) -> Int64? {
 
 ///|
 /// colorList 长度（判渐变用；非数组 → 0）
-fn color_list_len(map : Map[String, @jsonlib.Json]) -> Int {
-  match map.get("colorList") {
-    Some(@jsonlib.Json::Array(a)) => a.length()
-    _ => 0
-  }
-}
 
 ///|
 pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: MAIDUIDUI_JSON_ID,
     version: MAIDUIDUI_ADAPTER_VERSION,
-    format: "maiduidui.json",
+    platform: "maiduidui", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -140,6 +135,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -229,7 +225,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
   let mut index = 0
   let mut doc_written = false
   // 去重集合：同一个 uuid 可能因桶重叠出现两次
-  let seen : Map[String, Unit] = Map::new()
+  let seen : Map[String, Unit] = Map([])
   for item in items {
     let tag = "[\{index}]"
     let map = match item {
@@ -299,7 +295,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -328,7 +324,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         continue
       }
     }
-    if content.trim().to_string() == "" {
+    if content.trim().to_owned() == "" {
       losses.push({
         field_path: "\{tag}.content",
         reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留",
@@ -355,7 +351,6 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
       }
     }
     // ---- 颜色（colorList[0]）----
-    let clen = color_list_len(map)
     let color_argb : UInt32? = match first_color_rgb(map) {
       Some(rgb) => Some(@sem.rgb_to_argb(@sem.rgb_to_uint(rgb)))
       None => {
@@ -404,8 +399,8 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
     // ---- 作者：memberUuid ----
     // v3 的 Author 只有 id 一个字段（generated/dan-any-proto/.../danmaku.mbt:153）。
     // roleName 无处安放 → 已进 maiduidui.role 扩展，标准侧不伪造 name。
-    let member = jstr_opt(map, "memberUuid")
-    let author : @v3.Author? = match member {
+    let member_uuid = jstr_opt(map, "memberUuid")
+    let author : @v3.Author? = match member_uuid {
       Some(id) =>
         if id == "" {
           None
@@ -476,7 +471,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
       format: "maiduidui.json",
       source_media: Some({ platform: @sem.MAIDUIDUI_PLATFORM, media_id: self.media_id }),
       source_danmaku: Some({ domain: @sem.MAIDUIDUI_PLATFORM, id: uid }),
-      source_author: match member {
+      source_author: match member_uuid {
         Some(id) =>
           if id == "" {
             None
@@ -502,7 +497,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -516,7 +511,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

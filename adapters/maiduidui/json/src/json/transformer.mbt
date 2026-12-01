@@ -24,7 +24,7 @@ pub(all) enum MaiduiduiExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -323,10 +323,11 @@ fn bucket_second_of(
 pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.maiduidui-json",
     version: MAIDUIDUI_ADAPTER_VERSION,
-    format: "maiduidui.json",
+    platform: "maiduidui", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -355,7 +356,7 @@ fn export_with_policy(
   policy : MaiduiduiExportPolicy,
 ) -> Bytes raise {
   // record_id → origin
-  let link_map : Map[String, String] = Map::new()
+  let link_map : Map[String, String] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -366,7 +367,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in batch.origins {
     origin_by_id[o.id] = o
   }

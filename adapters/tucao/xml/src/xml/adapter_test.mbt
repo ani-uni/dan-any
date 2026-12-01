@@ -20,13 +20,6 @@ fn import_text_pid(text : String, pid : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
-  Ok(import_text(text)) catch {
-    e => Err(e)
-  }
-}
-
-///|
 fn detect_text(text : String) -> Bool {
   let a = TucaoXmlAdapter::new()
   @adapter_api.DanmakuAdapter::detect(a, @utf8.encode(text))
@@ -233,7 +226,7 @@ test "导入真实响应：17 条 / 字段映射 / 保真 / 验证全绿" {
   assert_eq(tags_of(r0).length(), 0)
   assert_true(r0.data.unwrap().author is None)
   // 记录 id 唯一
-  let ids : Map[String, Unit] = Map::new()
+  let ids : Map[String, Unit] = Map([])
   for r in batch.records {
     assert_false(ids.contains(r.id))
     ids[r.id] = ()
@@ -243,7 +236,7 @@ test "导入真实响应：17 条 / 字段映射 / 保真 / 验证全绿" {
   assert_eq(att.data, @utf8.encode(real_small))
   assert_eq(
     att.sha256,
-    Bytes::from_fixedarray(@crypto.sha256(@utf8.encode(real_small))),
+    Bytes::from_array(@crypto.sha256(@utf8.encode(real_small))),
   )
 }
 

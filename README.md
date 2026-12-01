@@ -1,162 +1,70 @@
-# @dan-uni/dan-any
+# dan-any
 
-`@dan-uni/dan-any` (v3) 是一个弹幕转换与处理库，用于在不同平台格式之间导入、导出与统一处理弹幕数据。
+跨语言弹幕数据与转换框架。以 Protobuf 为规范数据契约，MoonBit 为参考实现，
+提供 CLI、JavaScript 与 WebAssembly 绑定。
 
----
+## 能力
 
-下面是 v2 的说明，v3 仍在开发中，v2 仍然可以使用。
+- **Adapter**：将各平台弹幕文件解析为标准 `ImportBatch`（保留原始字节与保真信息）。
+- **Transformer**：将标准记录导出为目标格式。
+- **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
+- **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
+- **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 
-它的核心思路是：
+支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立模块）；
+第三方 adapter 参考 `templates/adapter-package/`。
 
-- 用 `Adapter` 把外部格式导入为统一数据
-- 用 `Transformer` 把统一数据导出为目标格式
-- 用 `Plugin` 在处理中间态（`UniChunk`）上做增强/清洗/统计
+## CLI
 
-v2 使用 drizzle+pglite(支持`MemoryFS`(默认)/`NodeFS`/`IndexedDbFS`/`OpfsAhpFS`) 作为默认数据库选项(`@dan-uni/dan-any/core/main/drizzle`)，同时允许通过drizzle接入自定义postgres数据库实例  
-v2 打包大小gzip后约100KB (大部分为打包后展开的drizzle schema定义)，同时支持tree-shake，故不会大幅增加软件体积  
-v2 在第一次初始化实例时可能有约1s的开销，建议使用 [PGLite的Multi-tab Worker](https://pglite.dev/docs/multi-tab-worker) 使所有调用共享一个数据库实例
-
-v2 同时提供了纯TS实现的方法（`@dan-uni/dan-any/core/main/pure`），不依赖drizzle+pglite，使用Map进行数据管理。
-
-由于pglite(调用了Emscripten生成的wasm胶水代码)在 `@edge-runtime/vm` `ServiceWorker` 下无法正常检测环境(process、pathname等无法检测)，因此在这些环境下应当使用纯TS实现的方法。
-
-## 功能概览
-
-### Formats 支持转换的格式
-
-`pb`指`protobuf`格式(grpc协议下的默认传输格式)
-
-- [x] DanUni(json,pb): `DanuniJsonAdapter` `DanuniJsonTransformerConfigurator` `DanuniPbAdapter` `DanuniPbTransformer`
-- [x] bili(普通+高级弹幕,xml) `双向`: `BiliXmlAdapter` `BiliXmlTransformerConfigurator`
-- [x] bili(普通+高级弹幕,pb) `正向`: `BiliGrpcAdapter`
-- [x] bili(指令弹幕,pb) `正向`: `BiliCommandGrpcAdapter`
-- [x] dplayer: `DplayerAdapter` `DplayerTransformer`
-- [x] artplayer: `ArtplayerAdapter` `ArtplayerTransformer`
-- [x] 弹弹Play: `DdplayAdapter` `DdplayTransformer`
-- [x] tencent `正向`: `TencentAdapter`
-- [x] vod `双向`: `VodAdapter` `VodTransformer`
-- [x] baha `双向`: `BahaAdapter` `BahaTransformer`
-- [x] iqiyi `正向`: `IqiyiAdapter`
-- [x] youku `正向`: `YoukuAdapter`
-- [x] mgtv `正向`: `MgtvAdapter`
-- [x] [ASS(`@dan-uni/dan-any-ext-ass`)](https://github.com/ani-uni/dan-any-ext-ass) `双向(部分支持，仅该库生成的ass文件支持还原)`
-
-### Plugins 常用插件
-
-- `MergePluginConfigurator`（合并重复弹幕）
-- `DetaoluPluginConfigurator` (基于pakku.js的弹幕过滤器): 由 [@dan-uni/dan-any-plugin-detaolu](https://github.com/ani-uni/dan-any-plugin-detaolu) 提供
-- `DowngradeAdvancedPluginConfigurator`（高级弹幕降级）
-- `GetStatsTransformerConfigurator`（统计输出）
-- `HeatmapTransformerConfigurator`（热力图生成）
-
-## 安装
-
-```bash
-vp add @dan-uni/dan-any
-bun add @dan-uni/dan-any
-pnpm add @dan-uni/dan-any
+```sh
+moon run cli/src/main -- detect <file>
+moon run cli/src/main -- import <file> -o batch.binpb
+moon run cli/src/main -- export batch.binpb --adapter dan_any.adapter.bili-xml -o out.xml
 ```
 
-## 接入 SKILL
+也可直接通过 moonx 运行：
 
-可以从 `/.agents/skills/dan-any/SKILL.md` 导入技能文件。
-
-## 快速开始
-
-详细使用方法可以参考库中的测试文件。
-
-### 1) 从 Bilibili XML 导入，再导出为 Danuni JSON
-
-```ts
-import { UniDB } from "@dan-uni/dan-any/core/main/drizzle";
-// import { UniDB } from '@dan-uni/dan-any/core/main/pure'
-import { BiliXmlAdapter, DanuniJsonTransformerConfigurator } from "@dan-uni/dan-any/adapters";
-
-const xml = `...bili xml弹幕文本...`;
-
-const udb = await new UniDB().init();
-const chunk = await udb.import(BiliXmlAdapter(xml));
-const json = await chunk.export(DanuniJsonTransformerConfigurator({ minify: true }));
-
-console.log(json);
-await udb.close();
+```sh
+moonx ani-uni/dan-any-cli/main@<version> detect <file>
 ```
 
-### 2) 在处理链中使用插件
+`detect` 按文件识别格式；`import` 支持 `--platform`/`--adapter`/`--codec` 指定；
+`export` 需要 `--adapter`。`-o` 缺省时输出到 stdout。
 
-```ts
-import { mergePluginConfigurator } from "@dan-uni/dan-any/plugins";
-import { DanuniJsonTransformerConfigurator } from "@dan-uni/dan-any/adapters";
+## JavaScript
 
-const merged = await chunk.plugin(mergePluginConfigurator(10));
-const result = await merged.export(DanuniJsonTransformerConfigurator({ minify: true }));
-
-console.log(result);
+```sh
+./scripts/build-js.sh           # → bindings/js/dist（ESM + TypeScript 声明）
 ```
 
-### 3) PB 双向示例（导出再导入）
-
-```ts
-import { DanuniPbTransformer, DanuniPbAdapter } from "@dan-uni/dan-any/adapters";
-
-const pb = await chunk.export(DanuniPbTransformer);
-const reimported = await udb.import(DanuniPbAdapter(pb));
+```js
+import { dan_any_detect, dan_any_import, dan_any_register_component } from "@ani-uni/dan-any";
 ```
 
-### 高级: 提供兼容的drizzle+pglite实例接入自己的数据库
+输入/输出为 protobuf 二进制（`dan_any.abi.v1.Request` / `Response`）。
+adapter 以组件形式加载，组件作为主包子路径导入：
 
-详见 测试文件 `tests/db.test.ts` 。
-
-### 高级: 使用 `WildcardAdapterUtil` 进行格式自动识别与导入
-
-详见 测试文件 `tests/utils.test.ts` 。
-
-### 高级: 自行实现 UniDB、InitedUniDB、UniChunk 方法
-
-```ts
-import * as base from "./index.ts";
-
-class UniDB implements base.UniDB {
-  // 实现 UniDB 接口
-}
-class InitedUniDB extends UniDB implements base.InitedUniDB {
-  // 实现 InitedUniDB 接口
-}
-class UniChunk implements base.UniChunk {
-  // 实现 UniChunk 接口
-}
+```js
+import * as bili from "@ani-uni/dan-any/components/bili-xml";
+dan_any_register_component("dan_any.adapter.bili-xml", (payload) => {
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  return bili.component_import(payload.subarray(4 + view.getUint32(0, false)));
+});
 ```
 
-注意实现 `import`/`plugin` 方法时需要类型转换 `base.UniDB` / `base.InitedUniDB` / `base.UniChunk` 为当前实现的类，以保证插件系统的类型兼容性。
+## WebAssembly
 
-详见 `src/core/main-pure.ts` / `src/core/main-drizzle.ts` 。
-
-## 模块入口
-
-包已提供以下子路径导出：
-
-- `@dan-uni/dan-any`（聚合导出）
-- `@dan-uni/dan-any/adapters` (导入、导出适配器)
-- `@dan-uni/dan-any/core` (核心类与接口定义+聚合导出core实现)
-  - `@dan-uni/dan-any/core/main/drizzle` (drizzle+pglite核心实现)
-  - `@dan-uni/dan-any/core/main/pure` (纯TS核心实现)
-- `@dan-uni/dan-any/plugins` (插件、类插件导出、类导出插件)
-- `@dan-uni/dan-any/utils` (工具函数)
-- `@dan-uni/dan-any/core/db/schema` (drizzle+pglite 数据库schema定义)
-- `@dan-uni/dan-any/core/db/utils` (drizzle+pglite 数据库工具函数)
-
-## 开发
-
-```bash
-vp install
-vp check
-vp test
-vp pack
+```sh
+./scripts/build-wasm.sh         # → bindings/wasm/dist/dan-any.wasm
+./scripts/build-components.sh   # → bindings/components/dist/<name>/
 ```
 
-## Awesome Projects
+加载器与导出函数见 `bindings/wasm/loader.mjs`、`bindings/wasm/README.md`。
+WASM-GC 产物由 `moon build --target wasm-gc --release` 生成。
 
-- [LogVar 弹幕 API](https://github.com/huangxd-/danmu_api) 多格式弹幕输出功能
+## 贡献
+
+见 `CONTRIBUTOR.md`。
 
 ## 许可
 

@@ -58,7 +58,7 @@ pub const MGTV_JSON_TRANSFORMER_ID : String = "dan_any.transformer.mgtv-json"
 const MGTV_SEGMENT_SECONDS : Int = 60
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct MgtvJsonTransformer {
   /// 无 mgtv 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
@@ -80,10 +80,11 @@ pub fn MgtvJsonTransformer::with_options(embed : @sem.MgtvEmbedMode) -> Self {
 pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: MGTV_JSON_TRANSFORMER_ID,
     version: MGTV_ADAPTER_VERSION,
-    format: "mgtv.json",
+    platform: "mgtv", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -170,9 +171,9 @@ fn json_rgb_of(jv : @jsonlib.Json) -> (Int, Int, Int)? {
 /// 标准 ARGB → (r,g,b)
 fn argb_rgb(argb : UInt32) -> (Int, Int, Int) {
   (
-    ((argb >> 16) & 0xFF).to_int(),
-    ((argb >> 8) & 0xFF).to_int(),
-    (argb & 0xFF).to_int(),
+    ((argb >> 16) & 0xFF).reinterpret_as_int(),
+    ((argb >> 8) & 0xFF).reinterpret_as_int(),
+    (argb & 0xFF).reinterpret_as_int(),
   )
 }
 
@@ -182,7 +183,7 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin（一条记录可能有多来源，取第一条 mgtv 来源）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -267,31 +268,31 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
     // ---- 来源扩展（原样回放）----
     let raw = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_RAW)
-      None => Map::new()
+      None => Map([])
     }
     let signals = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_SIGNALS)
-      None => Map::new()
+      None => Map([])
     }
     let decor = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_DECOR)
-      None => Map::new()
+      None => Map([])
     }
     let render = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_RENDER)
-      None => Map::new()
+      None => Map([])
     }
     let color_ext = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_COLOR)
-      None => Map::new()
+      None => Map([])
     }
     let bg_ext = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_BACKGROUND)
-      None => Map::new()
+      None => Map([])
     }
     let ad_ext = match origin {
       Some(o) => ext_obj(o, @sem.MGTV_EXT_AD_LAYOUT)
-      None => Map::new()
+      None => Map([])
     }
     // ---- ids（来源身份；缺省回退记录 id 为纯数字时）----
     let ids_str = match origin {
@@ -535,8 +536,8 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
       // v2_color / v2_background：只有结构化分支**真的写出**时才跳过 raw；
       // null/畸形值只存在于 raw，必须回放（否则丢键）。
       let structured_emitted = match key {
-        "v2_color" => color_json is Some
-        "v2_background" => ext_raw(bg_ext, "v2_background") is Some
+        "v2_color" => color_json is Some(_)
+        "v2_background" => ext_raw(bg_ext, "v2_background") is Some(_)
         _ => false
       }
       if is_emitted_key(key) || structured_emitted {

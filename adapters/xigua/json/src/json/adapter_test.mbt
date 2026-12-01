@@ -50,7 +50,7 @@ test "一手样本：字段映射 / 保真 / validate_record" {
   // 字节保真
   let att = batch.attachments[0]
   assert_eq(att.data, @utf8.encode(real_segment))
-  assert_eq(att.sha256, Bytes::from_fixedarray(@crypto.sha256(@utf8.encode(real_segment))))
+  assert_eq(att.sha256, Bytes::from_array(@crypto.sha256(@utf8.encode(real_segment))))
   // raw / signals / author / doc 扩展
   let o = batch.origins[0]
   assert_true(o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RAW))

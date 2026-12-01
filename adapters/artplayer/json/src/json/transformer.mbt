@@ -35,7 +35,7 @@
 pub const ARTPLAYER_JSON_TRANSFORMER_ID : String = "dan_any.transformer.artplayer-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct ArtplayerJsonTransformer {
   /// 无 artplayer 来源记录的语义转换模式
   embed : @common.ArtplayerEmbedMode
@@ -58,10 +58,11 @@ pub fn ArtplayerJsonTransformer::with_options(
 pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: ARTPLAYER_JSON_TRANSFORMER_ID,
     version: ARTPLAYER_ADAPTER_VERSION,
-    format: "artplayer.json",
+    platform: "artplayer", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -71,7 +72,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -174,7 +175,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
     // ---- border / style（artplayer.style 扩展还原）----
     let style_ext = match origin {
       Some(o) => @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
-      None => Map::new()
+      None => Map([])
     }
     let border_json : @jsonlib.Json = match style_ext.get("border") {
       Some(@jsonlib.Json::True) => @jsonlib.Json::boolean(true)

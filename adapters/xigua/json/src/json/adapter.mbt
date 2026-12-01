@@ -67,13 +67,15 @@ fn media_id_of(map : Map[String, @jsonlib.Json]) -> String {
 pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: XIGUA_JSON_ID, version: XIGUA_ADAPTER_VERSION, format: "xigua.json", }
+  ignore(self)
+  { id: XIGUA_JSON_ID, version: XIGUA_ADAPTER_VERSION, platform: "xigua", carrier: "json", format_version: None, source: None, }
 }
 
 pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -334,7 +336,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
     records,
     origins,
     origin_links: links,
-    attachments: [{ sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes }],
+    attachments: [{ sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes }],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
     relations: [],

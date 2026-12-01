@@ -7,11 +7,12 @@ import {
   "ani-uni/dan-any-core/adapter_api" @adapter_api,
   "ani-uni/dan-any-core/identity" @identity,
   "ani-uni/dan-any-core/digest" @digest,
-  "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-adapter-bili-common/sem" @sem,
   "ani-uni/dan-any-adapter-bili-common/attr" @attr,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,
+  "ani-uni/dan-any-core/validation" @validation,
 }
+warnings = "-test_unqualified_package-unused_package"

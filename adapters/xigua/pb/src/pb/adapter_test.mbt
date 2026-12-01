@@ -31,7 +31,7 @@ test "一手 PB 样本 50 条：字段映射 / 保真 / validate_record" {
   assert_eq(batch.attachments.length(), 1)
   let att = batch.attachments[0]
   assert_eq(att.data, bytes)
-  assert_eq(att.sha256, Bytes::from_fixedarray(@crypto.sha256(bytes)))
+  assert_eq(att.sha256, Bytes::from_array(@crypto.sha256(bytes)))
   for rec in batch.records {
     assert_eq(@validation.validate_record(rec).length(), 0)
     match rec.data {

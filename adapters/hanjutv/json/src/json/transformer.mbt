@@ -20,7 +20,7 @@ pub(all) enum HanjutvExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -243,10 +243,11 @@ fn item_of(
 pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.hanjutv-json",
     version: HANJUTV_ADAPTER_VERSION,
-    format: "hanjutv.json",
+    platform: "hanjutv", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -275,7 +276,7 @@ fn export_with_policy(
   policy : HanjutvExportPolicy,
 ) -> Bytes raise {
   // record_id → origin
-  let link_map : Map[String, String] = Map::new()
+  let link_map : Map[String, String] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -286,7 +287,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in batch.origins {
     origin_by_id[o.id] = o
   }

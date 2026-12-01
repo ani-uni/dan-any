@@ -1,0 +1,15 @@
+# 仓库文档与命名规范（AI 速查）
+
+完整规则见 `CONTRIBUTOR.md` 的「命名规范」「文档规范」。要点：
+
+- 文档按读者分三类：`README.md`（用户，不解释 MoonBit/外部知识）、`CONTRIBUTOR.md`（人类贡献者）、
+  `AGENT.md`/`MEMORY.md`/`memories/`（AI/自动化）。
+- md 不写日期、决策过程、发布流程或“为什么这样做”的历史；代码自解释，关键/易踩坑处才注释。
+- 新增文档前先与用户确认。
+- 命名空间：MoonBit `ani-uni/*`、npm `@ani-uni/*`、proto/ID `dan_any`。
+- 模块：`dan-any-{proto,core,cli}`、`dan-any-util-*`、`dan-any-adapter-<platform>-<carrier>[-<source>]`、
+  `dan-any-{abi,js,wasm,wasm-gc}`、`dan-any-component-<component>`。
+- `AdapterInfo = { id, version, platform, carrier, format_version?, source? }`；`id` 不透明；
+  `format_string()` 与模块后缀对应；`source` 仅平台+载体不足时加（`bili-pb-command`/`bili-json-up`，
+  而 `animeko-sqlite`、`bili-pb` 的 source 为 None）。
+- 组件经主包子路径发布：`@ani-uni/dan-any/components/<component>` 等，不单独发包。

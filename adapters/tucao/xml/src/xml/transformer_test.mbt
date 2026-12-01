@@ -62,7 +62,7 @@ fn mk_record(
   color : UInt32?,
   send : Int64?,
   text : String,
-) -> @v3.DanmakuRecord raise {
+) -> @v3.DanmakuRecord {
   let data : @v3.Danmaku = {
     time: match pos {
       Some(ms) => Some({ position_ms: ms, duration_ms: None, })
@@ -359,7 +359,7 @@ test "来源扩展：原生记录无 dan_any 属性；跨格式记录必有" {
     Some(i) => i
     None => 0
   }
-  let first_line = native.substring(start=nl + 1).to_string()
+  let first_line = native[nl + 1:].to_owned()
   assert_true(first_line.has_prefix("<d p='329.9,1,25,16777215,1409441773'>"))
   assert_false(first_line.contains("dan_any='"))
   // 跨格式（无来源）必有内嵌

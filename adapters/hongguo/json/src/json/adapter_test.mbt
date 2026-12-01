@@ -13,12 +13,6 @@ fn import_text(text : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
-  let a = HongguoJsonAdapter::with_media_id(media)
-  @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
-}
-
-///|
 fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
   try {
     Ok(import_text(text))
@@ -146,7 +140,7 @@ test "detect：Web 一手样本 / App 合成 / 空窗口 / 裸数组拒绝" {
 test "import_bytes：非 hongguo 抛 UnsupportedFormat" {
   match try_import(not_hongguo) {
     Err(@adapter_api.AdapterError::UnsupportedFormat) => ()
-    other => fail("expect UnsupportedFormat")
+    _ => fail("expect UnsupportedFormat")
   }
 }
 
@@ -168,7 +162,7 @@ test "Web 10 条：record id / 正文 / 毫秒时间 / 附件" {
   // 附件原始字节
   assert_eq(batch.attachments.length(), 1)
   let expected = @crypto.sha256(@utf8.encode(real_web_response))
-  assert_eq(batch.attachments[0].sha256, Bytes::from_fixedarray(expected))
+  assert_eq(batch.attachments[0].sha256, Bytes::from_array(expected))
   assert_eq(@utf8.decode(batch.attachments[0].data), real_web_response)
 }
 
@@ -272,7 +266,7 @@ test "App 空窗口" {
 test "App 边界：坏时间/坏时间戳/空文本跳过 + Lossy 拒绝" {
   match try_import(app_variants) {
     Err(@adapter_api.AdapterError::LossyReimportRejected(_)) => ()
-    other => fail("expect LossyReimportRejected")
+    _ => fail("expect LossyReimportRejected")
   }
 }
 
@@ -290,7 +284,7 @@ test "import_bytes：原始数据整块附件 + sha256" {
     let batch = import_text(text)
     assert_eq(batch.attachments.length(), 1)
     assert_eq(@utf8.decode(batch.attachments[0].data), text)
-    let hash = Bytes::from_fixedarray(@crypto.sha256(@utf8.encode(text)))
+    let hash = Bytes::from_array(@crypto.sha256(@utf8.encode(text)))
     assert_eq(batch.attachments[0].sha256, hash)
   }
 }
@@ -300,5 +294,5 @@ test "AdapterInfo：id/version/format" {
   let info = @adapter_api.DanmakuAdapter::info(a)
   assert_eq(info.id, "dan_any.adapter.hongguo-json")
   assert_eq(info.version, "0.1.0")
-  assert_eq(info.format, "hongguo.json")
+  assert_eq(info.format_string(), "hongguo.json")
 }

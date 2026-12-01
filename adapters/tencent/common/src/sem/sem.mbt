@@ -175,9 +175,9 @@ pub fn is_top(t : Int) -> Bool {
 /// `Color.parseColor("#xxx")` 语义解释为 **0xRRGGBBAA** 还是 ARGB 存在歧义，
 /// 故这里只接受 6 位（官方实测数据也全是 6 位），8 位返回 None 由调用方记 FieldLoss。
 pub fn parse_hex_rgb(s : String) -> UInt32? {
-  let mut v = s.trim().to_string()
+  let mut v = s.trim().to_owned()
   if v.has_prefix("#") {
-    v = v.substring(start=1)
+    v = v[1:].to_owned()
   }
   if v.length() != 6 {
     return None
@@ -201,7 +201,7 @@ pub fn parse_hex_rgb(s : String) -> UInt32? {
       None => None
     }
     match d {
-      Some(x) => r = (r << 4) | x.to_uint()
+      Some(x) => r = (r << 4) | x.reinterpret_as_uint()
       None => return None
     }
   }
@@ -214,8 +214,8 @@ pub fn color_to_hex(c : UInt32) -> String {
   let digits = "0123456789abcdef"
   let mut out = ""
   for shift in [20, 16, 12, 8, 4, 0] {
-    let nib = ((c >> shift) & 15U).to_int()
-    out = out + digits.substring(start=nib, end=nib + 1).to_string()
+    let nib = ((c >> shift) & 15U).reinterpret_as_int()
+    out = out + digits[nib:nib + 1].to_owned()
   }
   out
 }
@@ -466,7 +466,7 @@ pub const TENCENT_EXT_RESTORED : String = "tencent.restored_carrier"
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum TencentEmbedMode {
   Embed
   Lossy
@@ -502,7 +502,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

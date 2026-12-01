@@ -93,8 +93,11 @@ test "缺陷5：合法 type 4/5/6/0 都无损映射，不记 FieldLoss" {
 test "缺陷6：dan_any 非字符串 → MalformedInput" {
   let text = "{\"result\":[{\"msg\":\"x\",\"playtime\":1,\"type\":\"6\",\"textcolor\":\"FBFFFF\",\"uid\":\"1\",\"commentId\":\"1\",\"dan_any\":123}]}"
   match etry(text) {
-    EResult::Err(_) => ()
-    EResult::Ok(_) => assert_false(true)
+    EResult::Err(e) => ignore(e)
+    EResult::Ok(b) => {
+      ignore(b)
+      assert_false(true)
+    }
   }
 }
 

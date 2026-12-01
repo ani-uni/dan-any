@@ -41,11 +41,6 @@ pub fn IqiyiPbAdapter::with_media_id(tvid : String) -> Self {
 }
 
 ///|
-fn bytes_to_string(b : Bytes) -> String raise {
-  @utf8.decode(b.clamped_view())
-}
-
-///|
 fn utf8(s : String) -> Bytes {
   @utf8.encode(s)
 }
@@ -54,7 +49,8 @@ fn utf8(s : String) -> Bytes {
 pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: IQIYI_PB_ID, version: IQIYI_PB_ADAPTER_VERSION, format: "iqiyi.pb", }
+  ignore(self)
+  { id: IQIYI_PB_ID, version: IQIYI_PB_ADAPTER_VERSION, platform: "iqiyi", carrier: "pb", format_version: None, source: None, }
 }
 
 ///|
@@ -65,6 +61,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = try {
     let top = scan_fields(bytes)
     let mut is_iqiyi = false
@@ -457,7 +454,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     if score_level >= 1 && score_level <= 3 {
       signals.push({
         target_record_id: record_id,
-        value: weight.to_uint(),
+        value: weight.reinterpret_as_uint(),
         algorithm_id: @sem.IQIYI_WEIGHT_ALGO,
         algorithm_version: @sem.IQIYI_WEIGHT_ALGO_VERSION,
         computed_at_ms: None,
@@ -510,7 +507,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
@@ -586,7 +583,7 @@ fn gradient_from_color_info(color_info : String) -> @v3.TextGradient? {
                   let angle = match m.get("orientation") {
                     Some(@json.Json::String(a)) =>
                       if a.has_suffix("deg") {
-                        @json_ext.parse_int64_str(a.substring(end=a.length() - 3))
+                        @json_ext.parse_int64_str(a[:a.length() - 3].to_owned())
                       } else {
                         None
                       }

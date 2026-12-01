@@ -39,16 +39,16 @@ const CONTENT_DIGEST_PREFIX : String = "dan-any:content:v1"
 
 ///|
 /// 计算标准弹幕语义体的 v1 语义摘要，并构造 Digest 消息。
-pub fn semantic_digest(d : @v3.Danmaku) -> @v3.Digest raise {
+pub fn semantic_digest(d : @v3.Danmaku) -> @v3.Digest {
   {
     algorithm: "sha256",
-    value: Bytes::from_fixedarray(@crypto.sha256(semantic_digest_raw(d))),
+    value: Bytes::from_array(@crypto.sha256(semantic_digest_raw(d))),
   }
 }
 
 ///|
 /// 规范输入字节（conformance 用：TS 侧按同一 spec 重建并比对 sha256）
-pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
+pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes {
   let buf : Buffer = Buffer()
   buf.write_string_utf8(CONTENT_DIGEST_PREFIX)
   buf.write_byte(b'\x00')
@@ -136,7 +136,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   buf.write_byte(b'\x09')
   let tags = match d.classification {
     Some(c) => {
-      let set : Map[UInt32, Bool] = Map::new()
+      let set : Map[UInt32, Bool] = Map([])
       for t in c.tags {
         set[to_uint_key(t)] = true
       }
@@ -146,7 +146,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
     }
     None => []
   }
-  write_u32_be(buf, tags.length().to_uint())
+  write_u32_be(buf, tags.length().reinterpret_as_uint())
   for t in tags {
     write_u32_be(buf, t)
   }
@@ -161,7 +161,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
         }
         @v3.DanmakuContent_Body::RichText(rt) => {
           write_u32_be(buf, 2U)
-          write_u32_be(buf, rt.blocks.length().to_uint())
+          write_u32_be(buf, rt.blocks.length().reinterpret_as_uint())
           for block in rt.blocks {
             match block.block {
               @v3.RichTextBlock_Block::Text(text) => {
@@ -213,7 +213,7 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes raise {
   match gradient {
     Some(g) => {
       buf.write_byte(b'\x01')
-      write_u32_be(buf, g.stops.length().to_uint())
+      write_u32_be(buf, g.stops.length().reinterpret_as_uint())
       for stop in g.stops {
         write_u32_be(buf, stop.color_argb)
         write_opt_u32(buf, stop.position_permille)
@@ -264,8 +264,8 @@ fn write_str_field(buf : Buffer, s : String) -> Unit {
 
 ///|
 fn write_bytes_field(buf : Buffer, b : Bytes) -> Unit {
-  write_u32_be(buf, b.length().to_uint())
-  buf.write_bytes(b)
+  write_u32_be(buf, b.length().reinterpret_as_uint())
+  buf.write_bytesview(b)
 }
 
 ///|
@@ -277,10 +277,10 @@ fn utf8_bytes(s : String) -> Bytes {
 
 ///|
 fn write_u32_be(buf : Buffer, v : UInt32) -> Unit {
-  buf.write_byte(((v >> 24) & 0xFF).to_int().to_byte())
-  buf.write_byte(((v >> 16) & 0xFF).to_int().to_byte())
-  buf.write_byte(((v >> 8) & 0xFF).to_int().to_byte())
-  buf.write_byte((v & 0xFF).to_int().to_byte())
+  buf.write_byte(((v >> 24) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((v >> 16) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((v >> 8) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte((v & 0xFF).reinterpret_as_int().to_byte())
 }
 
 ///|
@@ -299,14 +299,14 @@ fn write_i64_be(buf : Buffer, v : Int64) -> Unit {
 ///|
 /// Blob Digest：对原始字节计算 SHA-256 并构造 Digest 消息（计划 §9 P2）
 pub fn blob_digest(bytes : Bytes) -> @v3.Digest {
-  { algorithm: "sha256", value: Bytes::from_fixedarray(@crypto.sha256(bytes)), }
+  { algorithm: "sha256", value: Bytes::from_array(@crypto.sha256(bytes)), }
 }
 
 ///|
 /// 校验原始字节与期望摘要一致（"URI 是位置不是身份"的读取侧检查，计划 §3）
-pub fn verify_blob(bytes : Bytes, expected : @v3.Digest) -> Bool raise {
+pub fn verify_blob(bytes : Bytes, expected : @v3.Digest) -> Bool {
   if expected.algorithm != "sha256" {
     return false
   }
-  Bytes::from_fixedarray(@crypto.sha256(bytes)) == expected.value
+  Bytes::from_array(@crypto.sha256(bytes)) == expected.value
 }

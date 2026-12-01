@@ -51,7 +51,7 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   assert_eq(author.domain, "bili")
   assert_eq(author.id, "midhash-x")
   // content
-  guard d.content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
+  guard! d.content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
   assert_eq(text, "空降 1:05")
   // origin：确定性 OriginID + SOID 材料
   assert_eq(batch.origins.length(), 1)
@@ -97,9 +97,9 @@ test "v1 JSON 导入：progress 秒迁移、extraStr 转换、DMID 重新生成"
     }
   }
   let parsed = @json.parse(bytes_to_string2(extra_ext.unwrap().data))
-  guard parsed is @json.Json::Object(m)
-  guard m.get("bili") is Some(@json.Json::Object(bili))
-  guard bili.get("dmid") is Some(@json.Json::String(dmid_str))
+  guard! parsed is @json.Json::Object(m)
+  guard! m.get("bili") is Some(@json.Json::Object(bili))
+  guard! bili.get("dmid") is Some(@json.Json::String(dmid_str))
   assert_eq(dmid_str, "123456")
   // 语义保真：v1 迁移有精度截断 → PARTIAL
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
@@ -122,7 +122,7 @@ test "modeExtCheck：extra.bili.adv 存在但 mode=Normal → 强制 Ext" {
   let batch = adapter.import_bytes(bytes, idp)
   let d = batch.records[0].data.unwrap()
   // 强制 Ext：content → Native，TAG_ADVANCED
-  guard d.content.unwrap().body is @v3.DanmakuContent_Body::Native(data)
+  guard! d.content.unwrap().body is @v3.DanmakuContent_Body::Native(data)
   assert_eq(data, utf8_of("code text"))
   assert_true(d.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   assert_eq(d.appearance.unwrap().placement, @v3.PLACEMENT_UNSPECIFIED)
@@ -138,37 +138,37 @@ test "v2 JSON 导出往返：语义字段与扩展还原" {
   let t : &@adapter_api.DanmakuTransformer = @v2json.DanuniV2JsonTransformer::new()
   let out_bytes = t.export_bytes(batch)
   let out = @json.parse(bytes_to_string2(out_bytes))
-  guard out is @json.Json::Array(arr)
+  guard! out is @json.Json::Array(arr)
   assert_eq(arr.length(), 1)
-  guard arr[0] is @json.Json::Object(obj)
+  guard! arr[0] is @json.Json::Object(obj)
   // SOID 还原
-  guard obj.get("SOID") is Some(@json.Json::String(soid))
+  guard! obj.get("SOID") is Some(@json.Json::String(soid))
   assert_eq(soid, "123456@bili")
   // mode 反推：SCROLL_RTL → 0
-  guard obj.get("mode") is Some(@json.Json::Number(mode, ..))
+  guard! obj.get("mode") is Some(@json.Json::Number(mode, ..))
   assert_eq(mode, 0.0)
   // pool/attr 反推：SUBTITLE → 1；PROTECTED → Protect
-  guard obj.get("pool") is Some(@json.Json::Number(pool, ..))
+  guard! obj.get("pool") is Some(@json.Json::Number(pool, ..))
   assert_eq(pool, 1.0)
-  guard obj.get("attr") is Some(@json.Json::Array(attr))
-  let attr_names = attr.iter().filter_map(j => j.as_string()).collect()
+  guard! obj.get("attr") is Some(@json.Json::Array(attr))
+  let attr_names = attr.iter().filter_map(j => if j is @json.Json::String(s) { Some(s) } else { None }).collect()
   assert_true(attr_names.contains("Protect"))
   // ctime 还原为 ISO
-  guard obj.get("ctime") is Some(@json.Json::String(ctime))
+  guard! obj.get("ctime") is Some(@json.Json::String(ctime))
   assert_eq(ctime, "2023-01-01T12:00:00.000Z")
   // extra 原样还原
-  guard obj.get("extra") is Some(extra)
-  guard extra is @json.Json::Object(m)
-  guard m.get("danuni") is Some(@json.Json::Object(du))
+  guard! obj.get("extra") is Some(extra)
+  guard! extra is @json.Json::Object(m)
+  guard! m.get("danuni") is Some(@json.Json::Object(du))
   assert_true(du.contains("merge"))
   // platform 还原
-  guard obj.get("platform") is Some(@json.Json::String(platform))
+  guard! obj.get("platform") is Some(@json.Json::String(platform))
   assert_eq(platform, "bili")
   // DMID = record id
-  guard obj.get("DMID") is Some(@json.Json::String(dmid))
+  guard! obj.get("DMID") is Some(@json.Json::String(dmid))
   assert_eq(dmid, "abcd1234")
   // weight 还原
-  guard obj.get("weight") is Some(@json.Json::Number(weight, ..))
+  guard! obj.get("weight") is Some(@json.Json::Number(weight, ..))
   assert_eq(weight, 8.0)
 }
 
@@ -182,11 +182,11 @@ test "导出 v1 迁移记录：Compatible 属性推导" {
   let t : &@adapter_api.DanmakuTransformer = @v2json.DanuniV2JsonTransformer::new()
   let out_bytes = t.export_bytes(batch)
   let out = @json.parse(bytes_to_string2(out_bytes))
-  guard out is @json.Json::Array(arr)
-  guard arr[0] is @json.Json::Object(obj)
+  guard! out is @json.Json::Array(arr)
+  guard! arr[0] is @json.Json::Object(obj)
   // 语义损失（v1 迁移）→ attr 含 Compatible（映射规范 D8）
-  guard obj.get("attr") is Some(@json.Json::Array(attr))
-  let names = attr.iter().filter_map(j => j.as_string()).collect()
+  guard! obj.get("attr") is Some(@json.Json::Array(attr))
+  let names = attr.iter().filter_map(j => if j is @json.Json::String(s) { Some(s) } else { None }).collect()
   assert_true(names.contains("Compatible"))
 }
 
@@ -195,9 +195,3 @@ fn bytes_to_string2(b : Bytes) -> String raise {
   @utf8.decode(b.clamped_view())
 }
 
-///|
-fn utf8_of2(s : String) -> Bytes {
-  let buf : @buffer.Buffer = Buffer()
-  buf.write_string_utf8(s)
-  buf.to_bytes()
-}

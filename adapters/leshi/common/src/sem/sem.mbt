@@ -126,7 +126,7 @@ pub fn parse_seconds_decimal(raw : String) -> (Int64, Int64)? {
   }
   let dot = t.find(".")
   let (sec_part, frac_part) : (String, String) = match dot {
-    Some(i) => { let out : (String, String) = (t.substring(start=0, end=i), t.substring(start=i + 1)); out }
+    Some(i) => { let out : (String, String) = (t[:i].to_owned(), t[i + 1:].to_owned()); out }
     None => { let out : (String, String) = (t, ""); out }
   }
   let sec = match digits_to_i64(sec_part) {
@@ -350,7 +350,7 @@ pub const LESHI_LOSSY_FLAG : String = @dan_any.LOSSY
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

@@ -30,10 +30,9 @@ pub fn XiguaPbAdapter::with_media_id(media_id : String) -> Self {
 
 ///|
 /// PB wire 字段（用于 detect 与原始 message 边界扫描）
-struct PbField {
+priv struct PbField {
   number : Int
   wire : Int
-  start : Int
   end : Int
   value_start : Int
 }
@@ -64,7 +63,6 @@ fn scan_fields(bytes : Bytes) -> Array[PbField] {
   let out : Array[PbField] = []
   let mut p = 0
   while p < bytes.length() {
-    let p0 = p
     let (key, n0) = read_varint(bytes, p)
     if n0 < 0 {
       return out
@@ -92,7 +90,7 @@ fn scan_fields(bytes : Bytes) -> Array[PbField] {
     if end > bytes.length() {
       return out
     }
-    out.push({ number, wire, start: p0, end, value_start })
+    out.push({ number, wire, end, value_start })
     p = end
   }
   out
@@ -108,14 +106,16 @@ fn slice(bytes : Bytes, start : Int, end : Int) -> Bytes {
 pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: XIGUA_PB_ID, version: XIGUA_PB_ADAPTER_VERSION, format: "xigua.pb", }
+  ignore(self)
+  { id: XIGUA_PB_ID, version: XIGUA_PB_ADAPTER_VERSION, platform: "xigua", carrier: "pb", format_version: None, source: None, }
 }
 
 pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
-  let r : Result[Bool, Error] = try {
+  ignore(self)
+  let r : Result[Bool, Error] = {
     let fields = scan_fields(bytes)
     let mut has_data = false
     let mut has_base = false
@@ -148,8 +148,6 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn detect(
       }
       Ok(first_ok && has_base)
     }
-  } catch {
-    _ => Ok(false)
   }
   match r {
     Ok(v) => v
@@ -185,7 +183,7 @@ fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
 pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
   self,
   bytes : Bytes,
-  idp : &@identity.RecordIdProvider,
+  _idp : &@identity.RecordIdProvider,
 ) -> @v3.ImportBatch raise {
   let page : @xpb.DanmakuPageListResponse = try {
     @xpb.DanmakuPageListResponse::read(@lib.BytesReader::from_bytes(bytes))
@@ -388,7 +386,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
     records,
     origins,
     origin_links: links,
-    attachments: [{ sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes }],
+    attachments: [{ sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes }],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
     relations: [],

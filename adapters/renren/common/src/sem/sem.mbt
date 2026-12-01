@@ -253,7 +253,7 @@ pub fn seconds_to_position_ms(raw : String) -> UInt32? {
     return None
   }
   let t = if text.get_char(0) == Some('+') {
-    text.substring(start=1)
+    text[1:].to_owned()
   } else {
     text
   }
@@ -261,9 +261,9 @@ pub fn seconds_to_position_ms(raw : String) -> UInt32? {
     Some(i) => i
     None => t.length()
   }
-  let int_part = t.substring(start=0, end=dot)
+  let int_part = t[:dot].to_owned()
   let frac_part = if dot < t.length() {
-    t.substring(start=dot + 1)
+    t[dot + 1:].to_owned()
   } else {
     ""
   }
@@ -387,7 +387,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
   let digits = if i == 0 {
     t
   } else {
-    t.substring(start=i)
+    t[i:].to_owned()
   }
   match digits_to_i64(digits, false) {
     Some(v) => Some(if neg { -v } else { v })
@@ -434,7 +434,7 @@ pub fn rgb_of(argb : UInt32) -> UInt32 {
 ///|
 /// 24 位 RGB → 十进制字符串（导出 p[3] 用）
 pub fn rgb_to_decimal(rgb : UInt32) -> String {
-  rgb.to_int().to_string()
+  rgb.reinterpret_as_int().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -502,7 +502,7 @@ pub const RENREN_LOSSY_FLAG : String = @dan_any.LOSSY
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

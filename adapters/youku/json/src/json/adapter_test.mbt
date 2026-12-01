@@ -252,7 +252,7 @@ test "import：皮肤/特效 → TAG_ADVANCED + Native 内容" {
 test "import：扩展载荷每类至多一份，且 size/alpha 落 style 不进 FontStyle" {
   let batch = import_src()
   for o in batch.origins {
-    let seen : Map[String, Bool] = Map::new()
+    let seen : Map[String, Bool] = Map([])
     for e in o.extensions {
       assert_false(seen.contains(e.payload_type))
       seen[e.payload_type] = true

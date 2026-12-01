@@ -145,9 +145,9 @@ pub fn placement_to_position(p : @v3.Placement) -> Int {
 /// 解析颜色串（"#RRGGBB"，容忍缺 "#" 与大小写）→ 0xRRGGBB。
 /// 要求恰好 6 位 hex；不合法（长度不符/含非 hex 字符）返回 None。
 pub fn parse_hex_color(s : String) -> UInt32? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   let body = if t.length() > 0 && t.get_char(0) == Some('#') {
-    t.substring(start=1).to_string()
+    t[1:].to_owned()
   } else {
     t
   }
@@ -160,7 +160,7 @@ pub fn parse_hex_color(s : String) -> UInt32? {
       let r = b[0].to_int()
       let g = b[1].to_int()
       let bl = b[2].to_int()
-      Some((((r << 16) | (g << 8)) | bl).to_uint())
+      Some((((r << 16) | (g << 8)) | bl).reinterpret_as_uint())
     }
     None => None
   }
@@ -249,7 +249,7 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum BahaEmbedMode {
   Embed
   Lossy
@@ -282,13 +282,13 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 ///|
 /// 解析 danmu.dan_any 字段（hex(DanmakuRecord protobuf)）。
 /// Restored 结果已复核 semantic_digest(data) == content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
 ///|
 /// bytes 版解码（内嵌载体直接携带 protobuf 字节时用）
-pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult {
   @dan_any.decode_embedded_bytes(bytes)
 }
 

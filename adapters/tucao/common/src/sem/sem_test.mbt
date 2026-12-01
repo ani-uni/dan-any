@@ -66,11 +66,11 @@ test "placement_to_mode：目标格式是 tucao，顶部/底部写 2/3" {
 ///|
 test "mode_cross_ecosystem_note：只有 1 无歧义" {
   assert_eq(@sem.mode_cross_ecosystem_note(1), None)
-  assert_true(@sem.mode_cross_ecosystem_note(2).is_some())
-  assert_true(@sem.mode_cross_ecosystem_note(3).is_some())
-  assert_true(@sem.mode_cross_ecosystem_note(4).is_some())
-  assert_true(@sem.mode_cross_ecosystem_note(7).is_some())
-  assert_true(@sem.mode_cross_ecosystem_note(99).is_some())
+  assert_true(@sem.mode_cross_ecosystem_note(2) is Some(_))
+  assert_true(@sem.mode_cross_ecosystem_note(3) is Some(_))
+  assert_true(@sem.mode_cross_ecosystem_note(4) is Some(_))
+  assert_true(@sem.mode_cross_ecosystem_note(7) is Some(_))
+  assert_true(@sem.mode_cross_ecosystem_note(99) is Some(_))
 }
 
 ///|

@@ -97,14 +97,6 @@ pub const AIYIFAN_DEF_COLOR : UInt32 = 4294967295U
 /// 不透明掩码（ARGB 的 alpha 通道）
 const ARGB_OPAQUE : UInt32 = 4278190080U
 
-///|
-/// 0xFFFFFF 上限（24 位 RGB）
-const RGB_MAX : Int64 = 16777215L
-
-///|
-/// 0xFFFFFFFF 上限（32 位 ARGB）
-const ARGB_MAX : Int64 = 4294967295L
-
 // ---------------------------------------------------------------------------
 // 位置映射
 // ---------------------------------------------------------------------------
@@ -226,11 +218,11 @@ pub fn parse_color_argb(raw : String) -> UInt32? {
       None => return None
     }
     let nibble : UInt32 = if c >= '0' && c <= '9' {
-      (c.to_int() - '0'.to_int()).to_uint()
+      (c.to_int() - '0'.to_int()).reinterpret_as_uint()
     } else if c >= 'a' && c <= 'f' {
-      (c.to_int() - 'a'.to_int() + 10).to_uint()
+      (c.to_int() - 'a'.to_int() + 10).reinterpret_as_uint()
     } else if c >= 'A' && c <= 'F' {
-      (c.to_int() - 'A'.to_int() + 10).to_uint()
+      (c.to_int() - 'A'.to_int() + 10).reinterpret_as_uint()
     } else {
       return None
     }
@@ -263,14 +255,14 @@ pub fn format_color_argb(argb : UInt32) -> String {
   let digits : Array[Char] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
   ]
-  let out = StringBuilder::new()
+  let out = StringBuilder::StringBuilder()
   out.write_char('#')
   if alpha_of(argb) != 255U {
-    out.write_char(digits[((argb >> 28) & 0xFU).to_int()])
-    out.write_char(digits[((argb >> 24) & 0xFU).to_int()])
+    out.write_char(digits[((argb >> 28) & 0xFU).reinterpret_as_int()])
+    out.write_char(digits[((argb >> 24) & 0xFU).reinterpret_as_int()])
   }
   for shift in [20, 16, 12, 8, 4, 0] {
-    out.write_char(digits[((argb >> shift) & 0xFU).to_int()])
+    out.write_char(digits[((argb >> shift) & 0xFU).reinterpret_as_int()])
   }
   out.to_string()
 }
@@ -346,7 +338,7 @@ pub const AIYIFAN_LOSSY_FLAG : String = @dan_any.LOSSY
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum AiyifanEmbedMode {
   Embed
   Lossy
@@ -358,7 +350,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

@@ -1,0 +1,227 @@
+// 统一解析器测试（三模式 + 四种 codec + 错误路径）
+
+///| 测试用 adapter：识别以 "MAGIC:" 开头的文本，import 时把剩余文本作为内容
+#derive(Eq)
+struct TestAdapter {
+  id : String
+  platform : String
+  carrier : String
+  prefix : String
+}
+
+///|
+fn TestAdapter::new(id : String, platform : String, carrier : String, prefix : String) -> Self {
+  { id, platform, carrier, prefix }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for TestAdapter with fn info(self) {
+  { id: self.id, version: "1", platform: self.platform, carrier: self.carrier, format_version: None, source: None }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for TestAdapter with fn detect(self, bytes) {
+  let s : Result[String, Error] = try Ok(@utf8.decode(bytes.clamped_view())) catch { e => Err(e) }
+  match s {
+    Ok(v) => v.has_prefix(self.prefix)
+    Err(_) => false
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(self, bytes, idp) raise {
+  let s = @utf8.decode(bytes.clamped_view())
+  let text = s[self.prefix.length():].to_owned()
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 1000U, duration_ms: None }),
+    author: None,
+    classification: None,
+    appearance: None,
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: None,
+  }
+  let records : Array[@v3.DanmakuRecord] = [
+    {
+      id: idp.new_record_id(),
+      data: Some(data),
+      content_digest: Some(@digest.semantic_digest(data)),
+    },
+  ]
+  {
+    records,
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+  }
+}
+
+///|
+fn make_registry() -> @adapter_api.Registry {
+  let reg = @adapter_api.Registry::new()
+  reg.register(
+    TestAdapter::new("dan_any.adapter.bili-xml", "bili", "xml", "MAGIC:BILI"),
+  )
+  reg.register(
+    TestAdapter::new("dan_any.adapter.iqiyi-xml", "iqiyi", "xml", "MAGIC:IQIXML"),
+  )
+  reg.register(
+    TestAdapter::new("dan_any.adapter.iqiyi-pb", "iqiyi", "pb", "MAGIC:IQIPB"),
+  )
+  reg
+}
+
+///|
+fn bytes_of(s : String) -> Bytes {
+  @utf8.encode(s)
+}
+
+///|
+fn idp() -> &@identity.RecordIdProvider {
+  @identity.DeterministicRecordIdProvider::new(1764312000000L)
+}
+
+///|
+test "codec 嗅探：gzip/zlib 魔数 + NONE" {
+  assert_eq(sniff_codec(Bytes::from_array([0x1f, 0x8b, 0x08])), @parserproto.CODEC_GZIP)
+  assert_eq(sniff_codec(Bytes::from_array([0x78, 0x9c])), @parserproto.CODEC_ZLIB)
+  assert_eq(sniff_codec(bytes_of("MAGIC:BILI hello")), @parserproto.CODEC_NONE)
+}
+
+///|
+test "source hint 推断 codec：.br/.gz/.z" {
+  let h1 : @parserproto.SourceHint = { filename: Some("a.br"), url: None, content_type: None, content_encoding: None }
+  assert_eq(codec_from_hint(Some(h1)), @parserproto.CODEC_BROTLI)
+  let h2 : @parserproto.SourceHint = { filename: Some("a.z"), url: None, content_type: None, content_encoding: None }
+  assert_eq(codec_from_hint(Some(h2)), @parserproto.CODEC_ZLIB)
+  let h3 : @parserproto.SourceHint = { filename: Some("a.gz"), url: None, content_type: None, content_encoding: None }
+  assert_eq(codec_from_hint(Some(h3)), @parserproto.CODEC_GZIP)
+}
+
+///|
+test "decompress：gzip/zlib/deflate/brotli 往返（四目标由 moon test 保证）" {
+  let raw = bytes_of("MAGIC:BILI hello world")
+  let gz = @gzip.gzip(raw)
+  assert_eq(decompress(gz, @parserproto.CODEC_GZIP), Ok(raw))
+  let zl = @zlib.zlib(raw)
+  assert_eq(decompress(zl, @parserproto.CODEC_ZLIB), Ok(raw))
+  let df = @deflate.deflate(raw)
+  assert_eq(decompress(df, @parserproto.CODEC_DEFLATE), Ok(raw))
+  let br = @brotli.brotli(raw)
+  assert_eq(decompress(br, @parserproto.CODEC_BROTLI), Ok(raw))
+  // 解压失败：用 gzip 数据按 zlib 解
+  assert_true(decompress(gz, @parserproto.CODEC_ZLIB) is Err(_))
+}
+
+///|
+test "模式① 仅文件：全量扫描命中所有候选" {
+  let bytes = bytes_of("MAGIC:IQIXML hello")
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let result = detect_all(bytes, make_registry(), options)
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.iqiyi-xml")
+  assert_eq(result.codec, @parserproto.CODEC_NONE)
+  assert_eq(result.original_size, bytes.length())
+  assert_eq(result.normalized_size, bytes.length())
+}
+
+///|
+test "模式② 文件+平台：平台收窄候选" {
+  let bytes = bytes_of("MAGIC:IQIPB hello")
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let bili = detect_for_platform(bytes, "bili", make_registry(), options)
+  assert_eq(bili.candidates.length(), 0) // 平台不匹配
+  let iqiyi = detect_for_platform(bytes, "iqiyi", make_registry(), options)
+  assert_eq(iqiyi.candidates.length(), 1)
+  assert_eq(iqiyi.candidates[0].adapter_id, "dan_any.adapter.iqiyi-pb")
+}
+
+///|
+test "模式③ 指定解析器：gzip 压缩文件 → 解压 → import + 原始字节附件" {
+  let raw = bytes_of("MAGIC:BILI compressed hello")
+  let gz = @gzip.gzip(raw)
+  let hint : @parserproto.SourceHint = {
+    filename: Some("bili.xml.gz"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let parsed = parse_for(gz, "dan_any.adapter.bili-xml", make_registry(), options).unwrap()
+  assert_eq(parsed.codec, @parserproto.CODEC_GZIP)
+  assert_eq(parsed.normalized_bytes, raw)
+  let batch = import_parsed(parsed, make_registry(), idp()).unwrap()
+  assert_eq(batch.records.length(), 1)
+  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
+  assert_eq(text, " compressed hello")
+  // 原始（压缩）字节内嵌附件
+  assert_eq(batch.attachments.length(), 1)
+  assert_eq(batch.attachments[0].data, gz)
+}
+
+///|
+test "模式③：brotli（iqiyi .br）经 source hint 解压" {
+  let raw = bytes_of("MAGIC:IQIPB brotli payload")
+  let br = @brotli.brotli(raw)
+  let hint : @parserproto.SourceHint = {
+    filename: Some("seg_60_1.br"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let parsed = parse_for(br, "dan_any.adapter.iqiyi-pb", make_registry(), options).unwrap()
+  assert_eq(parsed.codec, @parserproto.CODEC_BROTLI)
+  assert_eq(parsed.normalized_bytes, raw)
+}
+
+///|
+test "错误路径：未注册 adapter / detect 未命中 / 解压失败" {
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  // 未注册
+  assert_true(parse_for(bytes_of("x"), "nonexistent", make_registry(), options) is Err(_))
+  // detect 未命中
+  assert_true(parse_for(bytes_of("OTHER"), "dan_any.adapter.bili-xml", make_registry(), options) is Err(_))
+  // 解压失败（错误 codec）
+  let gz = @gzip.gzip(bytes_of("MAGIC:BILI x"))
+  let bad_opts : @parserproto.DetectOptions = {
+    ..options,
+    codec_hint: Some(@parserproto.CODEC_BROTLI),
+  }
+  let result = detect_all(gz, make_registry(), bad_opts)
+  assert_true(result.error is Some(_))
+  assert_eq(result.candidates.length(), 0)
+}

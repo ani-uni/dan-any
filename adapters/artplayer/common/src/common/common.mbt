@@ -95,9 +95,9 @@ pub fn placement_to_mode(p : @v3.Placement) -> Int {
 /// "#RGB"（展开）、"#RRGGBB"、无 "#" 的 "RGB"/"RRGGBB"。其它（rgb()/hsl()/命名色/
 /// "#RGBA"/"#RRGGBBAA"）返回 None——标准 color_argb 无法无损承载，原串进扩展。
 pub fn parse_css_hex_color(s : String) -> UInt32? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   let body = if t.length() > 0 && t.get_char(0) == Some('#') {
-    t.substring(start=1).to_string()
+    t[1:].to_owned()
   } else {
     t
   }
@@ -118,7 +118,7 @@ pub fn parse_css_hex_color(s : String) -> UInt32? {
           let r = b[0].to_int()
           let g = b[1].to_int()
           let bl = b[2].to_int()
-          Some((((r << 16) | (g << 8)) | bl).to_uint())
+          Some((((r << 16) | (g << 8)) | bl).reinterpret_as_uint())
         }
         None => None
       }
@@ -152,7 +152,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
 /// 十进制秒文本（"12.34" / "1.2e1" 拒绝）→ 毫秒（最近毫秒半值远离零）。
 /// 与 bili-common/sem、ddplay/common 同算法（本包自含实现）。
 pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
-  let text = s.trim().to_string()
+  let text = s.trim().to_owned()
   let len = text.length()
   if len == 0 {
     return None
@@ -238,7 +238,7 @@ pub fn format_seconds(ms : UInt32) -> String {
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum ArtplayerEmbedMode {
   Embed
   Lossy
@@ -262,7 +262,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

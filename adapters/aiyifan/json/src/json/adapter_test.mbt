@@ -595,11 +595,7 @@ test "保真：原始字节 EXACT_BYTE 完整内嵌" {
   let text = @json.aiyifan_web_sample()
   let b = import_text(text)
   assert_eq(b.attachments.length(), 1)
-  let expect = try {
-    @utf8.encode(text)
-  } catch {
-    _ => Bytes::new(0)
-  }
+  let expect = @utf8.encode(text)
   assert_eq(b.attachments[0].data.length(), expect.length())
 }
 
@@ -610,7 +606,7 @@ test "保真：每条 origin 的 locator 是 Ordinal 且递增" {
     match b.origin_links[i].origins[0].locator {
       Some(loc) =>
         match loc.locator {
-          @v3.RecordLocator_Locator::Ordinal(n) => assert_eq(n.to_int(), i)
+          @v3.RecordLocator_Locator::Ordinal(n) => assert_eq(n.reinterpret_as_int(), i)
           _ => fail("应为 Ordinal")
         }
       None => fail("locator 应存在")
@@ -665,7 +661,7 @@ test "保真：adapter info 的 id/format" {
   let a = AiyifanJsonAdapter::new()
   let i = @adapter_api.DanmakuAdapter::info(a)
   assert_eq(i.id, "dan_any.adapter.aiyifan-json")
-  assert_eq(i.format, "aiyifan.json")
+  assert_eq(i.format_string(), "aiyifan.json")
   assert_eq(i.version, "0.1.0")
 }
 

@@ -5,7 +5,6 @@ import {
   "ani-uni/dan-any-core/adapter_api" @adapter_api,
   "ani-uni/dan-any-core/identity" @identity,
   "ani-uni/dan-any-core/digest" @digest,
-  "ani-uni/dan-any-core/validation" @validation,
   "ani-uni/dan-any-adapter-bili-common/sem" @sem,
   "ani-uni/dan-any-util-adapter-common/xml" @xmlcore,
   // @xml 是本包自己的包名（测试里 @xml. 指向本包），库必须用独立别名
@@ -14,4 +13,6 @@ import {
   "moonbitlang/core/json" @json,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/x/crypto" @crypto,
+  "ani-uni/dan-any-core/validation" @validation,
 }
+warnings = "-test_unqualified_package-unused_package"

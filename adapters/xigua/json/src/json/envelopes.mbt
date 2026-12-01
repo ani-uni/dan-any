@@ -60,7 +60,7 @@ pub fn detect_envelope(bytes : Bytes) -> XiguaEnvelope? {
 
 ///|
 /// 取 data 数组；data=null 视为空数组。
-pub fn items_of(env : XiguaEnvelope, bytes : Bytes) -> Array[@jsonlib.Json]? {
+pub fn items_of(_env : XiguaEnvelope, bytes : Bytes) -> Array[@jsonlib.Json]? {
   match parse_json(bytes) {
     Some(@jsonlib.Json::Object(m)) =>
       match m.get("data") {

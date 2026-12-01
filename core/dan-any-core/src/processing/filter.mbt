@@ -25,7 +25,7 @@ pub(all) struct FilterContext {
 
 ///|
 pub fn FilterContext::new() -> Self {
-  { platform_by_record: Map::new(), weight_by_record: Map::new(), }
+  { platform_by_record: Map([]), weight_by_record: Map([]), }
 }
 
 ///|
@@ -37,7 +37,7 @@ pub fn FilterContext::from_batch(
   signals : Array[@v3.WeightSignal],
   policy : WeightPolicy,
 ) -> Self {
-  let by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in origins {
     by_id[o.id] = o
   }
@@ -98,6 +98,7 @@ pub impl Filter for TagFilter with fn id(self) {
 
 ///|
 pub impl Filter for TagFilter with fn evaluate(self, record, ctx) {
+  ignore(ctx)
   let has = match record.data {
     Some(d) =>
       match d.classification {
@@ -129,11 +130,13 @@ pub fn TimeRangeFilter::new(min_ms : UInt32?, max_ms : UInt32?) -> Self {
 
 ///|
 pub impl Filter for TimeRangeFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.time_range"
 }
 
 ///|
 pub impl Filter for TimeRangeFilter with fn evaluate(self, record, ctx) {
+  ignore(ctx)
   let pos = match record.data {
     Some(d) =>
       match d.time {
@@ -172,11 +175,13 @@ pub fn AuthorFilter::new(domain : String?, id : String?) -> Self {
 
 ///|
 pub impl Filter for AuthorFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.author"
 }
 
 ///|
 pub impl Filter for AuthorFilter with fn evaluate(self, record, ctx) {
+  ignore(ctx)
   let (d, i) = match record.data {
     Some(data) =>
       match data.author {
@@ -218,11 +223,13 @@ pub fn TextContainsFilter::new(needle : String) -> Self {
 
 ///|
 pub impl Filter for TextContainsFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.text_contains"
 }
 
 ///|
 pub impl Filter for TextContainsFilter with fn evaluate(self, record, ctx) {
+  ignore(ctx)
   let hit = match record.data {
     Some(d) =>
       match d.content {
@@ -256,6 +263,7 @@ pub fn PlatformFilter::new(platform : String) -> Self {
 
 ///|
 pub impl Filter for PlatformFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.platform"
 }
 
@@ -286,6 +294,7 @@ pub fn WeightAtLeastFilter::new(min_value : UInt32) -> Self {
 
 ///|
 pub impl Filter for WeightAtLeastFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.weight_at_least"
 }
 
@@ -315,6 +324,7 @@ pub fn AllFilter::new(filters : Array[&Filter]) -> Self {
 
 ///|
 pub impl Filter for AllFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.all"
 }
 
@@ -342,6 +352,7 @@ pub fn AnyFilter::new(filters : Array[&Filter]) -> Self {
 
 ///|
 pub impl Filter for AnyFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.any"
 }
 
@@ -377,6 +388,7 @@ pub fn NotFilter::new(filter : &Filter) -> Self {
 
 ///|
 pub impl Filter for NotFilter with fn id(self) {
+  ignore(self)
   "dan_any.filter.not"
 }
 
@@ -423,8 +435,8 @@ pub fn apply_filter(
       decisions,
       algorithm_id: FILTER_ALGO_ID,
       algorithm_version: FILTER_ALGO_VERSION,
-      kept_count: kept.length().to_uint(),
-      dropped_count: (records.length() - kept.length()).to_uint(),
+      kept_count: kept.length().reinterpret_as_uint(),
+      dropped_count: (records.length() - kept.length()).reinterpret_as_uint(),
     },
   }
 }

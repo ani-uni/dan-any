@@ -89,7 +89,10 @@ test "空文本与非对象条目保留序位供导出合并" {
 test "d 缺失/非字符串：整份文件 UnsupportedFormat" {
   for text in ["[{\"p\":\"1.000,1,25,16777215,0,0,1,2,0,0,0\"}]", "[{\"d\":7,\"p\":\"1\"}]"] {
     match etry(text) {
-      Ok(_) => fail("\{text} 应当拒绝")
+      Ok(b) => {
+        ignore(b)
+        fail("\{text} 应当拒绝")
+      }
       Err(e) =>
         match e {
           @adapter_api.AdapterError::UnsupportedFormat => ()
@@ -190,7 +193,7 @@ test "a 非字符串进 raw，原生导出不把它改写成空串" {
   let raw = eext(batch.origins[0], "renren.raw")
   assert_true(raw.contains("a"))
   let author = eext(batch.origins[0], "renren.author")
-  assert_eq(author.size(), 0)
+  assert_eq(author.length(), 0)
   let a = RenrenJsonAdapter::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(out, text)
@@ -208,7 +211,10 @@ test "p 多余段原值进 raw 且导出逐字回放" {
 test "畸形 envelope 抛 UnsupportedFormat" {
   for s in ["", "not json", "{}", "[]", "[{\"d\":\"x\"}]"] {
     match etry(s) {
-      Ok(_) => fail("\{s} 应当拒绝")
+      Ok(b) => {
+        ignore(b)
+        fail("\{s} 应当拒绝")
+      }
       Err(e) =>
         match e {
           @adapter_api.AdapterError::UnsupportedFormat => ()
@@ -221,7 +227,10 @@ test "畸形 envelope 抛 UnsupportedFormat" {
 test "dan_any 非字符串 → MalformedInput" {
   let text = "[{\"d\":\"x\",\"p\":\"1.000,1,25,16777215,0,0,1,2,0,0,0\",\"a\":\"\",\"e\":\"\",\"dan_any\":123}]"
   match etry(text) {
-    Ok(_) => fail("dan_any 非字符串应当拒绝")
+    Ok(b) => {
+      ignore(b)
+      fail("dan_any 非字符串应当拒绝")
+    }
     Err(e) =>
       match e {
         @adapter_api.AdapterError::MalformedInput(_) => ()

@@ -23,7 +23,7 @@
 pub const IQIYI_PB_TRANSFORMER_ID : String = "dan_any.transformer.iqiyi-pb"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct IqiyiPbTransformer {
   /// 无 iqiyi 来源记录的语义转换模式
   embed : @sem.IqiyiEmbedMode
@@ -43,10 +43,11 @@ pub fn IqiyiPbTransformer::with_options(embed : @sem.IqiyiEmbedMode) -> Self {
 pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: IQIYI_PB_TRANSFORMER_ID,
     version: IQIYI_PB_ADAPTER_VERSION,
-    format: "iqiyi.pb",
+    platform: "iqiyi", carrier: "pb", format_version: None, source: None,
   }
 }
 
@@ -55,7 +56,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn info(
 fn read_ext_obj(
   o : @v3.OriginRecord,
   payload_type : String,
-) -> Map[String, @json.Json]? raise {
+) -> Map[String, @json.Json]? {
   for e in o.extensions {
     if e.payload_type == payload_type {
       let r : Result[Map[String, @json.Json]?, Error] = try Ok(
@@ -189,7 +190,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -250,7 +251,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
   }
   // ---- 逐条 ----
   // 桶号（showTime/60）→ bulletInfo 序列。官方 Entry.int 是 60 秒桶编号。
-  let buckets : Map[Int, @buffer.Buffer] = Map::new()
+  let buckets : Map[Int, @buffer.Buffer] = Map([])
   let bucket_order : Array[Int] = []
   let mut count = 0
   let mut seq = 0
@@ -313,7 +314,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
       None => ""
     }
     // 原始字段回放 → 号→值表
-    let field_values : Map[Int, String] = Map::new()
+    let field_values : Map[Int, String] = Map([])
     match origin {
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_RAW) {
@@ -352,7 +353,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
     }
     field_values[60] = add_time
     // userInfo 子消息
-    let user_vals : Map[Int, String] = Map::new()
+    let user_vals : Map[Int, String] = Map([])
     match origin {
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_USER) {
@@ -381,7 +382,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
       }
     }
     // minVersion（字段 20，结构化子消息；从 iqiyi.min_version 扩展回放）
-    let mv_vals : Map[Int, String] = Map::new()
+    let mv_vals : Map[Int, String] = Map([])
     match origin {
       Some(o) =>
         match read_ext_obj(o, @sem.IQIYI_EXT_MIN_VERSION) {
@@ -469,12 +470,12 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
       write_string_field(bi_body, 1001, cjson)
       client_written = true
     }
-    let bucket = (position_ms / 60000U).to_int()
+    let bucket = (position_ms / 60000U).reinterpret_as_int()
     match buckets.get(bucket) {
-      Some(buf) => buf.write_bytes(encode_entry_bullet(bi_body.to_bytes()))
+      Some(buf) => buf.write_bytesview(encode_entry_bullet(bi_body.to_bytes()))
       None => {
         let buf : @buffer.Buffer = @buffer.Buffer()
-        buf.write_bytes(encode_entry_bullet(bi_body.to_bytes()))
+        buf.write_bytesview(encode_entry_bullet(bi_body.to_bytes()))
         buckets[bucket] = buf
         bucket_order.push(bucket)
       }
@@ -503,7 +504,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
       Some(buf) => {
         let entry_body : @buffer.Buffer = @buffer.Buffer()
         write_string_field(entry_body, 1, bucket.to_string())
-        entry_body.write_bytes(buf.to_bytes())
+        entry_body.write_bytesview(buf.to_bytes())
         write_bytes_field(out, 6, entry_body.to_bytes())
       }
       None => ()

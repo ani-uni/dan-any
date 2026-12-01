@@ -21,7 +21,7 @@ pub(all) enum RenrenExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -380,10 +380,11 @@ fn dynamic_root(
 pub impl @adapter_api.DanmakuTransformer for RenrenJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.renren-json",
     version: RENREN_ADAPTER_VERSION,
-    format: "renren.json",
+    platform: "renren", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -411,8 +412,8 @@ fn export_with_policy(
   batch : @v3.ImportBatch,
   policy : RenrenExportPolicy,
 ) -> Bytes raise {
-  let link_map : Map[String, String] = Map::new()
-  let ordinal_map : Map[String, Int] = Map::new()
+  let link_map : Map[String, String] = Map([])
+  let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -434,7 +435,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   let skipped : Array[(Int, @jsonlib.Json)] = []
   for o in batch.origins {
     origin_by_id[o.id] = o

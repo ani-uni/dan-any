@@ -29,13 +29,6 @@ fn texport_policy(
 }
 
 ///|
-fn ttry_export(batch : @v3.ImportBatch) -> Result[String, Error] {
-  Ok(texport(batch)) catch {
-    e => Err(e)
-  }
-}
-
-///|
 let dmku_sample : String = "{\"code\":23,\"name\":\"show\",\"danum\":2,\"danmuku\":[[2,\"right\",\"#fff\",\"\",\"欢迎\",\"\",\"\",\"27.5px\",\"system\"],[6,\"top\",\"#fb7299\",\"\",\"礼仪\",\"\",\"\",\"27.5px\",\"system\"],[12.34,\"right\",\"rgb(0, 255, 170)\",\"cid-1\",\"滚动\",\"ip\",\"date\",\"27.5px\",\"游客\"],[23.45,\"top\",\"#FF0000\",\"cid-2\",\"顶部\",\"ip\",\"date\",\"25px\",\"管理员\"]]}"
 
 ///|
@@ -101,7 +94,7 @@ test "反向：无来源 Embed 内嵌段可无损还原" {
   assert_true(out.contains("dan_any"))
   let back = timport_text(out)
   assert_eq(back.records.length(), 1)
-  guard back.records[0].data.unwrap().content.unwrap().body
+  guard! back.records[0].data.unwrap().content.unwrap().body
     is @v3.DanmakuContent_Body::Text(t)
   assert_eq(t, "hello")
 }

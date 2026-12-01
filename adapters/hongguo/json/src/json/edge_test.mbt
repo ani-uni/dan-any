@@ -30,7 +30,7 @@ test "Web items 非数组 → MalformedInput" {
   match try_import_str("{\"isSuccess\":true,\"data\":{\"items\":{\"x\":1}}}") {
     Err(@adapter_api.AdapterError::UnsupportedFormat) => ()
     Err(@adapter_api.AdapterError::MalformedInput(_)) => ()
-    other => fail("expect reject")
+    _ => fail("expect reject")
   }
 }
 
@@ -82,20 +82,20 @@ test "App 非对象 data_list 元素：跳过并记 FieldLoss" {
 test "dan_any 非字符串 → MalformedInput" {
   match try_import_str("{\"isSuccess\":true,\"data\":{\"items\":[{\"offset_time_ms\":\"1000\",\"id\":\"1\",\"content\":\"x\",\"dan_any\":123}],\"has_more\":false}}") {
     Err(@adapter_api.AdapterError::MalformedInput(_)) => ()
-    other => fail("expect MalformedInput")
+    _ => fail("expect MalformedInput")
   }
 }
 
 test "dan_any=lossy → LossyReimportRejected" {
   match try_import_str("{\"isSuccess\":true,\"data\":{\"items\":[{\"offset_time_ms\":\"1000\",\"id\":\"1\",\"content\":\"x\",\"dan_any\":\"lossy\"}],\"has_more\":false}}") {
     Err(@adapter_api.AdapterError::LossyReimportRejected(_)) => ()
-    other => fail("expect LossyReimportRejected")
+    _ => fail("expect LossyReimportRejected")
   }
 }
 
 test "doc 元数据只挂第一条 origin（不重复 N 份）" {
   let batch = import_str(real_web_response)
-  var with_doc = 0
+  let mut with_doc = 0
   for o in batch.origins {
     for e in o.extensions {
       if e.payload_type == @sem.HONGGUO_EXT_DOC {

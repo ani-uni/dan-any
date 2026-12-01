@@ -1,0 +1,11 @@
+pkgtype(kind: "foreign_library")
+
+import {
+  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any-core/adapter_api" @adapter_api,
+  "ani-uni/dan-any-core/identity" @identity,
+  "ani-uni/dan-any-adapter-danuni-v2-json/v2json" @adapter,
+  "moonbitlang/protobuf" @lib,
+  "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}

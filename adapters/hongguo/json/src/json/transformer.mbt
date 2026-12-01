@@ -21,7 +21,7 @@ pub(all) enum HongguoExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -173,7 +173,7 @@ fn native_item(
   exts : Array[@v3.ExtensionPayload],
 ) -> @jsonlib.Json {
   let raw = raw_item_of(exts)
-  if raw.size() > 0 && raw_replay_ok(env_kind, raw, rec, origin) {
+  if raw.length() > 0 && raw_replay_ok(env_kind, raw, rec, origin) {
     return obj_of_map(raw)
   }
   // 语义重生成（raw 损坏或已被编辑）：以 raw 为底覆盖映射字段，其余未知键保留。
@@ -187,13 +187,13 @@ fn native_item(
     out["id"] = @jsonlib.Json::string(source_id(origin, rec))
   } else {
     let common = nested_of(out, ["common", "content"])
-    if common.size() > 0 {
+    if common.length() > 0 {
       common["text"] = @jsonlib.Json::string(@text.record_text(rec))
     } else {
       out["text"] = @jsonlib.Json::string(@text.record_text(rec))
     }
     let expand = nested_of(out, ["expand"])
-    if expand.size() > 0 {
+    if expand.length() > 0 {
       match position_ms(rec) {
         Some(ms) => expand["offset_time"] = @jsonlib.Json::number(ms.to_double())
         None => ()
@@ -283,7 +283,7 @@ fn item_of(
     Some(o) => o.extensions
     None => []
   }
-  let base = if info.is_native && raw_item_of(exts).size() > 0 {
+  let base = if info.is_native && raw_item_of(exts).length() > 0 {
     native_item(env_kind, rec, origin, exts)
   } else {
     rebuilt_item(env_kind, rec, origin)
@@ -450,10 +450,11 @@ fn build_root(
 pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.hongguo-json",
     version: HONGGUO_ADAPTER_VERSION,
-    format: "hongguo.json",
+    platform: "hongguo", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -481,14 +482,15 @@ fn export_with_policy(
   batch : @v3.ImportBatch,
   policy : HongguoExportPolicy,
 ) -> Bytes raise {
+  ignore(of)
   let doc = doc_from_batch(batch)
   let env_kind = match doc_envelope(doc) {
     "app" => "app"
     _ => "web"
   }
   let item_key = if env_kind == "app" { "data_list" } else { "items" }
-  let link_map : Map[String, String] = Map::new()
-  let ordinal_map : Map[String, Int] = Map::new()
+  let link_map : Map[String, String] = Map([])
+  let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -510,7 +512,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   let skipped : Array[(Int, @jsonlib.Json)] = []
   for o in batch.origins {
     origin_by_id[o.id] = o
@@ -620,6 +622,3 @@ fn export_with_policy(
 
 ///|
 /// 未使用参数哨兵（media_id 由调用方注入，导出不强制使用）
-fn unused_of(of : HongguoJsonAdapter) -> Unit {
-  let _ = of
-}

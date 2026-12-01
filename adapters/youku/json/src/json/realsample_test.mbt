@@ -68,7 +68,7 @@ test "real sample：无需认证的 CDN 形态同样通过 validate" {
 ///|
 test "real sample：扩展载荷完整覆盖 8 类键" {
   let batch = real_batch()
-  let seen_types : Map[String, Bool] = Map::new()
+  let seen_types : Map[String, Bool] = Map([])
   for o in batch.origins {
     for e in o.extensions {
       seen_types[e.payload_type] = true

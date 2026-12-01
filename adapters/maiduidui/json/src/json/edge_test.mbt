@@ -30,7 +30,7 @@ test "空串 memberUuid 不被丢弃（官方会发空串）" {
   // 输入省略了 msg，故只比对 data 之后的条目部分。
   let item_start = text.find("[{\"times\":1,\"barrageList\":").unwrap_or(-1)
   assert_true(item_start > 0)
-  assert_true(out.contains(text.substring(start=item_start)))
+  assert_true(out.contains(text[item_start:].to_owned()))
 }
 
 ///|
@@ -42,7 +42,7 @@ test "空串 role* 三个字段都原样回放" {
   assert_true(out.contains("\"roleName\":\"\""))
   let item_start = text.find("[{\"times\":1,\"barrageList\":").unwrap_or(-1)
   assert_true(item_start > 0)
-  assert_true(out.contains(text.substring(start=item_start)))
+  assert_true(out.contains(text[item_start:].to_owned()))
 }
 
 ///|

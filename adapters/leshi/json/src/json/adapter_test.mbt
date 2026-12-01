@@ -48,16 +48,6 @@ fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
 }
 
 ///|
-fn by_text(batch : @v3.ImportBatch, text : String) -> @v3.DanmakuRecord {
-  for r in batch.records {
-    if text_of(r) == text {
-      return r
-    }
-  }
-  abort("record not found by text: \{text}")
-}
-
-///|
 fn origin_of(batch : @v3.ImportBatch, danmaku_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
@@ -191,7 +181,7 @@ test "detect：一手样本（纯 JSON + JSONP）/ 空窗口 / 裸数组与缺 l
 test "import_bytes：非 leshi 抛 UnsupportedFormat" {
   match try_import(not_leshi) {
     Err(@adapter_api.AdapterError::UnsupportedFormat) => ()
-    other => fail("expect UnsupportedFormat")
+    _ => fail("expect UnsupportedFormat")
   }
 }
 
@@ -281,6 +271,6 @@ test "一手合法样本不发 FieldLoss（font 档位映射除外）" {
   // font 档位→像素是官方 CSS 值，按 spec 每条记 1 个 FieldLoss
   assert_eq(paths.length(), 6)
   for p in paths {
-    assert_true(p.ends_with(".font"))
+    assert_true(p.has_suffix(".font"))
   }
 }

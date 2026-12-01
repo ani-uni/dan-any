@@ -36,7 +36,7 @@ pub const YOUKU_JSON_TRANSFORMER_ID : String = "dan_any.transformer.youku-json"
 const YOUKU_TRANSFORMER_VERSION : String = "0.1.0"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct YoukuJsonTransformer {
   embed : @sem.YoukuEmbedMode
 }
@@ -48,17 +48,18 @@ pub fn YoukuJsonTransformer::new() -> Self {
 
 ///|
 pub fn YoukuJsonTransformer::with_options(embed : @sem.YoukuEmbedMode) -> Self {
-  { embed }
+  { embed, }
 }
 
 ///|
 pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: YOUKU_JSON_TRANSFORMER_ID,
     version: YOUKU_TRANSFORMER_VERSION,
-    format: "youku.json",
+    platform: "youku", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -66,14 +67,6 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn info(
 fn ext_str(m : Map[String, @jsonlib.Json], key : String) -> String? {
   match m.get(key) {
     Some(@jsonlib.Json::String(s)) => Some(s)
-    _ => None
-  }
-}
-
-///|
-fn ext_int(m : Map[String, @jsonlib.Json], key : String) -> Int? {
-  match m.get(key) {
-    Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
     _ => None
   }
 }
@@ -106,7 +99,7 @@ fn rebuild_propertis(
 ) -> String? {
   let style = match origin {
     Some(o) => ext_obj(o, @sem.YOUKU_EXT_STYLE)
-    None => Map::new()
+    None => Map([])
   }
   // 原始串优先（官方也是把一份 JSON 串原样塞进 propertis）
   match ext_str(style, "property_raw") {
@@ -224,7 +217,7 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → youku origin（只认 youku，且保留首个——多条来源时不能绑到别平台）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     if origin_by_record.contains(link.record_id) {
       continue
@@ -248,15 +241,15 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
     let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
     let raw = match origin {
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_RAW)
-      None => Map::new()
+      None => Map([])
     }
     let signals = match origin {
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_SIGNALS)
-      None => Map::new()
+      None => Map([])
     }
     let media = match origin {
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_MEDIA)
-      None => Map::new()
+      None => Map([])
     }
     let item : Array[(String, @jsonlib.Json)] = []
     // ---- id（来源身份优先；全程十进制字符串）----

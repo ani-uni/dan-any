@@ -51,7 +51,7 @@ test "官方 4 段格式导入：字段映射 / 扩展 / 来源" {
   assert_eq(d0.author.unwrap().id.unwrap(), { domain: "ddplay", id: "abcdef01" })
   // 官方 JSON 无发送时间字段——不伪造
   assert_true(d0.send_time is None)
-  guard d0.content.unwrap().body is @v3.DanmakuContent_Body::Text(text0)
+  guard! d0.content.unwrap().body is @v3.DanmakuContent_Body::Text(text0)
   assert_eq(text0, "弹幕一")
   assert_true(d0.classification.unwrap().tags.is_empty())
   // 记录 1：底部
@@ -111,8 +111,8 @@ test "官方 4 段格式导入：字段映射 / 扩展 / 来源" {
   assert_true(extra_json.contains("\"cid\":1000000001"))
   assert_true(extra_json.contains("\"uid\":\"abcdef01\""))
   // 记录级 Ordinal 定位
-  guard batch.origin_links[0].origins[0].locator is Some(loc)
-  guard loc.locator is @v3.RecordLocator_Locator::Ordinal(i)
+  guard! batch.origin_links[0].origins[0].locator is Some(loc)
+  guard! loc.locator is @v3.RecordLocator_Locator::Ordinal(i)
   assert_eq(i, 0U)
   // 原始字节内嵌（EXACT_BYTE）
   assert_eq(batch.attachments.length(), 1)
@@ -134,7 +134,7 @@ test "非官方 mode（7 高级 / 6 逆向）：v2 的 bili 风格解释" {
   assert_eq(batch.records.length(), 2)
   // mode 7 → Native + TAG_ADVANCED，不进 Placement（v2 Ext 语义）
   let d0 = batch.records[0].data.unwrap()
-  guard d0.content.unwrap().body is @v3.DanmakuContent_Body::Native(n0)
+  guard! d0.content.unwrap().body is @v3.DanmakuContent_Body::Native(n0)
   assert_eq(@utf8.decode(n0.clamped_view()), "<bas>高级数据</bas>")
   assert_true(d0.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_UNSPECIFIED)
@@ -213,20 +213,20 @@ test "导出往返（官方 4 段）：无损还原 + 产品标记" {
   let out = transformer.export_bytes(batch1)
   // 结构：根级 dan_any 客户端信息 + count + 4 段 p
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("dan_any") is Some(@jsonlib.Json::Object(tip))
-  guard tip.get("client") is Some(@jsonlib.Json::String(client))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("dan_any") is Some(@jsonlib.Json::Object(tip))
+  guard! tip.get("client") is Some(@jsonlib.Json::String(client))
   assert_eq(client, "dan-any")
-  guard tip.get("impl") is Some(@jsonlib.Json::String(impl_))
+  guard! tip.get("impl") is Some(@jsonlib.Json::String(impl_))
   assert_eq(impl_, "mbt")
-  guard tip.get("transformer") is Some(@jsonlib.Json::String(tr))
+  guard! tip.get("transformer") is Some(@jsonlib.Json::String(tr))
   assert_true(tr.contains("ddplay-json"))
-  guard tip.get("data") is Some(@jsonlib.Json::String(data))
+  guard! tip.get("data") is Some(@jsonlib.Json::String(data))
   assert_eq(data, "183980001")
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
   assert_eq(arr.length(), 4)
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("p") is Some(@jsonlib.Json::String(p0))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("p") is Some(@jsonlib.Json::String(p0))
   let segs = @common.split_p(p0)
   assert_eq(segs.length(), 4)
   assert_eq(segs[0], "12.34")
@@ -234,7 +234,7 @@ test "导出往返（官方 4 段）：无损还原 + 产品标记" {
   assert_eq(segs[2], "16777215")
   assert_eq(segs[3], "abcdef01")
   // cid 还原为原始 number 形态
-  guard c0.get("cid") is Some(@jsonlib.Json::Number(cid0, ..))
+  guard! c0.get("cid") is Some(@jsonlib.Json::Number(cid0, ..))
   assert_eq(cid0, 1000000001.0)
   // 直接还原路径：原生行形态，无 dan_any 内嵌字段
   assert_true(c0.get("dan_any") is None)
@@ -287,18 +287,18 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
   }
   let out = transformer.export_bytes(manual)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c)
-  guard c.get("p") is Some(@jsonlib.Json::String(p))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c)
+  guard! c.get("p") is Some(@jsonlib.Json::String(p))
   assert_eq(@common.split_p(p), ["65", "5", "255", "u1"])
-  guard c.get("cid") is Some(@jsonlib.Json::Number(cid2, ..))
+  guard! c.get("cid") is Some(@jsonlib.Json::Number(cid2, ..))
   assert_eq(cid2, 12345.0)
-  guard m.get("count") is Some(@jsonlib.Json::Number(cnt, ..))
+  guard! m.get("count") is Some(@jsonlib.Json::Number(cnt, ..))
   assert_eq(cnt, 1.0)
   // 客户端信息 data：无来源媒体 → 缺省 "0"
-  guard m.get("dan_any") is Some(@jsonlib.Json::Object(tip2))
-  guard tip2.get("data") is Some(@jsonlib.Json::String(data2))
+  guard! m.get("dan_any") is Some(@jsonlib.Json::Object(tip2))
+  guard! tip2.get("data") is Some(@jsonlib.Json::String(data2))
   assert_eq(data2, "0")
 }
 
@@ -312,15 +312,15 @@ test "导出还原 origin_mode：逆向 6 / 高级 7（恢复 v2 折叠）+ 往�
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch1)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
   // v2 会把 Reverse 折叠为 1；v3 经 origin_mode 扩展还原 6
-  guard arr[1] is @jsonlib.Json::Object(c1)
-  guard c1.get("p") is Some(@jsonlib.Json::String(p1))
+  guard! arr[1] is @jsonlib.Json::Object(c1)
+  guard! c1.get("p") is Some(@jsonlib.Json::String(p1))
   assert_eq(@common.split_p(p1)[1], "6")
   // 高级弹幕还原 7
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("p") is Some(@jsonlib.Json::String(p0))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("p") is Some(@jsonlib.Json::String(p0))
   assert_eq(@common.split_p(p0)[1], "7")
   // 往返 digest 一致（Native/ADVANCED 与 SCROLL_LTR 均还原）
   let batch2 = adapter.import_bytes(out, idp)
@@ -340,7 +340,7 @@ test "导出还原 origin_mode：逆向 6 / 高级 7（恢复 v2 折叠）+ 往�
 
 ///|
 /// 无来源外来记录（作者/发送时间为非 ddplay 语义，验证 Embed 内嵌还原保真）
-fn foreign_batch() -> @v3.ImportBatch raise {
+fn foreign_batch() -> @v3.ImportBatch {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 5000U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "bili", id: "midhash-x", }), }),
@@ -380,11 +380,11 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   // 内嵌 dan_any 字段存在（hex，非 lossy）
-  guard c0.get("dan_any") is Some(@jsonlib.Json::String(embedded))
+  guard! c0.get("dan_any") is Some(@jsonlib.Json::String(embedded))
   assert_true(embedded != "lossy")
   assert_true(embedded.length() > 20)
   // 重导入：无损还原（记录 id/作者 domain/发送时间/语义全取内嵌值）
@@ -416,10 +416,10 @@ test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" 
   )
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
-  guard c0.get("dan_any") is Some(@jsonlib.Json::String(dv))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
+  guard! c0.get("dan_any") is Some(@jsonlib.Json::String(dv))
   assert_eq(dv, "lossy")
   let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -454,9 +454,7 @@ test "反向转换器：内嵌数据被篡改 → 摘要校验拒绝" {
   // 篡改 dan_any hex 的首字符（保持 hex 合法 → 解码/摘要必然失败）
   let needle = "\"dan_any\":\""
   let start = find_sub(out, needle).unwrap() + needle.length()
-  let tampered = out.substring(start=0, end=start).to_string() + "b" + out.substring(
-    start=start + 1,
-  ).to_string()
+  let tampered = out[:start].to_owned() + "b" + out[start + 1:].to_owned()
   let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
@@ -532,14 +530,14 @@ test "v1/v2 升级标记：导出仅运行时检出有损的记录带显式 loss
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
   // 干净行（EXACT_SEMANTIC）→ 直接还原，无标记
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   assert_true(c0.get("dan_any") is None)
   // 有损行（PARTIAL）→ dan_any="lossy" 显式标记（不作为原生行直转）
-  guard arr[1] is @jsonlib.Json::Object(c1)
-  guard c1.get("dan_any") is Some(@jsonlib.Json::String(dv))
+  guard! arr[1] is @jsonlib.Json::Object(c1)
+  guard! c1.get("dan_any") is Some(@jsonlib.Json::String(dv))
   assert_eq(dv, "lossy")
   // 带显式标记的产物重导入被拒绝
   let raised = Ref(false)
@@ -574,9 +572,9 @@ test "原生 ddplay 行（无版本标记）运行时检出有损 → 导出不�
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
-  guard root is @jsonlib.Json::Object(m)
-  guard m.get("comments") is Some(@jsonlib.Json::Array(arr))
-  guard arr[0] is @jsonlib.Json::Object(c0)
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("comments") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(c0)
   // 行本身是原始证据（EXACT_BYTE 兜底）→ 不带标记
   assert_true(c0.get("dan_any") is None)
 }

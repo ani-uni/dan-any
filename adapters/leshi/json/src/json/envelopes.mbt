@@ -30,7 +30,7 @@ fn strip_jsonp(text : String) -> String {
     return t
   }
   let oi = open.unwrap()
-  let callback = t.substring(start=0, end=oi)
+  let callback = t[:oi].to_owned()
   if callback.length() <= 4 {
     return t
   }
@@ -41,7 +41,7 @@ fn strip_jsonp(text : String) -> String {
       return t
     }
   }
-  t.substring(start=oi + 1, end=t.length() - 1)
+  t[oi + 1:t.length() - 1].to_owned()
 }
 
 ///|

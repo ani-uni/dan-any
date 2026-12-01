@@ -133,7 +133,7 @@ pub fn ts_from_number(n : Double) -> @protobuf.Timestamp? {
 pub fn ts_from_string(s : String) -> @protobuf.Timestamp? {
   // "123n" bigint 字面量
   if s.length() > 1 && s.get_char(s.length() - 1) == Some('n') {
-    match parse_number(s.substring(end=s.length() - 1)) {
+    match parse_number(s[:s.length() - 1].to_owned()) {
       Some(n) => return ts_from_number(n)
       None => return None
     }
@@ -158,9 +158,9 @@ fn parse_iso_utc(s : String) -> @protobuf.Timestamp? {
   if len < 20 || s.get_char(len - 1) != Some('Z') {
     return None
   }
-  let body = s.substring(end=len - 1)
+  let body = s[:len - 1].to_owned()
   let parsed : Result[@time.PlainDateTime, Error] = try {
-    Ok(@time.PlainDateTime::from_string(body))
+    Ok(@string.FromStr::from_str(body))
   } catch {
     _ => return None
   }
@@ -231,7 +231,7 @@ pub fn has_advanced_extra(e : @json.Json) -> Bool {
 pub fn parse_uni_id(s : String) -> (String, String)? {
   let parts = s.split("@").collect()
   match parts {
-    [id, domain] => Some((id.to_string(), domain.to_string()))
+    [id, domain] => Some((id.to_owned(), domain.to_owned()))
     _ => None // 多个 @ 或无 @：非法
   }
 }

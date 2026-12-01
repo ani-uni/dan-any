@@ -82,10 +82,11 @@ fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
 pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: ANIMEKO_JSON_ID,
     version: ANIMEKO_ADAPTER_VERSION,
-    format: "animeko.json",
+    platform: "animeko", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -95,6 +96,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_container(bytes) {
     Some(_) => true
     None => false
@@ -220,7 +222,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -255,7 +257,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         continue
       }
     }
-    if content.trim().to_string() == "" {
+    if content.trim().to_owned() == "" {
       losses.push({
         field_path: "\{tag}.danmakuInfo.text",
         reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留",
@@ -417,7 +419,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -430,7 +432,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

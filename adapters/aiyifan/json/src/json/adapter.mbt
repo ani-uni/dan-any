@@ -48,11 +48,6 @@ pub fn AiyifanJsonAdapter::with_media_id(media_id : String) -> Self {
 }
 
 ///|
-fn utf8(s : String) -> Bytes {
-  @utf8.encode(s)
-}
-
-///|
 fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
   match m.get(key) {
     Some(@jsonlib.Json::String(s)) => Some(s)
@@ -154,10 +149,11 @@ fn media_or_fallback(of : AiyifanJsonAdapter, map : Map[String, @jsonlib.Json]) 
 pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: AIYIFAN_JSON_ID,
     version: AIYIFAN_ADAPTER_VERSION,
-    format: "aiyifan.json",
+    platform: "aiyifan", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -167,6 +163,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -290,7 +287,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -313,7 +310,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
         continue
       }
     }
-    if content.trim().to_string() == "" {
+    if content.trim().to_owned() == "" {
       losses.push({
         field_path: "\{tag}.contxt",
         reason: "空文本弹幕已跳过（标准模型拒绝空内容），原始字节保留",
@@ -416,7 +413,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
         None => None
       },
       author: Some({ id: Some({ domain: @sem.AIYIFAN_PLATFORM, id: author_str }) }),
-      classification: Some({ tags }),
+      classification: Some({ tags, }),
       appearance: Some({
         placement,
         font: Some({
@@ -476,7 +473,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -489,7 +486,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

@@ -2,22 +2,6 @@
 
 ///|
 /// 手写最小的 Danmu 段构造器（全部字段都是 string，与官方契约一致）
-fn build_seg(bullets : Array[String]) -> Bytes {
-  let buf : @buffer.Buffer = @buffer.Buffer()
-  write_string_field(buf, 1, "A00000")
-  write_string_field(buf, 2, "3")
-  write_string_field(buf, 3, "3")
-  write_string_field(buf, 4, "6779")
-  write_string_field(buf, 5, "2026-10-24 19:23:01")
-  let entry : @buffer.Buffer = @buffer.Buffer()
-  write_string_field(entry, 1, "1")
-  for b in bullets {
-    write_bytes_field(entry, 2, @utf8.encode(b))
-  }
-  write_bytes_field(buf, 6, entry.to_bytes())
-  write_string_field(buf, 7, "106")
-  buf.to_bytes()
-}
 
 ///|
 /// 单条 bulletInfo 构造器（字段号 → 值，有序追加）
@@ -167,7 +151,7 @@ test "userInfo 子消息：uid → Author，其余进扩展" {
   // 追加 17 号（userInfo 嵌套）需要原始字节，故改用 Bytes 拼接
   let bi_bytes = unhex(bi)
   let full = @buffer.Buffer()
-  full.write_bytes(bi_bytes)
+  full.write_bytesview(bi_bytes)
   write_bytes_field(full, 17, unhex(ub_hex))
   let batch = import_ok(build_seg_from_hex([hex_of(full.to_bytes())]), "t")
   let d = batch.records[0].data.unwrap()

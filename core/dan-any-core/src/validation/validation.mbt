@@ -33,7 +33,7 @@ const CODE_GRADIENT_POSITION_OUT_OF_RANGE : String =
 
 ///|
 /// 验证问题：稳定码 + 字段路径 + 人读信息
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct ValidationIssue {
   code : String
   path : String

@@ -34,10 +34,11 @@ fn utf8(s : String) -> Bytes {
 
 ///|
 pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn info(self) {
+  ignore(self)
   {
     id: DANUNI_V2_PB_ID,
     version: PB_ADAPTER_VERSION,
-    format: "danuni.v2.binpb",
+    platform: "danuni", carrier: "binpb", format_version: Some("v2"), source: None,
   }
 }
 
@@ -47,6 +48,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = Ok(
     match @danuniv1.ListDanResponse::read(@lib.BytesReader::from_bytes(bytes)) {
       // 生成的 PB reader 对空字节/无关字节也会成功返回默认值 → 必须要求正向证据
@@ -86,11 +88,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   let mut index = 0
   for d in resp.danmakus {
     // ---- 枚举数值（PB Mode/Pool 与 JSON 数字编码同映射）----
-    let mode = d.mode.to_enum().0.to_int()
-    let pool = d.pool.to_enum().0.to_int()
+    let mode = d.mode.to_enum().0.reinterpret_as_int()
+    let pool = d.pool.to_enum().0.reinterpret_as_int()
     let attr_names = d.attr
-    let fontsize = d.fontsize.to_uint()
-    let color = d.color.to_uint()
+    let fontsize = d.fontsize.reinterpret_as_uint()
+    let color = d.color.reinterpret_as_uint()
     let content = d.content
     let soid_str = if d.soid.is_empty() {
       "anonymous@\{self.default_domain}"
@@ -116,12 +118,12 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
         match @json.parse(s) {
           @json.Json::Object(m) => {
             // migrateToV2Extra：bili.dmid/mid 数字 → 字符串
-            let fixed : Map[String, @json.Json] = Map::new()
+            let fixed : Map[String, @json.Json] = Map([])
             for k, v in m {
               if k == "bili" {
                 match v {
                   @json.Json::Object(bili) => {
-                    let b2 : Map[String, @json.Json] = Map::new()
+                    let b2 : Map[String, @json.Json] = Map([])
                     for bk, bv in bili {
                       if bk == "dmid" || bk == "mid" {
                         match bv {
@@ -179,7 +181,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
       tags.push(@v3.Tag::TAG_ADVANCED)
     }
     let data : @v3.Danmaku = {
-      time: Some({ position_ms: d.progress.to_uint(), duration_ms: None, }),
+      time: Some({ position_ms: d.progress.reinterpret_as_uint(), duration_ms: None, }),
       author: Some({
         id: Some(json_identifier(sender_str, self.default_domain)),
       }),
@@ -265,7 +267,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -273,7 +275,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     })
     signals.push({
       target_record_id: record_id,
-      value: d.weight.to_uint(),
+      value: d.weight.reinterpret_as_uint(),
       algorithm_id: DANUNI_PB_IMPORT_ALGO,
       algorithm_version: PB_ADAPTER_VERSION,
       computed_at_ms: None,
@@ -285,7 +287,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,

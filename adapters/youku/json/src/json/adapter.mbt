@@ -47,11 +47,6 @@ pub fn YoukuJsonAdapter::with_media_id(media_id : String) -> Self {
 }
 
 ///|
-fn bytes_to_string(b : Bytes) -> String raise {
-  @utf8.decode(b.clamped_view())
-}
-
-///|
 fn utf8(s : String) -> Bytes {
   @utf8.encode(s)
 }
@@ -123,7 +118,8 @@ fn src_media(of : YoukuJsonAdapter, map : Map[String, @jsonlib.Json]) -> String 
 pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: YOUKU_JSON_ID, version: YOUKU_ADAPTER_VERSION, format: "youku.json", }
+  ignore(self)
+  { id: YOUKU_JSON_ID, version: YOUKU_ADAPTER_VERSION, platform: "youku", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -132,6 +128,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -262,7 +259,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -285,7 +282,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
         continue
       }
     }
-    if content.trim().to_string() == "" {
+    if content.trim().to_owned() == "" {
       losses.push({
         field_path: "\{tag}.content",
         reason: "空文本弹幕已跳过（标准模型拒绝空内容，对齐 AKP TextUtils.isEmpty → null），原始字节保留",
@@ -318,7 +315,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
             reason: "propertis 解析失败（原始串保留于 youku.style.property_raw）",
           })
         }
-        Map::new()
+        Map([])
       }
     }
     // ---- 时间（毫秒直取）----
@@ -393,7 +390,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
         None => None
       },
       author: Some({ id: Some({ domain: @sem.YOUKU_PLATFORM, id: author_str }) }),
-      classification: Some({ tags }),
+      classification: Some({ tags, }),
       appearance: Some({
         placement,
         font: Some({
@@ -457,7 +454,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -470,7 +467,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

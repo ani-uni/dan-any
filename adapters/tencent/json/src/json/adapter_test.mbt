@@ -132,7 +132,7 @@ test "导入：颜色取 gradient_colors[0]（不是 color:ffffff）" {
   // ff53fd（gradient 左端），不是 ffffff
   assert_eq(font.color_argb, Some(0xFFFF53FDU))
   // 双色渐变 → 标准 TextGradient（2026-12-01 D9），不再记 FieldLoss
-  assert_true(font.gradient.is_some())
+  assert_true(font.gradient is Some(_))
   assert_false(
     batch
     .preservation
@@ -164,7 +164,7 @@ test "导入：单色 gradient（两端相同）不记渐变损失" {
 test "导入：缺 create_time 不伪造 send_time" {
   let sample = "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"x\",\"time_offset\":\"1000\"}]}"
   let batch = import_json(sample)
-  assert_true(batch.records[0].data.unwrap().send_time.is_none())
+  assert_true(batch.records[0].data.unwrap().send_time is None)
   assert_true(
     batch
     .preservation
@@ -179,7 +179,7 @@ test "导入：缺 create_time 不伪造 send_time" {
 test "导入：缺 time_offset 置空而非静默当 0（v2 的 bug）" {
   let sample = "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"x\"}]}"
   let batch = import_json(sample)
-  assert_true(batch.records[0].data.unwrap().time.is_none())
+  assert_true(batch.records[0].data.unwrap().time is None)
   assert_true(
     batch
     .preservation
@@ -194,7 +194,7 @@ test "导入：缺 time_offset 置空而非静默当 0（v2 的 bug）" {
 test "导入：非法 time_offset 字符串不会被静默变成 0 秒" {
   let sample = "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"x\",\"time_offset\":\"abc\"}]}"
   let batch = import_json(sample)
-  assert_true(batch.records[0].data.unwrap().time.is_none())
+  assert_true(batch.records[0].data.unwrap().time is None)
 }
 
 ///|

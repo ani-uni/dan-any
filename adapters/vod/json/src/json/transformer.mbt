@@ -17,7 +17,7 @@
 pub const VOD_JSON_TRANSFORMER_ID : String = "dan_any.transformer.vod-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct VodJsonTransformer {
   embed : @common.VodEmbedMode
 }
@@ -36,7 +36,8 @@ pub fn VodJsonTransformer::with_options(embed : @common.VodEmbedMode) -> Self {
 pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: VOD_JSON_TRANSFORMER_ID, version: "0.1.0", format: "vod.json", }
+  ignore(self)
+  { id: VOD_JSON_TRANSFORMER_ID, version: "0.1.0", platform: "vod", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -70,30 +71,6 @@ fn ext_value(
 
 ///|
 /// 从整行原文读某段（保留原值形态，如 rgb()/小数 px）；越界返回空串
-fn raw_seg(raw : String, index : Int32) -> String {
-  let parsed : Result[@jsonlib.Json, Error] = Ok(
-    @jsonlib.parse(raw, preserve_number_repr=true),
-  ) catch {
-    _ => return ""
-  }
-  match parsed {
-    Ok(@jsonlib.Json::Array(arr)) =>
-      if index < arr.length() {
-        match arr[index] {
-          @jsonlib.Json::String(s) => s
-          @jsonlib.Json::Number(n, repr~) =>
-            match repr {
-              Some(r) => r.to_string()
-              None => n.to_string()
-            }
-          _ => ""
-        }
-      } else {
-        ""
-      }
-    _ => ""
-  }
-}
 
 ///|
 /// 原始行文本 → JSON 数组段（解析失败返回空数组）

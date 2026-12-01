@@ -53,7 +53,7 @@ pub const UPGRADE_TIP_KEY : String = "danuni"
 
 ///|
 /// 产物客户端信息（结构化；字段顺序即 JSON/XML 的写出顺序）
-#derive(Eq, Show, Debug)
+#derive(Eq, Debug)
 pub(all) struct ClientInfo {
   client : String
   /// 字段名避开 MoonBit 关键字 `impl`（JSON/XML 键仍写 "impl"）
@@ -115,8 +115,8 @@ pub fn ClientInfo::describe(self : ClientInfo) -> String {
 
 ///|
 /// JSON 编码（PB `dan_any_client` 与 ddplay/baha 根级 `dan_any` 键共用）
-pub fn ClientInfo::to_json(self : ClientInfo) -> String raise {
-  let m : Map[String, @json.Json] = Map::new()
+pub fn ClientInfo::to_json(self : ClientInfo) -> String {
+  let m : Map[String, @json.Json] = Map([])
   for pair in self.fields() {
     m[pair.0] = @json.Json::string(pair.1)
   }
@@ -129,7 +129,7 @@ pub fn client_json(
   transformer : String,
   transformer_version : String,
   data : String,
-) -> String raise {
+) -> String {
   ClientInfo::for_transformer(transformer, transformer_version, data).to_json()
 }
 

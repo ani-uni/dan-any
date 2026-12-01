@@ -36,7 +36,7 @@ test "detect：真实样本命中" {
 ///|
 test "detect：非腾讯 / 空 / 垃圾数据不命中" {
   let a : &@adapter_api.DanmakuAdapter = TencentPbAdapter::new()
-  assert_false(a.detect(Bytes::new(0)))
+  assert_false(a.detect(Bytes::make(0, b'\x00')))
   // JSON 不会被当成 PB
   assert_false(a.detect(@utf8.encode("{\"barrage_list\":[]}")))
   // 纯垃圾

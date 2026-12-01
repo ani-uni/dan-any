@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/string" @string,
   "ani-uni/dan-any-core/json_ext" @json_ext,
   "ani-uni/dan-any-core/dan_any" @dan_any,
   "ani-uni/dan-any-proto/dan_any/v3" @v3,
@@ -6,3 +7,4 @@ import {
   "moonbitlang/x/time" @time,
   "ani-uni/dan-any-core/digest" @digest,
 }
+warnings = "-test_unqualified_package-unused_package"

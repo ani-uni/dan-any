@@ -568,7 +568,7 @@ test "回归：Embed 记录二次导出仍保留 TAG_ADVANCED（不降级为普�
     [@v3.Tag::TAG_ADVANCED],
   )
   // 内容仍是 Native
-  guard fin.records[0].data.unwrap().content.unwrap().body is
+  guard! fin.records[0].data.unwrap().content.unwrap().body is
     @v3.DanmakuContent_Body::Native(b)
   assert_eq(@utf8.decode(b.clamped_view()), "AI特效")
 }

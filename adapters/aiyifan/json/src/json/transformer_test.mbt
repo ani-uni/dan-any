@@ -24,7 +24,7 @@ fn tx_import_web() -> @v3.ImportBatch raise {
 }
 
 ///|
-fn export(batch : @v3.ImportBatch) -> String raise {
+fn export_batch(batch : @v3.ImportBatch) -> String raise {
   let t = AiyifanJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -63,7 +63,7 @@ fn item_obj(j : @jsonlib.Json) -> Map[String, @jsonlib.Json] raise {
 
 ///|
 test "导出：Web 形态 envelope（ret / data.code / data.msg / data.info / msg）" {
-  let s = export(tx_import_web())
+  let s = export_batch(tx_import_web())
   let root = parse(s)
   assert_true(root.contains("ret"))
   assert_true(root.contains("msg"))
@@ -88,7 +88,7 @@ test "导出：Web 形态 envelope（ret / data.code / data.msg / data.info / ms
 
 ///|
 test "导出：根级 dan_any 是结构化对象（不是字符串）" {
-  let s = export(tx_import_web())
+  let s = export_batch(tx_import_web())
   let root = parse(s)
   match root.get("dan_any") {
     Some(@jsonlib.Json::Object(_)) => ()
@@ -99,7 +99,7 @@ test "导出：根级 dan_any 是结构化对象（不是字符串）" {
 
 ///|
 test "导出：10 条全在 info 数组里" {
-  let s = export(tx_import_web())
+  let s = export_batch(tx_import_web())
   let items = info_of(parse(s))
   assert_eq(items.length(), 10)
 }
@@ -110,7 +110,7 @@ test "导出：10 条全在 info 数组里" {
 
 ///|
 test "导出：second 是浮点、毫秒精度保留" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   match i0.get("second") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v, 1099.643)
@@ -125,7 +125,7 @@ test "导出：second 是浮点、毫秒精度保留" {
 
 ///|
 test "导出：position 回写（TOP→1 / SCROLL_RTL→0）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   for i in 0..<5 {
     let o = item_obj(items[i])
     match o.get("position") {
@@ -144,7 +144,7 @@ test "导出：position 回写（TOP→1 / SCROLL_RTL→0）" {
 
 ///|
 test "导出：color 优先回放原串（保留 8 位形态与大小写）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   // 第 5 条源侧是 #ff00bacf（8 位、alpha=FF）—— 若只靠 color_argb 会变成 #00bacf
   let i5 = item_obj(items[5])
   assert_eq(@json_ext.jstr(i5, "color"), Some("#ff00bacf"))
@@ -158,7 +158,7 @@ test "导出：color 优先回放原串（保留 8 位形态与大小写）" {
 
 ///|
 test "导出：源侧 color 为空串 → 原样回放空串（不合成白色、不丢键）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   // 第 7、8 条源侧 color=""（实测 57/2986 条）
   let i7 = item_obj(items[7])
   assert_eq(@json_ext.jstr(i7, "color"), Some(""))
@@ -168,21 +168,21 @@ test "导出：源侧 color 为空串 → 原样回放空串（不合成白色�
 
 ///|
 test "导出：addTime 原串回放（不参与时间计算）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_eq(@json_ext.jstr(i0, "addTime"), Some("2023-06-25T11:34:00"))
 }
 
 ///|
 test "导出：font 原串回放（空串照原样）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_eq(@json_ext.jstr(i0, "font"), Some(""))
 }
 
 ///|
 test "导出：guid 取自 source_danmaku.id" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_eq(
     @json_ext.jstr(i0, "guid"),
@@ -192,14 +192,14 @@ test "导出：guid 取自 source_danmaku.id" {
 
 ///|
 test "导出：contxt 回写正文" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_eq(@json_ext.jstr(i0, "contxt"), Some("坐在车里违法吗"))
 }
 
 ///|
 test "导出：uid 回写为数字（原字段是 int）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   match i0.get("uid") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v.to_int(), 128766027)
@@ -209,7 +209,7 @@ test "导出：uid 回写为数字（原字段是 int）" {
 
 ///|
 test "导出：作者展示字段从 aiyifan.author 回放" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_eq(@json_ext.jstr(i0, "nickName"), Some("lawrence"))
   assert_eq(@json_ext.jstr(i0, "country"), Some("美国"))
@@ -223,7 +223,7 @@ test "导出：作者展示字段从 aiyifan.author 回放" {
 
 ///|
 test "导出：good/gid 从 aiyifan.signals 回放" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i1 = item_obj(items[1])
   match i1.get("good") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v.to_int(), 2)
@@ -238,7 +238,7 @@ test "导出：good/gid 从 aiyifan.signals 回放" {
 
 ///|
 test "导出：lid/vid/cid/id 从 aiyifan.media 回放" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   match i0.get("lid") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v.to_int(), 35448)
@@ -256,7 +256,7 @@ test "导出：lid/vid/cid/id 从 aiyifan.media 回放" {
 
 ///|
 test "导出：raw 未建模字段回放（isLike/isDeleted/reportCount/processContext/isOfficalUP）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   let i0 = item_obj(items[0])
   assert_true(i0.contains("isLike"))
   assert_true(i0.contains("isDeleted"))
@@ -272,17 +272,17 @@ test "导出：raw 未建模字段回放（isLike/isDeleted/reportCount/processC
 ///|
 test "幂等：二次导出字节完全相同" {
   let b1 = tx_import_web()
-  let s1 = export(b1)
+  let s1 = export_batch(b1)
   let b2 = tx_import_text(s1)
-  let s2 = export(b2)
+  let s2 = export_batch(b2)
   assert_eq(s1, s2)
 }
 
 ///|
 test "幂等：三次导出仍然稳定" {
-  let s1 = export(tx_import_web())
-  let s2 = export(tx_import_text(s1))
-  let s3 = export(tx_import_text(s2))
+  let s1 = export_batch(tx_import_web())
+  let s2 = export_batch(tx_import_text(s1))
+  let s3 = export_batch(tx_import_text(s2))
   assert_eq(s1, s2)
   assert_eq(s2, s3)
 }
@@ -290,7 +290,7 @@ test "幂等：三次导出仍然稳定" {
 ///|
 test "往返：content_digest 10/10 一致" {
   let b1 = tx_import_web()
-  let s1 = export(b1)
+  let s1 = export_batch(b1)
   let b2 = tx_import_text(s1)
   assert_eq(b1.records.length(), b2.records.length())
   for i in 0..<b1.records.length() {
@@ -309,7 +309,7 @@ test "往返：content_digest 10/10 一致" {
 ///|
 test "往返：position_ms 逐条一致（毫秒精度不丢）" {
   let b1 = tx_import_web()
-  let b2 = tx_import_text(export(b1))
+  let b2 = tx_import_text(export_batch(b1))
   for i in 0..<b1.records.length() {
     let t1 = match b1.records[i].data {
       Some(d) =>
@@ -334,7 +334,7 @@ test "往返：position_ms 逐条一致（毫秒精度不丢）" {
 ///|
 test "往返：color_argb 逐条一致（含空串不置）" {
   let b1 = tx_import_web()
-  let b2 = tx_import_text(export(b1))
+  let b2 = tx_import_text(export_batch(b1))
   for i in 0..<b1.records.length() {
     let c1 = match b1.records[i].data {
       Some(d) =>
@@ -367,7 +367,7 @@ test "往返：color_argb 逐条一致（含空串不置）" {
 ///|
 test "往返：placement 逐条一致" {
   let b1 = tx_import_web()
-  let b2 = tx_import_text(export(b1))
+  let b2 = tx_import_text(export_batch(b1))
   for i in 0..<b1.records.length() {
     let p1 = match b1.records[i].data {
       Some(d) =>
@@ -395,7 +395,7 @@ test "往返：placement 逐条一致" {
 
 ///|
 test "载体：原生 aiyifan 来源不写 dan_any（直接还原）" {
-  let items = info_of(parse(export(tx_import_web())))
+  let items = info_of(parse(export_batch(tx_import_web())))
   for it in items {
     let o = item_obj(it)
     assert_true(o.get("dan_any") is None)
@@ -437,7 +437,7 @@ test "载体：跨格式来源（bili）写内嵌 dan_any" {
     relations: [],
     merge_groups: [],
   }
-  let items = info_of(parse(export(cross)))
+  let items = info_of(parse(export_batch(cross)))
   let o = item_obj(items[0])
   match o.get("dan_any") {
     Some(@jsonlib.Json::String(s)) =>
@@ -476,7 +476,7 @@ test "载体：跨格式来源重导入后语义完整还原" {
     relations: [],
     merge_groups: [],
   }
-  let s = export(cross)
+  let s = export_batch(cross)
   let back = tx_import_text(s)
   assert_eq(back.records.length(), 1)
   // 内嵌记录是权威：digest 必须一致
@@ -604,7 +604,7 @@ test "边界：SCROLL_LTR 折叠为 position=0（爱壹帆无逆向滚动）" {
     relations: [],
     merge_groups: [],
   }
-  let items = info_of(parse(export(batch)))
+  let items = info_of(parse(export_batch(batch)))
   let o = item_obj(items[0])
   match o.get("position") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v.to_int(), 0)
@@ -650,7 +650,7 @@ test "边界：time 缺失时不写 second（不伪造 0）" {
     relations: [],
     merge_groups: [],
   }
-  let items = info_of(parse(export(batch)))
+  let items = info_of(parse(export_batch(batch)))
   let o = item_obj(items[0])
   // time 缺失 → 不写 second（写成 0 会把"非法值"变成"真实的 0 秒"）
   assert_true(o.get("second") is None)
@@ -661,7 +661,7 @@ test "边界：transformer info" {
   let t = AiyifanJsonTransformer::new()
   let i = @adapter_api.DanmakuTransformer::info(t)
   assert_eq(i.id, "dan_any.transformer.aiyifan-json")
-  assert_eq(i.format, "aiyifan.json")
+  assert_eq(i.format_string(), "aiyifan.json")
   assert_eq(i.version, "0.1.0")
 }
 
@@ -672,7 +672,7 @@ test "边界：transformer info" {
 ///|
 test "App 通道：导出为 Web 形态，源侧缺失字段不合成" {
   let b = tx_import_text(@json.aiyifan_app_sample())
-  let items = info_of(parse(export(b)))
+  let items = info_of(parse(export_batch(b)))
   assert_eq(items.length(), 10)
   let i0 = item_obj(items[0])
   // App 源没有 addTime → 导出不写（不合成）
@@ -692,7 +692,7 @@ test "App 通道：配置 media_id 后按 {lid}_{vid} 拆分回填" {
   let s = "{\"data\":{\"list\":[{\"guid\":\"g\",\"contxt\":\"x\",\"second\":1,\"position\":0,\"uid\":5}]}}"
   let a = AiyifanJsonAdapter::with_media_id("35448_877903")
   let b = @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(s), tx_det())
-  let items = info_of(parse(export(b)))
+  let items = info_of(parse(export_batch(b)))
   let i0 = item_obj(items[0])
   match i0.get("lid") {
     Some(@jsonlib.Json::Number(v, ..)) => assert_eq(v.to_int(), 35448)
@@ -707,7 +707,7 @@ test "App 通道：配置 media_id 后按 {lid}_{vid} 拆分回填" {
 ///|
 test "App 通道：往返 digest 一致" {
   let b1 = tx_import_text(@json.aiyifan_app_sample())
-  let b2 = tx_import_text(export(b1))
+  let b2 = tx_import_text(export_batch(b1))
   for i in 0..<b1.records.length() {
     let d1 = b1.records[i].content_digest.unwrap()
     let d2 = b2.records[i].content_digest.unwrap()
@@ -764,7 +764,7 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
     relations: [],
     merge_groups: [],
   }
-  let out = export(batch)
+  let out = export_batch(batch)
   let a = AiyifanJsonAdapter::new()
   assert_true(@adapter_api.DanmakuAdapter::detect(a, @utf8.encode(out)))
   // 而且真的能导回来（走 dan_any 载体无损还原）
@@ -784,7 +784,7 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
 test "回归：全 anonymous（uid=0）的导出产物可被识别" {
   let s = "{\"data\":{\"info\":[{\"guid\":\"g\",\"contxt\":\"x\",\"second\":1,\"position\":0,\"uid\":0}]}}"
   let b = tx_import_text(s)
-  let out = export(b)
+  let out = export_batch(b)
   let a = AiyifanJsonAdapter::new()
   assert_true(@adapter_api.DanmakuAdapter::detect(a, @utf8.encode(out)))
 }

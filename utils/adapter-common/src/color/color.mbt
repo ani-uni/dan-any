@@ -48,7 +48,7 @@ pub fn format_hex(color : UInt32, with_hash : Bool) -> String {
   let digits = "0123456789ABCDEF"
   let mut out = if with_hash { "#" } else { "" }
   for shift in [20, 16, 12, 8, 4, 0] {
-    out = out + digits.get_char(((color >> shift) & 0xF).to_int()).unwrap().to_string()
+    out = out + digits.get_char(((color >> shift) & 0xF).reinterpret_as_int()).unwrap().to_string()
   }
   out
 }
@@ -57,11 +57,11 @@ pub fn format_hex(color : UInt32, with_hash : Bool) -> String {
 /// `0xRRGGBB` / `#RRGGBB` / `RRGGBB` 文本 → RGB（大小写兼容；`0xRRGGBBAA`
 /// 形式拒绝，避免误吞 ARGB）。
 pub fn parse_rgb_hex(s : String) -> UInt32? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   let body = if t.has_prefix("0x") || t.has_prefix("0X") {
-    t.substring(start=2)
+    t[2:].to_owned()
   } else if t.has_prefix("#") {
-    t.substring(start=1)
+    t[1:].to_owned()
   } else {
     t
   }
@@ -72,11 +72,11 @@ pub fn parse_rgb_hex(s : String) -> UInt32? {
   for i in 0..<6 {
     let c = body.get_char(i).unwrap()
     let d : UInt32 = if c >= '0' && c <= '9' {
-      (c.to_int() - 48).to_uint()
+      (c.to_int() - 48).reinterpret_as_uint()
     } else if c >= 'a' && c <= 'f' {
-      (c.to_int() - 87).to_uint()
+      (c.to_int() - 87).reinterpret_as_uint()
     } else if c >= 'A' && c <= 'F' {
-      (c.to_int() - 55).to_uint()
+      (c.to_int() - 55).reinterpret_as_uint()
     } else {
       return None
     }

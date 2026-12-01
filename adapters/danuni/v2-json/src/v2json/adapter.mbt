@@ -50,7 +50,8 @@ fn utf8(s : String) -> Bytes {
 ///|
 /// 元信息
 pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn info(self) {
-  { id: DANUNI_V2_JSON_ID, version: ADAPTER_VERSION, format: "danuni.v2.json", }
+  ignore(self)
+  { id: DANUNI_V2_JSON_ID, version: ADAPTER_VERSION, platform: "danuni", carrier: "json", format_version: Some("v2"), source: None, }
 }
 
 ///|
@@ -62,6 +63,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let result : Result[Bool, Error] = Ok(
     match @json.parse(bytes_to_string(bytes)) {
       @json.Json::Array(arr) =>
@@ -165,7 +167,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     }
     let attr_names : Array[String] = match map.get("attr") {
       Some(@json.Json::Array(arr)) =>
-        arr.iter().filter_map(j => j.as_string()).collect()
+        arr.iter().filter_map(j => if j is @json.Json::String(s) { Some(s) } else { None }).collect()
       _ => []
     }
     let fontsize = match map.get("fontsize") {
@@ -210,12 +212,12 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
         // v1 extraStr → v2 extra（bili.dmid/mid 数字→字符串，等价 migrateToV2Extra）
         match @json.parse(s) {
           @json.Json::Object(m) => {
-            let fixed : Map[String, @json.Json] = Map::new()
+            let fixed : Map[String, @json.Json] = Map([])
             for k, v in m {
               if k == "bili" {
                 match v {
                   @json.Json::Object(bili) => {
-                    let b2 : Map[String, @json.Json] = Map::new()
+                    let b2 : Map[String, @json.Json] = Map([])
                     for bk, bv in bili {
                       if bk == "dmid" || bk == "mid" {
                         match bv {
@@ -303,7 +305,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     }
     let data : @v3.Danmaku = {
       time: if progress_n >= 0.0 && progress_n <= 4294967295.0 {
-        Some({ position_ms: progress_ms_valid.to_uint(), duration_ms: None, })
+        Some({ position_ms: progress_ms_valid.reinterpret_as_uint(), duration_ms: None, })
       } else {
         None
       },
@@ -390,7 +392,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None, // 记录级切片由文件级附件 + ordinal 定位
         },
@@ -415,7 +417,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,

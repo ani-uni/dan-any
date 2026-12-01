@@ -12,7 +12,7 @@ pub(all) enum XiguaExportPolicy {
 }
 
 ///|
-struct RouteInfo {
+priv struct RouteInfo {
   is_native : Bool
   lossy : Bool
 }
@@ -31,13 +31,6 @@ fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
 
 ///|
 /// 数组键值对 → Map（保序覆盖）
-fn obj_of_pairs(pairs : Array[(String, @jsonlib.Json)]) -> Map[String, @jsonlib.Json] {
-  let m : Map[String, @jsonlib.Json] = Map([])
-  for p in pairs {
-    m[p.0] = p.1
-  }
-  m
-}
 
 ///|
 fn overlay_pair(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonlib.Json) -> Array[(String, @jsonlib.Json)] {
@@ -180,13 +173,11 @@ fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaEx
       pairs = overlay_pair(pairs, "text_color", @jsonlib.Json::string(color_text(rec)))
       pairs = overlay_pair(pairs, "danmaku_id", @jsonlib.Json::string(rec.id))
       let uid = author_id_text(rec)
-      let mut ui_map : Map[String, @jsonlib.Json] = Map([])
       let mut ui_pairs : Array[(String, @jsonlib.Json)] = []
       for p in pairs {
         if p.0 == "user_info" {
           match p.1 {
             @jsonlib.Json::Object(m) => {
-              ui_map = m
               for key in m.keys() {
                 match m.get(key) {
                   Some(v) => ui_pairs.push((key, v))
@@ -250,10 +241,11 @@ fn doc_envelope(doc : Map[String, @jsonlib.Json]) -> String {
 pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: "dan_any.transformer.xigua-json",
     version: XIGUA_ADAPTER_VERSION,
-    format: "xigua.json",
+    platform: "xigua", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -269,7 +261,7 @@ pub fn XiguaJsonAdapter::export_with_policy(
   self : XiguaJsonAdapter,
   batch : @v3.ImportBatch,
   policy : XiguaExportPolicy,
-) -> Bytes raise {
+) -> Bytes {
   export_with_policy(self, batch, policy)
 }
 
@@ -278,12 +270,12 @@ fn export_with_policy(
   of : XiguaJsonAdapter,
   batch : @v3.ImportBatch,
   policy : XiguaExportPolicy,
-) -> Bytes raise {
+) -> Bytes {
   let doc = doc_from_batch(batch)
   let env_kind = doc_envelope(doc)
   // link/origin/locator 映射
-  let link_map : Map[String, String] = Map::new()
-  let ordinal_map : Map[String, Int] = Map::new()
+  let link_map : Map[String, String] = Map([])
+  let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
@@ -305,7 +297,7 @@ fn export_with_policy(
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
   let skipped : Array[(Int, @jsonlib.Json)] = []
   for o in batch.origins {
     origin_by_id[o.id] = o

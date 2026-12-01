@@ -63,7 +63,8 @@ fn ext(
 ///|
 /// 元信息
 pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn info(self) -> @adapter_api.AdapterInfo {
-  { id: TUCAO_XML_ID, version: XML_ADAPTER_VERSION, format: XML_FORMAT, }
+  ignore(self)
+  { id: TUCAO_XML_ID, version: XML_ADAPTER_VERSION, platform: "tucao", carrier: "xml", format_version: None, source: None, }
 }
 
 ///|
@@ -72,6 +73,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = try {
     let text = @utf8.decode(bytes.clamped_view())
     Ok(
@@ -165,7 +167,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
     Some({ platform: @sem.TUCAO_PLATFORM, media_id, })
   }
   let doc_ext = doc_ext_data(media_id, doc.danmakus.length())
-  let mode_counts : Map[Int32, Int32] = Map::new()
+  let mode_counts : Map[Int32, Int32] = Map([])
   let mut index = 0
   for d in doc.danmakus {
     let tag = "[\{index}]"
@@ -421,7 +423,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: [],

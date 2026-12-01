@@ -354,7 +354,7 @@ test "原始字节整块内嵌（EXACT_BYTE）且记录级 Ordinal 定位" {
   assert_eq(b.attachments.length(), 1)
   assert_eq(@utf8.decode(b.attachments[0].data), text)
   assert_eq(
-    @dan_any.hex_encode(Bytes::from_fixedarray(@crypto.sha256(bytes))),
+    @dan_any.hex_encode(Bytes::from_array(@crypto.sha256(bytes))),
     @dan_any.hex_encode(b.attachments[0].sha256),
   )
   for o in b.origins {
@@ -501,7 +501,7 @@ test "导出为官方 Raw 形态（rescode + danmus）" {
   let b = import_text(real_envelope)
   let out = export_text(b)
   let j = @jsonlib.parse(out)
-  guard j is @jsonlib.Json::Object(m)
+  guard! j is @jsonlib.Json::Object(m)
   assert_true(m.contains("rescode"))
   assert_true(m.contains("danmus"))
   match m.get("danmus") {
@@ -842,7 +842,7 @@ test "Wrapped envelope 的 data.* 游标在导出时回填根级（不静默丢�
   )
   let out = export_text(b)
   let root = @jsonlib.parse(out)
-  guard root is @jsonlib.Json::Object(m)
+  guard! root is @jsonlib.Json::Object(m)
   assert_eq(m.get("rescode"), Some(@jsonlib.Json::number(9.0)))
   assert_eq(m.get("more"), Some(@jsonlib.Json::number(1.0)))
 }

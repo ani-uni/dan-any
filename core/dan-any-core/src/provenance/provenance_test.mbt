@@ -101,7 +101,6 @@ test "端到端追溯：record → link → origin → locator 定位原始记�
   let store = @storage.MemoryBlobStore::new()
   let raw_file = Bytes::from_array([0x78, 0x6d, 0x6c]) // 模拟 XML 文件
   let sha = @storage.BlobStore::put(store, raw_file)
-  let origins = [origin_exact("o-file")]
   let links : Array[@v3.OriginLink] = [
     {
       record_id: "rec-1",
@@ -124,8 +123,8 @@ test "端到端追溯：record → link → origin → locator 定位原始记�
   assert_eq(fetched, raw_file)
   assert_true(@digest.verify_blob(fetched, @digest.blob_digest(raw_file)))
   // locator 指向文件内单条记录范围
-  guard links[0].origins[0].locator is Some(loc)
-  guard loc.locator is @v3.RecordLocator_Locator::ByteRange(rng)
+  guard! links[0].origins[0].locator is Some(loc)
+  guard! loc.locator is @v3.RecordLocator_Locator::ByteRange(rng)
   assert_eq(rng.offset, 0UL)
   assert_eq(rng.length, 3UL)
 }

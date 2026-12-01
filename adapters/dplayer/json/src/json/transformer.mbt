@@ -32,7 +32,7 @@
 pub const DPLAYER_JSON_TRANSFORMER_ID : String = "dan_any.transformer.dplayer-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct DplayerJsonTransformer {
   /// 无 dplayer 来源记录的语义转换模式
   embed : @common.DplayerEmbedMode
@@ -53,10 +53,11 @@ pub fn DplayerJsonTransformer::with_options(embed : @common.DplayerEmbedMode) ->
 pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: DPLAYER_JSON_TRANSFORMER_ID,
     version: DPLAYER_ADAPTER_VERSION,
-    format: "dplayer.json",
+    platform: "dplayer", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -66,7 +67,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {

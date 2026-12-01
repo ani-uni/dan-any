@@ -245,7 +245,7 @@ test "完整响应：5 条全部导入、字段映射与 validate 全绿" {
   assert_eq(batch.attachments[0].data, @utf8.encode(real_response))
   assert_eq(
     batch.attachments[0].sha256,
-    Bytes::from_fixedarray(@crypto.sha256(@utf8.encode(real_response))),
+    Bytes::from_array(@crypto.sha256(@utf8.encode(real_response))),
   )
 }
 
@@ -301,11 +301,11 @@ test "真实 22 条变体：导出与原文逐字节一致，覆盖所有 t 形�
 
 test "22 条真实样本覆盖全部 t 组合（form/p/m/s/vip）" {
   let batch = import_text(real_curated)
-  let forms = Map::new()
-  let ps = Map::new()
-  let ms = Map::new()
-  let ss = Map::new()
-  let vips = Map::new()
+  let forms = Map([])
+  let ps = Map([])
+  let ms = Map([])
+  let ss = Map([])
+  let vips = Map([])
   for o in batch.origins {
     let st = ext(o, @sem.SOHU_EXT_STYLE)
     match st.get("form") {
@@ -388,7 +388,7 @@ test "边界样本：跳过条目按序位保存并可回放" {
   let mut skipped_ext : Map[String, @jsonlib.Json] = Map([])
   for o in batch.origins {
     let e = ext(o, @sem.SOHU_EXT_SKIPPED)
-    if e.size() > 0 {
+    if e.length() > 0 {
       skipped_ext = e
     }
   }

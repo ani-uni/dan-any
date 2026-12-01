@@ -169,7 +169,7 @@ pub fn exact_dedupe(
   created_at_ms : UInt64?,
 ) -> DedupeResult {
   // ---- 1. Origin 分组与合并 ----
-  let origin_groups : Map[String, Array[@v3.OriginRecord]] = Map::new()
+  let origin_groups : Map[String, Array[@v3.OriginRecord]] = Map([])
   let origin_order : Array[String] = []
   for o in origins {
     match origin_groups.get(o.id) {
@@ -190,8 +190,8 @@ pub fn exact_dedupe(
     }
   }
   // ---- 2. 语义重复分组（仅接受形态合法的 sha256）----
-  let digest_by_record : Map[String, String] = Map::new()
-  let digest_groups : Map[String, Array[String]] = Map::new()
+  let digest_by_record : Map[String, String] = Map([])
+  let digest_groups : Map[String, Array[String]] = Map([])
   let digest_order : Array[String] = []
   let mut without_digest = 0
   for r in records {
@@ -242,7 +242,7 @@ pub fn exact_dedupe(
     }
   }
   // ---- 3. Origin 冲突：同一 origin 指向不同 content digest ----
-  let digest_by_origin : Map[String, String] = Map::new()
+  let digest_by_origin : Map[String, String] = Map([])
   let conflicting_origin_ids : Array[String] = []
   let mut origin_conflicts = 0
   for link in origin_links {

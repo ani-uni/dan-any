@@ -116,11 +116,11 @@ pub fn origins_by_record(
   origins : Array[@v3.OriginRecord],
   origin_links : Array[@v3.OriginLink],
 ) -> Map[String, Array[@v3.OriginRecord]] {
-  let by_id : Map[String, @v3.OriginRecord] = Map::new()
+  let by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in origins {
     by_id[o.id] = o
   }
-  let out : Map[String, Array[@v3.OriginRecord]] = Map::new()
+  let out : Map[String, Array[@v3.OriginRecord]] = Map([])
   for link in origin_links {
     let list = []
     for att in link.origins {

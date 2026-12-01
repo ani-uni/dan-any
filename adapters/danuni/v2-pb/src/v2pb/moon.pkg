@@ -5,11 +5,12 @@ import {
   "ani-uni/dan-any-core/adapter_api",
   "ani-uni/dan-any-core/identity",
   "ani-uni/dan-any-core/digest",
-  "ani-uni/dan-any-core/validation",
   "ani-uni/dan-any-adapter-danuni-common/common",
-  "moonbitlang/protobuf/google/protobuf",
   "moonbitlang/core/json",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/x/crypto",
+  "ani-uni/dan-any-core/validation",
+  "moonbitlang/protobuf/google/protobuf",
 }
+warnings = "-test_unqualified_package-unused_package"

@@ -264,7 +264,7 @@ test "transformer info" {
   let t : &@adapter_api.DanmakuTransformer = a
   let info = @adapter_api.DanmakuTransformer::info(t)
   assert_eq(info.id, "dan_any.transformer.renren-json")
-  assert_eq(info.format, "renren.json")
+  assert_eq(info.format_string(), "renren.json")
   assert_eq(info.version, "0.1.0")
 }
 

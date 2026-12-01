@@ -17,7 +17,7 @@ test "过滤：tag 规则 + 逐条报告" {
   for d in out.report.decisions {
     if !d.kept {
       dropped_rule = d.rule_id
-      assert_true(d.reason.is_some())
+      assert_true(d.reason is Some(_))
     }
   }
   assert_true(dropped_rule.unwrap().contains("dan_any.filter.tag"))

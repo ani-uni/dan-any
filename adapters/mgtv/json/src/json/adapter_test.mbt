@@ -108,12 +108,12 @@ test "真实样本导入：记录数/ID/时间/类型/位置全对" {
   // 记录 1：角色弹幕 → TAG_INTERACTIVE，但纯文本内容（不是 Native）
   let d1 = batch.records[1].data.unwrap()
   assert_eq(d1.classification.unwrap().tags, [@v3.Tag::TAG_INTERACTIVE])
-  guard d1.content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
+  guard! d1.content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
   assert_eq(t1, "来喽")
   // 记录 2：AI创建弹幕(18) → TAG_ADVANCED + Native 内容
   let d2 = batch.records[2].data.unwrap()
   assert_eq(d2.classification.unwrap().tags, [@v3.Tag::TAG_ADVANCED])
-  guard d2.content.unwrap().body is @v3.DanmakuContent_Body::Native(n2)
+  guard! d2.content.unwrap().body is @v3.DanmakuContent_Body::Native(n2)
   assert_eq(@utf8.decode(n2.clamped_view()), "嘻嘻嘻")
   // 记录 3：v2_position=1 → TOP
   let d3 = batch.records[3].data.unwrap()

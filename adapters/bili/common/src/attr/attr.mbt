@@ -161,7 +161,7 @@ pub fn AttrBits::to_creator_attr_string(self : AttrBits) -> String {
 pub fn parse_creator_attr(s : String) -> AttrBits {
   let mut raw = 0
   for seg_view in s.split(",") {
-    let seg = seg_view.trim().to_string()
+    let seg = seg_view.trim().to_owned()
     if seg == "" {
       continue
     }

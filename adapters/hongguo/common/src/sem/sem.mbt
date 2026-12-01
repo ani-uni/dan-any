@@ -162,7 +162,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
   let digits = if i == 0 {
     t
   } else {
-    t.substring(start=i)
+    t[i:].to_owned()
   }
   match digits_to_i64(digits, false) {
     Some(v) => Some(if neg { -v } else { v })
@@ -336,7 +336,7 @@ pub fn parse_color(raw : String) -> Int64? {
     return None
   }
   if text.has_prefix("#") {
-    return hex_rgb(text.substring(start=1))
+    return hex_rgb(text[1:].to_owned())
   }
   if is_all_digits(text) {
     match parse_int64_str(text) {
@@ -374,7 +374,7 @@ pub fn rgb_of(argb : UInt32) -> UInt32 {
 ///|
 /// 24 位 RGB → 十进制字符串
 pub fn rgb_to_decimal(rgb : UInt32) -> String {
-  rgb.to_int().to_string()
+  rgb.reinterpret_as_int().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -413,7 +413,7 @@ pub const HONGGUO_LOSSY_FLAG : String = @dan_any.LOSSY
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

@@ -25,15 +25,6 @@ fn texport_policy(batch : @v3.ImportBatch, policy : HongguoExportPolicy) -> Stri
 }
 
 ///|
-fn try_texport(batch : @v3.ImportBatch) -> Result[String, Error] {
-  try {
-    Ok(texport(batch))
-  } catch {
-    e => Err(e)
-  }
-}
-
-///|
 fn has(s : String, needle : String) -> Bool {
   s.contains(needle)
 }
@@ -107,7 +98,7 @@ test "Lossy 策略：写 lossy 标记，重导入被拒绝" {
   }
   match r {
     Err(@adapter_api.AdapterError::LossyReimportRejected(_)) => ()
-    other => fail("expect LossyReimportRejected")
+    _ => fail("expect LossyReimportRejected")
   }
 }
 

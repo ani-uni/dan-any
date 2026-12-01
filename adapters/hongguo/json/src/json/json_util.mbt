@@ -38,7 +38,3 @@ fn json_int(v : Int) -> @jsonlib.Json {
   @jsonlib.Json::number(v.to_double())
 }
 
-///|
-fn json_int64(v : Int64) -> @jsonlib.Json {
-  @jsonlib.Json::number(v.to_double())
-}

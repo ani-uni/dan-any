@@ -131,9 +131,9 @@ pub fn createtime_to_unix_secs(s : String) -> Int64? {
   if s.get_char(16).unwrap_or('x') != ':' {
     return None
   }
-  let iso : String = [s.substring(start=0, end=10), "T", s.substring(start=11, end=19)].join("")
+  let iso : String = [s[:10].to_owned(), "T", s[11:19].to_owned()].join("")
   let parsed : Result[@time.PlainDateTime, Error] = try {
-    Ok(@time.PlainDateTime::from_string(iso))
+    Ok(@string.FromStr::from_str(iso))
   } catch {
     e => Err(e)
   }
@@ -176,7 +176,7 @@ pub fn unix_secs_to_createtime(secs : Int64) -> String? {
       if s.length() < 19 {
         None
       } else {
-        Some([s.substring(start=0, end=10), " ", s.substring(start=11, end=19)].join(""))
+        Some([s[:10].to_owned(), " ", s[11:19].to_owned()].join(""))
       }
     }
     Err(_) => None
@@ -275,7 +275,7 @@ pub fn format_hex6(c : UInt32) -> String {
   ]
   let mut out = ""
   for shift in [20, 16, 12, 8, 4, 0] {
-    out = out + digits[((c >> shift) & 0xF).to_int()].to_string()
+    out = out + digits[((c >> shift) & 0xF).reinterpret_as_int()].to_string()
   }
   out
 }
@@ -416,7 +416,7 @@ pub const YOUKU_UPGRADE_TIP_TYPE : String = @dan_any.UPGRADE_TIP_TYPE
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum YoukuEmbedMode {
   Embed
   Lossy
@@ -428,7 +428,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

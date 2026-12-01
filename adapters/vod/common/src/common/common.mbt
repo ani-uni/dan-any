@@ -69,7 +69,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
@@ -135,9 +135,9 @@ pub fn parse_color(raw : String) -> UInt32? {
     return None
   }
   let hex = if s.has_prefix("#") {
-    s.substring(start=1).to_string()
+    s[1:].to_owned()
   } else if s.has_prefix("rgb(") && s.has_suffix(")") {
-    let inner = s.substring(start=4, end=s.length() - 1).to_string()
+    let inner = s[4:s.length() - 1].to_owned()
     let parts : Array[StringView] = inner.split(",").collect()
     if parts.length() != 3 {
       return None
@@ -160,7 +160,7 @@ pub fn parse_color(raw : String) -> UInt32? {
   } else {
     s
   }
-  let h = hex.trim().to_string()
+  let h = hex.trim().to_owned()
   if h.length() == 3 {
     let mut expanded = ""
     for ch in h {
@@ -274,9 +274,9 @@ pub fn parse_font_size(raw : String) -> UInt32? {
   let dot = num.find(".")
   let (int_part, first_frac) : (String, Int32) = match dot {
     Some(i) => {
-      let frac = num.substring(start=i + 1)
+      let frac = num[i + 1:].to_owned()
       (
-        num.substring(start=0, end=i),
+        num[:i].to_owned(),
         match frac.get_char(0) {
           Some(c) if c >= '0' && c <= '9' => c.to_int() - 48
           _ => 0
@@ -369,7 +369,7 @@ pub fn skipped_of(exts : Array[@v3.ExtensionPayload]) -> Array[String] {
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum VodEmbedMode {
   Embed
   Lossy

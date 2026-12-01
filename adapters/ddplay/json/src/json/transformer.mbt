@@ -33,7 +33,7 @@
 pub const DDPLAY_JSON_TRANSFORMER_ID : String = "dan_any.transformer.ddplay-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct DdplayJsonTransformer {
   /// 无 ddplay 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
@@ -55,10 +55,11 @@ pub fn DdplayJsonTransformer::with_options(embed : @common.DdplayEmbedMode) -> S
 pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: DDPLAY_JSON_TRANSFORMER_ID,
     version: DDPLAY_ADAPTER_VERSION,
-    format: "ddplay.json",
+    platform: "ddplay", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -96,7 +97,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
   // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {

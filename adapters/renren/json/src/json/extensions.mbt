@@ -36,7 +36,7 @@ fn build_extensions(
   map : Map[String, @jsonlib.Json],
   base : Array[@v3.ExtensionPayload],
 ) -> Array[@v3.ExtensionPayload] {
-  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map::new()
+  let by_type : Map[String, Array[(String, @jsonlib.Json)]] = Map([])
   for key in map.keys() {
     match key {
       "d" | "dan_any" => ()
@@ -119,7 +119,7 @@ fn build_extensions(
 ///|
 /// 动态 envelope 的 doc 扩展（只挂第一条记录）
 fn doc_extension(doc : Map[String, @jsonlib.Json]) -> @v3.ExtensionPayload? {
-  if doc.size() == 0 {
+  if doc.length() == 0 {
     return None
   }
   let pairs : Array[(String, @jsonlib.Json)] = []

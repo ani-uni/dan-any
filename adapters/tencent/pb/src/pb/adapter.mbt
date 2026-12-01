@@ -56,11 +56,6 @@ pub fn TencentPbAdapter::with_media_id(media_id : String) -> Self {
 }
 
 ///|
-fn bytes_to_string(b : Bytes) -> String raise {
-  @utf8.decode(b.clamped_view())
-}
-
-///|
 fn utf8(s : String) -> Bytes {
   @utf8.encode(s)
 }
@@ -90,7 +85,8 @@ fn jstr(s : String) -> @jsonlib.Json {
 pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: TENCENT_PB_ID, version: TENCENT_PB_ADAPTER_VERSION, format: "tencent.pb", }
+  ignore(self)
+  { id: TENCENT_PB_ID, version: TENCENT_PB_ADAPTER_VERSION, platform: "tencent", carrier: "pb", format_version: None, source: None, }
 }
 
 ///|
@@ -105,6 +101,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let result : Result[Bool, Error] = try {
     let seg = @tp.DMSegment::read(@libpb.BytesReader::from_bytes(bytes))
     if seg.comment_list.length() > 0 {
@@ -117,7 +114,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn detect(
     } else {
       // 索引形态
       let base = @tp.DMCommentListResponse::read(@libpb.BytesReader::from_bytes(bytes))
-      Ok(base.segment_index.size() > 0)
+      Ok(base.segment_index.length() > 0)
     }
   } catch {
     _ => Ok(false)
@@ -130,7 +127,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn detect(
 
 ///|
 /// 一条记录的导入结果
-struct PbImportedOne {
+priv struct PbImportedOne {
   record : @v3.DanmakuRecord
   origin : @v3.OriginRecord
   link : @v3.OriginLink
@@ -252,7 +249,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       origins: [origin],
       origin_links: [],
       attachments: [
-        { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+        { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
       ],
       preservation: Some({ field_losses: [], note: Some(notes.join("\n")) }),
       weight_signals: [],
@@ -325,7 +322,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -353,7 +350,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
@@ -431,7 +428,7 @@ fn pb_import_native(
     None
   }
   // ---- 定位（track_type）----
-  let track = c.track_type.to_enum().0.to_int()
+  let track = c.track_type.to_enum().0.reinterpret_as_int()
   let placement = @sem.track_to_placement(track)
   // 0=横向滚动、1=顶部弹幕（见 sem.mbt 的 TENCENT_TRACK_TOP 证据）都能表达；
   // 其它未知值（线上 138110 条从未出现）→ UNSPECIFIED + FieldLoss，不静默降级。
@@ -533,7 +530,7 @@ fn pb_import_native(
       {
         origin_id,
         locator: Some({
-          locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+          locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
         }),
         raw: None,
       },

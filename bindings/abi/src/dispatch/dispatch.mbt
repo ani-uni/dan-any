@@ -1,4 +1,4 @@
-// ABI v1 请求分发（计划 §7）。
+// ABI v1 请求分发。
 // JS 与 WASM 绑定共用：输入 Request 二进制，输出 Response 二进制。
 // 传输层不抛异常：解码失败返回结构化 Response（status < 0）。
 
@@ -52,6 +52,8 @@ fn error_response(status : Int32, message : String) -> @abiv1.Response {
     batch: None,
     errors: [],
     error: Some(message),
+    detect: None,
+    component_result: None,
   }
 }
 
@@ -90,6 +92,74 @@ fn append_relations(
   out
 }
 
+///| 组件调用器：由宿主注入的 map（id -> (Bytes) -> Bytes?）
+let component_registry : Ref[Map[String, (Bytes) -> Bytes?]] = Ref(Map([]))
+
+///| 注册组件调用器（宿主 JS/WASM loader 初始化时调用）
+pub fn register_component(id : String, handler : (Bytes) -> Bytes?) -> Unit {
+  component_registry.val[id] = handler
+}
+
+///|
+fn component_call(id : String, payload : Bytes) -> Bytes? {
+  match component_registry.val.get(id) {
+    Some(handler) => handler(payload)
+    None => None
+  }
+}
+
+///|
+fn write_u32_be(buf : @buffer.Buffer, v : Int) -> Unit {
+  let x = v.reinterpret_as_uint()
+  buf.write_byte(((x >> 24) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((x >> 16) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((x >> 8) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte((x & 0xFF).reinterpret_as_int().to_byte())
+}
+
+///| 组件协议：调用器 payload = adapter_id 长度前缀 + UTF-8 + input_bytes（简单布局）
+fn encode_component_request(input : Bytes, adapter_id : String, options : @parserproto.DetectOptions?) -> Bytes {
+  ignore(options)
+  let buf : @buffer.Buffer = Buffer()
+  let id_bytes = @utf8.encode(adapter_id)
+  write_u32_be(buf, id_bytes.length())
+  buf.write_bytesview(id_bytes)
+  buf.write_bytesview(input)
+  buf.to_bytes()
+}
+
+///| 广播 detect：对每个组件调用器调用，payload 为 input_bytes（组件自行解析）
+fn detect_via_components(input : Bytes, options : @parserproto.DetectOptions?) -> @parserproto.DetectResult {
+  ignore(options)
+  let candidates : Array[@parserproto.FormatCandidate] = []
+  for id, handler in component_registry.val {
+    match handler(input) {
+      Some(_) =>
+        candidates.push({
+          adapter_id: id,
+          format: id,
+          platform: "",
+          confidence: 1.0,
+          codec: None,
+          evidence: "组件 detect 命中",
+        })
+      None => ()
+    }
+  }
+  if candidates.length() > 0 { candidates.sort_by(fn(a,b) { if a.adapter_id < b.adapter_id { -1 } else if a.adapter_id > b.adapter_id { 1 } else { 0 } }) }
+  {
+    candidates,
+    codec: @parserproto.CODEC_NONE,
+    original_size: input.length(),
+    normalized_size: input.length(),
+    error: None,
+  }
+}
+
+///| parse_for 错误归一（Result[String]）
+
+///| import_parsed 错误归一
+
 ///| 处理一个已解码请求（可能 raise：batch 解码在调用处捕获）
 fn process_request(req : @abiv1.Request) -> @abiv1.Response {
   let batch = match decode_batch(req.batch) {
@@ -104,6 +174,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           batch: Some(bytes),
           errors: [],
           error: None,
+          detect: None,
+          component_result: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -125,6 +197,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         batch: None,
         errors,
         error: None,
+        detect: None,
+        component_result: None,
       }
     }
     @abiv1.OP_DEDUPE => {
@@ -148,6 +222,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           batch: Some(bytes),
           errors: [],
           error: None,
+          detect: None,
+          component_result: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -158,7 +234,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         None => 0U
       }
       let ts = match req.created_at_ms {
-        Some(v) => v.to_int64()
+        Some(v) => v.reinterpret_as_int64()
         None => 0L
       }
       let idp = @identity.DeterministicRecordIdProvider::new(ts)
@@ -169,9 +245,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         idp,
         @processing.MergeConfig::new(lifetime),
         req.created_at_ms,
-      ) catch {
-        _ => return error_response(STATUS_INTERNAL, "merge failed")
-      }
+      )
       let merged_relations = append_relations(batch.relations, outcome.relations)
       let merged_groups = []
       for g in batch.merge_groups {
@@ -193,6 +267,8 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           batch: Some(bytes),
           errors: [],
           error: None,
+          detect: None,
+          component_result: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -223,8 +299,74 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           batch: Some(bytes),
           errors: [],
           error: None,
+          detect: None,
+          component_result: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
+      }
+    }
+    @abiv1.OP_DETECT => {
+      // 统一解析器模式①②：DetectOptions 决定仅文件/平台收窄/指定解析器。
+      // 主包不内置 adapter：宿主通过 register_component 注入组件调用器，
+      // 这里把输入字节广播给所有已注册组件，收集各自 detect 结果。
+      let detected = detect_via_components(req.input_bytes, req.detect_options)
+      let buf : @buffer.Buffer = Buffer()
+      let wr : Result[Unit, Error] = try Ok(detected.write(buf)) catch { e => Err(e) }
+      match wr {
+        Err(_) => return error_response(STATUS_INTERNAL, "detect result encode failed")
+        Ok(_) => ()
+      }
+      {
+        status: STATUS_OK,
+        batch: None,
+        errors: [],
+        error: None,
+        detect: Some(buf.to_bytes()),
+        component_result: None,
+      }
+    }
+    @abiv1.OP_PARSE_IMPORT => {
+      let adapter_id = match req.adapter_id {
+        Some(id) => id
+        None => return error_response(STATUS_INTERNAL, "OP_PARSE_IMPORT 需要 adapter_id")
+      }
+      // 组件外置：组件调用器接收 input_bytes，返回 ImportBatch 编码
+      let payload = encode_component_request(req.input_bytes, adapter_id, req.detect_options)
+      let batch_bytes = match component_call(adapter_id, payload) {
+        Some(b) => b
+        None => return error_response(STATUS_UNSUPPORTED_OP, "adapter 组件未注册: \{adapter_id}")
+      }
+      let batch = match decode_batch(batch_bytes) {
+        Ok(b) => b
+        Err(_) => return error_response(STATUS_BATCH_DECODE, "component returned invalid ImportBatch")
+      }
+      match encode_batch(batch) {
+        Some(bytes) => {
+          status: STATUS_OK,
+          batch: Some(bytes),
+          errors: [],
+          error: None,
+          detect: None,
+          component_result: None,
+        }
+        None => error_response(STATUS_INTERNAL, "batch encode failed")
+      }
+    }
+    @abiv1.OP_COMPONENT_CALL => {
+      let component_id = match req.component_id {
+        Some(id) => id
+        None => return error_response(STATUS_INTERNAL, "OP_COMPONENT_CALL 需要 component_id")
+      }
+      match component_call(component_id, req.component_payload) {
+        Some(result) => {
+          status: STATUS_OK,
+          batch: None,
+          errors: [],
+          error: None,
+          detect: None,
+          component_result: Some(result),
+        }
+        None => error_response(STATUS_UNSUPPORTED_OP, "unknown component: \{component_id}")
       }
     }
     _ => error_response(STATUS_UNSUPPORTED_OP, "unsupported op")

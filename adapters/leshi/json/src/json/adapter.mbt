@@ -133,7 +133,8 @@ fn leshi_ext_here(payload_type : String, data : String) -> @v3.ExtensionPayload 
 pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: LESHI_JSON_ID, version: LESHI_ADAPTER_VERSION, format: "leshi.json", }
+  ignore(self)
+  { id: LESHI_JSON_ID, version: LESHI_ADAPTER_VERSION, platform: "leshi", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -141,6 +142,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -482,7 +484,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
@@ -495,7 +497,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
 /// 从 Author 里取 id（用于 origin.source_author）
 fn author_id_of(author : @v3.Author?) -> String {
   match author {
-    Some({ id: Some(ident), .. }) => ident.id
+    Some({ id: Some(ident) }) => ident.id
     _ => ""
   }
 }

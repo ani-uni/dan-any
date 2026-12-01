@@ -206,7 +206,7 @@ pub fn timestamp_to_tsl(ts : @protobuf.Timestamp) -> String {
 /// `#RRGGBB` / `RRGGBB` → 24 位 RGB（官方两种写法都发）。
 /// 空串/非法 → None。
 pub fn parse_color(s : String) -> Int64? {
-  let text = if s.has_prefix("#") { s.substring(start=1) } else { s }
+  let text = if s.has_prefix("#") { s[1:].to_owned() } else { s }
   if text.length() != 6 {
     return None
   }
@@ -343,7 +343,7 @@ pub const MIGU_LOSSY_FLAG : String = @dan_any.LOSSY
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

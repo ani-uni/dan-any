@@ -23,7 +23,7 @@ test "obj_of / jstr_opt / push_to" {
     }
     _ => assert_true(false)
   }
-  let map : Map[String, Array[(String, @jsonlib.Json)]] = Map::new()
+  let map : Map[String, Array[(String, @jsonlib.Json)]] = Map([])
   @jsonutil.push_to(map, "t", "k", @jsonlib.Json::number(1.0))
   @jsonutil.push_to(map, "t", "k", @jsonlib.Json::number(2.0))
   assert_eq(map["t"].length(), 1)

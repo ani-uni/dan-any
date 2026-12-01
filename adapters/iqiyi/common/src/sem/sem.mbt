@@ -208,7 +208,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
 /// iqiyi 弹幕 color 实测恒 6 位（ffffff/FFFFFF/20fff3…），3/4/8 位（含 alpha）
 /// 不在弹幕字段的实际取值域，出现即视为异常并回退，不猜测 alpha 语义。
 pub fn parse_color_argb(s : String) -> UInt32? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   if t.length() != 6 {
     return None
   }
@@ -227,7 +227,7 @@ pub fn parse_color_argb(s : String) -> UInt32? {
         } else {
           return None
         }
-        v = v * 16U + d.to_uint()
+        v = v * 16U + d.reinterpret_as_uint()
       }
       None => return None
     }
@@ -243,7 +243,7 @@ pub fn format_color_hex(color : UInt32) -> String {
   let mut out = ""
   let mut shift = 20
   while shift >= 0 {
-    let nibble = ((color >> shift) & 0xF).to_int()
+    let nibble = ((color >> shift) & 0xF).reinterpret_as_int()
     match digits.get_char(nibble) {
       Some(c) => out = out + c.to_string()
       None => ()
@@ -308,7 +308,7 @@ pub fn ms_to_timestamp(ms : Int64) -> @protobuf.Timestamp {
 /// XML 旧格式没有 addTime 字段，但 contentId 结构相同 → 可精确还原发送时间。
 /// 长度不足 13 或前 13 位非数字 → None。
 pub fn timestamp_from_content_id(content_id : String) -> Int64? {
-  let t = content_id.trim().to_string()
+  let t = content_id.trim().to_owned()
   if t.length() < 13 {
     return None
   }
@@ -452,7 +452,7 @@ pub const IQIYI_EXT_MIN_VERSION : String = "iqiyi.min_version"
 
 ///|
 /// 反向转换器内嵌模式
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum IqiyiEmbedMode {
   Embed
   Lossy
@@ -472,13 +472,13 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 解析内嵌串（hex(DanmakuRecord) 或 "lossy"）；Restored 已复核 content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
 ///|
 /// 解析内嵌字节（pb carrier 用）
-pub fn decode_dan_any_bytes(input : Bytes) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any_bytes(input : Bytes) -> DanAnyDecodeResult {
   @dan_any.decode_embedded_bytes(input)
 }
 

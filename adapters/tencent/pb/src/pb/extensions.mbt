@@ -240,7 +240,7 @@ fn pb_build_extensions(
   }
   // ---- tencent.render（含富媒体数组）----
   let render_pairs : Array[(String, @jsonlib.Json)] = []
-  let track = c.track_type.to_enum().0.to_int()
+  let track = c.track_type.to_enum().0.reinterpret_as_int()
   if track != 0 {
     render_pairs.push(("track_type", jnum(track)))
   }
@@ -425,7 +425,7 @@ fn pb_build_extensions(
     )
   }
   // ---- tencent.extra_data（map<int32, Any>）----
-  if c.extra_data.size() > 0 {
+  if c.extra_data.length() > 0 {
     let entries : Array[@jsonlib.Json] = []
     for k in c.extra_data.keys() {
       match c.extra_data.get(k) {

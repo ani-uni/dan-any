@@ -7,16 +7,6 @@
 // 4. 原生 origin 但 raw 缺失 → 退回 15 键重建
 
 ///|
-fn review_append_json(
-  dst : Array[@jsonlib.Json],
-  src : Array[@jsonlib.Json],
-) -> Unit {
-  for x in src {
-    dst.push(x)
-  }
-}
-
-///|
 fn review_strip_payload(
   exts : Array[@v3.ExtensionPayload],
   payload_type : String,

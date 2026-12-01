@@ -20,15 +20,6 @@ fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
-  try {
-    Ok(import_text(text))
-  } catch {
-    e => Err(e)
-  }
-}
-
-///|
 fn ext(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
   @json_ext.read_ext_object(o, payload_type)
 }
@@ -362,7 +353,7 @@ test "动态 envelope 的 doc 只挂第一条记录" {
     _ => fail("requestId")
   }
   let d1 = ext(batch.origins[1], "renren.doc")
-  assert_eq(d1.size(), 0)
+  assert_eq(d1.length(), 0)
 }
 
 test "动态样本：p[4]=0 不置 send_time，p[8]/p[9]/p[10] 原值保留" {

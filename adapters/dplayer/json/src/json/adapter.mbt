@@ -66,7 +66,8 @@ fn utf8(s : String) -> Bytes {
 pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: DPLAYER_JSON_ID, version: DPLAYER_ADAPTER_VERSION, format: "dplayer.json", }
+  ignore(self)
+  { id: DPLAYER_JSON_ID, version: DPLAYER_ADAPTER_VERSION, platform: "dplayer", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -75,6 +76,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Object(root) =>
@@ -358,7 +360,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
             {
               origin_id,
               locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
               }),
               raw: None,
             },
@@ -532,7 +534,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
         {
           origin_id,
           locator: Some({
-            locator: @v3.RecordLocator_Locator::Ordinal(index.to_uint()),
+            locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
           }),
           raw: None,
         },
@@ -546,7 +548,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: [],

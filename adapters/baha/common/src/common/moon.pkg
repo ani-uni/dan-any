@@ -1,10 +1,11 @@
 import {
   "ani-uni/dan-any-core/json_ext" @json_ext,
   "ani-uni/dan-any-proto/dan_any/v3" @v3,
-  "ani-uni/dan-any-core/digest" @digest,
   "ani-uni/dan-any-core/dan_any" @dan_any,
-  "moonbitlang/protobuf" @libpb,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
+  "ani-uni/dan-any-core/digest" @digest,
+  "moonbitlang/protobuf" @libpb,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/encoding/utf8" @utf8,
 }
+warnings = "-test_unqualified_package-unused_package"

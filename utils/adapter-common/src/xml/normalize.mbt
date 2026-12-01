@@ -340,7 +340,7 @@ fn Sink::mark(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
 ///|
 /// 变更区段结束后的复位锚点：此后归一化串与原始串重新逐字符对应。
 /// 必须在替换文本写完之后调用，并在下一次输出前落表（flush_anchor）。
-fn Sink::resume(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
+fn Sink::resume_after(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
   self.pending = None
   self.anchors.push((self.n, s_u16, s_byte))
   self.since_anchor = 0
@@ -402,7 +402,7 @@ pub fn normalize_xml(source : String) -> Normalized {
       dropped_chars += 1
       i += u16_width(c)
       bi += utf8_len(code)
-      sink.resume(i, bi)
+      sink.resume_after(i, bi)
       continue
     }
     // 特殊区段（仅内容态识别）：内部原样复制，只剔除非法字符
@@ -443,7 +443,7 @@ pub fn normalize_xml(source : String) -> Normalized {
             sink.mark(j, bi)
             dropped_chars += 1
             bi += utf8_len(cc_code)
-            sink.resume(j + u16_width(cc), bi)
+            sink.resume_after(j + u16_width(cc), bi)
           }
           j += u16_width(cc)
         }
@@ -500,7 +500,7 @@ pub fn normalize_xml(source : String) -> Normalized {
             }
           }
           i += n
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         }
         Broken => {
           sink.mark(i, bi)
@@ -508,7 +508,7 @@ pub fn normalize_xml(source : String) -> Normalized {
           escaped_parts += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         }
       }
       continue
@@ -526,14 +526,14 @@ pub fn normalize_xml(source : String) -> Normalized {
           preserved_crs += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else if c == ']' && starts_at(source, i, "]]>") {
           sink.mark(i, bi)
           sink.put_str("]]&gt;")
           escaped_parts += 1
           bi += 3
           i += 3
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else {
           sink.checkpoint(i, bi)
           sink.put(c)
@@ -570,28 +570,28 @@ pub fn normalize_xml(source : String) -> Normalized {
           escaped_parts += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else if c == '\n' {
           sink.mark(i, bi)
           sink.put_str("&#10;")
           escaped_parts += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else if c == '\r' {
           sink.mark(i, bi)
           sink.put_str("&#13;")
           escaped_parts += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else if c == '<' {
           sink.mark(i, bi)
           sink.put_str("&lt;")
           escaped_parts += 1
           bi += 1
           i += u16_width(c)
-          sink.resume(i, bi)
+          sink.resume_after(i, bi)
         } else {
           sink.checkpoint(i, bi)
           sink.put(c)

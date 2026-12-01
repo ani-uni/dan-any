@@ -1,4 +1,4 @@
-# 独立 Adapter 包模板（dan-any v3）
+# 独立 Adapter 包模板
 
 > 用途：在 dan-any 主仓库之外（或主仓库 `adapters/` 内）新建一个平台格式适配器包。
 > 参考范例：`dan-any-ext-ass`（ASS 官方独立包）。
@@ -30,7 +30,7 @@ CI 可运行 `./scripts/check-adapter-independence.sh` 校验。
 1. **只接收原始 Bytes**：`import_bytes(bytes, idp)`；不写数据库、不做网络 IO、不扫描文件系统。
 2. **原始字节内嵌**：整块放入 `ImportBatch.attachments`（`sha256` + `data`），
    `OriginLink.locator` 用 `Ordinal`/`ByteRange` 定位单条记录 → `byte_fidelity = EXACT_BYTE`。
-3. **三段规则**（计划 §3.11）：
+3. **三段规则**：
    - 原始位图/字段 → `OriginRecord.extensions`（`payload_type = "<platform>.<name>"`）；
    - 有跨平台语义 → 投影成标准字段（Placement / tags / FontStyle / content）；
    - 纯平台语义 → 只留扩展载荷。
@@ -62,8 +62,3 @@ let batch = registry.get("dan_any.adapter.<platform>-<format>").unwrap()
 - [ ] `validate_record` 全绿
 - [ ] detect 不与其它格式误判（至少 2 个反例）
 - [ ] `./scripts/check-adapter-independence.sh`
-
-## 5. 发布
-
-- MoonBit 包名：`<scope>/dan-any-adapter-<platform>-<format>`
-- 版本从 `0.1.0` 起独立版本化；主仓库升级时只依赖公开 API 与生成协议。

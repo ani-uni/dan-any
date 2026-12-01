@@ -66,15 +66,15 @@ test "SHA-256：UTF-8 多字节文本（含中文）跨实现一致" {
 
 ///|
 test "SHA-256：poc 编码产物可计算稳定摘要（digest 管线 smoke）" {
-  let msg : @poc.TestRecord = {
+  let msg : @pocproto.TestRecord = {
     id: "digest-smoke",
     position_ms: 42U,
     duration_ms: None,
     tags: [],
     labels: {},
-    kind: @poc.TEST_KIND_UNSPECIFIED,
+    kind: @pocproto.TEST_KIND_UNSPECIFIED,
     created_at: None,
-    content: @poc.TestRecord_Content::Text("digest"),
+    content: @pocproto.TestRecord_Content::Text("digest"),
   }
   let buf : @buffer.Buffer = Buffer()
   msg.write(buf)

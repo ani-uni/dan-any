@@ -138,18 +138,13 @@ fn color_list_first(map : Map[String, @jsonlib.Json]) -> String? {
 
 ///|
 /// colorList 长度（判渐变）
-fn color_list_len(map : Map[String, @jsonlib.Json]) -> Int {
-  match jstr_opt(map, "colorList") {
-    Some(s) => @sem.split_color_list(s).length()
-    _ => 0
-  }
-}
 
 ///|
 pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
-  { id: MIGU_JSON_ID, version: MIGU_ADAPTER_VERSION, format: "migu.json", }
+  ignore(self)
+  { id: MIGU_JSON_ID, version: MIGU_ADAPTER_VERSION, platform: "migu", carrier: "json", format_version: None, source: None, }
 }
 
 ///|
@@ -158,6 +153,7 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   match detect_envelope(bytes) {
     Some(_) => true
     None => false
@@ -327,7 +323,6 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
     // ---- 颜色 ----
     // 渐变弹幕（colorList 长度 ≥2）真实上屏渐变，v3 单色模型取首色 + FieldLoss。
     // 无 colorList 时用 textcolor（官方默认 #FBFFFF）。
-    let clen = color_list_len(map)
     let color_argb : UInt32? =
       match color_list_first(map) {
         Some(c) =>
@@ -490,7 +485,7 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],

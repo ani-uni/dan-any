@@ -25,15 +25,6 @@ fn texport_policy(batch : @v3.ImportBatch, policy : LeshiExportPolicy) -> String
 }
 
 ///|
-fn try_texport(batch : @v3.ImportBatch) -> Result[String, Error] {
-  try {
-    Ok(texport(batch))
-  } catch {
-    e => Err(e)
-  }
-}
-
-///|
 fn has(s : String, needle : String) -> Bool {
   s.contains(needle)
 }
@@ -82,8 +73,8 @@ test "Lossy 策略：写 lossy 标记，重导入拒绝" {
     e => Err(e)
   }
   match result {
-    Err(@adapter_api.AdapterError::LossyReimportRejected) => ()
-    other => fail("expect LossyReimportRejected")
+    Err(@adapter_api.AdapterError::LossyReimportRejected(_)) => ()
+    _ => fail("expect LossyReimportRejected")
   }
 }
 

@@ -10,7 +10,7 @@
 | `vectors/digest.json` | Semantic Digest v1 固定向量（min / full / gradient） | `core/dan-any-core/src/digest/semantic.mbt` 头注释 |
 | `vectors/origin_id.json` | OriginID v1（含平台规范化、跨 domain 区分） | `core/dan-any-core/src/identity/identity.mbt` |
 | `vectors/time.json` | 十进制秒 → 毫秒（精确解析、半值远离零、非法/溢出） | `core/dan-any-core/src/time/time.mbt` |
-| `vectors/abi.json` | ABI 版本、状态码、导出面、操作清单 | `proto/dan_any/abi/v1/abi.proto` + `bindings/wasm/ABI.md` |
+| `vectors/abi.json` | ABI 版本、状态码、导出面、操作清单 | `proto/dan_any/abi/v1/abi.proto` + `bindings/wasm/README.md` |
 
 ## 使用方式
 

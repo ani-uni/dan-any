@@ -231,3 +231,89 @@ test("WASM 生命周期：release 后结果不可读、可复用", () => {
   );
   expect(resp.status).toBe(0);
 });
+
+// ---- P6 新增：语义导出与统一解析器 ops ----
+import {
+  DetectResultSchema,
+  DetectOptionsSchema,
+  Codec,
+} from "./gen/dan_any/parser/v1/parser_pb.js";
+import { create as createMsg } from "@bufbuild/protobuf";
+
+const jsSem = js as Record<string, (...a: any[]) => Uint8Array | number>;
+
+// 注册一个测试组件：payload = u32_be(id_len) + id + input_bytes
+// 返回 ImportBatch（1 条记录）编码。
+function registerTestComponent() {
+  jsSem.dan_any_register_component(
+    "dan_any.adapter.bili-xml",
+    (payload: Uint8Array) => {
+      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      const idLen = view.getUint32(0, false);
+      const input = payload.subarray(4 + idLen);
+      const record = create(DanmakuRecordSchema, {
+        id: "component-record",
+        data: create(DanmakuSchema, {
+          time: create(DanmakuTimeSchema, { positionMs: 1000 }),
+          content: create(DanmakuContentSchema, {
+            body: { case: "text", value: new TextDecoder().decode(input).slice(0, 20) },
+          }),
+        }),
+        contentDigest: { algorithm: "sha256", value: new Uint8Array(32) },
+      });
+      return toBinary(ImportBatchSchema, create(ImportBatchSchema, { records: [record] }));
+    },
+  );
+}
+
+test("语义导出：dan_any_detect/import/call_component 与底层 process 一致", () => {
+  registerTestComponent();
+  expect(typeof jsSem.dan_any_detect).toBe("function");
+  expect(typeof jsSem.dan_any_import).toBe("function");
+  expect(typeof jsSem.dan_any_call_component).toBe("function");
+
+  // 用真实的 bili XML 字节（走 OP_DETECT）
+  const xml = new TextEncoder().encode(
+    '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">hello</d></i>',
+  );
+  const req = toBinary(
+    RequestSchema,
+    create(RequestSchema, {
+      op: Op.DETECT,
+      batch: new Uint8Array(),
+      inputBytes: xml,
+      detectOptions: createMsg(DetectOptionsSchema, { codecHint: Codec.NONE }),
+    }),
+  );
+  const viaProcess = fromBinary(ResponseSchema, jsSem.dan_any_js_process(req));
+  const viaSemantic = fromBinary(ResponseSchema, jsSem.dan_any_detect(xml, undefined, Codec.NONE));
+  expect(viaProcess.status).toBe(0);
+  expect(Buffer.from(viaSemantic.detect!).equals(Buffer.from(viaProcess.detect!))).toBe(true);
+
+  const detect = fromBinary(DetectResultSchema, viaSemantic.detect!);
+  expect(detect.candidates.length).toBeGreaterThan(0);
+  expect(detect.candidates[0].adapterId).toContain("bili");
+});
+
+test("OP_PARSE_IMPORT：JS 语义 import → ImportBatch（无需宿主预解压）", () => {
+  registerTestComponent();
+  const xml = new TextEncoder().encode(
+    '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">hello</d></i>',
+  );
+  const response = fromBinary(
+    ResponseSchema,
+    jsSem.dan_any_import(xml, "dan_any.adapter.bili-xml", Codec.NONE),
+  );
+  expect(response.status).toBe(0);
+  const batch = fromBinary(ImportBatchSchema, response.batch!);
+  expect(batch.records.length).toBe(1);
+  // 组件负责保真；本测试组件不内嵌附件，真实组件会内嵌原始字节
+});
+
+test("OP_COMPONENT_CALL：未注册组件返回 UNSUPPORTED_OP", () => {
+  const response = fromBinary(
+    ResponseSchema,
+    jsSem.dan_any_call_component("nonexistent", new Uint8Array()),
+  );
+  expect(response.status).toBe(-3);
+});

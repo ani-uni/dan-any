@@ -167,7 +167,7 @@ pub fn placement_to_mode(p : @v3.Placement) -> Int32 {
 /// p[0] 实测最多 1 位小数；实现接受任意位数（第 4 位起用于舍入）。
 /// 负数 / 空串 / 非数字 / 超出 UInt32 毫秒范围 → None（不伪造）。
 pub fn parse_decimal_seconds_ms(raw : String) -> UInt32? {
-  let t = raw.trim().to_string()
+  let t = raw.trim().to_owned()
   if t == "" {
     return None
   }
@@ -245,7 +245,7 @@ pub fn format_ms_seconds(ms : UInt32) -> String {
     frac = "0" + frac
   }
   while frac.length() > 0 && frac.get_char(frac.length() - 1) == Some('0') {
-    frac = frac.substring(end=frac.length() - 1)
+    frac = frac[:frac.length() - 1].to_owned()
   }
   "\{sec}.\{frac}"
 }
@@ -263,7 +263,7 @@ pub fn ts_from_seconds(sec : Int64) -> @protobuf.Timestamp {
 ///|
 /// 十进制 RGB 字符串 → UInt32（0..0xFFFFFF）；空/非数字/越界 → None。
 pub fn parse_rgb_decimal(raw : String) -> UInt32? {
-  let t = raw.trim().to_string()
+  let t = raw.trim().to_owned()
   if t == "" {
     return None
   }
@@ -332,7 +332,7 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 
 ///|
 /// 无 tucao 来源记录的语义转换模式（反向转换器）
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum TucaoEmbedMode {
   /// 内嵌 hex(DanmakuRecord)，重导入经 content_digest 复核无损还原
   Embed
@@ -341,7 +341,7 @@ pub(all) enum TucaoEmbedMode {
 }
 
 ///|
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 

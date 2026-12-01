@@ -42,11 +42,11 @@ test "parse_hex_rgb：6 位 hex（含 # 与大小写）→ 0xAARRGGBB" {
 
 ///|
 test "parse_hex_rgb：非法输入返回 None（不伪造默认色）" {
-  assert_true(@sem.parse_hex_rgb("").is_none())
-  assert_true(@sem.parse_hex_rgb("fff").is_none()) // 3 位简写不接受
-  assert_true(@sem.parse_hex_rgb("ffffff00").is_none()) // 8 位有 alpha 歧义，不接受
-  assert_true(@sem.parse_hex_rgb("gggggg").is_none())
-  assert_true(@sem.parse_hex_rgb("fffff").is_none())
+  assert_true(@sem.parse_hex_rgb("") is None)
+  assert_true(@sem.parse_hex_rgb("fff") is None) // 3 位简写不接受
+  assert_true(@sem.parse_hex_rgb("ffffff00") is None) // 8 位有 alpha 歧义，不接受
+  assert_true(@sem.parse_hex_rgb("gggggg") is None)
+  assert_true(@sem.parse_hex_rgb("fffff") is None)
 }
 
 ///|
@@ -76,8 +76,8 @@ test "ms_to_position_ms：毫秒直取，负数/超限返回 None" {
   assert_eq(@sem.ms_to_position_ms(0L), Some(0U))
   assert_eq(@sem.ms_to_position_ms(61000L), Some(61000U))
   assert_eq(@sem.ms_to_position_ms(4294967295L), Some(4294967295U))
-  assert_true(@sem.ms_to_position_ms(-1L).is_none())
-  assert_true(@sem.ms_to_position_ms(4294967296L).is_none())
+  assert_true(@sem.ms_to_position_ms(-1L) is None)
+  assert_true(@sem.ms_to_position_ms(4294967296L) is None)
 }
 
 ///|
@@ -119,17 +119,17 @@ test "parse_gradient_pair：单元素复制成两端（官方 constant 形态）
 
 ///|
 test "parse_primary_color / parse_gradient_pair：非法 JSON 返回 None" {
-  assert_true(@sem.parse_primary_color("").is_none())
-  assert_true(@sem.parse_primary_color("not json").is_none())
-  assert_true(@sem.parse_gradient_pair("not json").is_none())
-  assert_true(@sem.parse_gradient_pair("{}").is_none())
-  assert_true(@sem.parse_gradient_pair("{\"gradient_colors\":[]}").is_none())
+  assert_true(@sem.parse_primary_color("") is None)
+  assert_true(@sem.parse_primary_color("not json") is None)
+  assert_true(@sem.parse_gradient_pair("not json") is None)
+  assert_true(@sem.parse_gradient_pair("{}") is None)
+  assert_true(@sem.parse_gradient_pair("{\"gradient_colors\":[]}") is None)
 }
 
 ///|
 test "parse_position_raw：只作原样保留（语义未确认）" {
   assert_eq(@sem.parse_position_raw("{\"position\":1}"), Some(1))
   assert_eq(@sem.parse_position_raw("{\"position\":0}"), Some(0))
-  assert_true(@sem.parse_position_raw("{}").is_none())
-  assert_true(@sem.parse_position_raw("bad").is_none())
+  assert_true(@sem.parse_position_raw("{}") is None)
+  assert_true(@sem.parse_position_raw("bad") is None)
 }

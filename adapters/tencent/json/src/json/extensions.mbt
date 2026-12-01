@@ -204,7 +204,7 @@ fn build_extensions(
   // 判定依据必须是"实际写出的键集合"，不能是字段名静态表：
   // `content_style: {...}`（非字符串）、`nick: 123` 这类"存在但形态不符"的值，
   // 专用分支拿不到，若不回落到 raw 就永久丢失（2026-11-29 代码审查 C1/I2/I3）。
-  let claimed : Map[String, Bool] = Map::new()
+  let claimed : Map[String, Bool] = Map([])
   // 已进标准语义（形态确认）
   claimed["content"] = true
   // time_offset / create_time / track_type 只在解析成功时才算已承接；

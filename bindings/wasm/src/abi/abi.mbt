@@ -19,7 +19,7 @@ let output_buf : Ref[Bytes] = Ref(Bytes::make(0, b'\x00'))
 ///| ABI 版本（与 dan_any.abi.v1 协议同步演进）
 #export_name("dan_any_abi_version")
 pub fn dan_any_abi_version() -> Int32 {
-  @abi.ABI_VERSION
+  @abidispatch.ABI_VERSION
 }
 
 ///| 分配输入缓冲：len 字节；返回容量（失败返回 0）
@@ -47,9 +47,9 @@ pub fn dan_any_process(input_len : Int32) -> Int32 {
   if input_len < 0 || input_len > input_buf.val.length() {
     return ERR_TRANSPORT
   }
-  let input = Bytes::from_fixedarray(input_buf.val, len=input_len)
+  let input = Bytes::from_array(input_buf.val[:input_len])
   // 空 Response 是合法编码（全默认字段不编码），不能视为传输失败
-  output_buf.val = @abi.handle_request(input)
+  output_buf.val = @abidispatch.handle_request(input)
   0
 }
 

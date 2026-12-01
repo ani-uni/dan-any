@@ -23,7 +23,8 @@ pub fn DanuniV3BundleAdapter::new() -> Self {
 pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn info(
   self,
 ) {
-  { id: DANUNI_V3_ID, version: V3_ADAPTER_VERSION, format: "danuni.v3.bundle", }
+  ignore(self)
+  { id: DANUNI_V3_ID, version: V3_ADAPTER_VERSION, platform: "danuni", carrier: "bundle", format_version: Some("v3"), source: None, }
 }
 
 ///|
@@ -32,6 +33,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = Ok(
     match @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) {
       // 空字节/无关字节也会解码成全默认 bundle → 要求正向证据：
@@ -109,10 +111,11 @@ pub fn DanuniV3BundleTransformer::new() -> Self {
 pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn info(
   self,
 ) {
+  ignore(self)
   {
     id: "dan_any.transformer.danuni-v3-bundle",
     version: V3_ADAPTER_VERSION,
-    format: "danuni.v3.bundle",
+    platform: "danuni", carrier: "bundle", format_version: Some("v3"), source: None,
   }
 }
 

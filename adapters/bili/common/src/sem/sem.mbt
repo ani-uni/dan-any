@@ -112,7 +112,7 @@ pub fn tags_to_pool(tags : Array[@v3.Tag]) -> Int {
 /// 十进制精确解析秒（XML p[0]，如 "9.02100"）→ 毫秒（最近毫秒、半值远离零）。
 /// 不走浮点累计（计划 §5.2）；负值/非法/超出 UInt32 返回 None。
 pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
-  let text = s.trim().to_string()
+  let text = s.trim().to_owned()
   let len = text.length()
   if len == 0 {
     return None
@@ -169,7 +169,7 @@ pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
 ///|
 /// hex 颜色字符串（创作中心 "ffffff"，可带 # 前缀）→ RGB888 uint32。非法返回 None。
 pub fn parse_hex_color(s : String) -> UInt32? {
-  let text = s.trim().to_string()
+  let text = s.trim().to_owned()
   let start = if text.length() > 0 && text.get_char(0) == Some('#') {
     1
   } else {
@@ -194,7 +194,7 @@ pub fn parse_hex_color(s : String) -> UInt32? {
         } else {
           return None
         }
-        v = v * 16U + d.to_uint()
+        v = v * 16U + d.reinterpret_as_uint()
       }
       None => return None
     }
@@ -219,7 +219,7 @@ pub fn days_from_civil(y : Int, m : Int, d : Int) -> Int {
 /// 解析 command 弹幕 ctime（"YYYY-MM-DD HH:mm:ss"，B 站东八区墙钟）→ UTC Timestamp。
 /// 精度秒（nanos=0）；格式不符返回 None（调用方记损失，不伪造）。
 pub fn parse_creator_ctime(s : String) -> @protobuf.Timestamp? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   if t.length() != 19 {
     return None
   }
@@ -233,17 +233,17 @@ pub fn parse_creator_ctime(s : String) -> @protobuf.Timestamp? {
     }
     Some(v.val)
   }
-  guard num_at(0, 4) is Some(year)
-  guard t.get_char(4) == Some('-')
-  guard num_at(5, 2) is Some(month)
-  guard t.get_char(7) == Some('-')
-  guard num_at(8, 2) is Some(day)
-  guard t.get_char(10) == Some(' ')
-  guard num_at(11, 2) is Some(hour)
-  guard t.get_char(13) == Some(':')
-  guard num_at(14, 2) is Some(minute)
-  guard t.get_char(16) == Some(':')
-  guard num_at(17, 2) is Some(second)
+  guard! num_at(0, 4) is Some(year)
+  guard! t.get_char(4) == Some('-')
+  guard! num_at(5, 2) is Some(month)
+  guard! t.get_char(7) == Some('-')
+  guard! num_at(8, 2) is Some(day)
+  guard! t.get_char(10) == Some(' ')
+  guard! num_at(11, 2) is Some(hour)
+  guard! t.get_char(13) == Some(':')
+  guard! num_at(14, 2) is Some(minute)
+  guard! t.get_char(16) == Some(':')
+  guard! num_at(17, 2) is Some(second)
   // 严格范围校验（原实现只检查数字形状，会把 "2026-13-45 99:99:99" 当成有效时间，
   // 违反 §5.2「未知时间不得伪造」；此处用 @time 的日历解析统一校验）。
   if month < 1 || month > 12 || day < 1 || day > 31 ||
@@ -251,15 +251,15 @@ pub fn parse_creator_ctime(s : String) -> @protobuf.Timestamp? {
     return None
   }
   let iso : String = [
-    s.substring(start=0, end=10), "T", s.substring(start=11, end=19),
+    s[:10].to_owned(), "T", s[11:19].to_owned(),
   ].join("")
   let parsed : Result[@time.PlainDateTime, Error] = try {
-    Ok(@time.PlainDateTime::from_string(iso))
+    Ok(@string.FromStr::from_str(iso))
   } catch {
     _ => return None
   }
-  let pd = match parsed {
-    Ok(pd) => pd
+  match parsed {
+    Ok(_) => ()
     Err(_) => return None
   }
   let wall = days_from_civil(year, month, day).to_int64() * 86400L +
@@ -288,7 +288,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
 /// 反向转换器内嵌模式（2026-11-28 定案）：
 /// - Embed：语义转换时内嵌标准 dan-any DanmakuRecord（无损，可还原）
 /// - Lossy：不携带标准信息，有损转换；产物带标记，重导入被拒绝
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub(all) enum BiliEmbedMode {
   Embed
   Lossy
@@ -314,13 +314,13 @@ pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
 ///|
 /// 解析 XML dan_any 属性 / PB dan_any_ext（hex(DanmakuRecord protobuf)）。
 /// Restored 结果已复核 semantic_digest(data) == content_digest。
-pub fn decode_dan_any(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {
   @dan_any.decode_embedded(input)
 }
 
 ///|
 /// bytes 版解码（PB dan_any_ext 直接携带 protobuf 字节）
-pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
+pub fn decode_dan_any_bytes(bytes : Bytes) -> DanAnyDecodeResult {
   @dan_any.decode_embedded_bytes(bytes)
 }
 
@@ -362,6 +362,6 @@ pub fn client_json(
   transformer : String,
   transformer_version : String,
   data : String,
-) -> String raise {
+) -> String {
   @dan_any.client_json(transformer, transformer_version, data)
 }

@@ -11,3 +11,4 @@ import {
   "moonbit-community/html" @html,
   "moonbitlang/core/encoding/utf8" @utf8,
 }
+warnings = "-test_unqualified_package-unused_package"

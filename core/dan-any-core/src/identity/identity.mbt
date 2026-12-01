@@ -20,8 +20,8 @@ pub fn uuid7_from_parts(
     b[i] = ((ts_ms >> shift) & 0xFF).to_byte()
   }
   // b6: version(7) 高 4bit + rand_a 高 4bit；b7: rand_a 低 8bit
-  b[6] = (0x70 | ((rand_a >> 8) & 0x0F).to_int()).to_byte()
-  b[7] = (rand_a & 0xFF).to_int().to_byte()
+  b[6] = (0x70 | ((rand_a >> 8) & 0x0F).reinterpret_as_int()).to_byte()
+  b[7] = (rand_a & 0xFF).reinterpret_as_int().to_byte()
   // b8: variant(10) 高 2bit + rand_b 高 6bit；b9-b15: rand_b 剩余 56bit
   b[8] = (0x80 | ((rand_b >> 56) & 0x3F).to_int()).to_byte()
   for i in 0..<7 {
@@ -35,7 +35,7 @@ pub fn uuid7_from_parts(
 /// 标准格式化 8-4-4-4-12
 fn hex_uuid(b : FixedArray[Byte]) -> String {
   let digits = "0123456789abcdef"
-  let out = StringBuilder::new()
+  let out = StringBuilder()
   for i in 0..<16 {
     if i == 4 || i == 6 || i == 8 || i == 10 {
       out.write_char('-')
@@ -96,7 +96,7 @@ const ORIGIN_ID_PREFIX : String = "dan-any:origin:v1"
 ///|
 /// （计划 §5.4 "文本不归一"原则针对内容文本；平台/域标识属于身份材料，规范化使其跨实现稳定。）
 fn normalize_platform(s : String) -> String {
-  s.trim().to_lower().to_string()
+  s.trim().to_lower().to_owned()
 }
 
 ///| 确定性 OriginID：sha256(前缀 ++ 规范化身份材料) → 64 位 hex 字符串。
@@ -110,13 +110,13 @@ pub fn origin_id_v1(
   media_id~ : String = "",
   danmaku_id~ : String = "",
   author_id~ : String = "",
-) -> String raise {
+) -> String {
   let buf : Buffer = Buffer()
   buf.write_string_utf8(ORIGIN_ID_PREFIX)
   write_field(buf, normalize_platform(platform))
-  write_field(buf, danmaku_id.trim().to_string())
-  write_field(buf, media_id.trim().to_string())
-  write_field(buf, author_id.trim().to_string())
+  write_field(buf, danmaku_id.trim().to_owned())
+  write_field(buf, media_id.trim().to_owned())
+  write_field(buf, author_id.trim().to_owned())
   sha256_hex(buf.to_bytes())
 }
 
@@ -124,8 +124,8 @@ pub fn origin_id_v1(
 /// 字段编码：长度前缀（u32_be）+ UTF-8 字节，消除拼接歧义
 fn write_field(buf : Buffer, s : String) -> Unit {
   let b = utf8_len_prefixed(s)
-  write_u32_be(buf, b.length().to_uint())
-  buf.write_bytes(b)
+  write_u32_be(buf, b.length().reinterpret_as_uint())
+  buf.write_bytesview(b)
 }
 
 ///|
@@ -137,14 +137,14 @@ fn utf8_len_prefixed(s : String) -> Bytes {
 
 ///|
 fn write_u32_be(buf : Buffer, v : UInt32) -> Unit {
-  buf.write_byte(((v >> 24) & 0xFF).to_int().to_byte())
-  buf.write_byte(((v >> 16) & 0xFF).to_int().to_byte())
-  buf.write_byte(((v >> 8) & 0xFF).to_int().to_byte())
-  buf.write_byte((v & 0xFF).to_int().to_byte())
+  buf.write_byte(((v >> 24) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((v >> 16) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte(((v >> 8) & 0xFF).reinterpret_as_int().to_byte())
+  buf.write_byte((v & 0xFF).reinterpret_as_int().to_byte())
 }
 
 ///|
 /// sha256 → 64 位小写 hex
-fn sha256_hex(bytes : Bytes) -> String raise {
+fn sha256_hex(bytes : Bytes) -> String {
   @crypto.bytes_to_hex_string(@crypto.sha256(bytes))
 }

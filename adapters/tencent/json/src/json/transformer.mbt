@@ -48,7 +48,7 @@
 pub const TENCENT_JSON_TRANSFORMER_ID : String = "dan_any.transformer.tencent-json"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct TencentJsonTransformer {
   /// 无 tencent 来源记录的语义转换模式
   embed : @sem.TencentEmbedMode
@@ -68,10 +68,11 @@ pub fn TencentJsonTransformer::with_options(embed : @sem.TencentEmbedMode) -> Se
 pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: TENCENT_JSON_TRANSFORMER_ID,
     version: TENCENT_JSON_ADAPTER_VERSION,
-    format: "tencent.json",
+    platform: "tencent", carrier: "json", format_version: None, source: None,
   }
 }
 
@@ -125,7 +126,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -159,27 +160,27 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
     // ---- 各扩展载荷 ----
     let raw = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_RAW)
-      None => Map::new()
+      None => Map([])
     }
     let author = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_AUTHOR)
-      None => Map::new()
+      None => Map([])
     }
     let bubble = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_BUBBLE)
-      None => Map::new()
+      None => Map([])
     }
     let color_ext = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_COLOR)
-      None => Map::new()
+      None => Map([])
     }
     let signals = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_SIGNALS)
-      None => Map::new()
+      None => Map([])
     }
     let render = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_RENDER)
-      None => Map::new()
+      None => Map([])
     }
     // ---- 内容 ----
     let content = match d.content {
@@ -210,19 +211,6 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
     let vuid = match ext_str(author, "vuid") {
       Some(s) => s
       None => ""
-    }
-    let mut uin : Int64 = 0L
-    match d.author {
-      Some(a) =>
-        match a.id {
-          Some(id) =>
-            match @sem.parse_int64_str(id.id) {
-              Some(v) => uin = v
-              None => ()
-            }
-          None => ()
-        }
-      None => ()
     }
     // ---- 颜色：原始 content_style 串优先；没有原始串时按已存的 gradient/position/
     //      extras 重建；再没有才由 color_argb 合成纯色 ----

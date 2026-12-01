@@ -25,7 +25,7 @@
 pub const TENCENT_PB_TRANSFORMER_ID : String = "dan_any.transformer.tencent-pb"
 
 ///|
-#derive(Eq, Show)
+#derive(Eq, Debug)
 pub struct TencentPbTransformer {
   /// 无 tencent 来源记录的语义转换模式
   embed : @sem.TencentEmbedMode
@@ -45,10 +45,11 @@ pub fn TencentPbTransformer::with_options(embed : @sem.TencentEmbedMode) -> Self
 pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: TENCENT_PB_TRANSFORMER_ID,
     version: TENCENT_PB_ADAPTER_VERSION,
-    format: "tencent.pb",
+    platform: "tencent", carrier: "pb", format_version: None, source: None,
   }
 }
 
@@ -122,7 +123,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map::new()
+  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
@@ -156,35 +157,35 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
     }
     let raw = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_RAW)
-      None => Map::new()
+      None => Map([])
     }
     let author = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_AUTHOR)
-      None => Map::new()
+      None => Map([])
     }
     let bubble = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_BUBBLE)
-      None => Map::new()
+      None => Map([])
     }
     let color_ext = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_COLOR)
-      None => Map::new()
+      None => Map([])
     }
     let signals = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_SIGNALS)
-      None => Map::new()
+      None => Map([])
     }
     let render = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_RENDER)
-      None => Map::new()
+      None => Map([])
     }
     let quality = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_QUALITY)
-      None => Map::new()
+      None => Map([])
     }
     let operation = match origin {
       Some(o) => ext_obj(o, @sem.TENCENT_EXT_OPERATION)
-      None => Map::new()
+      None => Map([])
     }
     // ---- 内容 ----
     let content = match d.content {
@@ -236,7 +237,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
             "position_ms=\{t.position_ms} 超出 int32 范围（dw_time_point 是 int32）",
           )
         } else {
-          t.position_ms.to_int()
+          t.position_ms.reinterpret_as_int()
         }
       None => -1
     }
@@ -608,7 +609,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
         Some(v) => v
         None => 0.0F
       },
-      track_type: @tp.TrackType::from_enum(@libpb.Enum(track_val.to_uint())),
+      track_type: @tp.TrackType::from_enum(@libpb.Enum(track_val.reinterpret_as_uint())),
       operation_dm_activity_type: match ext_int(operation, "activity_type") {
         Some(v) => v
         None => 0
@@ -632,7 +633,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
         None => 0
       },
       reply_info,
-      extra_data: Map::new(),
+      extra_data: Map([]),
       colors,
       barrage_quality,
       dm_affix,
@@ -653,10 +654,10 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
       dan_any_client: "",
     }
     // extra_data map 单独构建（Map 字段不能在内联字面量里就地 mutate）
-    for entry in match origin {
+    for entry in (match origin {
       Some(o) => extra_entries(o)
       None => []
-    } {
+    }) {
       c.extra_data[entry.0] = entry.1
     }
     comments.push(c)
@@ -758,9 +759,9 @@ fn extra_entries(o : @v3.OriginRecord) -> Array[(Int, @tp.Any)] {
               Some(h) =>
                 match hex_to_bytes(h) {
                   Some(b) => b
-                  None => Bytes::new(0)
+                  None => Bytes::make(0, b'\x00')
                 }
-              None => Bytes::new(0)
+              None => Bytes::make(0, b'\x00')
             }
             out.push((key, { type_url, value, }))
           }

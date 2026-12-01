@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+// dan-any 统一解析器协议。
+// 目标：解压、格式识别与类型归一在 adapter 外部完成；adapter 只吃已归一化的字节。
+package dan_any.parser.v1;
+
+// 压缩/编码方式。NONE = 未压缩的原始数据。
+enum Codec {
+  CODEC_UNKNOWN = 0;
+  CODEC_NONE = 1;
+  CODEC_GZIP = 2;
+  CODEC_ZLIB = 3;
+  CODEC_DEFLATE = 4;
+  CODEC_BROTLI = 5;
+}
+
+// 输入来源提示（来自文件名/URL/HTTP header 等，非必需）。
+message SourceHint {
+  optional string filename = 1;
+  optional string url = 2;
+  optional string content_type = 3;
+  optional string content_encoding = 4;
+}
+
+// 解析选项：
+// - mode ①：仅文件（platform_hint/adapter_id 均缺省）→ 全量慢速扫描；
+// - mode ②：文件 + 平台（platform_hint 设置）→ 平台收窄候选；
+// - mode ③：文件 + 指定解析器（adapter_id 设置）→ 直接按该格式归一。
+message DetectOptions {
+  SourceHint source_hint = 1;
+  optional string platform_hint = 2;
+  optional string adapter_id = 3;
+  optional Codec codec_hint = 4;
+  optional bool allow_slow = 5;
+}
+
+// 单条识别候选及其证据。
+message FormatCandidate {
+  string adapter_id = 1;
+  string format = 2;
+  string platform = 3;
+  // 置信度 0..1；强签名（如 iqiyi PB field1="A00000"）为 1.0。
+  double confidence = 4;
+  optional Codec codec = 5;
+  string evidence = 6;
+}
+
+// 识别结果。candidates 按置信度降序，可能为空。
+message DetectResult {
+  repeated FormatCandidate candidates = 1;
+  Codec codec = 2;
+  int32 original_size = 3;
+  int32 normalized_size = 4;
+  optional string error = 5;
+}
+
+// 归一化后的输入：原始字节 + 解压后字节（若压缩）+ 识别/解析元数据。
+// 宿主负责把 original_bytes 放进 ImportBatch.attachments（EXACT_BYTE）。
+message ParsedInput {
+  bytes original_bytes = 1;
+  bytes normalized_bytes = 2;
+  Codec codec = 3;
+  SourceHint source_hint = 4;
+  FormatCandidate chosen = 5;
+}

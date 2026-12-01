@@ -23,7 +23,7 @@ pub(all) enum DanAnyDecodeResult {
 ///|
 /// 解析内嵌串（XML per-record 属性 / JSON per-record 字段 / PB hex）。
 /// Restored 结果已复核 semantic_digest(data) == content_digest。
-pub fn decode_embedded(input : String) -> DanAnyDecodeResult raise {
+pub fn decode_embedded(input : String) -> DanAnyDecodeResult {
   if input == "" {
     return Empty
   }
@@ -39,7 +39,7 @@ pub fn decode_embedded(input : String) -> DanAnyDecodeResult raise {
 
 ///|
 /// bytes 版解码（PB `dan_any_ext` 直接携带 protobuf 字节时用）
-pub fn decode_embedded_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
+pub fn decode_embedded_bytes(bytes : Bytes) -> DanAnyDecodeResult {
   if bytes.length() == 0 {
     return Empty
   }
@@ -52,11 +52,7 @@ pub fn decode_embedded_bytes(bytes : Bytes) -> DanAnyDecodeResult raise {
     Some(d) => d
     None => return Invalid("内嵌 DanmakuRecord 缺少 data")
   }
-  let computed : @v3.Digest = try {
-    @digest.semantic_digest(d)
-  } catch {
-    _ => return Invalid("内嵌数据 semantic_digest 计算失败")
-  }
+  let computed : @v3.Digest = @digest.semantic_digest(d)
   match record.content_digest {
     Some(stored) =>
       if stored == computed {
@@ -95,7 +91,7 @@ pub fn hex_encode(b : Bytes) -> String {
 /// 语义保留：调用方历史上依赖"容忍首尾空白"，故先 trim 再交给 base16.decode；
 /// base16 对非法输入抛 @moonbase.Malformed，这里转成本包的 None 约定。
 pub fn hex_decode(s : String) -> Bytes? {
-  let t = s.trim().to_string()
+  let t = s.trim().to_owned()
   if t.length() % 2 != 0 {
     return None
   }

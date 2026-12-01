@@ -129,7 +129,8 @@ fn ext(
 ///|
 /// 元信息
 pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn info(self) -> @adapter_api.AdapterInfo {
-  { id: BILI_XML_ID, version: XML_ADAPTER_VERSION, format: "bili.xml", }
+  ignore(self)
+  { id: BILI_XML_ID, version: XML_ADAPTER_VERSION, platform: "bili", carrier: "xml", format_version: None, source: None, }
 }
 
 ///|
@@ -138,6 +139,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
+  ignore(self)
   let r : Result[Bool, Error] = try {
     let text = @utf8.decode(bytes.clamped_view())
     Ok(
@@ -159,6 +161,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.ImportBatch raise {
+  ignore(self)
   let doc = parse_bili_xml(bytes)
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
@@ -264,7 +267,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
               Some(v) if v > 0 =>
                 signals.push({
                   target_record_id: record_id,
-                  value: v.to_uint(),
+                  value: v.reinterpret_as_uint(),
                   algorithm_id: @sem.BILI_WEIGHT_ALGO,
                   algorithm_version: XML_ADAPTER_VERSION,
                   computed_at_ms: None,
@@ -342,7 +345,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let is_advanced = mode == 7 || mode == 8 || mode == 9
     // ---- 字号/颜色 ----
     let fontsize = match seg_to_int(pp.fontsize_s) {
-      Some(v) => v.to_uint()
+      Some(v) => v.reinterpret_as_uint()
       None => {
         losses.push({
           field_path: "\{tag}.p[2]",
@@ -352,7 +355,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       }
     }
     let color : UInt32 = match seg_to_int(pp.color_s) {
-      Some(v) if v >= 0 && v <= 16777215 => @sem.rgb_to_argb(v.to_uint())
+      Some(v) if v >= 0 && v <= 16777215 => @sem.rgb_to_argb(v.reinterpret_as_uint())
       _ => {
         losses.push({
           field_path: "\{tag}.p[3]",
@@ -470,7 +473,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
             if v >= 0 {
               signals.push({
                 target_record_id: record_id,
-                value: v.to_uint(),
+                value: v.reinterpret_as_uint(),
                 algorithm_id: @sem.BILI_WEIGHT_ALGO,
                 algorithm_version: XML_ADAPTER_VERSION,
                 computed_at_ms: None,
@@ -536,7 +539,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [
-      { sha256: Bytes::from_fixedarray(@crypto.sha256(bytes)), data: bytes, },
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: signals,
