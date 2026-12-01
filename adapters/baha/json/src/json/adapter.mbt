@@ -73,6 +73,9 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "\"danmu\"") {
+    return false
+  }
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Object(root) =>

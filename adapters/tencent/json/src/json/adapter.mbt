@@ -98,6 +98,9 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "\"barrage_list\"") && !@json_ext.bytes_contains(bytes, "\"segment_index\"") {
+    return false
+  }
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Object(root) =>

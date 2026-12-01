@@ -79,6 +79,11 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "\"danmuku\"") &&
+    !@json_ext.bytes_contains(bytes, "\"danmaku\"") &&
+    !@json_ext.bytes_contains(bytes, "\"text\"") {
+    return false
+  }
   let result : Result[Bool, Error] = Ok(
     match @jsonlib.parse(bytes_to_string(bytes)) {
       @jsonlib.Json::Array(arr) =>

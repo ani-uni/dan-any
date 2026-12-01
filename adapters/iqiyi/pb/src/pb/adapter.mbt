@@ -62,6 +62,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "A00000") {
+    return false
+  }
   let r : Result[Bool, Error] = try {
     let top = scan_fields(bytes)
     let mut is_iqiyi = false

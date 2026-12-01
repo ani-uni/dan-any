@@ -88,6 +88,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "\"data\"") {
+    return false
+  }
   let r : Result[Bool, Error] = try {
     match @json.parse(bytes_to_string(bytes)) {
       @json.Json::Object(m) =>

@@ -42,9 +42,9 @@ fn codec_from_name(s : String?) -> @parser.Codec {
 }
 
 ///| 构造 DetectOptions
-fn options_of(opts : Map[String, String]) -> @parser.DetectOptions {
+fn options_of(opts : Map[String, String], path : String) -> @parser.DetectOptions {
   let hint : @parser.SourceHint = {
-    filename: None,
+    filename: Some(path),
     url: None,
     content_type: None,
     content_encoding: None,
@@ -220,7 +220,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       let bytes = try @fs.read_file_to_bytes(path) catch {
         _ => raise CliError::Format("无法读取文件: \{path}")
       }
-      let result = @core_parser.detect_all(bytes, make_registry(), options_of(opts))
+      let result = @core_parser.detect_all(bytes, make_registry(), options_of(opts, path))
       println(detect_json(result))
       EXIT_USAGE - 2 // 0
     }
@@ -228,7 +228,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       let bytes = try @fs.read_file_to_bytes(path) catch {
         _ => raise CliError::Format("无法读取文件: \{path}")
       }
-      let options = options_of(opts)
+      let options = options_of(opts, path)
       let adapter_id = match opts.get("adapter") {
         Some(a) => a
         None => {
@@ -281,7 +281,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
             @converter.InputAdapterSelection::Explicit(spec)
           }
       }
-      let options = options_of(opts)
+      let options = options_of(opts, path)
       let idp = @identity.DeterministicRecordIdProvider::new(@env.now().reinterpret_as_int64())
       let result : @converter.ConvertResult = try @converter.convert(
         bytes,

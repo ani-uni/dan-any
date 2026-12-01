@@ -64,6 +64,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn detect(
   bytes : Bytes,
 ) -> Bool {
   ignore(self)
+  if !@json_ext.bytes_contains(bytes, "\"SOID\"") && !@json_ext.bytes_contains(bytes, "\"senderID\"") {
+    return false
+  }
   let result : Result[Bool, Error] = Ok(
     match @json.parse(bytes_to_string(bytes)) {
       @json.Json::Array(arr) =>

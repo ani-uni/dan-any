@@ -3,6 +3,28 @@
 // 收拢前 `jobj` 在 9 个包里各写一遍、`read_ext_object` 在 6 个包里各写一遍，
 // 内容逐字节相同。放在 core 供各适配器包复用。
 
+///| 字节是否存在 ASCII 子串（大小写敏感；用于 detect 前置快筛）。
+///| UTF-8 下字段名/标签均为 ASCII，直接按字节扫描比解码 + 完整 JSON 解析便宜得多。
+pub fn bytes_contains(bytes : Bytes, needle : String) -> Bool {
+  let n = needle.length()
+  if n == 0 || bytes.length() < n {
+    return false
+  }
+  for i in 0..<(bytes.length() - n + 1) {
+    let mut ok = true
+    for j in 0..<n {
+      if bytes[i + j] != needle[j].to_byte() {
+        ok = false
+        break
+      }
+    }
+    if ok {
+      return true
+    }
+  }
+  false
+}
+
 ///|
 /// 键值对数组 → JSON 对象（保序；重复键后者覆盖前者，与 Map 语义一致）
 pub fn jobj(fields : Array[(String, @json.Json)]) -> @json.Json {

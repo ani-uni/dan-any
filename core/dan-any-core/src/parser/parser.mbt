@@ -113,6 +113,121 @@ fn sort_candidates(candidates : Array[@parserproto.FormatCandidate]) -> Unit {
 }
 
 
+///| 文件名/URL/content_type 提示 → 候选 adapter id（按顺序）。
+///| 支持三类提示：adapter id/slug/format 子串、扩展名（.xml/.json/.pb/.sqlite）、
+///| content_type（application/json 等）。只做收窄，不作最终判定。
+pub fn adapters_from_hint(
+  hint : @parserproto.SourceHint?,
+  registry : @adapter_api.Registry,
+) -> Array[String] {
+  let name = match hint {
+    Some(h) => {
+      let f = match h.filename {
+        Some(f) => f.to_lower()
+        None => ""
+      }
+      let u = match h.url {
+        Some(u) => u.to_lower()
+        None => ""
+      }
+      let ct = match h.content_type {
+        Some(c) => c.to_lower()
+        None => ""
+      }
+      "\{f} \{u} \{ct}"
+    }
+    None => ""
+  }
+  if name.trim() == "" {
+    return []
+  }
+  let extension_carriers : Array[String] = []
+  for suffix in [".xml", ".json", ".pb", ".binpb", ".protobuf", ".db", ".sqlite"] {
+    if name.contains(suffix) {
+      if suffix == ".xml" {
+        extension_carriers.push("xml")
+      } else if suffix == ".json" {
+        extension_carriers.push("json")
+      } else if suffix == ".db" || suffix == ".sqlite" {
+        extension_carriers.push("sqlite")
+      } else {
+        extension_carriers.push("pb")
+        extension_carriers.push("binpb")
+      }
+    }
+  }
+  let out : Array[String] = []
+  for info in registry.list() {
+    let id = info.id.to_lower()
+    let format = info.format_string().to_lower()
+    let slug = if id.has_prefix("dan_any.adapter.") { id[16:].to_owned() } else { id }
+    let by_name = name.contains(id) || name.contains(slug) || name.contains(format)
+    let by_ext = extension_carriers.length() > 0 && extension_carriers.contains(info.carrier)
+    if by_name || by_ext {
+      out.push(info.id)
+    }
+  }
+  out
+}
+
+///| 文件头魔数/文本签名 → 允许的 carrier 集合（空表示不作收窄）。
+///| XML/JSON/SQLite 有明确签名；PB 无统一魔数，仅在首字节为二进制/控制字符时提示。
+///| 纯文本但不像 XML/JSON（如测试夹具的 "MAGIC:..."）不收窄，避免误排除。
+fn magic_carriers(bytes : Bytes) -> Array[String] {
+  if bytes.length() >= 16 && bytes[0] == b'S' && bytes[1] == b'Q' && bytes[2] == b'L' && bytes[3] == b'i' {
+    return ["sqlite"]
+  }
+  let text_start = if bytes.length() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+    3
+  } else {
+    0
+  }
+  let mut i = text_start
+  while i < bytes.length() && (bytes[i] == b' ' || bytes[i] == b'\n' || bytes[i] == b'\r' || bytes[i] == b'\t') {
+    i += 1
+  }
+  if i >= bytes.length() {
+    return []
+  }
+  let c = bytes[i]
+  if c == b'<' {
+    return ["xml"]
+  }
+  if c == b'{' || c == b'[' {
+    return ["json"]
+  }
+  if c >= 0x20 && c < 0x7F {
+    return []
+  }
+  if bytes.length() > 0 {
+    return ["pb", "binpb"]
+  }
+  []
+}
+
+///| 交集合并：优先取允许集合内的 adapter；若文件头提示为空则不过滤。
+fn narrow_by_magic(
+  ids : Array[String],
+  bytes : Bytes,
+  registry : @adapter_api.Registry,
+) -> Array[String] {
+  let carriers = magic_carriers(bytes)
+  if carriers.length() == 0 {
+    return ids
+  }
+  let out : Array[String] = []
+  for id in ids {
+    match registry.get(id) {
+      Some(a) =>
+        if carriers.contains(a.info().carrier) {
+          out.push(id)
+        }
+      None => ()
+    }
+  }
+  if out.length() == 0 { ids } else { out }
+}
+
 ///| 解压后按给定 adapter 顺序检测；`sorted=true` 时按置信度/id 排序（模式①）。
 fn detect_candidates(
   bytes : Bytes,
@@ -133,8 +248,37 @@ fn detect_candidates(
         error: Some(e),
       }
   }
+  let has_hint = match options.source_hint {
+    Some(h) => {
+      let has_filename = match h.filename {
+        Some(f) => f != ""
+        None => false
+      }
+      let fu = match h.url {
+        Some(u) => u != ""
+        None => false
+      }
+      let fc = match h.content_type {
+        Some(c) => c != ""
+        None => false
+      }
+      has_filename || fu || fc
+    }
+    None => false
+  }
+  let hinted = adapters_from_hint(options.source_hint, registry)
+  let ids = if has_hint {
+    adapter_ids.filter(id => hinted.contains(id))
+  } else {
+    adapter_ids
+  }
+  let ids = narrow_by_magic(ids, normalized, registry)
   let candidates : Array[@parserproto.FormatCandidate] = []
-  for id in adapter_ids {
+  for id in ids {
+    match options.adapter_id {
+      Some(only) if only != id => continue
+      _ => ()
+    }
     match registry.get(id) {
       Some(adapter) => {
         let info = adapter.info()

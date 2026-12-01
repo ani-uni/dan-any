@@ -225,3 +225,58 @@ test "错误路径：未注册 adapter / detect 未命中 / 解压失败" {
   assert_true(result.error is Some(_))
   assert_eq(result.candidates.length(), 0)
 }
+
+///|
+test "文件名提示收窄：扩展名 .json 只保留 json 载体" {
+  let bytes = bytes_of("MAGIC:BILI hello")
+  let hint : @parserproto.SourceHint = {
+    filename: Some("a.json"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let result = detect_all(bytes, make_registry(), options)
+  assert_eq(result.candidates.length(), 0)
+}
+
+///|
+test "文件名提示收窄：adapter slug 命中时优先" {
+  let bytes = bytes_of("MAGIC:BILI hello")
+  let hint : @parserproto.SourceHint = {
+    filename: Some("bili.xml"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let result = detect_all(bytes, make_registry(), options)
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.bili-xml")
+}
+
+///|
+test "文件头 magic 收窄：JSON 文本只检测 json 载体" {
+  let bytes = bytes_of("{\"x\":1}")
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let result = detect_all(bytes, make_registry(), options)
+  assert_eq(result.candidates.length(), 0)
+}
