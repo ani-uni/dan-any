@@ -10,9 +10,11 @@
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
 - **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter（`core/dan-any-converter`）。
+- **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
+- **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
 - **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 
-支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立模块）；
+支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立子包）；
 CLI 静态链接 `adapters/all` 中的全体内置 adapter。第三方 adapter 参考 `templates/adapter-package/`。
 
 ## CLI
@@ -28,7 +30,7 @@ moon run cli/src/main -- convert in.xml --from auto --to dan_any.adapter.danuni-
 也可直接通过 moonx 运行：
 
 ```sh
-moonx ani-uni/dan-any-cli/main@<version> detect <file>
+moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
 ```
 
 `detect` 按文件识别格式；`import` 支持 `--platform`/`--adapter`/`--codec` 指定；

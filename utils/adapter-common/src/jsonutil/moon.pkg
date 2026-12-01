@@ -1,5 +1,5 @@
 import {
-  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "moonbitlang/core/json" @jsonlib,
   "moonbitlang/core/encoding/utf8" @utf8,
 }

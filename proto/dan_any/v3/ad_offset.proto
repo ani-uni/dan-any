@@ -2,13 +2,9 @@ syntax = "proto3";
 
 package dan_any.v3;
 
-// ad-offset 插件报告：平台前置广告/片头时长导致的时间轴前移补偿。
-// 插件只消费调用方提供的 ad_duration_ms，不请求平台详情接口。
-
 message AdOffsetDecision {
   string record_id = 1;
   uint32 original_position_ms = 2;
-  // KEPT = 补偿后仍 >=0；DROPPED = 落在对白前(原时间 < ad_duration)，按 danmu_api 语义剔除
   enum Decision {
     DECISION_UNSPECIFIED = 0;
     KEPT = 1;

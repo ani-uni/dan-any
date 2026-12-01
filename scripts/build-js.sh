@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 moon build --target js --release
 
 DIST=bindings/js/dist
-SRC=_build/js/release/build/ani-uni/dan-any-js/api
+SRC=_build/js/release/build/bindings/js/src/api
 rm -rf "$DIST"
 mkdir -p "$DIST"
 cp "$SRC/api.js" "$DIST/api.js"

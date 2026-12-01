@@ -5,7 +5,7 @@
 
 import {
   // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
-  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/encoding/utf8" @utf8,
 }

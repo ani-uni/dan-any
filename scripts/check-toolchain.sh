@@ -28,8 +28,8 @@ check "protoc" "$PROTOC" "$PROTOC_ACTUAL"
 GEN_MBT_ACTUAL=$(grep -o 'protoc-gen-mbt@[0-9.]*' scripts/protoc-gen-mbt.sh || true)
 check "protoc-gen-mbt (wrapper)" "$PROTOC_GEN_MBT" "$GEN_MBT_ACTUAL"
 
-RUNTIME_ACTUAL=$(grep -o 'moonbitlang/protobuf@[0-9.]*' generated/dan-any-proto/moon.mod || true)
-check "protobuf runtime (generated moon.mod)" "$PROTOBUF_RUNTIME" "$RUNTIME_ACTUAL"
+RUNTIME_ACTUAL=$(grep -o 'moonbitlang/protobuf@[0-9.]*' moon.mod || true)
+check "protobuf runtime (root moon.mod)" "$PROTOBUF_RUNTIME" "$RUNTIME_ACTUAL"
 
 if [ "$fail" -ne 0 ]; then
   echo "toolchain check FAILED"

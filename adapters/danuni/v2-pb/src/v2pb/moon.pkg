@@ -1,16 +1,16 @@
 import {
-  "ani-uni/dan-any-proto/dan_any/v3",
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3",
   "moonbitlang/protobuf" @lib,
-  "ani-uni/dan-any-proto/danuni/danmaku/v1" @danuniv1,
-  "ani-uni/dan-any-core/adapter_api",
-  "ani-uni/dan-any-core/identity",
-  "ani-uni/dan-any-core/digest",
-  "ani-uni/dan-any-adapter-danuni-common/common",
+  "ani-uni/dan-any/generated/dan-any-proto/src/danuni/danmaku/v1" @danuniv1,
+  "ani-uni/dan-any/core/dan-any-core/src/adapter_api",
+  "ani-uni/dan-any/core/dan-any-core/src/identity",
+  "ani-uni/dan-any/core/dan-any-core/src/digest",
+  "ani-uni/dan-any/adapters/danuni/common/src/common",
   "moonbitlang/core/json",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/x/crypto",
-  "ani-uni/dan-any-core/validation",
+  "ani-uni/dan-any/core/dan-any-core/src/validation",
   "moonbitlang/protobuf/google/protobuf",
 }
 warnings = "-test_unqualified_package-unused_package"

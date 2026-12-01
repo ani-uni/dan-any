@@ -1,6 +1,6 @@
 import {
-  "ani-uni/dan-any-proto/dan_any/v3" @v3,
-  "ani-uni/dan-any-core/dan_any" @dan_any,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/core/dan-any-core/src/dan_any" @dan_any,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
 }
 warnings = "-test_unqualified_package-unused_package"

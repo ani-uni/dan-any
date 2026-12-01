@@ -22,7 +22,7 @@ cd interop && bun test
 - 不手改 `generated/`。改 `.proto` 后跑 `./scripts/generate-proto.sh`，再跑
   `./scripts/check-generated.sh`；该脚本会删 tracked `pkg.generated.mbti`，跑完用
   `git checkout -- <deleted>` 恢复。
-- 新增 adapter 必须独立成模块，只依赖 proto/core/util-common/同平台 common 与第三方库；
+- 新增 adapter 必须是独立子包，只依赖 proto/core/util-common/同平台 common 与第三方库；
   依赖规则由 `check-adapter-independence.sh` 校验。
 - Adapter 只接收已解压字节；解压与格式识别属于 `core/dan-any-core/src/parser`。
 - 平台字段放 `OriginRecord.extensions`；标准语义放不下时不得静默丢弃，需写入保真报告。
@@ -34,23 +34,25 @@ cd interop && bun test
 
 | 范畴 | 规则 | 示例 |
 |---|---|---|
-| MoonBit 模块 | `ani-uni/<module>` | `ani-uni/dan-any-core` |
+| MoonBit 模块 | 全仓库单模块 `ani-uni/dan-any`，按目录区分子包 | `ani-uni/dan-any/adapters/bili/xml` |
 | npm 包 | `@ani-uni/<package>` | `@ani-uni/dan-any` |
 | proto / ID | 产品命名空间 `dan_any` | `dan_any.v3`、`dan_any.adapter.bili-xml` |
 
 ### 模块与包
 
-| 类型 | 规则 |
-|---|---|
-| 协议 | `dan-any-proto` |
-| 核心 | `dan-any-core` |
-| CLI | `dan-any-cli`（可执行包 `main`） |
-| 共享工具 | `dan-any-util-<name>` |
-| Adapter | `dan-any-adapter-<platform>-<carrier>[-<source>]` |
-| 绑定 | `dan-any-abi`、`dan-any-js`、`dan-any-wasm`、`dan-any-wasm-gc` |
-| 组件构建单元 | `dan-any-component-<component>` |
+全仓库只有一个 MoonBit 模块 `ani-uni/dan-any`；所有协议、核心、适配器、插件、
+绑定与 CLI 都是该模块下的子包，按目录分层：
 
-- 模块目录、模块名与适配器 ID 使用小写 kebab-case。
+| 目录 | 子包路径前缀 |
+|---|---|
+| `generated/dan-any-proto/` | `ani-uni/dan-any/generated/dan-any-proto/src/...` |
+| `core/` | `ani-uni/dan-any/core/<name>/src/...` |
+| `adapters/<platform>/<carrier>/` | `ani-uni/dan-any/adapters/<platform>/<carrier>/src/...` |
+| `plugins/<name>/` | `ani-uni/dan-any/plugins/<name>/src/...` |
+| `bindings/<target>/` | `ani-uni/dan-any/bindings/<target>/src/...` |
+| `cli/` | `ani-uni/dan-any/cli/src/main` |
+
+- 模块目录、子包路径与适配器 ID 使用小写 kebab-case。
 - Adapter 内部子包沿用现有命名（`common` / `xml` / `pb` / `json` / `v2json` / `v2pb` / `v3bundle`）。
 - `source` 仅在平台 + 载体不足以区分时追加，且与模块名后缀一一对应：
   - `bili-pb-command` → `platform=bili`、`carrier=pb`、`source=command`
@@ -92,4 +94,6 @@ cd interop && bun test
 
 - 不写日期、决策过程、发布流程或“为什么这样做”的历史说明。
 - 代码优先自解释；只有关键、易踩坑处写简短注释。
+- 已在 README 说明的字段/语义不在源码或 proto 注释里重复；注释只写 README 覆盖不到的非显然约束。
+- 每个 adapter/plugin 目录必须有一份 README，字段表按源格式字段 → v3 映射、扩展载荷、导出与有损标记组织。
 - 新增文档前先与维护者确认。

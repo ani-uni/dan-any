@@ -2,54 +2,44 @@ syntax = "proto3";
 
 package dan_any.v3;
 
-// 弹策（curation）策略：跨来源 ID 匹配与时间轴对齐。
-// 本协议只产出“对应关系/偏移建议/报告”，不做批次合并、过滤、去重；
-// 后者由独立插件（detaolu-like）处理。
-
-// 一条记录在一个来源里的身份与时间信息。
 message CurationSourceRef {
-  string batch_id = 1;        // 调用方给的批次标识（用于区分来源）
-  string record_id = 2;       // DanmakuRecord.id
-  string origin_id = 3;       // 关联 OriginRecord.id（可为空）
-  string platform = 4;        // OriginRecord.platform
-  string format = 5;          // OriginRecord.format
-  string source_danmaku_id = 6; // OriginRecord.source_danmaku.id（可为空）
-  string source_author_id = 7;  // OriginRecord.source_author.id（可为空）
-  string media_id = 8;          // OriginRecord.source_media.media_id（可为空）
+  string batch_id = 1;
+  string record_id = 2;
+  string origin_id = 3;
+  string platform = 4;
+  string format = 5;
+  string source_danmaku_id = 6;
+  string source_author_id = 7;
+  string media_id = 8;
   uint32 position_ms = 9;
   optional uint32 duration_ms = 10;
-  bytes content_digest = 11;  // Digest.value（可选）
-  string content_text = 12;   // DanmakuContent.text（可选）
+  bytes content_digest = 11;
+  string content_text = 12;
 }
 
-// 跨来源 ID 匹配规则：如何判断两条来源记录是同一条弹幕。
-// 多条规则按枚举优先顺序应用：EXACT_ORIGIN > MEDIA_DANMAKU > DIGEST_TIME > TEXT_TIME。
 enum CrossSourceMatchKind {
   CROSS_SOURCE_MATCH_UNSPECIFIED = 0;
-  CROSS_SOURCE_MATCH_EXACT_ORIGIN = 1; // 同一 OriginRecord.id 或同一 source_danmaku_id + platform
-  CROSS_SOURCE_MATCH_MEDIA_DANMAKU = 2; // 同 media_id + source_danmaku_id
-  CROSS_SOURCE_MATCH_DIGEST_TIME = 3; // 同 content_digest + 时间接近
-  CROSS_SOURCE_MATCH_TEXT_TIME = 4;  // 同文本 + 时间接近（弱证据）
+  CROSS_SOURCE_MATCH_EXACT_ORIGIN = 1;
+  CROSS_SOURCE_MATCH_MEDIA_DANMAKU = 2;
+  CROSS_SOURCE_MATCH_DIGEST_TIME = 3;
+  CROSS_SOURCE_MATCH_TEXT_TIME = 4;
 }
 
 message CrossSourceMatchConfig {
   bool enabled = 1;
-  uint32 time_tolerance_ms = 2; // DIGEST_TIME / TEXT_TIME 的时间容差，0 = 只接受完全相同
+  uint32 time_tolerance_ms = 2;
   bool allow_digest_match = 3;
   bool allow_text_match = 4;
 }
 
-// 时间轴对齐规则：普通偏移或百分比缩放。
-// 与 danmu_api 的 DANMU_OFFSET / @% 对齐，但不解析标题/平台配置字符串。
 message TimelineAlignment {
-  string batch_id = 1;              // 作用来源（空 = 全部）
-  int32 offset_ms = 2;              // 正数延后，负数提前
-  bool scale = 3;                   // true = 按 (duration + offset_ms) / duration 缩放
-  optional uint32 position_min_ms = 4; // 仅对齐某时间段（可空）
+  string batch_id = 1;
+  int32 offset_ms = 2;
+  bool scale = 3;
+  optional uint32 position_min_ms = 4;
   optional uint32 position_max_ms = 5;
 }
 
-// 一条匹配结果（来源 A 的一条记录 ↔ 来源 B 的一条记录）。
 message CrossSourceMatch {
   string left_batch_id = 1;
   string left_record_id = 2;
@@ -59,7 +49,6 @@ message CrossSourceMatch {
   double confidence = 6;
 }
 
-// 一条时间轴调整建议（不修改 ImportBatch，只输出新位置）。
 message TimelineAdjustment {
   string batch_id = 1;
   string record_id = 2;
@@ -68,7 +57,6 @@ message TimelineAdjustment {
   string rule_id = 5;
 }
 
-// 策略报告。
 message CurationReport {
   repeated CrossSourceMatch matches = 1;
   repeated TimelineAdjustment adjustments = 2;
@@ -78,7 +66,6 @@ message CurationReport {
   string algorithm_version = 7;
 }
 
-// 策略输入：多个来源的引用（已由调用方从 ImportBatch 生成）。
 message CurationInput {
   repeated CurationSourceRef records = 1;
   CrossSourceMatchConfig match_config = 2;

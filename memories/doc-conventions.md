@@ -6,7 +6,7 @@
   `AGENT.md`/`MEMORY.md`/`memories/`（AI/自动化）。
 - md 不写日期、决策过程、发布流程或“为什么这样做”的历史；代码自解释，关键/易踩坑处才注释。
 - 新增文档前先与用户确认。
-- 命名空间：MoonBit `ani-uni/*`、npm `@ani-uni/*`、proto/ID `dan_any`。
+- 命名空间：MoonBit **全仓库单模块** `ani-uni/dan-any`（子包按目录区分，如 `ani-uni/dan-any/adapters/bili/xml`）、npm `@ani-uni/*`、proto/ID `dan_any`。
 - 模块：`dan-any-{proto,core,cli}`、`dan-any-util-*`、`dan-any-adapter-<platform>-<carrier>[-<source>]`、
   `dan-any-{abi,js,wasm,wasm-gc}`、`dan-any-component-<component>`。
 - `AdapterInfo = { id, version, platform, carrier, format_version?, source? }`；`id` 不透明；

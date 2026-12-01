@@ -1,8 +1,3 @@
-// ad-offset：平台前置广告/片头时长补偿。
-// 语义对齐 danmu_api 的 renren 处理：原时间 < ad_duration 的弹幕剔除；
-// 其余弹幕时间整体前移 ad_duration。插件只消费调用方给出的 ad_duration_ms，
-// 不请求平台详情，不解析 startingLength/openingLength。
-
 const AD_OFFSET_ALGO_ID : String = "dan_any.plugin.ad-offset"
 
 const AD_OFFSET_ALGO_VERSION : String = "1"

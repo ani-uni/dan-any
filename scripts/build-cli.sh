@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 moon build --target native --release cli/src/main
-SRC=_build/native/release/build/ani-uni/dan-any-cli/main/main.exe
+SRC=_build/native/release/build/cli/src/main/main.exe
 DIST=cli/dist
 mkdir -p "$DIST"
 cp "$SRC" "$DIST/dan-any"

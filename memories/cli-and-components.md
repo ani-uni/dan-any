@@ -2,10 +2,10 @@
 
 ## CLI
 
-- 模块 `cli`（`ani-uni/dan-any-cli`），包 `src/main`，`pkgtype(kind: "executable")` + `fn main raise`。
-- 静态链接 5 个代表 adapter；命令 `detect`/`import`/`export`；统一解析器负责解压识别。
+- 子包 `ani-uni/dan-any/cli/src/main`，`pkgtype(kind: "executable")` + `fn main raise`。
+- 静态链接 `adapters/all` 全体注册表；命令 `detect`/`import`/`export`/`convert`；统一解析器负责解压识别。
 - 构建：`./scripts/build-cli.sh` → `cli/dist/dan-any`。wasm 构建可用 `moon run --target wasm cli/src/main`。
-- 包坐标：module `ani-uni/dan-any-cli`，package `main`。
+- 包坐标：module `ani-uni/dan-any`，package `cli/src/main`。
 
 ## 组件（JS/WASM/WASM-GC）
 

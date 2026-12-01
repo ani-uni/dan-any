@@ -12,7 +12,7 @@ for name in $COMPONENTS; do
     moon build --target "$target" --release "bindings/components/$name/src/component" >/dev/null
     case "$target" in
       js)
-        SRC="_build/js/release/build/ani-uni/dan-any-component-$name/component"
+        SRC="_build/js/release/build/bindings/components/$name/src/component"
         DIST="bindings/js/dist/components/$name"
         mkdir -p "$DIST"
         cp "$SRC/component.js" "$DIST/component.js"
@@ -20,13 +20,13 @@ for name in $COMPONENTS; do
         cp "$SRC/moonbit.d.ts" "$DIST/moonbit.d.ts" 2>/dev/null || true
         ;;
       wasm)
-        SRC="_build/wasm/release/build/ani-uni/dan-any-component-$name/component/component.wasm"
+        SRC="_build/wasm/release/build/bindings/components/$name/src/component/component.wasm"
         DIST="bindings/wasm/dist/components/$name"
         mkdir -p "$DIST"
         cp "$SRC" "$DIST/component.wasm"
         ;;
       wasm-gc)
-        SRC="_build/wasm-gc/release/build/ani-uni/dan-any-component-$name/component/component.wasm"
+        SRC="_build/wasm-gc/release/build/bindings/components/$name/src/component/component.wasm"
         DIST="bindings/wasm-gc/dist/components/$name"
         mkdir -p "$DIST"
         cp "$SRC" "$DIST/component.wasm"

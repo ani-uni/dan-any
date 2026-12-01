@@ -15,7 +15,7 @@ import {
 
 // ---- 加载 MoonBit wasm ABI ----
 const wasmBytes = await readFile(
-  new URL("../_build/wasm/debug/build/ani-uni/dan-any-wasm/abi/abi.wasm", import.meta.url),
+  new URL("../_build/wasm/debug/build/bindings/wasm/src/abi/abi.wasm", import.meta.url),
 );
 const { instance } = await WebAssembly.instantiate(await wasmBytes, {});
 const e = instance.exports as Record<string, (...args: number[]) => number>;

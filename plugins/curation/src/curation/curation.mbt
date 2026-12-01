@@ -1,6 +1,3 @@
-// curation：跨来源 ID 匹配 + 时间轴对齐建议。
-// 仅产出 CurationReport（对应关系与调整建议），不修改 ImportBatch、不合并/过滤/去重。
-
 const CURATION_ALGO_ID : String = "dan_any.curation"
 
 const CURATION_ALGO_VERSION : String = "1"

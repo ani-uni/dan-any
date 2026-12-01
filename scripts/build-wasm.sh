@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 moon build --target wasm --release
 
 DIST=bindings/wasm/dist
-SRC=_build/wasm/release/build/ani-uni/dan-any-wasm/abi/abi.wasm
+SRC=_build/wasm/release/build/bindings/wasm/src/abi/abi.wasm
 mkdir -p "$DIST"
 cp "$SRC" "$DIST/dan-any.wasm"
 echo "WASM release artifacts:"

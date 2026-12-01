@@ -1,9 +1,9 @@
 import {
-  "ani-uni/dan-any-core/adapter_api" @adapter_api,
-  "ani-uni/dan-any-core/parser" @parser,
-  "ani-uni/dan-any-core/identity" @identity,
-  "ani-uni/dan-any-proto/dan_any/parser/v1" @parserproto,
-  "ani-uni/dan-any-proto/dan_any/v3" @v3,
+  "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,
+  "ani-uni/dan-any/core/dan-any-core/src/parser" @parser,
+  "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/parser/v1" @parserproto,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "moonbitlang/core/encoding/utf8" @utf8,
 }
 warnings = "-test_unqualified_package-unused_package"

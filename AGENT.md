@@ -25,7 +25,7 @@ cd interop && bun test
 - 修改 adapter 后跑四目标测试（native/js/wasm/wasm-gc）。
 - adapter 只接收已解压字节；解压与识别在 `core/dan-any-core/src/parser`。
 - 新增文档前先与用户确认；文档只允许 `README.md`（用户）、`CONTRIBUTOR.md`（人类贡献者）、
-  `AGENT.md`/`MEMORY.md`/`memories/`（AI）与必要协议 README。
+  `AGENT.md`/`MEMORY.md`/`memories/`（AI）；每个 adapter/plugin 目录下的字段 README 属于用户文档。
 - 文档不写日期、决策过程、发布流程或“为什么这样做”的历史；约束写进注释或 `memories/`。
 - **命名与文档规范以 `CONTRIBUTOR.md` 为准**（命名空间、模块名、AdapterInfo、组件子路径、文档分类）；
   AI 速查见 `memories/doc-conventions.md`。
