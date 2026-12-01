@@ -1,0 +1,709 @@
+// analytics 测试：热力图分桶（对齐 v2）+ 内容计数。
+
+///|
+fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+}
+
+///|
+fn mk_record(id : String, data : @v3.Danmaku?) -> @v3.DanmakuRecord {
+  { id, data, content_digest: None }
+}
+
+///|
+fn mk_danmaku(
+  body : @v3.DanmakuContent_Body,
+  position : UInt?,
+) -> @v3.Danmaku {
+  let time : @v3.DanmakuTime? = match position {
+    Some(p) => Some({ position_ms: p, duration_ms: None })
+    None => None
+  }
+  {
+    time,
+    author: None,
+    classification: None,
+    appearance: None,
+    content: Some({ body, }),
+    send_time: None,
+  }
+}
+
+///|
+fn record_at(id : String, position : UInt) -> @v3.DanmakuRecord {
+  mk_record(id, Some(mk_danmaku(@v3.DanmakuContent_Body::Text("t"), Some(position))))
+}
+
+///|
+fn record_text(id : String, text : String) -> @v3.DanmakuRecord {
+  mk_record(id, Some(mk_danmaku(@v3.DanmakuContent_Body::Text(text), Some(0U))))
+}
+
+///|
+fn heatmap_of(
+  batch : @v3.ImportBatch,
+  config : @v3.HeatmapConfig,
+) -> @v3.HeatmapReport {
+  match compute_heatmap(batch, config) {
+    Ok(report) => report
+    Err(e) => abort("unexpected heatmap error: \{e}")
+  }
+}
+
+///|
+fn heatmap_error(
+  batch : @v3.ImportBatch,
+  config : @v3.HeatmapConfig,
+) -> String {
+  match compute_heatmap(batch, config) {
+    Ok(_) => abort("expected heatmap error")
+    Err(e) => e
+  }
+}
+
+///|
+fn stats_of(
+  batch : @v3.ImportBatch,
+  config : @v3.ContentStatsConfig,
+) -> @v3.ContentStatsReport {
+  match compute_content_stats(batch, config) {
+    Ok(report) => report
+    Err(e) => abort("unexpected content stats error: \{e}")
+  }
+}
+
+///|
+fn stats_error(
+  batch : @v3.ImportBatch,
+  config : @v3.ContentStatsConfig,
+) -> String {
+  match compute_content_stats(batch, config) {
+    Ok(_) => abort("expected content stats error")
+    Err(e) => e
+  }
+}
+
+///|
+fn field_stats_of(
+  batch : @v3.ImportBatch,
+  config : @v3.FieldStatsConfig,
+) -> @v3.FieldStatsReport {
+  match compute_field_stats(batch, config) {
+    Ok(report) => report
+    Err(e) => abort("unexpected field stats error: \{e}")
+  }
+}
+
+///|
+fn field_stats_error(
+  batch : @v3.ImportBatch,
+  config : @v3.FieldStatsConfig,
+) -> String {
+  match compute_field_stats(batch, config) {
+    Ok(_) => abort("expected field stats error")
+    Err(e) => e
+  }
+}
+
+///|
+fn mk_danmaku_meta(
+  text : String,
+  appearance : @v3.Appearance?,
+  author : @v3.Author?,
+  classification : @v3.Classification?,
+) -> @v3.Danmaku {
+  {
+    time: Some({ position_ms: 0U, duration_ms: None }),
+    author,
+    classification,
+    appearance,
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text), }),
+    send_time: None,
+  }
+}
+
+///|
+fn record_meta(
+  id : String,
+  appearance : @v3.Appearance?,
+  author : @v3.Author?,
+  classification : @v3.Classification?,
+) -> @v3.DanmakuRecord {
+  mk_record(id, Some(mk_danmaku_meta("t", appearance, author, classification)))
+}
+
+///|
+fn font(
+  size : UInt?,
+  color : UInt?,
+) -> @v3.FontStyle {
+  {
+    size_px: size,
+    color_argb: color,
+    opacity: None,
+    bold: None,
+    gradient: None,
+  }
+}
+
+///|
+fn appearance(
+  placement : @v3.Placement,
+  font_style : @v3.FontStyle?,
+) -> @v3.Appearance {
+  { placement, font: font_style }
+}
+
+///|
+fn author(domain : String, id : String) -> @v3.Author {
+  { id: Some({ domain, id, }) }
+}
+
+///|
+fn sum_heatmap(points : Array[@v3.HeatmapPoint]) -> UInt {
+  let mut total = 0U
+  for point in points {
+    total += point.count
+  }
+  total
+}
+
+///|
+test "heatmap：空批次返回空 points" {
+  let report = heatmap_of(batch_of([]), @v3.HeatmapConfig::default())
+  assert_eq(report.points.length(), 0)
+  assert_eq(report.input_count, 0U)
+  assert_eq(report.granularity_ms, 1000U)
+  assert_eq(report.video_duration_ms, 0U)
+}
+
+///|
+test "heatmap：空批次即使指定时长也返回空 points" {
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: None,
+    video_duration_ms: Some(10000U),
+    max_buckets: None,
+  }
+  let report = heatmap_of(batch_of([]), config)
+  assert_eq(report.points.length(), 0)
+  assert_eq(report.video_duration_ms, 10000U)
+}
+
+///|
+test "heatmap：默认粒度 1 秒" {
+  let batch = batch_of([record_at("a", 0U), record_at("b", 500U), record_at("c", 1500U)])
+  let report = heatmap_of(batch, @v3.HeatmapConfig::default())
+  assert_eq(report.points.length(), 2)
+  assert_eq(report.points[0].time_ms, 0U)
+  assert_eq(report.points[0].count, 2U)
+  assert_eq(report.points[1].time_ms, 1000U)
+  assert_eq(report.points[1].count, 1U)
+  assert_eq(sum_heatmap(report.points), 3U)
+}
+
+///|
+test "heatmap：自定义粒度 500ms" {
+  let batch = batch_of([record_at("a", 0U), record_at("b", 500U), record_at("c", 1500U)])
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: Some(500U),
+    video_duration_ms: None,
+    max_buckets: None,
+  }
+  let report = heatmap_of(batch, config)
+  assert_eq(report.points.length(), 4)
+  assert_eq(report.points[0].count, 1U)
+  assert_eq(report.points[1].count, 1U)
+  assert_eq(report.points[2].count, 0U)
+  assert_eq(report.points[3].count, 1U)
+  assert_eq(sum_heatmap(report.points), 3U)
+}
+
+///|
+test "heatmap：自动计算视频时长并保留末端桶" {
+  let batch = batch_of([record_at("a", 1000U), record_at("b", 5000U)])
+  let report = heatmap_of(batch, @v3.HeatmapConfig::default())
+  assert_eq(report.video_duration_ms, 5000U)
+  assert_eq(report.points.length(), 6)
+  assert_eq(report.points[0].count, 0U)
+  assert_eq(report.points[1].count, 1U)
+  assert_eq(report.points[5].count, 1U)
+  assert_eq(sum_heatmap(report.points), 2U)
+}
+
+///|
+test "heatmap：手动指定视频时长" {
+  let batch = batch_of([record_at("a", 1000U), record_at("b", 2000U)])
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: None,
+    video_duration_ms: Some(10000U),
+    max_buckets: None,
+  }
+  let report = heatmap_of(batch, config)
+  assert_eq(report.points.length(), 11)
+  assert_eq(sum_heatmap(report.points), 2U)
+}
+
+///|
+test "heatmap：超出指定时长的记录被跳过" {
+  let batch = batch_of([record_at("a", 1000U), record_at("b", 2000U), record_at("c", 10000U)])
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: None,
+    video_duration_ms: Some(5000U),
+    max_buckets: None,
+  }
+  let report = heatmap_of(batch, config)
+  assert_eq(report.points.length(), 6)
+  assert_eq(sum_heatmap(report.points), 2U)
+  assert_eq(report.counted_count, 2U)
+  assert_eq(report.skipped_out_of_range_count, 1U)
+}
+
+///|
+test "heatmap：缺失 data 或 time 的记录被跳过" {
+  let no_time = mk_record("b", Some(mk_danmaku(@v3.DanmakuContent_Body::Text("t"), None)))
+  let no_data = mk_record("c", None)
+  let batch = batch_of([record_at("a", 1000U), no_time, no_data])
+  let report = heatmap_of(batch, @v3.HeatmapConfig::default())
+  assert_eq(report.input_count, 3U)
+  assert_eq(report.counted_count, 1U)
+  assert_eq(report.skipped_missing_time_count, 2U)
+  assert_eq(report.points.length(), 2)
+  assert_eq(sum_heatmap(report.points), 1U)
+}
+
+///|
+test "heatmap：全部缺失 time 且自动时长时返回空 points" {
+  let no_time = mk_record("a", Some(mk_danmaku(@v3.DanmakuContent_Body::Text("t"), None)))
+  let report = heatmap_of(batch_of([no_time]), @v3.HeatmapConfig::default())
+  assert_eq(report.points.length(), 0)
+  assert_eq(report.input_count, 1U)
+  assert_eq(report.skipped_missing_time_count, 1U)
+}
+
+///|
+test "heatmap：只有 position=0 时仍产生一个桶" {
+  let batch = batch_of([record_at("a", 0U)])
+  let report = heatmap_of(batch, @v3.HeatmapConfig::default())
+  assert_eq(report.video_duration_ms, 0U)
+  assert_eq(report.points.length(), 1)
+  assert_eq(report.points[0].time_ms, 0U)
+  assert_eq(report.points[0].count, 1U)
+}
+
+///|
+test "heatmap：显式 granularity=0 报错" {
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: Some(0U),
+    video_duration_ms: None,
+    max_buckets: None,
+  }
+  assert_eq(heatmap_error(batch_of([]), config), "INVALID_GRANULARITY")
+}
+
+///|
+test "heatmap：显式 video_duration_ms=0 报错" {
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: None,
+    video_duration_ms: Some(0U),
+    max_buckets: None,
+  }
+  assert_eq(heatmap_error(batch_of([]), config), "INVALID_VIDEO_DURATION")
+}
+
+///|
+test "heatmap：超过 max_buckets 报错" {
+  let batch = batch_of([record_at("a", 0U)])
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: Some(1U),
+    video_duration_ms: Some(10U),
+    max_buckets: Some(2U),
+  }
+  assert_eq(heatmap_error(batch, config), "TOO_MANY_BUCKETS")
+}
+
+///|
+test "heatmap：max_buckets 足够时正常输出" {
+  let batch = batch_of([record_at("a", 0U)])
+  let config : @v3.HeatmapConfig = {
+    granularity_ms: Some(1U),
+    video_duration_ms: Some(10U),
+    max_buckets: Some(11U),
+  }
+  let report = heatmap_of(batch, config)
+  assert_eq(report.points.length(), 11)
+}
+
+///|
+test "heatmap：find_peak 取并列最早桶" {
+  let batch = batch_of([
+    record_at("a", 0U),
+    record_at("b", 0U),
+    record_at("c", 1000U),
+    record_at("d", 1000U),
+  ])
+  let report = heatmap_of(batch, @v3.HeatmapConfig::default())
+  match find_peak(report.points) {
+    Some(peak) => {
+      assert_eq(peak.time_ms, 0U)
+      assert_eq(peak.count, 2U)
+    }
+    None => abort("expected peak")
+  }
+  assert_eq(find_peak([]), None)
+}
+
+///|
+test "content：空批次返回空列表" {
+  let report = stats_of(batch_of([]), @v3.ContentStatsConfig::default())
+  assert_eq(report.items.length(), 0)
+  assert_eq(report.input_count, 0U)
+  assert_eq(report.top_n, 10U)
+  assert_eq(report.min_count, 1U)
+}
+
+///|
+test "content：按原串精确计数并降序输出" {
+  let batch = batch_of([
+    record_text("a", "哈哈"),
+    record_text("b", "哈哈"),
+    record_text("c", "你好"),
+    record_text("d", "哈哈"),
+    record_text("e", "你好"),
+    record_text("f", "嗯"),
+  ])
+  let report = stats_of(batch, @v3.ContentStatsConfig::default())
+  assert_eq(report.items.length(), 3)
+  assert_eq(report.items[0].text, "哈哈")
+  assert_eq(report.items[0].count, 3U)
+  assert_eq(report.items[1].text, "你好")
+  assert_eq(report.items[1].count, 2U)
+  assert_eq(report.items[2].text, "嗯")
+  assert_eq(report.items[2].count, 1U)
+  assert_eq(report.distinct_content_count, 3U)
+  assert_eq(report.counted_count, 6U)
+}
+
+///|
+test "content：top_n 截断，min_count 过滤" {
+  let batch = batch_of([
+    record_text("a", "b"),
+    record_text("b", "a"),
+    record_text("c", "a"),
+    record_text("d", "b"),
+    record_text("e", "c"),
+  ])
+  let top1 : @v3.ContentStatsConfig = { top_n: Some(1U), min_count: None }
+  let report1 = stats_of(batch, top1)
+  assert_eq(report1.items.length(), 1)
+  assert_eq(report1.items[0].text, "b")
+  assert_eq(report1.items[0].count, 2U)
+
+  let repeated : @v3.ContentStatsConfig = { top_n: None, min_count: Some(2U) }
+  let report2 = stats_of(batch, repeated)
+  assert_eq(report2.items.length(), 2)
+  assert_eq(report2.items[0].text, "b")
+  assert_eq(report2.items[1].text, "a")
+  assert_eq(report2.distinct_content_count, 3U)
+}
+
+///|
+test "content：计数并列时按首次出现顺序" {
+  let batch = batch_of([
+    record_text("a", "后出现"),
+    record_text("b", "先出现"),
+    record_text("c", "先出现"),
+    record_text("d", "后出现"),
+  ])
+  let report = stats_of(batch, @v3.ContentStatsConfig::default())
+  assert_eq(report.items[0].text, "后出现")
+  assert_eq(report.items[1].text, "先出现")
+}
+
+///|
+test "content：跳过非文本、缺失内容与空串" {
+  let rich = mk_record(
+    "b",
+    Some(mk_danmaku(@v3.DanmakuContent_Body::RichText({ blocks: [] }), Some(0U))),
+  )
+  let native = mk_record(
+    "c",
+    Some(mk_danmaku(@v3.DanmakuContent_Body::Native(Bytes::from_array([0x01])), Some(0U))),
+  )
+  let not_set = mk_record("d", Some(mk_danmaku(@v3.DanmakuContent_Body::NotSet, Some(0U))))
+  let no_content = mk_record(
+    "e",
+    Some({
+      time: Some({ position_ms: 0U, duration_ms: None }),
+      author: None,
+      classification: None,
+      appearance: None,
+      content: None,
+      send_time: None,
+    }),
+  )
+  let no_data = mk_record("f", None)
+  let empty = record_text("g", "")
+  let batch = batch_of([record_text("a", "有效"), rich, native, not_set, no_content, no_data, empty])
+  let report = stats_of(batch, @v3.ContentStatsConfig::default())
+  assert_eq(report.input_count, 7U)
+  assert_eq(report.counted_count, 1U)
+  assert_eq(report.skipped_non_text_count, 3U)
+  assert_eq(report.skipped_missing_content_count, 2U)
+  assert_eq(report.skipped_empty_count, 1U)
+  assert_eq(report.items.length(), 1)
+  assert_eq(report.items[0].text, "有效")
+}
+
+///|
+test "content：无 time 的记录仍参与内容统计" {
+  let no_time = mk_record(
+    "a",
+    Some(mk_danmaku(@v3.DanmakuContent_Body::Text("无时间"), None)),
+  )
+  let report = stats_of(batch_of([no_time]), @v3.ContentStatsConfig::default())
+  assert_eq(report.items.length(), 1)
+  assert_eq(report.items[0].text, "无时间")
+}
+
+///|
+test "content：top_n 或 min_count 显式为 0 报错" {
+  let top_zero : @v3.ContentStatsConfig = { top_n: Some(0U), min_count: None }
+  assert_eq(stats_error(batch_of([]), top_zero), "INVALID_TOP_N")
+  let min_zero : @v3.ContentStatsConfig = { top_n: None, min_count: Some(0U) }
+  assert_eq(stats_error(batch_of([]), min_zero), "INVALID_MIN_COUNT")
+}
+
+///|
+test "content：空白串按原样计数" {
+  let batch = batch_of([record_text("a", " "), record_text("b", " "), record_text("c", "  ")])
+  let report = stats_of(batch, @v3.ContentStatsConfig::default())
+  assert_eq(report.items.length(), 2)
+  assert_eq(report.items[0].text, " ")
+  assert_eq(report.items[0].count, 2U)
+  assert_eq(report.items[1].text, "  ")
+  assert_eq(report.items[1].count, 1U)
+}
+
+///|
+test "field：空批次" {
+  let report = field_stats_of(batch_of([]), @v3.FieldStatsConfig::default())
+  assert_eq(report.input_count, 0U)
+  assert_eq(report.placements.length(), 0)
+  assert_eq(report.colors.length(), 0)
+  assert_eq(report.font_sizes.length(), 0)
+  assert_eq(report.tags.length(), 0)
+  assert_eq(report.authors.length(), 0)
+  assert_eq(report.platforms.length(), 0)
+  assert_eq(report.distinct_placement_count, 0U)
+  assert_eq(report.distinct_color_count, 0U)
+  assert_eq(report.distinct_size_count, 0U)
+  assert_eq(report.distinct_tag_count, 0U)
+  assert_eq(report.distinct_author_count, 0U)
+  assert_eq(report.distinct_platform_count, 0U)
+  assert_eq(report.top_n, 10U)
+  assert_eq(report.min_count, 1U)
+}
+
+///|
+test "field：位置、颜色、字号分布" {
+  let red = font(Some(25U), Some(0xFFFF0000U))
+  let green = font(Some(30U), Some(0xFF00FF00U))
+  let batch = batch_of([
+    record_meta("a", Some(appearance(@v3.Placement::PLACEMENT_TOP, Some(red))), None, None),
+    record_meta("b", Some(appearance(@v3.Placement::PLACEMENT_TOP, Some(red))), None, None),
+    record_meta("c", Some(appearance(@v3.Placement::PLACEMENT_BOTTOM, Some(green))), None, None),
+  ])
+  let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
+  assert_eq(report.placements.length(), 2)
+  assert_eq(report.placements[0].placement, @v3.Placement::PLACEMENT_TOP)
+  assert_eq(report.placements[0].count, 2U)
+  assert_eq(report.placements[1].placement, @v3.Placement::PLACEMENT_BOTTOM)
+  assert_eq(report.placements[1].count, 1U)
+  assert_eq(report.colors.length(), 2)
+  assert_eq(report.colors[0].color_argb, 0xFFFF0000U)
+  assert_eq(report.colors[0].count, 2U)
+  assert_eq(report.colors[1].color_argb, 0xFF00FF00U)
+  assert_eq(report.colors[1].count, 1U)
+  assert_eq(report.font_sizes.length(), 2)
+  assert_eq(report.font_sizes[0].size_px, 25U)
+  assert_eq(report.font_sizes[0].count, 2U)
+  assert_eq(report.font_sizes[1].size_px, 30U)
+  assert_eq(report.font_sizes[1].count, 1U)
+  assert_eq(report.distinct_placement_count, 2U)
+  assert_eq(report.distinct_color_count, 2U)
+  assert_eq(report.distinct_size_count, 2U)
+  assert_eq(report.missing_appearance_count, 0U)
+  assert_eq(report.missing_color_count, 0U)
+  assert_eq(report.missing_size_count, 0U)
+}
+
+///|
+test "field：标签分布与未标记计数" {
+  let batch = batch_of([
+    record_meta(
+      "a", None, None,
+      Some(@v3.Classification::{
+        tags: [@v3.Tag::TAG_ADVANCED, @v3.Tag::TAG_SUBTITLE],
+      }),
+    ),
+    record_meta(
+      "b", None, None,
+      Some(@v3.Classification::{ tags: [@v3.Tag::TAG_ADVANCED] }),
+    ),
+    record_meta("c", None, None, Some(@v3.Classification::{ tags: [] })),
+    record_meta("d", None, None, None),
+  ])
+  let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
+  assert_eq(report.tags.length(), 2)
+  assert_eq(report.tags[0].tag, @v3.Tag::TAG_ADVANCED)
+  assert_eq(report.tags[0].count, 2U)
+  assert_eq(report.tags[1].tag, @v3.Tag::TAG_SUBTITLE)
+  assert_eq(report.tags[1].count, 1U)
+  assert_eq(report.untagged_record_count, 2U)
+  assert_eq(report.distinct_tag_count, 2U)
+}
+
+///|
+test "field：作者 Top N 与缺失计数" {
+  let no_id : @v3.Author = { id: None }
+  let batch = batch_of([
+    record_meta("a", None, Some(author("bili", "u1")), None),
+    record_meta("b", None, Some(author("bili", "u1")), None),
+    record_meta("c", None, Some(author("bili", "u2")), None),
+    record_meta("d", None, Some(no_id), None),
+    record_meta("e", None, None, None),
+  ])
+  let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
+  assert_eq(report.authors.length(), 2)
+  assert_eq(report.authors[0].domain, "bili")
+  assert_eq(report.authors[0].id, "u1")
+  assert_eq(report.authors[0].count, 2U)
+  assert_eq(report.authors[1].id, "u2")
+  assert_eq(report.authors[1].count, 1U)
+  assert_eq(report.distinct_author_count, 2U)
+  assert_eq(report.missing_author_count, 2U)
+}
+
+///|
+test "field：平台分布按首个来源归属" {
+  let records = [
+    record_meta("a", None, None, None),
+    record_meta("b", None, None, None),
+    record_meta("c", None, None, None),
+    record_meta("d", None, None, None),
+  ]
+  let o1 : @v3.OriginRecord = {
+    id: "o1", platform: "bili", format: "bili.xml",
+    source_media: None, source_danmaku: None, source_author: None,
+    adapter_id: "dan_any.adapter.bili-xml", adapter_version: "0.1.0",
+    fidelity: None, imported_at_ms: None, extensions: [],
+  }
+  let o2 : @v3.OriginRecord = {
+    id: "o2", platform: "youku", format: "youku.json",
+    source_media: None, source_danmaku: None, source_author: None,
+    adapter_id: "dan_any.adapter.youku-json", adapter_version: "0.1.0",
+    fidelity: None, imported_at_ms: None, extensions: [],
+  }
+  let link_a : @v3.OriginLink = {
+    record_id: "a",
+    origins: [{ origin_id: "o1", locator: None, raw: None }],
+  }
+  let link_b : @v3.OriginLink = {
+    record_id: "b",
+    origins: [{ origin_id: "o1", locator: None, raw: None }],
+  }
+  let link_c : @v3.OriginLink = {
+    record_id: "c",
+    origins: [{ origin_id: "o2", locator: None, raw: None }],
+  }
+  let batch : @v3.ImportBatch = {
+    records,
+    origins: [o1, o2],
+    origin_links: [link_a, link_b, link_c],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+  }
+  let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
+  assert_eq(report.platforms.length(), 2)
+  assert_eq(report.platforms[0].platform, "bili")
+  assert_eq(report.platforms[0].count, 2U)
+  assert_eq(report.platforms[1].platform, "youku")
+  assert_eq(report.platforms[1].count, 1U)
+  assert_eq(report.distinct_platform_count, 2U)
+  assert_eq(report.missing_platform_count, 1U)
+}
+
+///|
+test "field：top_n 与 min_count 按组过滤，并列按首次出现" {
+  let batch = batch_of([
+    record_meta("a", Some(appearance(@v3.Placement::PLACEMENT_TOP, Some(font(None, Some(1U))))), Some(author("bili", "a")), None),
+    record_meta("b", Some(appearance(@v3.Placement::PLACEMENT_TOP, Some(font(None, Some(2U))))), Some(author("bili", "b")), None),
+    record_meta("c", Some(appearance(@v3.Placement::PLACEMENT_BOTTOM, Some(font(None, Some(1U))))), Some(author("bili", "a")), None),
+    record_meta("d", Some(appearance(@v3.Placement::PLACEMENT_BOTTOM, Some(font(None, Some(2U))))), Some(author("bili", "b")), None),
+    record_meta("e", None, Some(author("bili", "a")), None),
+    record_meta("f", None, Some(author("bili", "c")), None),
+  ])
+  let top_two : @v3.FieldStatsConfig = { top_n: Some(2U), min_count: None }
+  let report = field_stats_of(batch, top_two)
+  assert_eq(report.colors.length(), 2)
+  assert_eq(report.colors[0].color_argb, 1U)
+  assert_eq(report.colors[0].count, 2U)
+  assert_eq(report.colors[1].color_argb, 2U)
+  assert_eq(report.colors[1].count, 2U)
+  assert_eq(report.authors.length(), 2)
+  assert_eq(report.authors[0].id, "a")
+  assert_eq(report.authors[0].count, 3U)
+  assert_eq(report.authors[1].id, "b")
+  assert_eq(report.authors[1].count, 2U)
+  assert_eq(report.distinct_author_count, 3U)
+
+  let top_one : @v3.FieldStatsConfig = { top_n: Some(1U), min_count: None }
+  let report2 = field_stats_of(batch, top_one)
+  assert_eq(report2.colors.length(), 1)
+  assert_eq(report2.colors[0].color_argb, 1U)
+  assert_eq(report2.placements.length(), 1)
+  assert_eq(report2.placements[0].placement, @v3.Placement::PLACEMENT_TOP)
+
+  let repeated : @v3.FieldStatsConfig = { top_n: None, min_count: Some(2U) }
+  let report3 = field_stats_of(batch, repeated)
+  assert_eq(report3.authors.length(), 2)
+  assert_eq(report3.authors[0].id, "a")
+  assert_eq(report3.authors[1].id, "b")
+  assert_eq(report3.colors.length(), 2)
+}
+
+///|
+test "field：缺失外观与字体字段计数" {
+  let batch = batch_of([
+    record_meta("a", None, None, None),
+    record_meta("b", Some(appearance(@v3.Placement::PLACEMENT_TOP, None)), None, None),
+    record_meta(
+      "c",
+      Some(appearance(@v3.Placement::PLACEMENT_BOTTOM, Some(font(None, None)))),
+      None,
+      None,
+    ),
+  ])
+  let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
+  assert_eq(report.placements.length(), 2)
+  assert_eq(report.placements[0].placement, @v3.Placement::PLACEMENT_TOP)
+  assert_eq(report.placements[0].count, 1U)
+  assert_eq(report.placements[1].placement, @v3.Placement::PLACEMENT_BOTTOM)
+  assert_eq(report.placements[1].count, 1U)
+  assert_eq(report.colors.length(), 0)
+  assert_eq(report.font_sizes.length(), 0)
+  assert_eq(report.missing_appearance_count, 1U)
+  assert_eq(report.missing_color_count, 3U)
+  assert_eq(report.missing_size_count, 3U)
+}
+
+///|
+test "field：top_n 或 min_count 显式为 0 报错" {
+  let top_zero : @v3.FieldStatsConfig = { top_n: Some(0U), min_count: None }
+  assert_eq(field_stats_error(batch_of([]), top_zero), "INVALID_TOP_N")
+  let min_zero : @v3.FieldStatsConfig = { top_n: None, min_count: Some(0U) }
+  assert_eq(field_stats_error(batch_of([]), min_zero), "INVALID_MIN_COUNT")
+}

@@ -11,6 +11,7 @@
 - **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
+- **Analytics 插件**：时间轴热力图与弹幕内容计数（`plugins/analytics`）。
 - **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
 - **Detaolu 插件**：黑/白名单、时间窗相似聚类与代表记录，支持按权重过滤（`plugins/detaolu`）。
 - **权重公式插件**：从信号扩展按配置计算 0..1 权重（`plugins/weight-formula`）。

@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+import "dan_any/v3/appearance.proto";
+import "dan_any/v3/danmaku.proto";
+
+message HeatmapConfig {
+  optional uint32 granularity_ms = 1;
+  optional uint32 video_duration_ms = 2;
+  optional uint32 max_buckets = 3;
+}
+
+message HeatmapPoint {
+  uint32 time_ms = 1;
+  uint32 count = 2;
+}
+
+message HeatmapReport {
+  repeated HeatmapPoint points = 1;
+  uint32 input_count = 2;
+  uint32 counted_count = 3;
+  uint32 skipped_missing_time_count = 4;
+  uint32 skipped_out_of_range_count = 5;
+  uint32 granularity_ms = 6;
+  uint32 video_duration_ms = 7;
+  string algorithm_id = 8;
+  string algorithm_version = 9;
+}
+
+message ContentStatsConfig {
+  optional uint32 top_n = 1;
+  optional uint32 min_count = 2;
+}
+
+message ContentCount {
+  string text = 1;
+  uint32 count = 2;
+}
+
+message ContentStatsReport {
+  repeated ContentCount items = 1;
+  uint32 input_count = 2;
+  uint32 counted_count = 3;
+  uint32 skipped_missing_content_count = 4;
+  uint32 skipped_non_text_count = 5;
+  uint32 skipped_empty_count = 6;
+  uint32 distinct_content_count = 7;
+  uint32 top_n = 8;
+  uint32 min_count = 9;
+  string algorithm_id = 10;
+  string algorithm_version = 11;
+}
+
+message FieldStatsConfig {
+  optional uint32 top_n = 1;
+  optional uint32 min_count = 2;
+}
+
+message PlacementCount {
+  Placement placement = 1;
+  uint32 count = 2;
+}
+
+message ColorCount {
+  uint32 color_argb = 1;
+  uint32 count = 2;
+}
+
+message SizeCount {
+  uint32 size_px = 1;
+  uint32 count = 2;
+}
+
+message TagCount {
+  Tag tag = 1;
+  uint32 count = 2;
+}
+
+message AuthorCount {
+  string domain = 1;
+  string id = 2;
+  uint32 count = 3;
+}
+
+message PlatformCount {
+  string platform = 1;
+  uint32 count = 2;
+}
+
+message FieldStatsReport {
+  repeated PlacementCount placements = 1;
+  repeated ColorCount colors = 2;
+  repeated SizeCount font_sizes = 3;
+  repeated TagCount tags = 4;
+  repeated AuthorCount authors = 5;
+  repeated PlatformCount platforms = 6;
+  uint32 input_count = 7;
+  uint32 missing_appearance_count = 8;
+  uint32 missing_color_count = 9;
+  uint32 missing_size_count = 10;
+  uint32 untagged_record_count = 11;
+  uint32 missing_author_count = 12;
+  uint32 missing_platform_count = 13;
+  uint32 distinct_placement_count = 14;
+  uint32 distinct_color_count = 15;
+  uint32 distinct_size_count = 16;
+  uint32 distinct_tag_count = 17;
+  uint32 distinct_author_count = 18;
+  uint32 distinct_platform_count = 19;
+  uint32 top_n = 20;
+  uint32 min_count = 21;
+  string algorithm_id = 22;
+  string algorithm_version = 23;
+}

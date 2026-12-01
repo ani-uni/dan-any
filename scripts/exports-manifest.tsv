@@ -14,6 +14,7 @@ core/storage	ani-uni/dan-any/core/dan-any-core/src/storage
 core/time	ani-uni/dan-any/core/dan-any-core/src/time
 core/validation	ani-uni/dan-any/core/dan-any-core/src/validation
 # plugins
+plugins/analytics	ani-uni/dan-any/plugins/analytics/src/analytics
 plugins/curation	ani-uni/dan-any/plugins/curation/src/curation
 plugins/ad-offset	ani-uni/dan-any/plugins/ad-offset/src/ad_offset
 plugins/detaolu	ani-uni/dan-any/plugins/detaolu/src/detaolu

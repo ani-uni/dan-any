@@ -27,6 +27,7 @@
     "./core/storage": "./dist/exports/core/storage/index.js",
     "./core/time": "./dist/exports/core/time/index.js",
     "./core/validation": "./dist/exports/core/validation/index.js",
+    "./plugins/analytics": "./dist/exports/plugins/analytics/index.js",
     "./plugins/curation": "./dist/exports/plugins/curation/index.js",
     "./plugins/ad-offset": "./dist/exports/plugins/ad-offset/index.js",
     "./plugins/detaolu": "./dist/exports/plugins/detaolu/index.js",
