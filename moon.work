@@ -4,6 +4,7 @@ members = [
   "core/dan-any-core",
   "core/dan-any-converter",
   "plugins/curation",
+  "plugins/ad-offset",
   "bindings/abi",
   "bindings/wasm",
   "bindings/wasm-gc",
