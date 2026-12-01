@@ -12,19 +12,10 @@ case "$MODE" in
   *) echo "usage: $0 [--dry-run|--yes]" >&2; exit 2 ;;
 esac
 
-MODULES="
-generated/dan-any-proto
-core/dan-any-core
-utils/adapter-common
-adapters/bili/common
-adapters/bili/xml
-adapters/bili/pb
-adapters/danuni/common
-adapters/danuni/v2-json
-adapters/danuni/v2-pb
-adapters/danuni/v3-bundle
-cli
-"
+MODULES=$(grep -oE '^  "[^"]+"' moon.work | cut -d'"' -f2 | grep -v '^vendor/' | grep -v '^bindings/' | grep -v '^cli$' | grep -v '^adapters/all$')
+MODULES="$MODULES
+adapters/all
+cli"
 
 for m in $MODULES; do
   echo "== publish $m =="

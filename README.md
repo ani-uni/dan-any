@@ -13,7 +13,7 @@
 - **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 
 支持的平台与格式见 `adapters/`（每个 `adapters/<platform>/<carrier>` 为独立模块）；
-第三方 adapter 参考 `templates/adapter-package/`。
+CLI 静态链接 `adapters/all` 中的全体内置 adapter。第三方 adapter 参考 `templates/adapter-package/`。
 
 ## CLI
 

@@ -9,6 +9,8 @@ fail=0
 count=0
 for mod in adapters/*/*/moon.mod; do
   [ -f "$mod" ] || continue
+  # adapters/all 是汇总注册表，必须依赖全体 adapter（不是单平台适配器）
+  [ "$mod" = "adapters/all/moon.mod" ] && continue
   count=$((count + 1))
   dir=$(dirname "$mod")
   platform=$(echo "$dir" | cut -d/ -f2)

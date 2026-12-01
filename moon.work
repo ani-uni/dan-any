@@ -1,4 +1,5 @@
 members = [
+  "adapters/all",
   "generated/dan-any-proto",
   "core/dan-any-core",
   "core/dan-any-converter",

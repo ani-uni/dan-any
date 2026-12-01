@@ -4,9 +4,9 @@ version = "0.1.0"
 
 readme = ""
 
-repository = ""
+repository = "https://github.com/ani-uni/dan-any"
 
-license = ""
+license = "LGPL-3.0-or-later"
 
 keywords = [ ]
 

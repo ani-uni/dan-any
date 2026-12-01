@@ -12,47 +12,12 @@ pub(all) suberror CliError {
   Import(String)
 }
 
-///| 全部内置 adapter 注册表（静态链接）
+///| 全部内置 adapter 注册表（静态链接 adapters/all 模块）
 fn make_registry() -> @adapter_api.Registry {
-  let reg = @adapter_api.Registry::new()
-  reg.register(@bili_xml.BiliXmlAdapter::new())
-  reg.register(@bili_pb.BiliPbAdapter::new())
-  reg.register(@danuni_json.DanuniV2JsonAdapter::new())
-  reg.register(@danuni_pb.DanuniV2PbAdapter::new())
-  reg.register(@danuni_bundle.DanuniV3BundleAdapter::new())
-  reg.register_transformer(@bili_xml.BiliXmlTransformer::new())
-  reg.register_transformer(@bili_pb.BiliPbTransformer::new())
-  reg.register_transformer(@danuni_json.DanuniV2JsonTransformer::new())
-  reg.register_transformer(@danuni_pb.DanuniV2PbTransformer::new())
-  reg.register_transformer(@danuni_bundle.DanuniV3BundleTransformer::new())
-  reg
+  @all.make_registry()
 }
 
-///| 解析 --key value / -o value 参数
-fn parse_options(args : Array[String], start : Int) -> Map[String, String] raise CliError {
-  let opts : Map[String, String] = Map([])
-  let mut i = start
-  while i < args.length() {
-    let a = args[i]
-    if a.has_prefix("--") || (a.has_prefix("-") && a.length() == 2) {
-      if i + 1 >= args.length() {
-        raise CliError::Usage("缺少 \{a} 的值")
-      }
-      let key = if a.has_prefix("--") {
-        a[2:].to_owned()
-      } else {
-        a[1:].to_owned()
-      }
-      opts[key] = args[i + 1]
-      i += 2
-    } else {
-      raise CliError::Usage("未知参数: \{a}")
-    }
-  }
-  opts
-}
-
-///|
+///| codec 枚举 → 名称（detect JSON）
 fn codec_name(c : @parser.Codec) -> String {
   match c {
     @parser.CODEC_GZIP => "gzip"
@@ -64,7 +29,7 @@ fn codec_name(c : @parser.Codec) -> String {
   }
 }
 
-///|
+///| 名称 → codec 枚举
 fn codec_from_name(s : String?) -> @parser.Codec {
   match s {
     Some("gzip") => @parser.CODEC_GZIP
@@ -123,17 +88,6 @@ fn write_output(path : String?, bytes : Bytes) -> Unit raise CliError {
   println(@crypto.bytes_to_hex_string(bytes))
 }
 
-///|
-fn usage() -> Unit {
-  println("usage: dan-any <detect|import|export> <file> [options]")
-  println("  detect <file> [--platform X] [--adapter ID] [--codec gzip|zlib|deflate|brotli|none] [--slow]")
-  println("  import <file> [--platform X] [--adapter ID] [--codec C] [-o out.binpb]")
-  println("  export <in.binpb> [--adapter ID|auto] [-o out.file]")
-  println("  convert <file> --to ADAPTER [--from auto|platform:<p>|group:id1,id2|ID] [--platform X] [--codec C] [-o out.file]")
-  println("    输入选择：auto=全量检测；platform:<p>=平台内检测；group:id1,id2=组内检测（逗号分隔，无空格）；ID=直接指定")
-  println("    --to 支持 adapter id / transformer id / 裸 slug")
-}
-
 ///| parse_for 的错误归一
 fn parse_for_safe(
   bytes : Bytes,
@@ -167,15 +121,100 @@ fn import_parsed_safe(parsed : @parser.ParsedInput) -> @v3.ImportBatch raise Cli
   }
 }
 
+///| 内置命令定义（clap 子命令：detect/import/export/convert）
+fn parser() -> @clap.Parser {
+  @clap.Parser::new(subcmds={
+    "detect": @clap.SubCommand::new(
+      args={
+        "platform": @clap.Arg::named(short='p', help="平台提示"),
+        "adapter": @clap.Arg::named(short='a', help="adapter id"),
+        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
+        "slow": @clap.Arg::flag(short='s', help="允许慢速全量检测"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+      },
+      help="按文件识别格式",
+    ),
+    "import": @clap.SubCommand::new(
+      args={
+        "platform": @clap.Arg::named(short='p', help="平台提示"),
+        "adapter": @clap.Arg::named(short='a', help="输入 adapter id（缺省 auto）"),
+        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
+        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+      },
+      help="导入为 ImportBatch",
+    ),
+    "export": @clap.SubCommand::new(
+      args={
+        "adapter": @clap.Arg::named(short='a', help="输出 adapter id（缺省 auto）"),
+        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="ImportBatch 文件"),
+      },
+      help="导出目标格式",
+    ),
+    "convert": @clap.SubCommand::new(
+      args={
+        "to": @clap.Arg::named(short='t', help="输出 adapter id（必填）"),
+        "from": @clap.Arg::named(short='f', help="auto|platform:<p>|group:id1,id2|ID"),
+        "platform": @clap.Arg::named(short='p', help="平台提示"),
+        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
+        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+      },
+      help="文件直接转换为目标格式",
+    ),
+  })
+}
+
+///| 从 clap 子命令取值构造旧的 opts（供现有命令实现复用）
+fn opts_of(value : @clap.SimpleValue, slow : Bool) -> Map[String, String] raise @clap.ParserError {
+  let opts : Map[String, String] = Map([])
+  for key in ["adapter", "to", "from", "platform", "codec", "output"] {
+    match value.get_option(key) {
+      Some(v) => opts[key] = v
+      None => ()
+    }
+  }
+  if slow {
+    opts["slow"] = "true"
+  }
+  match value.get_option("output") {
+    Some(v) => opts["o"] = v
+    None => ()
+  }
+  opts
+}
+
 ///| 运行命令（返回退出码）
 fn run(args : Array[String]) -> Int32 raise CliError {
-  if args.length() < 3 {
-    usage()
-    return EXIT_USAGE
+  let p = parser()
+  let value = @clap.SimpleValue::new(p.prog)
+  let help = try p.parse(value, args[1:]) catch {
+    e => raise CliError::Usage(@clap.ParserError::to_string(e))
   }
-  let cmd = args[1]
-  let path = args[2]
-  let opts = parse_options(args, 3)
+  match help {
+    Some(msg) => {
+      println(msg)
+      return 0
+    }
+    None => ()
+  }
+  let sub = match value.subcmd {
+    Some(s) => s
+    None => raise CliError::Usage("缺少子命令: detect|import|export|convert")
+  }
+  let cmd = sub.name
+  let slow = match sub.get_flag("slow") {
+    Some(v) => v
+    None => false
+  }
+  let opts : Map[String, String] = try opts_of(sub, slow) catch {
+    e => raise CliError::Usage(@clap.ParserError::to_string(e))
+  }
+  let file_values = try sub.get_positional() catch {
+    e => raise CliError::Usage(@clap.ParserError::to_string(e))
+  }
+  let path = if file_values.length() > 0 { file_values[0] } else { "" }
   match cmd {
     "detect" => {
       let bytes = try @fs.read_file_to_bytes(path) catch {
@@ -282,7 +321,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       EXIT_USAGE - 2
     }
     _ => {
-      usage()
+      println("unknown subcommand")
       EXIT_USAGE
     }
   }
