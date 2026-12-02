@@ -71,15 +71,26 @@ import { createClient } from "@dan-uni/dan-any";
 import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
 
 const client = createClient();
-client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
-const batch = await client.importBatch(file, "dan_any.adapter.bili-xml"); // File.name 自动进入 sourceHint
+// registerComponentModule 返回可直接用的注册元数据（detect/import/export 各自独立 handler）；
+// systemHint 由 File.name 自动进入，无需手工传 filename。
+const biliReg = client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
+const batch = await client.importBatch(file, "dan_any.adapter.bili-xml", {
+  adapters: [biliReg], // 提供 registrations 后走统一解析器，contentType/codecHint 才会生效
+});
 ```
+
+`registerComponentModule` 按 role 分出独立组件 key（import=`id`、detect=`id:detect`、export=transformer id），
+返回的 `AdapterRegistrationInit` 含正确 `platform`/`carrier`/能力标志，可直接用于 `convert`/`exportBatch`/`importBatch`。
+旧版"用同一 handler 处理 import/detect/export"的行为已移除（会把 detect/export 误分发为 import）。
 
 `detect` / `importBatch` / `convert` 均为异步（返回 Promise，因为读 `File`/`Blob` 字节是异步的）；
 两个包的调用方式一致。
 
 `convert` 走 ABI `OP_CONVERT`（MoonBit core 内完成识别/导入/导出），adapter 由调用方通过
-`options.adapters` 显式注入；`./adapters/all` 子路径提供全体内置 adapter 的显式注册表。
+`options.adapters` 显式注入；`client.detect()` / `client.importBatch()` 传入 `options.adapters`
+后也走统一解析器（服从 detectOptions），否则兼容旧的全局组件广播/直调路径。
+`./adapters/all` 子路径只是"该包在发行版本中包含全体 adapter"的可用性标记，**不导出注册表数组**；
+注册表需由宿主按子路径 `registerComponentModule` 后收集返回的元数据自行构建。
 
 ### 插件调用
 

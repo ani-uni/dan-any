@@ -21,9 +21,11 @@ PLUGIN_METHODS = {
     "dan_any.plugin.detaolu": {
         "run": ("DetaoluConfig", "DetaoluReport", "detaolu"),
         "strict_deduplicate": ("DetaoluConfig", "DetaoluReport", "detaolu"),
-        "dedupe": ("DetaoluConfig", "DetaoluReport", "detaolu"),
-        "merge": ("DetaoluConfig", "DetaoluReport", "detaolu"),
-        "similar": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+        # dedupe/merge/similar 只产出 batch，不产出 report（见 plugins/detaolu run_plugin）。
+        # report 为空字符串表示该方法无 report，调用方应用 pluginCall 取 response.batch。
+        "dedupe": ("DetaoluConfig", "", "detaolu"),
+        "merge": ("DetaoluConfig", "", "detaolu"),
+        "similar": ("DetaoluConfig", "", "detaolu"),
     },
     "dan_any.plugin.weight-formula": {"apply": ("WeightFormulaConfig", "WeightFormulaReport", "weight_formula")},
     "dan_any.plugin.analytics": {
@@ -194,6 +196,14 @@ export function callPlugin<C extends Message, R extends Message>(
     batch,
     createdAtMs,
   );
+  // 该 method 不产出 report 时（如 detaolu 的 dedupe/merge/similar）显式报错，
+  // 避免 fromBinary 把空字节解成全零 report 造成"处理成功"的假象；
+  // 这类方法应使用 pluginCall 读取 response.batch。
+  if (response.report.length === 0) {{
+    throw new Error(
+      `dan-any 插件 ${{pluginId}}.${{method}} 未产出 report；请改用 pluginCall 读取 response.batch`,
+    );
+  }}
   return fromBinary(reportSchema, response.report) as R;
 }}
 

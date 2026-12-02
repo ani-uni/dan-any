@@ -151,6 +151,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
           op: Op.DETECT,
           inputBytes: bytes,
           detectOptions: buildDetectOptions(options, filename),
+          adapterRegistrations: (options?.adapters ?? []).map(buildRegistration),
         }),
       );
       const resp = statusOf(transport.process(request));
@@ -165,6 +166,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
           inputBytes: bytes,
           adapterId,
           detectOptions: buildDetectOptions(options, filename),
+          adapterRegistrations: (options?.adapters ?? []).map(buildRegistration),
         }),
       );
       const resp = statusOf(transport.process(request));
@@ -243,18 +245,59 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       transport.registerComponent(id, handler);
     },
     registerComponentModule(id, component) {
-      transport.registerComponent(id, (payload) => {
+      // ABI 帧：u32_be(id_len) + id + input。detect/import/export 共用此帧，
+      // 但 payload 里没有 op 标记，旧实现"import 优先"会把 detect/export 误分发。
+      // 这里按 role 注册到互不冲突的 key，彻底消除误分发。
+      const unframe = (payload: Uint8Array): Uint8Array => {
         const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
         const idLen = view.getUint32(0, false);
-        const input = payload.subarray(4 + idLen);
-        if (component.component_import) return component.component_import(input);
-        if (component.component_export) return component.component_export(input);
-        if (component.component_detect) {
-          const hit = component.component_detect(input);
-          return new Uint8Array([hit]);
+        return payload.subarray(4 + idLen);
+      };
+      const importId = id;
+      const detectId = `${id}:detect`;
+      const transformerId = id.startsWith("dan_any.adapter.")
+        ? `dan_any.transformer.${id.slice("dan_any.adapter.".length)}`
+        : `dan_any.transformer.${id}`;
+
+      if (component.component_import) {
+        transport.registerComponent(importId, (payload) => component.component_import!(unframe(payload)));
+      }
+      if (component.component_detect) {
+        transport.registerComponent(detectId, (payload) => {
+          const hit = component.component_detect!(unframe(payload));
+          return new Uint8Array([hit ? 1 : 0]);
+        });
+      }
+      if (component.component_export) {
+        transport.registerComponent(transformerId, (payload) => component.component_export!(unframe(payload)));
+      }
+
+      // component_info() 返回 "id|platform|carrier"，用于填充必须的注册元数据。
+      let platform = "";
+      let carrier = "";
+      if (component.component_info) {
+        try {
+          const parts = new TextDecoder().decode(component.component_info()).split("|");
+          if (parts.length >= 3) {
+            platform = parts[1];
+            carrier = parts[2];
+          }
+        } catch {
+          // component_info 解析失败不影响注册；调用方仍可覆盖 platform/carrier。
         }
-        return undefined;
-      });
+      }
+
+      return {
+        id,
+        componentId: importId,
+        detectComponentId: component.component_detect ? detectId : "",
+        exportComponentId: component.component_export ? transformerId : "",
+        platform,
+        carrier,
+        canDetect: !!component.component_detect,
+        canImport: !!component.component_import,
+        canExport: !!component.component_export,
+      };
     },
     registerPluginModule(id, module) {
       if (!module.component_call) {

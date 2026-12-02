@@ -32,6 +32,8 @@ export interface DetectOptionsInit {
   contentType?: string;
   contentEncoding?: string;
   allowSlow?: boolean;
+  /** 宿主注入的 adapter 描述；detect/importBatch 提供时走注册表 + 统一解析器。 */
+  adapters?: AdapterRegistrationInit[];
 }
 
 export interface ImportOptionsInit extends DetectOptionsInit {}
@@ -93,7 +95,17 @@ export interface DanAnyClient {
     options?: { createdAtMs?: bigint },
   ): PluginResponse;
   registerAdapterComponent(id: string, handler: ComponentHandler): void;
-  registerComponentModule(id: string, component: ComponentModule): void;
+  /**
+   * 注册适配器组件模块。按 role 自动分出三个独立 handler：
+   * - import → `id`
+   * - detect → `${id}:detect`（需 component_detect）
+   * - export → transformer id（由 adapter id 推导，需 component_export）
+   *
+   * 返回可直接放入 `options.adapters` / `exportBatch(..., adapters)` 的注册元数据，
+   * 其 `detectComponentId` / `exportComponentId` 已指向上述 key；`platform` / `carrier`
+   * 从 `component_info()` 解析，调用方可按需覆盖。
+   */
+  registerComponentModule(id: string, component: ComponentModule): AdapterRegistrationInit;
   /** 注册插件组件（component_call 收到已解包的 PluginRequest 二进制）。 */
   registerPluginModule(id: string, module: ComponentModule): void;
 }

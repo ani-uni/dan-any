@@ -203,9 +203,20 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
     }
     @abiv1.OP_DETECT => {
       // 统一解析器模式①②：DetectOptions 决定仅文件/平台收窄/指定解析器。
-      // 主包不内置 adapter：宿主通过 register_component 注入组件调用器，
-      // 这里把输入字节广播给所有已注册组件，收集各自 detect 结果。
-      let detected = detect_via_components(req.input_bytes, req.detect_options)
+      // 带 adapter_registrations 时走注册表 + core parser（与 OP_CONVERT 一致），
+      // 服从 detect_options 与 can_detect 门槛；不再向所有组件广播裸字节
+      // （裸广播会误触 import handler，且完全忽略 hints）。
+      // 无 registrations 时回退旧的全局组件广播，兼容 dan_any_detect 语义导出。
+      let detected = if req.adapter_registrations.length() > 0 {
+        let registry = registry_for_request(req)
+        let options = match req.detect_options {
+          Some(o) => o
+          None => @parserproto.DetectOptions::DetectOptions()
+        }
+        @parser.detect_all(req.input_bytes, registry, options)
+      } else {
+        detect_via_components(req.input_bytes, req.detect_options)
+      }
       let buf : @buffer.Buffer = Buffer()
       let wr : Result[Unit, Error] = try Ok(detected.write(buf)) catch { e => Err(e) }
       match wr {
@@ -228,18 +239,47 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         Some(id) => id
         None => return error_response(STATUS_INTERNAL, "OP_PARSE_IMPORT 需要 adapter_id")
       }
-      // 组件外置：组件调用器接收 input_bytes，返回 ImportBatch 编码
-      let payload = encode_component_request(req.input_bytes, adapter_id, req.detect_options)
-      let batch_bytes = match component_call(adapter_id, payload) {
-        Some(b) => b
-        None => return error_response(STATUS_UNSUPPORTED_OP, "adapter 组件未注册: \{adapter_id}")
+      let options = match req.detect_options {
+        Some(o) => o
+        None => @parserproto.DetectOptions::DetectOptions()
       }
-      let batch = match decode_batch(batch_bytes) {
-        Ok(b) => b
-        Err(_) => return error_response(STATUS_BATCH_DECODE, "component returned invalid ImportBatch")
+      // deduped：带注册信息时走统一解析器（import_parsed 内部已做导入期无重复约束
+      // 并内嵌原始字节附件）；无注册信息时回退组件直调，需在这里补做 dedupe。
+      let deduped = if req.adapter_registrations.length() > 0 {
+        // 带注册信息：走统一解析器 parse_for + import_parsed，
+        // source_hint（filename/content_type）/codec_hint 生效，且用 adapter.detect 校验格式。
+        let registry = registry_for_request(req)
+        let ts = match req.created_at_ms {
+          Some(v) => v.reinterpret_as_int64()
+          None => 0L
+        }
+        let idp = @identity.DeterministicRecordIdProvider::new(ts)
+        let parsed = match @parser.parse_for(req.input_bytes, adapter_id, registry, options) {
+          Ok(p) => p
+          Err(e) => return convert_response_error(e)
+        }
+        let imported : Result[@v3.ImportBatch, String] = try @parser.import_parsed(parsed, registry, idp) catch {
+          e => Err(e.to_string())
+        }
+        match imported {
+          Ok(b) => b
+          Err(e) => return convert_response_error(e)
+        }
+      } else {
+        // 回退：组件调用器接收 input_bytes，返回 ImportBatch 编码（兼容 dan_any_import 语义导出）。
+        let payload = encode_component_request(req.input_bytes, adapter_id, req.detect_options)
+        let batch_bytes = match component_call(adapter_id, payload) {
+          Some(b) => b
+          None => return error_response(STATUS_UNSUPPORTED_OP, "adapter 组件未注册: \{adapter_id}")
+        }
+        let batch = match decode_batch(batch_bytes) {
+          Ok(b) => b
+          Err(_) => return error_response(STATUS_BATCH_DECODE, "component returned invalid ImportBatch")
+        }
+        // 导入期自动无重复约束（namespace = adapter_id）
+        let (d, _) = @processing.import_dedupe(batch)
+        d
       }
-      // 与 parser.import_parsed 一致：导入期自动无重复约束（namespace = adapter_id）
-      let (deduped, _) = @processing.import_dedupe(batch)
       match encode_batch(deduped) {
         Some(bytes) => {
           status: STATUS_OK,

@@ -142,20 +142,27 @@ pub fn adapters_from_hint(
     return []
   }
   let extension_carriers : Array[String] = []
-  for suffix in [".xml", ".json", ".ass", ".pb", ".binpb", ".protobuf", ".db", ".sqlite"] {
-    if name.contains(suffix) {
-      if suffix == ".xml" {
-        extension_carriers.push("xml")
-      } else if suffix == ".json" {
-        extension_carriers.push("json")
-      } else if suffix == ".ass" {
-        extension_carriers.push("ass")
-      } else if suffix == ".db" || suffix == ".sqlite" {
-        extension_carriers.push("sqlite")
-      } else {
-        extension_carriers.push("pb")
-        extension_carriers.push("binpb")
-      }
+  // 同时识别扩展名（.xml/.json）与 MIME 形态（application/xml、text/json、
+  // application/x-sqlite3 等），否则浏览器 File.type 永远无法用于收窄。
+  let carrier_tokens : Array[(String, String)] = [
+    (".xml", "xml"), ("xml", "xml"),
+    (".json", "json"), ("json", "json"),
+    (".ass", "ass"), ("ass", "ass"),
+    (".db", "sqlite"), (".sqlite", "sqlite"), ("sqlite", "sqlite"),
+    (".pb", "pb"), (".binpb", "binpb"), (".protobuf", "pb"),
+  ]
+  for (token, carrier) in carrier_tokens {
+    // 扩展名需带点匹配（避免 "nojsonfile" 误命中）；MIME 用子串即可。
+    let matched = if token.has_prefix(".") {
+      name.contains(token)
+    } else {
+      // 仅当 token 作为 MIME 子类型/类型出现（被 / ; 空格 包围）才算命中，
+      // 避免文件名 "bili-pb.xml" 里的 "pb" 把 carrier 误判为 pb。
+      name.contains("/\{token}") || name.contains("/\{token};") ||
+      name.contains(" \{token}/") || name.contains(";\{token}")
+    }
+    if matched && !extension_carriers.contains(carrier) {
+      extension_carriers.push(carrier)
     }
   }
   let out : Array[String] = []
@@ -285,7 +292,10 @@ fn detect_candidates(
     None => false
   }
   let hinted = adapters_from_hint(options.source_hint, registry)
-  let ids = if has_hint {
+  // 提示未命中任何 adapter（如未知扩展名 data.dat、或仅 content_type 而无文件名）时
+  // 不收窄：否则 has_hint=true 且 hinted=[] 会让候选恒空，调用方无从降级。
+  // 由 magic_carriers 与 adapter.detect 兜底做真实判定。
+  let ids = if has_hint && hinted.length() > 0 {
     adapter_ids.filter(id => hinted.contains(id))
   } else {
     adapter_ids

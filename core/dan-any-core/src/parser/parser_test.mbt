@@ -228,7 +228,10 @@ test "错误路径：未注册 adapter / detect 未命中 / 解压失败" {
 }
 
 ///|
-test "文件名提示收窄：扩展名 .json 只保留 json 载体" {
+/// 提示无法匹配任何已注册 adapter 时不收窄（回退全量扫描），由 magic/detect 兜底。
+/// 旧行为会在 has_hint=true 且 hinted=[] 时把候选清空，导致
+/// "data.dat" 这类未知扩展名文件恒检测失败。
+test "文件名提示无法匹配时回退全量扫描而非清空候选" {
   let bytes = bytes_of("MAGIC:BILI hello")
   let hint : @parserproto.SourceHint = {
     filename: Some("a.json"),
@@ -244,6 +247,32 @@ test "文件名提示收窄：扩展名 .json 只保留 json 载体" {
     allow_slow: Some(true),
   }
   let result = detect_all(bytes, make_registry(), options)
+  // registry 中无 json adapter → 提示无法命中 → 回退全量 → bili-xml 命中
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.bili-xml")
+}
+
+///|
+test "MIME content_type 提示可收窄到 json 载体" {
+  let bytes = bytes_of("MAGIC:BILI hello")
+  let hint : @parserproto.SourceHint = {
+    filename: None,
+    url: None,
+    content_type: Some("application/json"),
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let reg = make_registry()
+  reg.register(TestAdapter::new("dan_any.adapter.test-json", "test", "json", "MAGIC:JSON"))
+  let result = detect_all(bytes, reg, options)
+  // application/json 命中 json carrier，但内容是 BILI → magic 不收窄（纯文本），
+  // json adapter detect 不命中 → 0 候选；验证 MIME 确实被用于收窄（bili-xml 被排除）。
   assert_eq(result.candidates.length(), 0)
 }
 

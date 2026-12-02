@@ -68,8 +68,8 @@ pub fn select_input_adapter(
 ) -> @parserproto.FormatCandidate raise ConvertError {
   match selection {
     InputAdapterSelection::Auto => {
-      let opts : @parserproto.DetectOptions = { ..options, platform_hint: None }
-      first_candidate(@parser.detect_all(bytes, registry, opts))
+      // 尊重调用方在 detect_options 中显式给出的 platform_hint；未给出时全量扫描。
+      first_candidate(@parser.detect_all(bytes, registry, options))
     }
     InputAdapterSelection::PlatformAuto(platform) => {
       let opts : @parserproto.DetectOptions = { ..options, platform_hint: Some(platform) }
