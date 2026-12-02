@@ -76,15 +76,16 @@ def has_export(npm_path):
 def adapter_ts(npm_path, up, has_export_cap):
     export_fn = (
         '/** 导出：ImportBatch protobuf 二进制 → 目标格式字节。 */\n'
-        'export function exportBatch(batch: Uint8Array | ArrayBuffer): Uint8Array {{\n'
+        'export function exportBatch(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
         '  const bytes = batch instanceof ArrayBuffer ? new Uint8Array(batch) : batch;\n'
         '  return mb.component_export(bytes) as Uint8Array;\n'
-        '}}\n\n'
+        '}\n\n'
     ) if has_export_cap else ""
     component_export = "  component_export: mb.component_export as (b: Uint8Array) => Uint8Array,\n" if has_export_cap else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
 import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
-import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
+import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
+import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
 
@@ -93,21 +94,19 @@ export function info(): string {{
   return new TextDecoder().decode(mb.component_info() as Uint8Array);
 }}
 
-/** 检测（需已解压字节）。 */
-export function detect(input: Uint8Array | ArrayBuffer | string): boolean {{
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input)
-    : input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+/** 检测：接受任一原生输入（string / JSON / Uint8Array / ArrayBuffer / BufferLike / File）。 */
+export async function detect(input: BinaryInput): Promise<boolean> {{
+  const {{ bytes }} = await normalizeInput(input);
   return (mb.component_detect(bytes) as number) !== 0;
 }}
 
-/** 导入：原始字节 → ImportBatch protobuf 二进制。 */
-export function importBatch(input: Uint8Array | ArrayBuffer | string): Uint8Array {{
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input)
-    : input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。 */
+export async function importBatch(input: BinaryInput): Promise<Uint8Array> {{
+  const {{ bytes }} = await normalizeInput(input);
   return mb.component_import(bytes) as Uint8Array;
 }}
 
-{export_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule。 */
+{export_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,

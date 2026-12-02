@@ -9,7 +9,7 @@ dan-any v3 的 WebAssembly 绑定。用标准 `WebAssembly.instantiate` 初始�
 import { initDanAny } from "@ani-uni/dan-any";
 
 const client = await initDanAny(fetch(wasmUrl));
-const client2 = await initDanAny("/path/to/dan-any.wasm"); // Node：文件路径
+// 也接受 ArrayBuffer / Uint8Array / Promise<BufferSource|Response>；不读文件路径。
 ```
 
 底层为线性内存 ABI v1（7 个标量导出）：

@@ -13,16 +13,11 @@ export interface WasmSource {
   bufferSource: BufferSource;
 }
 
-/** 把多种来源统一为 BufferSource。 */
+/** 把多种来源统一为 BufferSource（只接受数据本体，不把 string 当文件路径）。 */
 async function toBufferSource(
-  source: BufferSource | Response | Promise<BufferSource | Response> | string,
+  source: BufferSource | Response | Promise<BufferSource | Response>,
 ): Promise<BufferSource> {
   const resolved = await source;
-  if (typeof resolved === "string") {
-    const { readFile } = await import("node:fs/promises");
-    const bytes = await readFile(resolved);
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  }
   if (typeof Response !== "undefined" && resolved instanceof Response) {
     return await resolved.arrayBuffer();
   }
@@ -31,7 +26,7 @@ async function toBufferSource(
 
 /** 初始化 WASM 模块。返回与 JS 版等效的 DanAnyClient。 */
 export async function initDanAny(
-  source: BufferSource | Response | Promise<BufferSource | Response> | string,
+  source: BufferSource | Response | Promise<BufferSource | Response>,
 ): Promise<DanAnyClient> {
   const bufferSource = await toBufferSource(source);
   const { instance } = await WebAssembly.instantiate(bufferSource, {});

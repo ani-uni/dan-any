@@ -72,8 +72,11 @@ import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
 
 const client = createClient();
 client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
-const batch = client.importBatch(file, "dan_any.adapter.bili-xml", { filename: file.name });
+const batch = await client.importBatch(file, "dan_any.adapter.bili-xml"); // File.name 自动进入 sourceHint
 ```
+
+`detect` / `importBatch` / `convert` 均为异步（返回 Promise，因为读 `File`/`Blob` 字节是异步的）；
+两个包的调用方式一致。
 
 `convert` 走 ABI `OP_CONVERT`（MoonBit core 内完成识别/导入/导出），adapter 由调用方通过
 `options.adapters` 显式注入；`./adapters/all` 子路径提供全体内置 adapter 的显式注册表。
@@ -111,7 +114,7 @@ const report = callPlugin(
 
 ```js
 import { initDanAny } from "@ani-uni/dan-any";
-const client = await initDanAny(fetch(wasmUrl)); // 唯一差异：初始化是异步的
+const client = await initDanAny(fetch(wasmUrl)); // 初始化接受数据本体（Response/ArrayBuffer/Uint8Array），不读文件路径
 ```
 
 初始化后 API 与 JS 版完全等效。WASM 线性内存后端不提供执行中回调宿主组件的能力，

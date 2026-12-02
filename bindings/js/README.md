@@ -11,7 +11,7 @@ import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
 
 const client = createClient();
 client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
-const batch = client.importBatch(input, "dan_any.adapter.bili-xml");
+const batch = await client.importBatch(input, "dan_any.adapter.bili-xml"); // 异步；File.name 自动进入 sourceHint
 const out = client.exportBatch(batch, "dan_any.transformer.bili-xml", [
   {
     id: "dan_any.adapter.bili-xml",
@@ -24,7 +24,7 @@ const out = client.exportBatch(batch, "dan_any.transformer.bili-xml", [
 ```
 
 主入口提供：`abiVersion` / `process`（底层 Request→Response 二进制）、`detect` /
-`importBatch` / `exportBatch` / `convert` / `validate` / `dedupe` / `merge` / `similar` /
+`importBatch` / `convert`（三者异步，支持原生 `File`/`Blob`）、`exportBatch` / `validate` /
 `registerAdapterComponent` / `registerComponentModule`。
 
 `convert` 发送 `OP_CONVERT`，转换逻辑在 MoonBit core 里完成；adapter 由调用方通过

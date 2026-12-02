@@ -38,7 +38,7 @@ import type {
   DetectOptionsInit,
   ImportOptionsInit,
 } from "./types.js";
-import { normalizeInputSync } from "./io.js";
+import { normalizeInput } from "./io.js";
 
 /** 传输层：JS 直接调用 MoonBit JS 产物；WASM 走 loader + 标量 ABI。 */
 export interface Transport {
@@ -143,8 +143,8 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
     process(request) {
       return transport.process(request);
     },
-    detect(input: BinaryInput, options?: DetectOptionsInit) {
-      const { bytes, filename } = normalizeInputSync(input);
+    async detect(input: BinaryInput, options?: DetectOptionsInit) {
+      const { bytes, filename } = await normalizeInput(input);
       const request = toBinary(
         RequestSchema,
         create(RequestSchema, {
@@ -156,8 +156,8 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       const resp = statusOf(transport.process(request));
       return fromBinary(DetectResultSchema, resp.detect!) as DetectResult;
     },
-    importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
-      const { bytes, filename } = normalizeInputSync(input);
+    async importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
+      const { bytes, filename } = await normalizeInput(input);
       const request = toBinary(
         RequestSchema,
         create(RequestSchema, {
@@ -183,8 +183,8 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       const resp = statusOf(transport.process(request));
       return resp.exportedBytes!;
     },
-    convert(input: BinaryInput, options: ConvertOptionsInit) {
-      const { bytes, filename } = normalizeInputSync(input);
+    async convert(input: BinaryInput, options: ConvertOptionsInit) {
+      const { bytes, filename } = await normalizeInput(input);
       const request = toBinary(
         RequestSchema,
         create(RequestSchema, {

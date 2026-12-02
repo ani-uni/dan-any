@@ -38,18 +38,18 @@ test("JS 与 WASM client：abiVersion 一致", () => {
   expect(wasmClient.abiVersion()).toBe(1);
 });
 
-test("JS 与 WASM client：importBatch 逐字节一致", () => {
-  const j = jsClient.importBatch(xml, A, { codecHint: "none" });
-  const w = wasmClient.importBatch(xml, A, { codecHint: "none" });
+test("JS 与 WASM client：importBatch 逐字节一致", async () => {
+  const j = await jsClient.importBatch(xml, A, { codecHint: "none" });
+  const w = await wasmClient.importBatch(xml, A, { codecHint: "none" });
   const jb = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, j);
   const wb = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, w);
   expect(Buffer.from(jb).equals(Buffer.from(wb))).toBe(true);
 });
 
-test("JS 与 WASM client：convert 逐字节一致", () => {
+test("JS 与 WASM client：convert 逐字节一致", async () => {
   const opts = { from: "auto" as const, to: T, adapters: registrations, detectOptions: { codecHint: "none" as const } };
-  const j = jsClient.convert(xml, opts);
-  const w = wasmClient.convert(xml, opts);
+  const j = await jsClient.convert(xml, opts);
+  const w = await wasmClient.convert(xml, opts);
   expect(j.inputAdapterId).toBe(w.inputAdapterId);
   expect(Buffer.from(j.bytes).equals(Buffer.from(w.bytes))).toBe(true);
 });
@@ -60,6 +60,15 @@ test("JS 与 WASM client：process 底层 ECHO 逐字节一致", () => {
     batch: jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, jsPkg.create(jsPkg.v3.ImportBatchSchema, {})),
   }));
   expect(Buffer.from(jsClient.process(req)).equals(Buffer.from(wasmClient.process(req)))).toBe(true);
+});
+
+test("子路径适配器 detect/importBatch 接受 File 原生输入", async () => {
+  const biliSub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+  const file = new File([xml], "sample.xml", { type: "application/xml" });
+  expect(await biliSub.detect(file)).toBe(true);
+  const bytes = await biliSub.importBatch(file);
+  const batch = jsPkg.fromBinary(jsPkg.v3.ImportBatchSchema, bytes);
+  expect(batch.records.length).toBe(1);
 });
 
 test("子路径 import smoke：adapters/bili/xml、plugins/curation、core/parser", async () => {

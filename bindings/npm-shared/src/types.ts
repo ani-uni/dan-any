@@ -79,10 +79,10 @@ export interface DanAnyClient {
   abiVersion(): number;
   /** 底层 ABI：Request 二进制 → Response 二进制。 */
   process(request: Uint8Array): Uint8Array;
-  detect(input: BinaryInput, options?: DetectOptionsInit): DetectResult;
-  importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): ImportBatch;
+  detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
+  importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
   exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[]): Uint8Array;
-  convert(input: BinaryInput, options: ConvertOptionsInit): ConvertResult;
+  convert(input: BinaryInput, options: ConvertOptionsInit): Promise<ConvertResult>;
   validate(batch: ImportBatch | Uint8Array): string[];
   /** 调用插件：经 OP_COMPONENT_CALL 转发到已注册的插件组件；返回解出的 PluginResponse。 */
   plugin(
