@@ -53,10 +53,10 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   // content
   guard! d.content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
   assert_eq(text, "空降 1:05")
-  // origin：确定性 OriginID + SOID 材料
+  // origin：确定性 OriginID + DMID 材料（SOID 只是来源空间，不能当弹幕身份）
   assert_eq(batch.origins.length(), 1)
   let o = batch.origins[0]
-  assert_eq(o.id, @identity.origin_id_v1("bili", danmaku_id="123456"))
+  assert_eq(o.id, @identity.origin_id_v1("bili", danmaku_id="abcd1234"))
   assert_eq(o.source_danmaku.unwrap().id, "123456")
   assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
@@ -68,7 +68,14 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   assert_true(ext_types.contains("danuni.v2.platform"))
   assert_true(ext_types.contains("danuni.v2.signals"))
   assert_true(ext_types.contains(@json_ext.PLATFORM_ID_EXT_TYPE))
-  assert_eq(@json_ext.read_platform_id(o), Some("123456"))
+  // 严格去重键必须是单条弹幕 ID（DMID），不能用 SOID：SOID 是视频级共享标识，
+  // 同一视频的几百/几十万条弹幕会全部塌成一条（并触发 import_dedupe 的 O(n²) 合并）。
+  // SOID 仍由 source_danmaku 保留，导出时据此还原。
+  assert_eq(@json_ext.read_platform_id(o), Some("abcd1234"))
+  // origin_id 也必须按弹幕区分：同 SOID 不同 DMID 的多条弹幕若共用一个 origin_id，
+  // import_dedupe 的 origins_by_id 会塌成一个 origin，所有记录的 primary_origin
+  // 指向同一条 → 严格去重仍会把它们全部合并。
+  assert_true(o.id != @identity.origin_id_v1("bili", danmaku_id="123456"))
   // weight signal
   assert_eq(batch.weight_signals.length(), 0)
   // 原始字节内嵌（EXACT_BYTE）

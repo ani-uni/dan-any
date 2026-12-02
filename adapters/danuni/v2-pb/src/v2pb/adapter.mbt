@@ -163,12 +163,15 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
       Some(pair) => pair
       None => (soid_str, self.default_domain)
     }
-    let origin_id = @identity.origin_id_v1(soid_domain, danmaku_id=soid_id)
     let record_id = if is_v1 || d.dmid.is_empty() {
       idp.new_record_id()
     } else {
       d.dmid
     }
+    // origin_id 必须按单条弹幕区分：SOID 是视频级共享标识，若用它建 origin_id，
+    // 同视频的全部弹幕共用一个 OriginRecord，import_dedupe 的 origins_by_id 会
+    // 塌成一个 primary_origin，导致严格去重仍把它们全部合并。
+    let origin_id = @identity.origin_id_v1(soid_domain, danmaku_id=record_id)
     // ---- 语义体 ----
     let content_body = if final_mode == 4 {
       @v3.DanmakuContent_Body::Native(utf8(content))
@@ -243,7 +246,11 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    extensions.push(@json_ext.make_platform_id_ext(soid_domain, soid_id))
+    // 严格去重键必须用单条弹幕 ID（DMID）；SOID 是视频级共享标识，若用它做
+    // platform_id，同一视频的所有弹幕会被 import_dedupe 塌成一条。
+    // v1 无可靠 DMID 时 record_id 是 idp 生成的 UUID，同样可用；SOID 仍由
+    // source_danmaku 保留，导出时据此还原。
+    extensions.push(@json_ext.make_platform_id_ext(soid_domain, record_id))
     origins.push({
       id: origin_id,
       platform: soid_domain,

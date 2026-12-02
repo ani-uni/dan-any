@@ -15,6 +15,36 @@ fn xml_sample() -> String {
 }
 
 ///|
+/// 样本：dandanplay 来源的 bili 格式 XML，p[7]（dmid）与 p[6]（midHash）恒为 "0" 占位，
+/// 每条弹幕内容不同。这是分享站常见的重导出产物，占位 ID 不能进严格去重键。
+fn dandanplay_sample() -> String {
+  let h = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>"
+  let d0 = "<d p=\"15.50,1,25,16777215,[Tucao]155,0,0,0\">居然出了这个</d>"
+  let d1 = "<d p=\"139.20,1,25,16777215,[Tucao]1392,0,0,0\">开局打棒球不愧是（</d>"
+  let d2 = "<d p=\"57.50,1,25,16777215,[Tucao]575,0,0,0\">110</d>"
+  h + d0 + d1 + d2 + "</i>"
+}
+
+///|
+test "XML 导入：dmid=0 占位符不作为严格去重键，多条弹幕全部保留" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let bytes = @utf8.encode(dandanplay_sample())
+  let batch = adapter.import_bytes(bytes, idp)
+  assert_eq(batch.records.length(), 3)
+  // 占位 ID 不能当 record.id：否则三条不同弹幕同 id，去重后会塌成一条。
+  assert_true(batch.records[0].id != "0")
+  assert_true(batch.records[1].id != "0")
+  assert_true(batch.records[2].id != "0")
+  // 占位 ID 同样不能进 dan_any.platform_id 严格去重键。
+  for o in batch.origins {
+    assert_true(@json_ext.read_platform_id(o) != Some("0"))
+  }
+}
+
+///|
 test "XML 导入：字段映射与时间十进制精确舍入" {
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(

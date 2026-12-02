@@ -253,6 +253,32 @@ test "文件名提示无法匹配时回退全量扫描而非清空候选" {
 }
 
 ///|
+/// 文件名 ".pb.bin" 是 protobuf 二进制的常见后缀（danuni v2 导出物即为 .pb.bin）。
+/// 旧表名只认 ".pb"/".binpb"：".pb" 被映射为 pb 载体，而 danuni-v2-pb 的 carrier
+/// 是 binpb，导致 auto detect 把候选清空 → 导入报"无法识别格式"。
+test "文件名 .pb.bin 提示可收窄到 binpb 载体" {
+  let bytes = bytes_of("MAGIC:BINPB hello")
+  let hint : @parserproto.SourceHint = {
+    filename: Some("sample.pb.bin"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some(hint),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let reg = make_registry()
+  reg.register(TestAdapter::new("dan_any.adapter.danuni-v2-pb", "danuni", "binpb", "MAGIC:BINPB"))
+  let result = detect_all(bytes, reg, options)
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.danuni-v2-pb")
+}
+
+///|
 test "MIME content_type 提示可收窄到 json 载体" {
   let bytes = bytes_of("MAGIC:BILI hello")
   let hint : @parserproto.SourceHint = {

@@ -81,9 +81,10 @@ pub impl RecordIdProvider for DeterministicRecordIdProvider with fn new_record_i
 ) {
   let n = self.counter.val
   self.counter.val = n + 1
-  // rand_a: 计数器低 12bit；rand_b: 计数器扩展 62bit（确定可复现，无熵）
+  // rand_a 只有 12bit：计数器直接取低 12 位会在第 4096 条回绕撞已有 ID。
+  // 计数器整体进 rand_b（UUID7 的 62bit 随机区），rand_a 仅作 12bit 装饰性噪声。
   let rand_a = n & 0x0FFF
-  let rand_b = (n.to_uint64() << 51) | 0x3FFFFFFFFFFFFFFFUL
+  let rand_b = n.to_uint64()
   uuid7_from_parts(self.ts_ms, rand_a, rand_b)
 }
 

@@ -43,6 +43,19 @@ test "UUIDv7 确定性 Provider：同参数同 ID，多次生成不重复" {
 }
 
 ///|
+/// UUIDv7 只有 12bit rand_a：计数器直接取低位会在 4096 条后回绕，
+/// 同一 ts_ms 下产生重复 ID。大批量导入（几十万条）必须避免。
+test "确定性 Provider：超过 4096 条仍不重复" {
+  let p = DeterministicRecordIdProvider::new(1764312000000L)
+  let seen : Map[String, Bool] = Map([])
+  for _ in 0..<10000 {
+    let id = RecordIdProvider::new_record_id(p)
+    assert_true(!seen.contains(id))
+    seen[id] = true
+  }
+}
+
+///|
 test "OriginID：相同来源身份跨目标一致（固定向量）" {
   // 该向量同时由 TS 侧 conformance 独立实现计算（interop/origin.test.ts）
   assert_eq(

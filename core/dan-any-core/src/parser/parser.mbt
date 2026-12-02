@@ -150,6 +150,9 @@ pub fn adapters_from_hint(
     (".ass", "ass"), ("ass", "ass"),
     (".db", "sqlite"), (".sqlite", "sqlite"), ("sqlite", "sqlite"),
     (".pb", "pb"), (".binpb", "binpb"), (".protobuf", "pb"),
+    // ".pb.bin" 是 protobuf 二进制的常见双后缀（danuni v2 导出物即此形态）。
+    // 命中时与 ".pb" 一起并入候选载体集，binpb adapter 不会被排除。
+    (".pb.bin", "binpb"),
   ]
   for (token, carrier) in carrier_tokens {
     // 扩展名需带点匹配（避免 "nojsonfile" 误命中）；MIME 用子串即可。

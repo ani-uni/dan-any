@@ -57,6 +57,12 @@ test "v2 PB 导入：字段映射、ctime、扩展与 tags" {
   assert_eq(batch.records.length(), 2)
   let r0 = batch.records[0]
   assert_eq(r0.id, "pb-dmid-1")
+  // 严格去重键必须是单条弹幕 ID（DMID），不能用 SOID：SOID 是视频级共享标识，
+  // 同一视频的几千条弹幕会全部塌成一条；SOID 仍由 source_danmaku 保留供导出还原。
+  assert_eq(@json_ext.read_platform_id(batch.origins[0]), Some("pb-dmid-1"))
+  // origin_id 也必须按弹幕区分：SOID 是视频级共享标识，若它做 origin_id，
+  // 同视频全部弹幕共用一个 OriginRecord → import_dedupe 仍会把它们合并。
+  assert_true(batch.origins[0].id != @identity.origin_id_v1("bili", danmaku_id="123456"))
   let d0 = r0.data.unwrap()
   assert_eq(d0.time.unwrap().position_ms, 65000U)
   // pool Sub → TAG_SUBTITLE；attr Protect → TAG_PROTECTED

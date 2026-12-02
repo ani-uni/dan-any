@@ -260,7 +260,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
-        if pp.dmid != "" {
+        if pp.dmid != "" && pp.dmid != "0" {
           extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, pp.dmid))
         }
         // 还原路径：p[8] 为导出填充（如 "0"）时不发信号——weight 是内嵌记录的 sidecar，不入内嵌
@@ -389,12 +389,18 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       Some({ domain: @sem.BILI_PLATFORM, id: pp.mid_hash, })
     }
     // ---- 身份 ----
+    // dmid=p[7]；"" 与 "0" 都是分享站重导出产物里常见的占位符（dandanplay 的
+    // bili 格式 XML 每条都写 "0"），不是可靠弹幕 ID。这类记录改用 idp 生成
+    // record_id，且不写 dan_any.platform_id，避免 import_dedupe 把不同弹幕
+    // 按同一占位键塌成一条（进而 O(n²) 合并）。原始 p 字节仍由附件完整保留。
     let dmid = pp.dmid
-    let record_id = if dmid == "" { idp.new_record_id() } else { dmid }
+    let has_reliable_dmid = dmid != "" && dmid != "0"
+    let record_id = if has_reliable_dmid { dmid } else { idp.new_record_id() }
+    let identity_dmid = if has_reliable_dmid { dmid } else { "" }
     let origin_id = @identity.origin_id_v1(
       @sem.BILI_PLATFORM,
       media_id~,
-      danmaku_id=dmid,
+      danmaku_id=identity_dmid,
       author_id=pp.mid_hash,
     )
     // ---- 语义体 ----
@@ -467,7 +473,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       Some(t) => extensions.push(t)
       None => ()
     }
-    if dmid != "" {
+    if has_reliable_dmid {
       extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
     }
     // ---- 来源 ----
