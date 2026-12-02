@@ -271,6 +271,10 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
             ("carrier", @jsonlib.Json::string(@sem.MAIDUIDUI_DAN_ANY_FIELD)),
           ]).stringify(),
         )
+        let exts = build_extensions(map, [restored_tip])
+        if danmaku_id != "" {
+          exts.push(@json_ext.make_platform_id_ext(@sem.MAIDUIDUI_PLATFORM, danmaku_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.MAIDUIDUI_PLATFORM,
@@ -286,7 +290,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
             note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
           }),
           imported_at_ms: None,
-          extensions: build_extensions(map, [restored_tip]),
+          extensions: exts,
         })
         doc_written = true
         links.push({
@@ -465,6 +469,10 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
+    let exts = build_extensions(map, [])
+    if uid != "" {
+      exts.push(@json_ext.make_platform_id_ext(@sem.MAIDUIDUI_PLATFORM, uid))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.MAIDUIDUI_PLATFORM,
@@ -488,7 +496,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         note: None,
       }),
       imported_at_ms: None,
-      extensions: build_extensions(map, []),
+      extensions: exts,
     })
     doc_written = true
     links.push({

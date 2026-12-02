@@ -109,3 +109,71 @@ test "不支持的 format_version 显式拒绝（未发布阶段不做版本兼�
     _ => assert_true(false)
   }
 }
+
+///|
+test "v3 bundle 导入为已有来源 ID 补标准平台 ID 扩展（幂等）" {
+  let platform_id = @json_ext.make_platform_id_ext("bili", "12345")
+  let origin : @v3.OriginRecord = {
+    id: "origin-1",
+    platform: "bili",
+    format: "bili.xml",
+    source_media: Some({ platform: "bili", media_id: "BV1" }),
+    source_danmaku: Some({ domain: "bili", id: "12345" }),
+    source_author: None,
+    adapter_id: "test",
+    adapter_version: "0",
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [platform_id],
+  }
+  let batch : @v3.ImportBatch = {
+    records: [],
+    origins: [origin],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+  }
+  let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
+  let bytes = v3t.export_bytes(batch)
+  let v3a : &@adapter_api.DanmakuAdapter = @v3bundle.DanuniV3BundleAdapter::new()
+  let reimported = v3a.import_bytes(bytes, @identity.DeterministicRecordIdProvider::new(0L))
+  assert_eq(reimported.origins.length(), 1)
+  assert_eq(reimported.origins[0].extensions.length(), 1)
+  assert_eq(@json_ext.read_platform_id(reimported.origins[0]), Some("12345"))
+}
+
+///|
+test "v3 bundle 导入为缺失标准 ID 的来源补写扩展" {
+  let origin : @v3.OriginRecord = {
+    id: "origin-2",
+    platform: "bili",
+    format: "bili.xml",
+    source_media: None,
+    source_danmaku: Some({ domain: "bili", id: "67890" }),
+    source_author: None,
+    adapter_id: "test",
+    adapter_version: "0",
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [],
+  }
+  let batch : @v3.ImportBatch = {
+    records: [],
+    origins: [origin],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+  }
+  let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
+  let bytes = v3t.export_bytes(batch)
+  let v3a : &@adapter_api.DanmakuAdapter = @v3bundle.DanuniV3BundleAdapter::new()
+  let reimported = v3a.import_bytes(bytes, @identity.DeterministicRecordIdProvider::new(0L))
+  assert_eq(reimported.origins[0].extensions.length(), 1)
+  assert_eq(@json_ext.read_platform_id(reimported.origins[0]), Some("67890"))
+}

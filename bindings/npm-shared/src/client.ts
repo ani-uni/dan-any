@@ -18,6 +18,12 @@ import {
   ImportBatchSchema,
   type ImportBatch,
 } from "./gen/dan_any/v3/bundle_pb.js";
+import {
+  PluginRequestSchema,
+  PluginResponseSchema,
+  PluginStatus,
+  type PluginResponse,
+} from "./gen/dan_any/v3/plugin_pb.js";
 import type {
   DetectResult,
   ConvertResult,
@@ -27,7 +33,6 @@ import type {
   AdapterSelection,
   BinaryInput,
   ComponentHandler,
-  ComponentModule,
   ConvertOptionsInit,
   DanAnyClient,
   DetectOptionsInit,
@@ -61,6 +66,11 @@ function statusOf(response: Uint8Array) {
 
 function batchBytes(batch: ImportBatch | Uint8Array): Uint8Array {
   return batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
+}
+
+/** 插件 config/batch：字节原样透传；普通对象退化为 JSON 字节（需用具体 schema 时请传 toBinary 的结果）。 */
+function pluginPayloadBytes(value: Uint8Array | object): Uint8Array {
+  return value instanceof Uint8Array ? value : new TextEncoder().encode(JSON.stringify(value));
 }
 
 function buildDetectOptions(init?: DetectOptionsInit, filename?: string) {
@@ -194,43 +204,37 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       );
       return statusOf(transport.process(request)).errors;
     },
-    dedupe(batch, options) {
+    plugin(pluginId, method, config, batch, options) {
+      const pluginRequest = toBinary(
+        PluginRequestSchema,
+        create(PluginRequestSchema, {
+          pluginId,
+          method,
+          config: pluginPayloadBytes(config),
+          batch: pluginPayloadBytes(batch),
+          createdAtMs: options?.createdAtMs ?? 0n,
+        }),
+      );
       const request = toBinary(
         RequestSchema,
         create(RequestSchema, {
-          op: Op.DEDUPE,
-          batch: batchBytes(batch),
-          createdAtMs: options?.createdAtMs,
+          op: Op.COMPONENT_CALL,
+          componentId: pluginId,
+          componentPayload: pluginRequest,
         }),
       );
       const resp = statusOf(transport.process(request));
-      return fromBinary(ImportBatchSchema, resp.batch!);
-    },
-    merge(batch, options) {
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.MERGE,
-          batch: batchBytes(batch),
-          lifetimeMs: options?.lifetimeMs,
-          createdAtMs: options?.createdAtMs,
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return fromBinary(ImportBatchSchema, resp.batch!);
-    },
-    similar(batch, options) {
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.SIMILAR,
-          batch: batchBytes(batch),
-          threshold: options?.threshold,
-          createdAtMs: options?.createdAtMs,
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return fromBinary(ImportBatchSchema, resp.batch!);
+      const result = resp.componentResult;
+      if (!result) {
+        throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
+      }
+      const pluginResponse = fromBinary(PluginResponseSchema, result) as PluginResponse;
+      if (pluginResponse.status !== PluginStatus.OK) {
+        throw new Error(
+          `dan-any 插件 ${pluginId}.${method} 错误 ${pluginResponse.status}: ${pluginResponse.error || "unknown"}`,
+        );
+      }
+      return pluginResponse;
     },
     registerAdapterComponent(id, handler) {
       transport.registerComponent(id, handler);
@@ -248,6 +252,13 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
         }
         return undefined;
       });
+    },
+    registerPluginModule(id, module) {
+      if (!module.component_call) {
+        throw new TypeError(`dan-any: 插件模块 ${id} 缺少 component_call`);
+      }
+      // OP_COMPONENT_CALL 直接透传 component_payload（PluginRequest 二进制），无 id 帧前缀。
+      transport.registerComponent(id, (payload) => module.component_call!(payload));
     },
   };
 }

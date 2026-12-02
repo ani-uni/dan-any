@@ -433,6 +433,9 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
         ),
       )
     }
+    if id_str != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.ANIMEKO_PLATFORM, id_str))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.ANIMEKO_PLATFORM,

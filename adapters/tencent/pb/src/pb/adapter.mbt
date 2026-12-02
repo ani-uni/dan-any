@@ -299,6 +299,9 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
             @json_ext.jobj([("carrier", jstr("dan_any_ext"))]).stringify(),
           ),
         )
+        if id_str != "0" {
+          extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.TENCENT_PLATFORM,
@@ -500,6 +503,9 @@ fn pb_import_native(
     content_digest: Some(@digest.semantic_digest(data_sem)),
   }
   let extensions = pb_build_extensions(c, id_str != "0", author_id != "anonymous")
+  if id_str != "0" {
+    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
+  }
   let semantic_fidelity = if losses
     .iter()
     .any(l => l.field_path.has_prefix(tag + ".")) {

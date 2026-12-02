@@ -236,6 +236,10 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
             ("carrier", @jsonlib.Json::string(@sem.YOUKU_DAN_ANY_FIELD)),
           ]).stringify(),
         )
+        let extensions = build_extensions(map, [doc_ext, restored_tip])
+        if danmaku_id != "" {
+          extensions.push(@json_ext.make_platform_id_ext(@sem.YOUKU_PLATFORM, danmaku_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.YOUKU_PLATFORM,
@@ -251,7 +255,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
             note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
           }),
           imported_at_ms: None,
-          extensions: build_extensions(map, [doc_ext, restored_tip]),
+          extensions,
         })
         links.push({
           record_id: restored.id,
@@ -431,6 +435,10 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
+    let extensions = build_extensions(map, [doc_ext])
+    if danmaku_id != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.YOUKU_PLATFORM, danmaku_id))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.YOUKU_PLATFORM,
@@ -446,7 +454,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
         note: None,
       }),
       imported_at_ms: None,
-      extensions: build_extensions(map, [doc_ext]),
+      extensions,
     })
     links.push({
       record_id,

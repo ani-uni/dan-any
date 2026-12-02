@@ -219,6 +219,13 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
             ("carrier", @jsonlib.Json::string(@sem.HANJUTV_DAN_ANY_FIELD)),
           ]).stringify(),
         )
+        let extensions = build_extensions(
+          map,
+          if doc_written { [restored_tip] } else { [doc_ext, restored_tip] },
+        )
+        if danmaku_id != "" {
+          extensions.push(@json_ext.make_platform_id_ext(@sem.HANJUTV_PLATFORM, danmaku_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.HANJUTV_PLATFORM,
@@ -235,10 +242,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
           }),
           imported_at_ms: None,
           // restored_tip 每条都要（它是 per-record 载体标记）；doc 只挂首条
-          extensions: build_extensions(
-            map,
-            if doc_written { [restored_tip] } else { [doc_ext, restored_tip] },
-          ),
+          extensions,
         })
         doc_written = true
         links.push({
@@ -421,6 +425,10 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
+    let extensions = build_extensions(map, if doc_written { [] } else { [doc_ext] })
+    if did != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.HANJUTV_PLATFORM, did))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.HANJUTV_PLATFORM,
@@ -437,7 +445,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
       }),
       imported_at_ms: None,
       // doc 只挂在第一条成功落库的记录上，避免 N 份重复游标
-      extensions: build_extensions(map, if doc_written { [] } else { [doc_ext] }),
+      extensions,
     })
     doc_written = true
     links.push({

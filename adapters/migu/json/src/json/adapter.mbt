@@ -229,6 +229,10 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
           @sem.MIGU_EXT_RESTORED,
           @json_ext.jobj([("carrier", @jsonlib.Json::string(@sem.MIGU_DAN_ANY_FIELD))]).stringify(),
         )
+        let exts = build_extensions(map, [restored_tip])
+        if danmaku_id != "" {
+          exts.push(@json_ext.make_platform_id_ext(@sem.MIGU_PLATFORM, danmaku_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.MIGU_PLATFORM,
@@ -244,7 +248,7 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
             note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
           }),
           imported_at_ms: None,
-          extensions: build_extensions(map, [restored_tip]),
+          extensions: exts,
         })
         links.push({
           record_id: restored.id,
@@ -447,6 +451,10 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
+    let exts = build_extensions(map, [])
+    if src_id != "" {
+      exts.push(@json_ext.make_platform_id_ext(@sem.MIGU_PLATFORM, src_id))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.MIGU_PLATFORM,
@@ -466,7 +474,7 @@ pub impl @adapter_api.DanmakuAdapter for MiguJsonAdapter with fn import_bytes(
         note: None,
       }),
       imported_at_ms: None,
-      extensions: build_extensions(map, []),
+      extensions: exts,
     })
     links.push({
       record_id,

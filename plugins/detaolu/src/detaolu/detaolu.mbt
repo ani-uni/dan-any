@@ -433,3 +433,563 @@ pub fn detaolu(
   }
   { batch: out_batch, report }
 }
+
+// ---- 统一插件入口（PluginRequest / PluginResponse envelope） ----
+
+const PLUGIN_STATUS_OK : Int = 0
+
+const PLUGIN_STATUS_UNKNOWN_METHOD : Int = 2
+
+const PLUGIN_STATUS_BAD_INPUT : Int = 3
+
+const PLUGIN_STATUS_INTERNAL : Int = 4
+
+const STRICT_ALGO_ID : String = "dan_any.plugin.detaolu.strict_deduplicate"
+
+const DEDUPE_ALGO_ID : String = "dan_any.plugin.detaolu.dedupe"
+
+const MERGE_ALGO_ID : String = "dan_any.plugin.detaolu.merge"
+
+const SIMILAR_ALGO_ID : String = "dan_any.plugin.detaolu.similar"
+
+const MERGE_BOT_ID : String = "merge[bot]"
+
+const SIMILAR_THRESHOLD : Double = 0.75
+
+const SIMILAR_WINDOW_MS : Int64 = 10000L
+
+///| 内部槽位：单条原样 / 合并组。
+priv enum PluginMergeSlot {
+  Single(@v3.DanmakuRecord)
+  Group(Array[@v3.DanmakuRecord])
+}
+
+///| 长度前缀拼接，避免分隔符歧义。
+fn key_part(s : String) -> String {
+  "\{s.length()}:\{s}"
+}
+
+///| 空 bytes（envelope 中缺省字段）。
+fn empty_bytes() -> Bytes {
+  Bytes::make(0, b'\x00')
+}
+
+///| protobuf 消息编码；编码失败返回 None。
+fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
+  let buf : @buffer.Buffer = Buffer()
+  let r : Result[Unit, Error] = try Ok(msg.write(buf)) catch {
+    e => Err(e)
+  }
+  match r {
+    Ok(_) => Some(buf.to_bytes())
+    Err(_) => None
+  }
+}
+
+///| 构造错误响应。
+fn response_error(status : Int, error : String) -> @v3.PluginResponse {
+  @v3.PluginResponse::{ status, batch: empty_bytes(), report: empty_bytes(), error }
+}
+
+///| 请求时间为 0 时视为未指定。
+fn opt_created_at(ms : UInt64) -> UInt64? {
+  if ms == 0UL { None } else { Some(ms) }
+}
+
+///| 派生记录 ID 的时间种子：0 保持 0。
+fn seed_of(ms : UInt64) -> Int64 {
+  if ms == 0UL { 0L } else { ms.reinterpret_as_int64() }
+}
+
+///| 关联按 record_id 归组。
+fn links_by_record(links : Array[@v3.OriginLink]) -> Map[String, Array[@v3.OriginAttachment]] {
+  let out : Map[String, Array[@v3.OriginAttachment]] = Map([])
+  for l in links {
+    match out.get(l.record_id) {
+      Some(arr) =>
+        for a in l.origins { arr.push(a) }
+      None => out[l.record_id] = l.origins.copy()
+    }
+  }
+  out
+}
+
+///| origin_id → OriginRecord
+fn origins_by_id(origins : Array[@v3.OriginRecord]) -> Map[String, @v3.OriginRecord] {
+  let out : Map[String, @v3.OriginRecord] = Map([])
+  for o in origins { out[o.id] = o }
+  out
+}
+
+///| 记录的首个来源（经 origin_links）。
+fn primary_origin(
+  record_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+  by_id : Map[String, @v3.OriginRecord],
+) -> @v3.OriginRecord? {
+  match links.get(record_id) {
+    Some(arr) => if arr.length() > 0 { by_id.get(arr[0].origin_id) } else { None }
+    None => None
+  }
+}
+
+///| 把 dup_id 的来源关联并入 keep_id；同 origin_id 只保留一条。
+fn merge_links(
+  keep_id : String,
+  dup_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+) -> Unit {
+  match (links.get(keep_id), links.get(dup_id)) {
+    (Some(dst), Some(src)) =>
+      for a in src {
+        let mut exists = false
+        for x in dst {
+          if x.origin_id == a.origin_id { exists = true }
+        }
+        if !exists { dst.push(a) }
+      }
+    _ => ()
+  }
+}
+
+///| 合法 digest（sha256 + 32 字节）→ hex 字符串；否则 None。
+fn digest_hex(r : @v3.DanmakuRecord) -> String? {
+  match r.content_digest {
+    Some(d) =>
+      if d.algorithm == "sha256" && d.value.length() == 32 {
+        Some(@crypto.bytes_to_hex_string(d.value))
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///| 严格去重：(platform, platform_id) 跨 format 同键保留首条，删除后到并归并来源。
+fn strict_deduplicate(batch : @v3.ImportBatch) -> (@v3.ImportBatch, @v3.DetaoluReport) {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let record_of : Map[String, @v3.DanmakuRecord] = Map([])
+  for r in batch.records { record_of[r.id] = r }
+  let groups : Map[String, Array[String]] = Map([])
+  let order : Array[String] = []
+  let keyed : Map[String, Bool] = Map([])
+  for r in batch.records {
+    match primary_origin(r.id, links, by_id) {
+      Some(o) =>
+        match @json_ext.read_platform_id(o) {
+          Some(pid) =>
+            if !pid.is_empty() {
+              let key = key_part(o.platform) + key_part(pid)
+              keyed[r.id] = true
+              match groups.get(key) {
+                Some(arr) => arr.push(r.id)
+                None => {
+                  groups[key] = [r.id]
+                  order.push(key)
+                }
+              }
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  let keep : Array[String] = []
+  let mut dropped_count = 0U
+  for key in order {
+    let ids = groups[key]
+    keep.push(ids[0])
+    let mut i = 1
+    while i < ids.length() {
+      merge_links(ids[0], ids[i], links)
+      dropped_count += 1U
+      i += 1
+    }
+  }
+  for r in batch.records {
+    if !keyed.contains(r.id) { keep.push(r.id) }
+  }
+  let records : Array[@v3.DanmakuRecord] = []
+  for id in keep { records.push(record_of[id]) }
+  let origin_links : Array[@v3.OriginLink] = []
+  for id in keep {
+    match links.get(id) {
+      Some(arr) =>
+        if arr.length() > 0 { origin_links.push({ record_id: id, origins: arr.copy() }) }
+      None => ()
+    }
+  }
+  let report : @v3.DetaoluReport = @v3.DetaoluReport::{
+    algorithm_id: STRICT_ALGO_ID,
+    algorithm_version: ALGO_VERSION,
+    input_count: batch.records.length().reinterpret_as_uint(),
+    kept_count: records.length().reinterpret_as_uint(),
+    dropped_count,
+    merged_count: 0U,
+    clusters: [],
+    filter_decisions: [],
+  }
+  ({ ..batch, records, origin_links }, report)
+}
+
+///| digest 重复标注 + 同 origin_id 来源合并视图；记录不删除。
+fn dedupe_marks(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBatch {
+  let groups : Map[String, Array[String]] = Map([])
+  let order : Array[String] = []
+  for r in batch.records {
+    match digest_hex(r) {
+      Some(hex) =>
+        match groups.get(hex) {
+          Some(arr) => arr.push(r.id)
+          None => {
+            groups[hex] = [r.id]
+            order.push(hex)
+          }
+        }
+      None => ()
+    }
+  }
+  let relations = batch.relations.copy()
+  for hex in order {
+    let ids = groups[hex]
+    if ids.length() > 1 {
+      ids.sort()
+      let mut i = 1
+      while i < ids.length() {
+        @processing.add_relation(
+          relations,
+          @processing.make_relation(
+            ids[0],
+            ids[i],
+            @v3.RELATION_DUPLICATE,
+            DEDUPE_ALGO_ID,
+            ALGO_VERSION,
+            Some(1.0),
+            created_at,
+          ),
+        ) |> ignore
+        i += 1
+      }
+    }
+  }
+  let origin_groups : Map[String, Array[@v3.OriginRecord]] = Map([])
+  let origin_order : Array[String] = []
+  for o in batch.origins {
+    match origin_groups.get(o.id) {
+      Some(arr) => arr.push(o)
+      None => {
+        origin_groups[o.id] = [o]
+        origin_order.push(o.id)
+      }
+    }
+  }
+  let origins : Array[@v3.OriginRecord] = []
+  for id in origin_order { origins.push(@processing.merge_origin_group(origin_groups[id])) }
+  { ..batch, relations, origins }
+}
+
+///| 合并排序：position → record id，确定性。
+fn compare_for_merge(a : @v3.DanmakuRecord, b : @v3.DanmakuRecord) -> Int32 {
+  let pa = position_of(a)
+  let pb = position_of(b)
+  if pa < pb {
+    -1
+  } else if pa > pb {
+    1
+  } else if a.id < b.id {
+    -1
+  } else if a.id > b.id {
+    1
+  } else {
+    0
+  }
+}
+
+///| placement 编号字符串（合并键的一部分）。
+fn placement_key(r : @v3.DanmakuRecord) -> String {
+  match r.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) => a.placement.to_enum().0.to_string()
+        None => "0"
+      }
+    None => "0"
+  }
+}
+
+///| tag 编号集排序后拼接（合并键的一部分）。
+fn tags_key(r : @v3.DanmakuRecord) -> String {
+  let nums : Array[UInt] = []
+  match r.data {
+    Some(d) =>
+      match d.classification {
+        Some(c) => for t in c.tags { nums.push(t.to_enum().0) }
+        None => ()
+      }
+    None => ()
+  }
+  nums.sort()
+  let sb = StringBuilder()
+  for n in nums { sb.write_string("\{n},") }
+  sb.to_string()
+}
+
+///| 严格键：media + platform + placement + 排序 tags + 文本；非文本不参与合并。
+fn merge_key(r : @v3.DanmakuRecord, origin : @v3.OriginRecord?) -> String? {
+  let d = match r.data {
+    Some(d) => d
+    None => return None
+  }
+  let text = match d.content {
+    Some(c) =>
+      match c.body {
+        @v3.DanmakuContent_Body::Text(t) => t
+        _ => return None
+      }
+    None => return None
+  }
+  let media = match origin {
+    Some(o) =>
+      match o.source_media {
+        Some(m) => "\{m.platform}/\{m.media_id}"
+        None => ""
+      }
+    None => ""
+  }
+  let platform = match origin {
+    Some(o) => o.platform
+    None => ""
+  }
+  Some(
+    key_part(media) + key_part(platform) + key_part(placement_key(r)) + key_part(tags_key(r)) +
+    key_part(text),
+  )
+}
+
+///| 构造派生记录、MergeGroup 与 DERIVED 关系。
+fn build_merge_slot(
+  group : Array[@v3.DanmakuRecord],
+  idp : &@identity.RecordIdProvider,
+  created_at : UInt64?,
+) -> (@v3.DanmakuRecord, @v3.MergeGroup, Array[@v3.DanmakuRelation]) {
+  let base_data = group[0].data.unwrap()
+  let tags = match base_data.classification {
+    Some(c) => c.tags.copy()
+    None => []
+  }
+  if !tags.contains(@v3.Tag::TAG_PROTECTED) { tags.push(@v3.Tag::TAG_PROTECTED) }
+  let data : @v3.Danmaku = {
+    time: base_data.time,
+    author: Some({ id: Some({ domain: BOT_DOMAIN, id: MERGE_BOT_ID, }) }),
+    classification: Some({ tags, }),
+    appearance: base_data.appearance,
+    content: base_data.content,
+    send_time: base_data.send_time,
+  }
+  let digest = @digest.semantic_digest(data)
+  let merged_id = idp.new_record_id()
+  let record : @v3.DanmakuRecord = { id: merged_id, data: Some(data), content_digest: Some(digest) }
+  let member_ids : Array[String] = []
+  let senders : Array[String] = []
+  for m in group {
+    member_ids.push(m.id)
+    let s = sender_of(m)
+    if s != "" && !senders.contains(s) { senders.push(s) }
+  }
+  let first_pos = position_of(group[0])
+  let last_pos = position_of(group[group.length() - 1])
+  let duration = if last_pos >= first_pos { last_pos - first_pos } else { 0U }
+  let merge_group : @v3.MergeGroup = {
+    merged_record_id: merged_id,
+    member_ids,
+    senders,
+    member_count: group.length().reinterpret_as_uint(),
+    duration_ms: duration,
+    algorithm_id: MERGE_ALGO_ID,
+    algorithm_version: ALGO_VERSION,
+  }
+  let relations : Array[@v3.DanmakuRelation] = []
+  for m in group {
+    relations.push(
+      @processing.make_relation(
+        merged_id,
+        m.id,
+        @v3.RELATION_DERIVED,
+        MERGE_ALGO_ID,
+        ALGO_VERSION,
+        Some(1.0),
+        created_at,
+      ),
+    )
+  }
+  (record, merge_group, relations)
+}
+
+///| v2 风格严格键合并：同键 + 时间窗内聚为派生记录。
+fn merge_plugin(
+  batch : @v3.ImportBatch,
+  config : @v3.DetaoluConfig,
+  idp : &@identity.RecordIdProvider,
+  created_at : UInt64?,
+) -> @v3.ImportBatch {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let sorted = batch.records.copy()
+  sorted.sort_by(compare_for_merge)
+  let slots : Array[PluginMergeSlot] = []
+  let buckets : Map[String, Array[Array[@v3.DanmakuRecord]]] = Map([])
+  let window = config.time_window_ms.to_int64()
+  if window == 0L {
+    return { ..batch, records: sorted }
+  }
+  for r in sorted {
+    match merge_key(r, primary_origin(r.id, links, by_id)) {
+      None => slots.push(PluginMergeSlot::Single(r))
+      Some(k) => {
+        let bucket : Array[Array[@v3.DanmakuRecord]] = match buckets.get(k) {
+          Some(b) => b
+          None => {
+            buckets[k] = []
+            buckets[k]
+          }
+        }
+        let pos = position_of(r).to_int64()
+        let mut current : Array[@v3.DanmakuRecord]? = None
+        if bucket.length() > 0 {
+          let candidate = bucket[bucket.length() - 1]
+          let last = position_of(candidate[candidate.length() - 1]).to_int64()
+          if pos - last <= window { current = Some(candidate) }
+        }
+        match current {
+          Some(g) => g.push(r)
+          None => {
+            let g : Array[@v3.DanmakuRecord] = [r]
+            bucket.push(g)
+            slots.push(PluginMergeSlot::Group(g))
+          }
+        }
+      }
+    }
+  }
+  let out_records : Array[@v3.DanmakuRecord] = []
+  let merge_groups = batch.merge_groups.copy()
+  let relations = batch.relations.copy()
+  for slot in slots {
+    match slot {
+      PluginMergeSlot::Single(r) => out_records.push(r)
+      PluginMergeSlot::Group(g) =>
+        if g.length() == 1 {
+          out_records.push(g[0])
+        } else {
+          let (record, merge_group, rels) = build_merge_slot(g, idp, created_at)
+          out_records.push(record)
+          merge_groups.push(merge_group)
+          for rel in rels { relations.push(rel) }
+        }
+    }
+  }
+  { ..batch, records: out_records, merge_groups, relations }
+}
+
+///| 文本精确 + 时间衰减 + 作者加权，评分 ≥ 0.75 建立 RELATION_SIMILAR。
+fn similar_plugin(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBatch {
+  let relations = batch.relations.copy()
+  let n = batch.records.length()
+  for i in 0..<n {
+    let ri = batch.records[i]
+    let ti = text_of(ri)
+    if ti.is_empty() { continue }
+    let pi = position_of(ri).to_int64()
+    let ai = sender_of(ri)
+    let mut j = i + 1
+    while j < n {
+      let rj = batch.records[j]
+      if text_of(rj) == ti {
+        let diff = (pi - position_of(rj).to_int64()).abs()
+        if diff < SIMILAR_WINDOW_MS {
+          let time_score = 1.0 - diff.to_double() / SIMILAR_WINDOW_MS.to_double()
+          let author_score = if ai != "" && ai == sender_of(rj) { 1.0 } else { 0.0 }
+          let score = 0.6 + 0.25 * time_score + 0.15 * author_score
+          if score >= SIMILAR_THRESHOLD && score > 0.0 {
+            let (src, tgt) = if ri.id <= rj.id { (ri.id, rj.id) } else { (rj.id, ri.id) }
+            @processing.add_relation(
+              relations,
+              @processing.make_relation(
+                src,
+                tgt,
+                @v3.RELATION_SIMILAR,
+                SIMILAR_ALGO_ID,
+                ALGO_VERSION,
+                Some(score),
+                created_at,
+              ),
+            ) |> ignore
+          }
+        }
+      }
+      j += 1
+    }
+  }
+  { ..batch, relations }
+}
+
+///| 插件统一入口：解码 envelope → 按 method 分派 → 编码结果。
+pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
+    _ => return response_error(PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
+  }
+  let config = if req.config.length() == 0 {
+    @v3.DetaoluConfig::default()
+  } else {
+    try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
+      _ => return response_error(PLUGIN_STATUS_BAD_INPUT, "config decode failed")
+    }
+  }
+  let created_at = opt_created_at(req.created_at_ms)
+  let mut out_batch : @v3.ImportBatch = @v3.ImportBatch::default()
+  let mut report_bytes : Bytes = empty_bytes()
+  match req.method_ {
+    "run" => {
+      let idp = @identity.DeterministicRecordIdProvider::new(seed_of(req.created_at_ms))
+      let outcome = detaolu(batch, config, idp, created_at)
+      out_batch = outcome.batch
+      report_bytes = match encode_message(outcome.report) {
+        Some(v) => v
+        None => return response_error(PLUGIN_STATUS_INTERNAL, "report encode failed")
+      }
+    }
+    "strict_deduplicate" => {
+      let (result, report) = strict_deduplicate(batch)
+      out_batch = result
+      report_bytes = match encode_message(report) {
+        Some(v) => v
+        None => return response_error(PLUGIN_STATUS_INTERNAL, "report encode failed")
+      }
+    }
+    "dedupe" => {
+      out_batch = dedupe_marks(batch, created_at)
+      report_bytes = empty_bytes()
+    }
+    "merge" => {
+      let idp = @identity.DeterministicRecordIdProvider::new(seed_of(req.created_at_ms))
+      out_batch = merge_plugin(batch, config, idp, created_at)
+      report_bytes = empty_bytes()
+    }
+    "similar" => {
+      out_batch = similar_plugin(batch, created_at)
+      report_bytes = empty_bytes()
+    }
+    _ => return response_error(PLUGIN_STATUS_UNKNOWN_METHOD, "unknown method: \{req.method_}")
+  }
+  let batch_bytes = match encode_message(out_batch) {
+    Some(v) => v
+    None => return response_error(PLUGIN_STATUS_INTERNAL, "batch encode failed")
+  }
+  @v3.PluginResponse::{
+    status: PLUGIN_STATUS_OK,
+    batch: batch_bytes,
+    report: report_bytes,
+    error: "",
+  }
+}

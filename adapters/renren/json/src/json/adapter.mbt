@@ -166,6 +166,9 @@ pub impl @adapter_api.DanmakuAdapter for RenrenJsonAdapter with fn import_bytes(
           @json_ext.jobj([("carrier", @jsonlib.Json::string(@sem.RENREN_DAN_ANY_FIELD))]).stringify(),
         )
         let exts = build_extensions(map, [restored_tip])
+        if danmaku_id != "" {
+          exts.push(@json_ext.make_platform_id_ext(@sem.RENREN_PLATFORM, danmaku_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.RENREN_PLATFORM,
@@ -333,6 +336,9 @@ pub impl @adapter_api.DanmakuAdapter for RenrenJsonAdapter with fn import_bytes(
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let exts = build_extensions(map, [])
+    if src_id != "" {
+      exts.push(@json_ext.make_platform_id_ext(@sem.RENREN_PLATFORM, src_id))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.RENREN_PLATFORM,

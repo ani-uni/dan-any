@@ -58,7 +58,8 @@ test "真实样本导入：字段沿用 bili 口径，来源身份全部翻译�
   assert_true(o0.extensions.length() > 0)
   for e in o0.extensions {
     assert_true(e.platform == "bstar")
-    assert_true(e.payload_type.has_prefix("bstar."))
+    // 标准扩展 dan_any.* 是跨变体的命名空间，不参与 bili/bstar 前缀互换
+    assert_true(e.payload_type.has_prefix("bstar.") || e.payload_type.has_prefix("dan_any."))
   }
 }
 

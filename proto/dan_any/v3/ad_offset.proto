@@ -24,3 +24,10 @@ message AdOffsetReport {
   string algorithm_id = 7;
   string algorithm_version = 8;
 }
+
+// 插件入口配置：前置广告补偿。
+message AdOffsetConfig {
+  string platform = 1;
+  uint32 ad_duration_ms = 2;
+  repeated string apply_platforms = 3;
+}

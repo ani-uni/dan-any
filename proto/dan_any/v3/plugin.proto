@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+// 统一插件 envelope（v3）：所有插件共用一个二进制入口。
+// config / report / batch 的内容由各插件自己的 proto 解释（按 plugin_id + method 约定），
+// core 与 ABI 只透传字节，不理解插件内部 schema。
+package dan_any.v3;
+
+// 插件调用请求。
+message PluginRequest {
+  string plugin_id = 1;       // 如 "dan_any.plugin.analytics"
+  string method = 2;          // 如 "heatmap" / "curate" / "run"
+  bytes batch = 3;            // ImportBatch / CurationInput 等输入，按插件约定
+  bytes config = 4;           // 插件自己的 Config proto 编码，空 = 默认配置
+  uint64 created_at_ms = 5;   // 派生记录 ID 的时间种子（可选）
+}
+
+// 插件调用响应。
+message PluginResponse {
+  int32 status = 1;           // 0 = OK；负数 = 错误（见 PluginStatus）
+  bytes batch = 2;            // 结果 ImportBatch（无输出时为空）
+  bytes report = 3;           // 插件自己的 Report proto 编码
+  string error = 4;           // 错误说明
+}
+
+// 插件状态码。与 ABI Response.status 独立（envelope 内部）。
+// 用正值编码（protoc-gen-mbt 的 enum→int 生成不支持负字面量）。
+enum PluginStatus {
+  PLUGIN_STATUS_OK = 0;
+  PLUGIN_STATUS_UNKNOWN_PLUGIN = 1;
+  PLUGIN_STATUS_UNKNOWN_METHOD = 2;
+  PLUGIN_STATUS_BAD_INPUT = 3;
+  PLUGIN_STATUS_INTERNAL = 4;
+}

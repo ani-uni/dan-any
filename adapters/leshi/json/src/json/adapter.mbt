@@ -222,6 +222,9 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
           obj_of([("carrier", @jsonlib.Json::string(@sem.LESHI_DAN_ANY_FIELD))]).stringify(),
         )
         let exts = build_extensions(map, [restored_tip])
+        if src_id != "" {
+          exts.push(@json_ext.make_platform_id_ext(@sem.LESHI_PLATFORM, src_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.LESHI_PLATFORM,
@@ -435,6 +438,9 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let exts = build_extensions(map, [])
+    if src_id != "" {
+      exts.push(@json_ext.make_platform_id_ext(@sem.LESHI_PLATFORM, src_id))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.LESHI_PLATFORM,

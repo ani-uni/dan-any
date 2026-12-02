@@ -232,6 +232,9 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
           ]).stringify(),
         )
         let exts = build_extensions(map, [restored_tip])
+        if src_id != "" {
+          exts.push(@json_ext.make_platform_id_ext(@sem.SOHU_PLATFORM, src_id))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.SOHU_PLATFORM,
@@ -454,6 +457,9 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let exts = build_extensions(map, [])
+    if src_id != "" {
+      exts.push(@json_ext.make_platform_id_ext(@sem.SOHU_PLATFORM, src_id))
+    }
     origins.push({
       id: origin_id,
       platform: @sem.SOHU_PLATFORM,

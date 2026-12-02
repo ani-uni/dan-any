@@ -260,6 +260,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
+        if pp.dmid != "" {
+          extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, pp.dmid))
+        }
         // 还原路径：p[8] 为导出填充（如 "0"）时不发信号——weight 是内嵌记录的 sidecar，不入内嵌
         origins.push({
           id: origin_id,
@@ -463,6 +466,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     match upgrade_tip_ext {
       Some(t) => extensions.push(t)
       None => ()
+    }
+    if dmid != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
     }
     // ---- 来源 ----
     let semantic_fidelity = if losses

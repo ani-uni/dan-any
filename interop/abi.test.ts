@@ -2,7 +2,7 @@
 // - JS 绑定（bindings/js/moonbit-dist/api.js，Uint8Array 直通）与 WASM 绑定（loader + .wasm）
 //   对同一 Request 产生逐字节相同的 Response；
 // - Request/Response 由 @bufbuild/protobuf 编码，验证跨语言（TS ↔ MoonBit）协议一致；
-// - 覆盖 ECHO / VALIDATE / DEDUPE / MERGE / SIMILAR / 错误路径。
+// - 覆盖 ECHO / VALIDATE / 错误路径；DEDupe/MERGE/SIMILAR 已移至 detaolu 插件 method。
 // 运行：cd interop && vp test abi.test.ts（需先 ./scripts/build-js.sh && ./scripts/build-wasm.sh）
 import { test, expect } from "vite-plus/test";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
@@ -68,15 +68,13 @@ function mkBatch(records: ReturnType<typeof mkRecord>[]) {
 function requestBytes(
   op: Op,
   batchBytes: Uint8Array,
-  extra: { lifetimeMs?: number; threshold?: number; createdAtMs?: bigint } = {},
+  extra: { createdAtMs?: bigint } = {},
 ): Uint8Array {
   return toBinary(
     RequestSchema,
     create(RequestSchema, {
       op,
       batch: batchBytes,
-      lifetimeMs: extra.lifetimeMs,
-      threshold: extra.threshold,
       createdAtMs: extra.createdAtMs,
     }),
   );
@@ -135,71 +133,35 @@ test("OP_VALIDATE：合法批次 status=0；非法批次 status=1 且带问题",
   expect(badResp.errors.join("\n")).toContain("MISSING_RECORD_ID");
 });
 
-test("OP_DEDUPE：同 digest 标注关系、不删除记录", () => {
-  const batch = mkBatch([
-    mkRecord("a", "same", 1000, 7),
-    mkRecord("b", "same", 1000, 7),
-    mkRecord("c", "other", 1000, 8),
-  ]);
-  const resp = runBoth(
-    requestBytes(Op.DEDUPE, toBinary(ImportBatchSchema, batch), {
-      createdAtMs: 1764312000000n,
-    }),
-  );
-  expect(resp.status).toBe(0);
-  const out = fromBinary(ImportBatchSchema, resp.batch!);
-  expect(out.records.length).toBe(3); // 未删除
-  expect(out.relations.length).toBe(1);
-  expect(out.relations[0].kind).toBe(1); // RELATION_DUPLICATE
-  expect(out.relations[0].sourceId).toBe("a");
-  expect(out.relations[0].targetId).toBe("b");
-  expect(out.relations[0].algorithmId).toBe("dan_any.processing.dedupe.exact");
+test("旧 OP_DEDUPE/MERGE/SIMILAR 号段已废弃（3/4/5 返回 UNSUPPORTED_OP）", () => {
+  const batchBytes = toBinary(ImportBatchSchema, mkBatch([]));
+  for (const op of [3, 4, 5] as Op[]) {
+    const resp = runBoth(requestBytes(op, batchBytes));
+    expect(resp.status).toBe(-3); // STATUS_UNSUPPORTED_OP
+  }
 });
 
-test("OP_MERGE：窗口内合并为派生记录（作者 merge[bot]、TAG_PROTECTED）", () => {
-  const batch = mkBatch([
-    mkRecord("m1", "2333", 1000, 1, "u1"),
-    mkRecord("m2", "2333", 1500, 1, "u2"),
-  ]);
-  const resp = runBoth(
-    requestBytes(Op.MERGE, toBinary(ImportBatchSchema, batch), {
-      lifetimeMs: 1000,
-      createdAtMs: 1764312000000n,
-    }),
+test("PluginRequest/Response envelope：JS 与 WASM 编解码一致", async () => {
+  const { PluginRequestSchema, PluginResponseSchema } = await import(
+    "./gen/dan_any/v3/plugin_pb.js"
   );
-  expect(resp.status).toBe(0);
-  const out = fromBinary(ImportBatchSchema, resp.batch!);
-  expect(out.records.length).toBe(1); // 合并视图
-  const merged = out.records[0];
-  expect(merged.data?.author?.id?.id).toBe("merge[bot]");
-  expect(merged.data?.author?.id?.domain).toBe("dan_any");
-  expect(merged.data?.classification?.tags).toContain(4); // TAG_PROTECTED
-  expect(out.mergeGroups.length).toBe(1);
-  expect(out.mergeGroups[0].memberIds).toEqual(["m1", "m2"]);
-  expect(out.mergeGroups[0].memberCount).toBe(2);
-  expect(out.mergeGroups[0].senders).toEqual(["u1@dan_any", "u2@dan_any"]);
-  expect(out.relations.length).toBe(2); // DERIVED × 2
-  expect(out.relations[0].kind).toBe(4); // RELATION_DERIVED
-});
-
-test("OP_SIMILAR：阈值以上产出相似关系", () => {
-  const batch = mkBatch([
-    mkRecord("s1", "hello", 10000, 1),
-    mkRecord("s2", "hello", 10500, 2),
-    mkRecord("s3", "world", 10500, 3),
-  ]);
-  const resp = runBoth(
-    requestBytes(Op.SIMILAR, toBinary(ImportBatchSchema, batch), {
-      threshold: 0.7,
-    }),
+  const req = create(PluginRequestSchema, {
+    pluginId: "dan_any.plugin.detaolu",
+    method: "strict_deduplicate",
+    batch: new Uint8Array([1, 2, 3]),
+    config: new Uint8Array(),
+    createdAtMs: 1764312000000n,
+  });
+  const bytes = toBinary(PluginRequestSchema, req);
+  const back = fromBinary(PluginRequestSchema, bytes);
+  expect(back.pluginId).toBe("dan_any.plugin.detaolu");
+  expect(back.method).toBe("strict_deduplicate");
+  expect(Buffer.from(back.batch).equals(Buffer.from([1, 2, 3]))).toBe(true);
+  const respBytes = toBinary(
+    PluginResponseSchema,
+    create(PluginResponseSchema, { status: 0, batch: bytes, report: new Uint8Array() }),
   );
-  expect(resp.status).toBe(0);
-  const out = fromBinary(ImportBatchSchema, resp.batch!);
-  expect(out.relations.length).toBe(1);
-  expect(out.relations[0].kind).toBe(2); // RELATION_SIMILAR
-  expect(out.relations[0].sourceId).toBe("s1");
-  expect(out.relations[0].targetId).toBe("s2");
-  expect(out.relations[0].algorithmVersion).toBe("1");
+  expect(fromBinary(PluginResponseSchema, respBytes).status).toBe(0);
 });
 
 test("错误路径：未知 op / 畸形 Request / 畸形 batch", () => {

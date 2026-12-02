@@ -113,4 +113,5 @@ export { normalizeInput, normalizeInputSync } from "../../../npm-shared/src/io.j
 export { create, toBinary, fromBinary, createRegistry, type Message } from "@bufbuild/protobuf";
 export * from "../../../npm-shared/src/gen/dan_any/abi/v1/abi_pb.js";
 export * as v3 from "../../../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
+export * as plugin from "../../../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 export * as parser from "../../../npm-shared/src/gen/dan_any/parser/v1/parser_pb.js";

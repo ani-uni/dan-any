@@ -18,6 +18,7 @@ plugins/analytics	ani-uni/dan-any/plugins/analytics/src/analytics
 plugins/curation	ani-uni/dan-any/plugins/curation/src/curation
 plugins/ad-offset	ani-uni/dan-any/plugins/ad-offset/src/ad_offset
 plugins/detaolu	ani-uni/dan-any/plugins/detaolu/src/detaolu
+plugins/federation-dedupe	ani-uni/dan-any/plugins/federation-dedupe/src/federation_dedupe
 plugins/weight-formula	ani-uni/dan-any/plugins/weight-formula/src/weight_formula
 # adapters/all（显式子路径，主入口不自动加载）
 adapters/all	ani-uni/dan-any/adapters/all/src/all

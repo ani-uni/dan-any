@@ -333,6 +333,9 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
+        if sn_str != "" {
+          extensions.push(@json_ext.make_platform_id_ext(@common.BAHA_PLATFORM, sn_str))
+        }
         origins.push({
           id: origin_id,
           platform: @common.BAHA_PLATFORM,
@@ -541,6 +544,9 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
+    }
+    if sn_str != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@common.BAHA_PLATFORM, sn_str))
     }
     origins.push({
       id: origin_id,

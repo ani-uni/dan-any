@@ -12,9 +12,8 @@ enum Op {
   OP_UNSPECIFIED = 0;
   OP_ECHO = 1;     // ImportBatch 解码 → 重编码（codec 往返，conformance 用）
   OP_VALIDATE = 2; // 校验全部记录（问题写入 errors）
-  OP_DEDUPE = 3;   // 精确去重标注（relations 追加，origins 合并视图）
-  OP_MERGE = 4;    // v2 语义合并（返回合并视图 + merge_groups + relations）
-  OP_SIMILAR = 5;  // 相似关系标注（relations 追加）
+  reserved 3, 4, 5; // 旧 OP_DEDUPE / OP_MERGE / OP_SIMILAR：已移至 detaolu 插件 method
+
   OP_DETECT = 6;   // 统一解析器：格式识别（三模式），结果写入 Response.detect
   OP_PARSE_IMPORT = 7; // 统一解析器：指定 adapter 解压+导入，结果写入 Response.batch
   OP_COMPONENT_CALL = 8; // 组件调用：component_id + component_payload → Response.component_result
@@ -66,9 +65,8 @@ message ConvertResult {
 message Request {
   Op op = 1;
   bytes batch = 2;                   // dan_any.v3.ImportBatch 编码
-  optional uint32 lifetime_ms = 3;   // OP_MERGE：合并时间窗（0 = 不合并）
-  optional double threshold = 4;     // OP_SIMILAR：置信度阈值（缺省 0.75）
-  optional uint64 created_at_ms = 5; // 过程元数据；OP_MERGE 同时作为 UUIDv7 时间种子
+  reserved 3, 4; // 旧 lifetime_ms / threshold（OP_MERGE / OP_SIMILAR 已移至 detaolu 插件）
+  optional uint64 created_at_ms = 5; // 过程元数据；UUIDv7 时间种子
   // 统一解析器 / 组件调用（OP_DETECT / OP_PARSE_IMPORT / OP_COMPONENT_CALL）
   bytes input_bytes = 6;             // 外部原始文件字节（压缩或未压缩）
   dan_any.parser.v1.DetectOptions detect_options = 7;

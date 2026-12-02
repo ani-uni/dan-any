@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+// danuni 联邦实例间交换缓存去重插件（v3）。
+// 场景：dan-any 作为多实例弹幕库时，从「自己以外的实例来源」收到弹幕，
+// 按 content_digest 判重、不重复缓存；自身实例来源保留。
+package dan_any.v3;
+
+message FederationDedupeConfig {
+  string self_instance_id = 1;        // 自身实例标识；与来源实例标识比对
+  optional string instance_ext_type = 2; // 来源实例标识所在扩展 payload_type，缺省 dan_any.instance_id
+}
+
+message FederationDedupeReport {
+  uint32 input_count = 1;
+  uint32 output_count = 2;
+  uint32 self_source_count = 3;       // 自身实例来源、原样保留的记录数
+  uint32 external_unique_count = 4;   // 外部实例来源、首次出现按 digest 保留的记录数
+  uint32 external_duplicate_count = 5; // 外部实例来源、按 digest 判重删除的记录数
+  uint32 without_digest_count = 6;    // 无合法 digest、不参与判重的记录数
+  string algorithm_id = 7;
+  string algorithm_version = 8;
+}

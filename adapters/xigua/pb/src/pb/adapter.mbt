@@ -251,6 +251,11 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
             version: 1U,
             data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
           }
+          let platform_id_ext = if d.danmaku_id != 0L {
+            Some(@json_ext.make_platform_id_ext(@sem.XIGUA_PLATFORM, d.danmaku_id.to_string()))
+          } else {
+            None
+          }
           origins.push({
             id: origin_id,
             platform: @sem.XIGUA_PLATFORM,
@@ -266,7 +271,14 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
               note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
             }),
             imported_at_ms: None,
-            extensions: [restored_tip, ext(@sem.XIGUA_EXT_RAW, raw_message_of(raw_bytes))],
+            extensions: {
+              let exts = [restored_tip, ext(@sem.XIGUA_EXT_RAW, raw_message_of(raw_bytes))]
+              match platform_id_ext {
+                Some(e) => exts.push(e)
+                None => ()
+              }
+              exts
+            },
           })
           links.push({
             record_id: restored.id,
@@ -359,6 +371,11 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
+    let platform_id_ext = if src_id != "" && src_id != "0" {
+      Some(@json_ext.make_platform_id_ext(@sem.XIGUA_PLATFORM, src_id))
+    } else {
+      None
+    }
     origins.push({
       id: origin_id,
       platform: @sem.XIGUA_PLATFORM,
@@ -370,7 +387,14 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
       adapter_version: XIGUA_PB_ADAPTER_VERSION,
       fidelity: Some({ byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE, semantic_fidelity: fidelity, note: None }),
       imported_at_ms: None,
-      extensions: [raw_ext, ext(@sem.XIGUA_EXT_DOC, doc_info)],
+      extensions: {
+        let exts = [raw_ext, ext(@sem.XIGUA_EXT_DOC, doc_info)]
+        match platform_id_ext {
+          Some(e) => exts.push(e)
+          None => ()
+        }
+        exts
+      },
     })
     links.push({
       record_id,

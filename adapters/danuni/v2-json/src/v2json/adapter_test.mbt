@@ -61,12 +61,14 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展：extra / attr / platform 原样保留
-  assert_eq(o.extensions.length(), 4)
+  assert_eq(o.extensions.length(), 5)
   let ext_types = o.extensions.map(e => e.payload_type)
   assert_true(ext_types.contains("danuni.v2.extra"))
   assert_true(ext_types.contains("danuni.v2.attr"))
   assert_true(ext_types.contains("danuni.v2.platform"))
   assert_true(ext_types.contains("danuni.v2.signals"))
+  assert_true(ext_types.contains(@json_ext.PLATFORM_ID_EXT_TYPE))
+  assert_eq(@json_ext.read_platform_id(o), Some("123456"))
   // weight signal
   assert_eq(batch.weight_signals.length(), 0)
   // 原始字节内嵌（EXACT_BYTE）

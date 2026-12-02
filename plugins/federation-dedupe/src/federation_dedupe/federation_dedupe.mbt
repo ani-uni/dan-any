@@ -1,0 +1,258 @@
+// 联邦去重插件：自身实例来源原样保留，外部实例来源按内容摘要判重。
+// 摘要形态不合法（非 sha256/32 字节）的外部记录也原样保留。
+
+const ALGO_ID : String = "dan_any.plugin.federation-dedupe"
+
+const ALGO_VERSION : String = "1"
+
+const STATUS_OK : Int = 0
+
+const STATUS_UNKNOWN_METHOD : Int = 2
+
+const STATUS_BAD_INPUT : Int = 3
+
+const STATUS_INTERNAL : Int = 4
+
+///| 长度前缀拼接，避免分隔符歧义。
+fn key_part(s : String) -> String {
+  "\{s.length()}:\{s}"
+}
+
+///| 合法 digest（sha256 + 32 字节）→ hex 字符串；否则 None。
+fn digest_hex(r : @v3.DanmakuRecord) -> String? {
+  match r.content_digest {
+    Some(d) =>
+      if d.algorithm == "sha256" && d.value.length() == 32 {
+        Some(@crypto.bytes_to_hex_string(d.value))
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///| 关联按 record_id 归组。
+fn links_by_record(links : Array[@v3.OriginLink]) -> Map[String, Array[@v3.OriginAttachment]] {
+  let out : Map[String, Array[@v3.OriginAttachment]] = Map([])
+  for l in links {
+    match out.get(l.record_id) {
+      Some(arr) =>
+        for a in l.origins { arr.push(a) }
+      None => out[l.record_id] = l.origins.copy()
+    }
+  }
+  out
+}
+
+///| origin_id → OriginRecord
+fn origins_by_id(origins : Array[@v3.OriginRecord]) -> Map[String, @v3.OriginRecord] {
+  let out : Map[String, @v3.OriginRecord] = Map([])
+  for o in origins { out[o.id] = o }
+  out
+}
+
+///| 从扩展载荷读取实例 ID。instance_ext_type 为空时走 @json_ext 的缺省标准类型。
+fn instance_id_of(o : @v3.OriginRecord, ext_type : String) -> String? {
+  if ext_type.is_empty() {
+    return @json_ext.read_instance_id(o)
+  }
+  for e in o.extensions {
+    if e.payload_type == ext_type {
+      let r : Result[Unit, Error] = try {
+        let s = @utf8.decode(e.data.clamped_view())
+        if !s.is_empty() { return Some(s) }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      ignore(r)
+    }
+  }
+  None
+}
+
+///| 记录的首个来源实例 ID：优先标准/指定扩展，其次 source_danmaku.domain。
+fn source_instance_id(
+  record_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+  by_id : Map[String, @v3.OriginRecord],
+  ext_type : String,
+) -> String? {
+  match links.get(record_id) {
+    Some(arr) =>
+      for a in arr {
+        match by_id.get(a.origin_id) {
+          Some(o) =>
+            match instance_id_of(o, ext_type) {
+              Some(id) => return Some(id)
+              None =>
+                match o.source_danmaku {
+                  Some(sd) => if !sd.domain.is_empty() { return Some(sd.domain) }
+                  None => ()
+                }
+            }
+          None => ()
+        }
+      }
+    None => ()
+  }
+  None
+}
+
+///| 把 dup_id 的来源关联并入 keep_id；同 origin_id 只保留一条。
+fn merge_links(
+  keep_id : String,
+  dup_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+) -> Unit {
+  match (links.get(keep_id), links.get(dup_id)) {
+    (Some(dst), Some(src)) =>
+      for a in src {
+        let mut exists = false
+        for x in dst {
+          if x.origin_id == a.origin_id { exists = true }
+        }
+        if !exists { dst.push(a) }
+      }
+    _ => ()
+  }
+}
+
+///| 联邦去重主逻辑。
+fn dedupe(
+  batch : @v3.ImportBatch,
+  config : @v3.FederationDedupeConfig,
+) -> (@v3.ImportBatch, @v3.FederationDedupeReport) {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let ext_type = match config.instance_ext_type {
+    Some(t) => t
+    None => ""
+  }
+  let record_of : Map[String, @v3.DanmakuRecord] = Map([])
+  for r in batch.records { record_of[r.id] = r }
+  let keep : Array[String] = []
+  let digest_head : Map[String, String] = Map([])
+  let mut self_source_count = 0U
+  let mut external_unique_count = 0U
+  let mut external_duplicate_count = 0U
+  let mut without_digest_count = 0U
+  for r in batch.records {
+    let instance_id = source_instance_id(r.id, links, by_id, ext_type)
+    if instance_id == Some(config.self_instance_id) && !config.self_instance_id.is_empty() {
+      self_source_count += 1U
+      keep.push(r.id)
+      continue
+    }
+    match digest_hex(r) {
+      None => {
+        without_digest_count += 1U
+        keep.push(r.id)
+      }
+      Some(hex) => {
+        let key = key_part(hex)
+        match digest_head.get(key) {
+          Some(head) => {
+            external_duplicate_count += 1U
+            merge_links(head, r.id, links)
+          }
+          None => {
+            digest_head[key] = r.id
+            external_unique_count += 1U
+            keep.push(r.id)
+          }
+        }
+      }
+    }
+  }
+  let records : Array[@v3.DanmakuRecord] = []
+  for id in keep { records.push(record_of[id]) }
+  let origin_links : Array[@v3.OriginLink] = []
+  for id in keep {
+    match links.get(id) {
+      Some(arr) =>
+        if arr.length() > 0 { origin_links.push({ record_id: id, origins: arr.copy() }) }
+      None => ()
+    }
+  }
+  let report : @v3.FederationDedupeReport = @v3.FederationDedupeReport::{
+    input_count: batch.records.length().reinterpret_as_uint(),
+    output_count: records.length().reinterpret_as_uint(),
+    self_source_count,
+    external_unique_count,
+    external_duplicate_count,
+    without_digest_count,
+    algorithm_id: ALGO_ID,
+    algorithm_version: ALGO_VERSION,
+  }
+  ({ ..batch, records, origin_links }, report)
+}
+
+///| 把结果编码到字节（编码失败返回 None）。
+fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
+  let buf : @buffer.Buffer = Buffer()
+  let r : Result[Unit, Error] = try Ok(msg.write(buf)) catch {
+    e => Err(e)
+  }
+  match r {
+    Ok(_) => Some(buf.to_bytes())
+    Err(_) => None
+  }
+}
+
+///| 插件入口：PluginRequest 二进制 → PluginResponse 二进制。
+pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  if req.method_ != "dedupe" {
+    return @v3.PluginResponse::{
+      status: STATUS_UNKNOWN_METHOD,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "unknown method: \{req.method_}",
+    }
+  }
+  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
+    _ => return @v3.PluginResponse::{
+      status: STATUS_BAD_INPUT,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "batch decode failed",
+    }
+  }
+  let config = if req.config.length() == 0 {
+    @v3.FederationDedupeConfig::{ self_instance_id: "", instance_ext_type: None }
+  } else {
+    try @v3.FederationDedupeConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
+      _ => return @v3.PluginResponse::{
+        status: STATUS_BAD_INPUT,
+        batch: Bytes::make(0, b'\x00'),
+        report: Bytes::make(0, b'\x00'),
+        error: "config decode failed",
+      }
+    }
+  }
+  let (out_batch, report) = dedupe(batch, config)
+  let batch_bytes = match encode_message(out_batch) {
+    Some(v) => v
+    None => return @v3.PluginResponse::{
+      status: STATUS_INTERNAL,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "batch encode failed",
+    }
+  }
+  let report_bytes = match encode_message(report) {
+    Some(v) => v
+    None => return @v3.PluginResponse::{
+      status: STATUS_INTERNAL,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "report encode failed",
+    }
+  }
+  @v3.PluginResponse::{
+    status: STATUS_OK,
+    batch: batch_bytes,
+    report: report_bytes,
+    error: "",
+  }
+}

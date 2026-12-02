@@ -410,6 +410,9 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
               .stringify(),
           ),
         )
+        if ids_str != "" {
+          extensions.push(@json_ext.make_platform_id_ext(@sem.MGTV_PLATFORM, ids_str))
+        }
         origins.push({
           id: origin_id,
           platform: @sem.MGTV_PLATFORM,
@@ -601,6 +604,9 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       uid_str != "" && uid_str != "0",
       base_extensions,
     )
+    if ids_str != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.MGTV_PLATFORM, ids_str))
+    }
     // records 与 origins 数量必须一一对应，故此处推入不依赖 losses 前缀判定
     let semantic_fidelity = if losses
       .iter()

@@ -47,8 +47,6 @@ pub fn dan_any_detect(
   let req : @abiv1.Request = {
     op: @abiv1.OP_DETECT,
     batch: Bytes::make(0, b'\x00'),
-    lifetime_ms: None,
-    threshold: None,
     created_at_ms: None,
     input_bytes: input,
     detect_options: Some({
@@ -84,8 +82,6 @@ pub fn dan_any_import(
   let req : @abiv1.Request = {
     op: @abiv1.OP_PARSE_IMPORT,
     batch: Bytes::make(0, b'\x00'),
-    lifetime_ms: None,
-    threshold: None,
     created_at_ms: None,
     input_bytes: input,
     detect_options: Some({
@@ -111,8 +107,6 @@ pub fn dan_any_call_component(component_id : String, payload : Bytes) -> Bytes {
   let req : @abiv1.Request = {
     op: @abiv1.OP_COMPONENT_CALL,
     batch: Bytes::make(0, b'\x00'),
-    lifetime_ms: None,
-    threshold: None,
     created_at_ms: None,
     input_bytes: Bytes::make(0, b'\x00'),
     detect_options: None,

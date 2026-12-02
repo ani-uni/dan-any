@@ -623,6 +623,9 @@ fn restored_one(
     Some(t) => extensions.push(t)
     None => ()
   }
+  if id_str != "" {
+    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
+  }
   let origin : @v3.OriginRecord = {
     id: origin_id,
     platform: @sem.TENCENT_PLATFORM,
@@ -882,6 +885,9 @@ fn import_native(
   match upgrade_tip_ext {
     Some(t) => extensions.push(t)
     None => ()
+  }
+  if id_str != "" {
+    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
   }
   let semantic_fidelity = if losses
     .iter()

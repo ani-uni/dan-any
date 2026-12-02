@@ -419,11 +419,14 @@ pub fn import_parsed(
     None => return Err("未注册的 adapter: \{id}")
   }
   let batch = adapter.import_bytes(parsed.normalized_bytes, idp)
+  // 导入期无重复约束（adapter_id 为 namespace）：平台弹幕 ID 严格去重 + 内容主键 upsert。
+  // 不记 loss、不写 relation/merge_group；adapter「不合并记录」契约由 parser 层承担。
+  let (deduped, _) = @processing.import_dedupe(batch)
   // 原始字节内嵌附件（EXACT_BYTE）；若 batch 已有附件则追加（去重由调用方负责）
-  let attachments = batch.attachments
+  let attachments = deduped.attachments
   attachments.push({
     sha256: Bytes::from_array(@crypto.sha256(parsed.original_bytes)),
     data: parsed.original_bytes,
   })
-  Ok({ ..batch, attachments })
+  Ok({ ..deduped, attachments })
 }

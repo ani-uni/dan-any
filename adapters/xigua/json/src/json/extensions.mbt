@@ -105,6 +105,16 @@ pub fn build_extensions(
     }
     _ => ()
   }
+  // 标准扩展：平台原始弹幕 ID（danmaku_id，数字或字符串形态均可）。
+  match map.get("danmaku_id") {
+    Some(@jsonlib.Json::String(s)) if s != "" => {
+      out.push(@json_ext.make_platform_id_ext(@sem.XIGUA_PLATFORM, s))
+    }
+    Some(@jsonlib.Json::Number(n, ..)) => {
+      out.push(@json_ext.make_platform_id_ext(@sem.XIGUA_PLATFORM, n.to_string()))
+    }
+    _ => ()
+  }
   out
 }
 

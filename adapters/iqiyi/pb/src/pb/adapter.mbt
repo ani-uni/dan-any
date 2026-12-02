@@ -286,6 +286,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
           @sem.DanAnyDecodeResult::Restored(restored) => {
             records.push(restored)
             let origin_extensions = build_origin_extensions(b, base_extensions)
+            if content_id != "" {
+              origin_extensions.push(@json_ext.make_platform_id_ext(@sem.IQIYI_PLATFORM, content_id))
+            }
             origins.push({
               id: origin_id,
               platform: @sem.IQIYI_PLATFORM,
@@ -456,6 +459,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     )
     ignore(weight)
     let extensions = build_origin_extensions(b, base_extensions)
+    if content_id != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.IQIYI_PLATFORM, content_id))
+    }
     // tag 形如 "[7]"；必须带上分隔点，否则 "[7]" 会误命中 "[70].x" 这类前缀
     let tag_prefix = tag + "."
     let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag_prefix)) {

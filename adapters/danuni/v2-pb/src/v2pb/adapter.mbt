@@ -243,6 +243,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
+    extensions.push(@json_ext.make_platform_id_ext(soid_domain, soid_id))
     origins.push({
       id: origin_id,
       platform: soid_domain,

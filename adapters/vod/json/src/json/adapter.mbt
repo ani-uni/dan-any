@@ -274,6 +274,9 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
           Some(t) => exts.push(t)
           None => ()
         }
+        if cid_raw != "" {
+          exts.push(@json_ext.make_platform_id_ext(@common.VOD_PLATFORM, cid_raw))
+        }
         // 审查 Minor：与原生行同材料（danmaku_id=cid / author_id=""），保证同一
         // 来源跨内嵌/原生两跳 OriginID 稳定（§46.3 #15）
         let origin_id = @identity.origin_id_v1(
@@ -437,6 +440,9 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
       exts.push(
         ext(@common.VOD_EXT_SKIPPED, @jsonlib.Json::array(skipped).stringify()),
       )
+    }
+    if cid_raw != "" {
+      exts.push(@json_ext.make_platform_id_ext(@common.VOD_PLATFORM, cid_raw))
     }
     let origin_id = @identity.origin_id_v1(
       @common.VOD_PLATFORM,

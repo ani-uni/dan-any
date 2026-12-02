@@ -240,6 +240,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
       )
     }
     extensions.push(view_meta_ext)
+    if dmid_str != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid_str))
+    }
     // ---- 来源 ----
     let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL

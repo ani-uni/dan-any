@@ -1,6 +1,7 @@
 // dan-any npm 公共类型。JS 与 WASM 两个包共用；除初始化外 API 完全一致。
 
 import type { ImportBatch } from "./gen/dan_any/v3/bundle_pb.js";
+import type { PluginResponse } from "./gen/dan_any/v3/plugin_pb.js";
 import type { DetectResult } from "./gen/dan_any/parser/v1/parser_pb.js";
 import type { ConvertResult } from "./gen/dan_any/abi/v1/abi_pb.js";
 
@@ -67,7 +68,12 @@ export interface ComponentModule {
   component_detect?: (bytes: Uint8Array) => number;
   component_import?: (bytes: Uint8Array) => Uint8Array;
   component_export?: (bytes: Uint8Array) => Uint8Array;
+  /** 插件统一入口：接收 PluginRequest 二进制，返回 PluginResponse 二进制。 */
+  component_call?: (bytes: Uint8Array) => Uint8Array;
 }
+
+/** 插件调用：config / batch 可为已编码的 protobuf 二进制或普通对象（按插件 schema）。 */
+export type PluginBytesOrObject = Uint8Array | object;
 
 export interface DanAnyClient {
   abiVersion(): number;
@@ -78,9 +84,16 @@ export interface DanAnyClient {
   exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[]): Uint8Array;
   convert(input: BinaryInput, options: ConvertOptionsInit): ConvertResult;
   validate(batch: ImportBatch | Uint8Array): string[];
-  dedupe(batch: ImportBatch | Uint8Array, options?: { createdAtMs?: bigint }): ImportBatch;
-  merge(batch: ImportBatch | Uint8Array, options?: { lifetimeMs?: number; createdAtMs?: bigint }): ImportBatch;
-  similar(batch: ImportBatch | Uint8Array, options?: { threshold?: number; createdAtMs?: bigint }): ImportBatch;
+  /** 调用插件：经 OP_COMPONENT_CALL 转发到已注册的插件组件；返回解出的 PluginResponse。 */
+  plugin(
+    pluginId: string,
+    method: string,
+    config: PluginBytesOrObject,
+    batch: PluginBytesOrObject,
+    options?: { createdAtMs?: bigint },
+  ): PluginResponse;
   registerAdapterComponent(id: string, handler: ComponentHandler): void;
   registerComponentModule(id: string, component: ComponentModule): void;
+  /** 注册插件组件（component_call 收到已解包的 PluginRequest 二进制）。 */
+  registerPluginModule(id: string, module: ComponentModule): void;
 }

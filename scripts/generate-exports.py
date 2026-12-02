@@ -63,13 +63,17 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
     d = WRAPPERS / npm_path / "src" / "api"
     d.mkdir(parents=True, exist_ok=True)
     imports = [f'  "{pkg_path}" @target,']
+    is_plugin = npm_path.startswith("plugins/")
+    if adapter or transformer or is_plugin:
+        imports += [
+            '  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,',
+            '  "moonbitlang/protobuf" @lib,',
+            '  "moonbitlang/core/buffer" @buffer,',
+        ]
     if adapter or transformer:
         imports += [
             '  "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,',
             '  "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,',
-            '  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,',
-            '  "moonbitlang/protobuf" @lib,',
-            '  "moonbitlang/core/buffer" @buffer,',
             '  "moonbitlang/core/encoding/utf8" @utf8,',
         ]
     (d / "moon.pkg").write_text(
@@ -136,6 +140,26 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                 "}",
                 "",
             ]
+    elif is_plugin:
+        # 插件统一入口：PluginRequest 二进制 → run_plugin → PluginResponse 二进制。
+        # 其它 agent 会并行给每个插件补 run_plugin；此处仅生成调用它的包装。
+        lines += [
+            '#export_name("component_call")',
+            "pub fn component_call(bytes : Bytes) -> Bytes {",
+            "  let req = try @v3.PluginRequest::read(@lib.BytesReader::from_bytes(bytes)) catch { _ => return Bytes::make(0, b'\\x00') }",
+            "  let resp = @target.run_plugin(req)",
+            "  let buf : @buffer.Buffer = Buffer()",
+            "  let r : Result[Unit, Error] = try Ok(resp.write(buf)) catch { e => Err(e) }",
+            "  match r {",
+            "    Ok(_) => buf.to_bytes()",
+            "    Err(_) => Bytes::make(0, b'\\x00')",
+            "  }",
+            "}",
+            "",
+            '#export_name("available")',
+            "pub fn available() -> Int32 { 1 }",
+            "",
+        ]
     else:
         lines += [
             "// 该子包无组件 ABI；通过主入口 DanAnyClient 的对应 ABI op 使用。",

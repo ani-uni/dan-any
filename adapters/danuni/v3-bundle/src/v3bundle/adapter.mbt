@@ -83,6 +83,24 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
       }
     }
   }
+  // v3 bundle 直通：仅对已有可靠来源 ID 的 origin 补标准扩展（幂等）。
+  for o in bundle.origins {
+    match o.source_danmaku {
+      Some(d) if d.id != "" => {
+        let mut has_platform_id = false
+        for e in o.extensions {
+          if e.payload_type == @json_ext.PLATFORM_ID_EXT_TYPE {
+            has_platform_id = true
+            break
+          }
+        }
+        if !has_platform_id {
+          o.extensions.push(@json_ext.make_platform_id_ext(d.domain, d.id))
+        }
+      }
+      _ => ()
+    }
+  }
   {
     records: bundle.records,
     origins: bundle.origins,

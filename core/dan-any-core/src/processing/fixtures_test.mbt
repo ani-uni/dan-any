@@ -1,14 +1,6 @@
 // processing 包测试共享夹具（blackbox test 包内所有 *_test.mbt 共享顶层定义）
 
 ///|
-/// UTF-8 字符串 → Bytes
-fn utf8(s : String) -> Bytes {
-  let buf : @buffer.Buffer = Buffer()
-  buf.write_string_utf8(s)
-  buf.to_bytes()
-}
-
-///|
 /// 构造语义体（默认 Placement=SCROLL_RTL）
 fn mk_data(
   text : String,
@@ -52,15 +44,6 @@ fn mk_record(
   { id, data: Some(data), content_digest: Some(@digest.semantic_digest(data)), }
 }
 
-///|
-/// 构造无 digest 的记录（不应参与语义去重）
-fn mk_record_no_digest(
-  id : String,
-  text : String,
-  position : UInt32,
-) -> @v3.DanmakuRecord {
-  { id, data: Some(mk_data(text, position, None, [])), content_digest: None, }
-}
 
 ///|
 /// 构造来源
@@ -127,12 +110,3 @@ fn mk_signal(
   }
 }
 
-///|
-/// 构造扩展载荷
-fn mk_ext(
-  platform : String,
-  payload_type : String,
-  data : String,
-) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
-}

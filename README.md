@@ -9,12 +9,15 @@
 - **Transformer**：将标准记录导出为目标格式。
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
 - **ASS 转换**：ASS ↔ ImportBatch，含碰撞布局、可见行解析。
-- **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
+- **处理**：校验、过滤、权重信号（`core/dan-any-core/processing`）。去重/合并/相似度由 detaolu 插件提供。
+- **导入期无重复约束**：parser 导入后按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重（namespace = adapter_id，跨接口/跨格式互不合并，不记 loss）。
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
+- **插件统一 API**：所有插件共用 `PluginRequest/PluginResponse` envelope；函数式（子路径直接调用 `pluginCall`）与 client 式（`registerPluginModule` 后 `client.plugin`）双通道。`plugins/all` 一次汇总全部内置插件组件。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
 - **Analytics 插件**：时间轴热力图与弹幕内容计数（`plugins/analytics`）。
 - **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
-- **Detaolu 插件**：黑/白名单、时间窗相似聚类与代表记录，支持按权重过滤（`plugins/detaolu`）。
+- **Detaolu 插件**：过滤、去重、合并、相似度（`run`/`strict_deduplicate`/`dedupe`/`merge`/`similar` method）。
+- **Federation-dedupe 插件**：danuni 联邦实例间按摘要避免重复缓存外部来源弹幕（`plugins/federation-dedupe`）。
 - **权重公式插件**：从信号扩展按配置计算 0..1 权重（`plugins/weight-formula`）。
 - **交换格式**：`dan_any.v3.DanmakuBundle` / `ImportBatch`（`proto/dan_any/v3/`）。
 

@@ -409,9 +409,16 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         note: None,
       }),
       imported_at_ms: None,
-      extensions: [
-        ext(@sem.ANIMEKO_EXT_RAW, @json_ext.jobj(raw_pairs).stringify()),
-      ],
+      extensions: {
+        let exts = [ext(@sem.ANIMEKO_EXT_RAW, @json_ext.jobj(raw_pairs).stringify())]
+        match jstr_opt(map, "id") {
+          Some(s) if s != "" => {
+            exts.push(@json_ext.make_platform_id_ext(@sem.ANIMEKO_PLATFORM, s))
+          }
+          _ => ()
+        }
+        exts
+      },
     })
     links.push({
       record_id: danmaku_id,

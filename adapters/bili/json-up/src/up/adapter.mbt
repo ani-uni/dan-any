@@ -319,6 +319,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
         ),
       )
     }
+    if dmid != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
+    }
     // ---- 来源 ----
     let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL

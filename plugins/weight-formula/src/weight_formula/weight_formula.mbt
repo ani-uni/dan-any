@@ -220,3 +220,68 @@ pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
     algorithm_version: "1",
   })
 }
+
+///| PluginStatus enum → Int（生成枚举的 to_enum().0 是 UInt32）。
+fn status_int(status : @v3.PluginStatus) -> Int {
+  status.to_enum().0.reinterpret_as_int()
+}
+
+///| 构造错误响应（其余字段用默认值）。
+fn error_response(status : Int, message : String) -> @v3.PluginResponse {
+  @v3.PluginResponse::{ ..Default::default(), status, error: message }
+}
+
+///| 解包 protobuf 字节 → 消息（解码错误包装成 Result）。
+fn[T : @lib.Read] decode_message(bytes : Bytes) -> Result[T, Error] {
+  try Ok(@lib.Read::read(@lib.BytesReader::from_bytes(bytes))) catch { e => Err(e) }
+}
+
+///| 消息 → protobuf 字节（编码失败返回 None）。
+fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
+  let buf : @buffer.Buffer = Buffer()
+  let r : Result[Unit, Error] = try Ok(msg.write(buf)) catch { e => Err(e) }
+  match r {
+    Ok(_) => Some(buf.to_bytes())
+    Err(_) => None
+  }
+}
+
+///| 统一插件入口：method="apply"，req.batch = ImportBatch，req.config = WeightFormulaConfig。
+///| 产出信号写回 batch.weight_signals（替换已有派生信号），报告写 resp.report。
+pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  if req.method_ != "apply" {
+    return error_response(
+      status_int(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD),
+      "unknown method: \{req.method_}",
+    )
+  }
+  let batch_res : Result[@v3.ImportBatch, Error] = decode_message(req.batch)
+  let batch = match batch_res {
+    Ok(v) => v
+    Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "batch decode failed")
+  }
+  let config : @v3.WeightFormulaConfig = if req.config.length() == 0 {
+    Default::default()
+  } else {
+    let r : Result[@v3.WeightFormulaConfig, Error] = decode_message(req.config)
+    match r {
+      Ok(v) => v
+      Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+    }
+  }
+  let outcome = apply_formulas(batch, config, Some(req.created_at_ms))
+  let batch_bytes = match encode_message({ ..batch, weight_signals: outcome.signals }) {
+    Some(v) => v
+    None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "batch encode failed")
+  }
+  let report_bytes = match encode_message(outcome.report) {
+    Some(v) => v
+    None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+  }
+  @v3.PluginResponse::{
+    ..Default::default(),
+    status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+    batch: batch_bytes,
+    report: report_bytes,
+  }
+}

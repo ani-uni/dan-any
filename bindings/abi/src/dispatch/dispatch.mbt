@@ -10,8 +10,6 @@ const STATUS_UNSUPPORTED_OP : Int32 = -3
 const STATUS_INTERNAL : Int32 = -4
 const STATUS_CONVERT_ERROR : Int32 = -5
 
-const DEFAULT_SIMILAR_THRESHOLD : Double = 0.75
-
 ///| ABI 版本
 pub const ABI_VERSION : Int32 = 1
 
@@ -58,41 +56,6 @@ fn error_response(status : Int32, message : String) -> @abiv1.Response {
           convert_result: None,
           exported_bytes: None,
   }
-}
-
-///| 把 ImportBatch 的字段换成处理结果（其余原样保留）
-fn rebuild_batch(
-  base : @v3.ImportBatch,
-  records : Array[@v3.DanmakuRecord],
-  origins : Array[@v3.OriginRecord],
-  relations : Array[@v3.DanmakuRelation],
-  merge_groups : Array[@v3.MergeGroup],
-) -> @v3.ImportBatch {
-  {
-    records,
-    origins,
-    origin_links: base.origin_links,
-    attachments: base.attachments,
-    preservation: base.preservation,
-    weight_signals: base.weight_signals,
-    relations,
-    merge_groups,
-  }
-}
-
-///|
-fn append_relations(
-  a : Array[@v3.DanmakuRelation],
-  b : Array[@v3.DanmakuRelation],
-) -> Array[@v3.DanmakuRelation] {
-  let out = []
-  for r in a {
-    out.push(r)
-  }
-  for r in b {
-    out.push(r)
-  }
-  out
 }
 
 ///| 组件调用器：由宿主注入的 map（id -> (Bytes) -> Bytes?）
@@ -236,116 +199,6 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         component_result: None,
           convert_result: None,
           exported_bytes: None,
-      }
-    }
-    @abiv1.OP_DEDUPE => {
-      let result = @processing.exact_dedupe(
-        batch.records,
-        batch.origins,
-        batch.origin_links,
-        req.created_at_ms,
-      )
-      let merged_relations = append_relations(batch.relations, result.relations)
-      let out = rebuild_batch(
-        batch,
-        batch.records,
-        result.deduped_origins,
-        merged_relations,
-        batch.merge_groups,
-      )
-      match encode_batch(out) {
-        Some(bytes) => {
-          status: STATUS_OK,
-          batch: Some(bytes),
-          errors: [],
-          error: None,
-          detect: None,
-          component_result: None,
-          convert_result: None,
-          exported_bytes: None,
-        }
-        None => error_response(STATUS_INTERNAL, "batch encode failed")
-      }
-    }
-    @abiv1.OP_MERGE => {
-      let lifetime = match req.lifetime_ms {
-        Some(v) => v
-        None => 0U
-      }
-      let ts = match req.created_at_ms {
-        Some(v) => v.reinterpret_as_int64()
-        None => 0L
-      }
-      let idp = @identity.DeterministicRecordIdProvider::new(ts)
-      let outcome = @processing.merge_duplicates(
-        batch.records,
-        batch.origins,
-        batch.origin_links,
-        idp,
-        @processing.MergeConfig::new(lifetime),
-        req.created_at_ms,
-      )
-      let merged_relations = append_relations(batch.relations, outcome.relations)
-      let merged_groups = []
-      for g in batch.merge_groups {
-        merged_groups.push(g)
-      }
-      for g in outcome.merge_groups {
-        merged_groups.push(g)
-      }
-      let out = rebuild_batch(
-        batch,
-        outcome.records,
-        batch.origins,
-        merged_relations,
-        merged_groups,
-      )
-      match encode_batch(out) {
-        Some(bytes) => {
-          status: STATUS_OK,
-          batch: Some(bytes),
-          errors: [],
-          error: None,
-          detect: None,
-          component_result: None,
-          convert_result: None,
-          exported_bytes: None,
-        }
-        None => error_response(STATUS_INTERNAL, "batch encode failed")
-      }
-    }
-    @abiv1.OP_SIMILAR => {
-      let threshold = match req.threshold {
-        Some(v) => v
-        None => DEFAULT_SIMILAR_THRESHOLD
-      }
-      let algo : &@processing.SimilarityAlgorithm = @processing.SimpleSimilarity::default()
-      let rels = @processing.find_similar(
-        batch.records,
-        algo,
-        threshold,
-        req.created_at_ms,
-      )
-      let merged_relations = append_relations(batch.relations, rels)
-      let out = rebuild_batch(
-        batch,
-        batch.records,
-        batch.origins,
-        merged_relations,
-        batch.merge_groups,
-      )
-      match encode_batch(out) {
-        Some(bytes) => {
-          status: STATUS_OK,
-          batch: Some(bytes),
-          errors: [],
-          error: None,
-          detect: None,
-          component_result: None,
-          convert_result: None,
-          exported_bytes: None,
-        }
-        None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
     }
     @abiv1.OP_DETECT => {

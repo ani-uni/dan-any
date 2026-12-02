@@ -3,6 +3,64 @@
 // 收拢前 `jobj` 在 9 个包里各写一遍、`read_ext_object` 在 6 个包里各写一遍，
 // 内容逐字节相同。放在 core 供各适配器包复用。
 
+///| 标准扩展：平台原始弹幕 ID。
+///| data 为 ID 的 UTF-8 字节（非 JSON），由各适配器在导入时写入，
+///| core/parser 与 detaolu 只读这一个标准载荷，不碰平台私有 schema。
+pub const PLATFORM_ID_EXT_TYPE : String = "dan_any.platform_id"
+
+///| 标准扩展：实例标识（federation 场景区分自身/外部实例来源）。
+pub const INSTANCE_ID_EXT_TYPE : String = "dan_any.instance_id"
+
+///|
+pub fn make_platform_id_ext(platform : String, id : String) -> @v3.ExtensionPayload {
+  {
+    platform,
+    payload_type: PLATFORM_ID_EXT_TYPE,
+    version: 1U,
+    data: @utf8.encode(id),
+  }
+}
+
+///|
+pub fn make_instance_id_ext(platform : String, id : String) -> @v3.ExtensionPayload {
+  {
+    platform,
+    payload_type: INSTANCE_ID_EXT_TYPE,
+    version: 1U,
+    data: @utf8.encode(id),
+  }
+}
+
+///| 从 origin 读出标准载荷的 UTF-8 文本（缺失/空/解码失败 → None）。
+fn read_std_text(o : @v3.OriginRecord, payload_type : String) -> String? {
+  let mut out : String? = None
+  for e in o.extensions {
+    if e.payload_type == payload_type {
+      let r : Result[Unit, Error] = try {
+        let s = @utf8.decode(e.data.clamped_view())
+        if !s.is_empty() {
+          out = Some(s)
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      ignore(r)
+    }
+  }
+  out
+}
+
+///| 从 origin 读出标准平台弹幕 ID（缺失/空/解码失败 → None）。
+pub fn read_platform_id(o : @v3.OriginRecord) -> String? {
+  read_std_text(o, PLATFORM_ID_EXT_TYPE)
+}
+
+///| 从 origin 读出标准实例标识（缺失/空 → None）。
+pub fn read_instance_id(o : @v3.OriginRecord) -> String? {
+  read_std_text(o, INSTANCE_ID_EXT_TYPE)
+}
+
 ///| 字节是否存在 ASCII 子串（大小写敏感；用于 detect 前置快筛）。
 ///| UTF-8 下字段名/标签均为 ASCII，直接按字节扫描比解码 + 完整 JSON 解析便宜得多。
 pub fn bytes_contains(bytes : Bytes, needle : String) -> Bool {

@@ -345,6 +345,9 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
+        if cid_str != "" && cid_str != "0" {
+          extensions.push(@json_ext.make_platform_id_ext(@common.DDPLAY_PLATFORM, cid_str))
+        }
         origins.push({
           id: origin_id,
           platform: @common.DDPLAY_PLATFORM,
@@ -539,6 +542,9 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
+    }
+    if cid_str != "" && cid_str != "0" {
+      extensions.push(@json_ext.make_platform_id_ext(@common.DDPLAY_PLATFORM, cid_str))
     }
     origins.push({
       id: origin_id,

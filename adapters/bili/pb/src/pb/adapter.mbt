@@ -190,6 +190,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
                 @json_ext.jobj([("weight", jnum(e.weight))]).stringify(),
               ))
             }
+            if e.id_str != "" {
+              extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, e.id_str))
+            }
             origins.push({
               id: origin_id,
               platform: @sem.BILI_PLATFORM,
@@ -374,6 +377,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       )
     }
     extensions.push(seg_meta_ext)
+    if dmid_str != "" {
+      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid_str))
+    }
     // ---- 来源 ----
     let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
       @v3.FIDELITY_PARTIAL
