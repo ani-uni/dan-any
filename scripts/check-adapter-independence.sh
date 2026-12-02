@@ -22,6 +22,13 @@ for pkg in adapters/*/*/src/*/moon.pkg; do
           echo "FAIL $pkg: 不允许的依赖 $imp"; fail=1
         fi
         ;;
+      ani-uni/dan-any/adapters/danuni/v2-pb/src/*|ani-uni/dan-any/adapters/danuni/v2-json/src/*)
+        if echo "$pkg" | grep -q 'adapters/generic/ass/'; then
+          : # 已定案：ASS 官方包读取 v2 raw 需复用 danuni v2 适配器
+        else
+          echo "FAIL $pkg: 不允许的依赖 $imp"; fail=1
+        fi
+        ;;
       ani-uni/dan-any/adapters/*)
         echo "FAIL $pkg: 依赖了其它适配器 $imp"; fail=1
         ;;

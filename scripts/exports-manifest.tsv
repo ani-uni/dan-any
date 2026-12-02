@@ -54,3 +54,4 @@ adapters/vod/json	ani-uni/dan-any/adapters/vod/json/src/json
 adapters/xigua/json	ani-uni/dan-any/adapters/xigua/json/src/json
 adapters/xigua/pb	ani-uni/dan-any/adapters/xigua/pb/src/pb
 adapters/youku/json	ani-uni/dan-any/adapters/youku/json/src/json
+adapters/generic/ass	ani-uni/dan-any/adapters/generic/ass/src/ass

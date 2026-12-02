@@ -280,3 +280,21 @@ test "文件头 magic 收窄：JSON 文本只检测 json 载体" {
   let result = detect_all(bytes, make_registry(), options)
   assert_eq(result.candidates.length(), 0)
 }
+
+///|
+test "文件头 magic：[Script Info] 不按 JSON 收窄" {
+  let bytes = bytes_of("[Script Info]\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,x,,0,0,0,,x\n")
+  let reg = make_registry()
+  reg.register(TestAdapter::new("dan_any.adapter.ass", "generic", "ass", "[Script Info]"))
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: Some(true),
+  }
+  let result = detect_all(bytes, reg, options)
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.ass")
+}
+

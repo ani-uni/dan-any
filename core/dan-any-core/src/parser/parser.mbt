@@ -142,12 +142,14 @@ pub fn adapters_from_hint(
     return []
   }
   let extension_carriers : Array[String] = []
-  for suffix in [".xml", ".json", ".pb", ".binpb", ".protobuf", ".db", ".sqlite"] {
+  for suffix in [".xml", ".json", ".ass", ".pb", ".binpb", ".protobuf", ".db", ".sqlite"] {
     if name.contains(suffix) {
       if suffix == ".xml" {
         extension_carriers.push("xml")
       } else if suffix == ".json" {
         extension_carriers.push("json")
+      } else if suffix == ".ass" {
+        extension_carriers.push("ass")
       } else if suffix == ".db" || suffix == ".sqlite" {
         extension_carriers.push("sqlite")
       } else {
@@ -193,8 +195,24 @@ fn magic_carriers(bytes : Bytes) -> Array[String] {
   if c == b'<' {
     return ["xml"]
   }
-  if c == b'{' || c == b'[' {
+  if c == b'{' {
     return ["json"]
+  }
+  if c == b'[' {
+    let mut j = i + 1
+    while j < bytes.length() &&
+      (bytes[j] == b' ' || bytes[j] == b'\n' || bytes[j] == b'\r' || bytes[j] == b'\t') {
+      j += 1
+    }
+    if j < bytes.length() {
+      let d = bytes[j]
+      let di = d.to_int()
+      if d == b'"' || d == b'{' || d == b'[' || d == b']' || d == b'-' ||
+        (di >= 48 && di <= 57) || d == b't' || d == b'f' || d == b'n' {
+        return ["json"]
+      }
+    }
+    return []
   }
   if c >= 0x20 && c < 0x7F {
     return []

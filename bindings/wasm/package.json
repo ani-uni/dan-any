@@ -34,6 +34,7 @@
     "./plugins/detaolu": "./dist/exports/plugins/detaolu/index.js",
     "./plugins/weight-formula": "./dist/exports/plugins/weight-formula/index.js",
     "./adapters/all": "./dist/exports/adapters/all/index.js",
+    "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js",
     "./adapters/aiyifan/json": "./dist/exports/adapters/aiyifan/json/index.js",
     "./adapters/animeko/json": "./dist/exports/adapters/animeko/json/index.js",
     "./adapters/animeko/sqlite": "./dist/exports/adapters/animeko/sqlite/index.js",

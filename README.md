@@ -8,6 +8,7 @@
 - **Adapter**：将各平台弹幕文件解析为标准 `ImportBatch`（保留原始字节与保真信息）。
 - **Transformer**：将标准记录导出为目标格式。
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
+- **ASS 转换**：ASS ↔ ImportBatch，含碰撞布局、可见行解析。
 - **处理**：校验、去重、相似度、合并、过滤、权重信号（`core/dan-any-core/processing`）。
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。

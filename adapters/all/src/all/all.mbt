@@ -54,6 +54,8 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_tencent_json.TencentJsonTransformer::new())
   reg.register(@dan_any_adapter_tencent_pb.TencentPbAdapter::new())
   reg.register_transformer(@dan_any_adapter_tencent_pb.TencentPbTransformer::new())
+  reg.register(@dan_any_adapter_generic_ass.AssAdapter::new())
+  reg.register_transformer(@dan_any_adapter_generic_ass.AssTransformer::new())
   reg.register(@dan_any_adapter_tucao_xml.TucaoXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_tucao_xml.TucaoXmlTransformer::new())
   reg.register(@dan_any_adapter_vod_json.VodJsonAdapter::new())
