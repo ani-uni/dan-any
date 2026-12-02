@@ -138,6 +138,7 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let out = texport(stripped)
   assert_true(out.contains("dan_any"))

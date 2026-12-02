@@ -15,7 +15,7 @@ fn mk_record(id : String, pos : UInt) -> @v3.DanmakuRecord {
 
 ///|
 fn empty_batch() -> @v3.ImportBatch {
-  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
 }
 
 ///|

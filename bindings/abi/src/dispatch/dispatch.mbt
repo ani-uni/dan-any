@@ -238,7 +238,9 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         Ok(b) => b
         Err(_) => return error_response(STATUS_BATCH_DECODE, "component returned invalid ImportBatch")
       }
-      match encode_batch(batch) {
+      // 与 parser.import_parsed 一致：导入期自动无重复约束（namespace = adapter_id）
+      let (deduped, _) = @processing.import_dedupe(batch)
+      match encode_batch(deduped) {
         Some(bytes) => {
           status: STATUS_OK,
           batch: Some(bytes),

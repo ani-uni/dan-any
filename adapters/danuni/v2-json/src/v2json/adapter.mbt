@@ -424,6 +424,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

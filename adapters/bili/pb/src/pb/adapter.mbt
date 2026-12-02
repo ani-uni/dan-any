@@ -432,5 +432,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }

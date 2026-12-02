@@ -12,11 +12,19 @@ const V3_ADAPTER_VERSION : String = "0.1.0"
 pub struct DanuniV3BundleAdapter {
   /// 是否对导入的记录强制执行语义验证（默认 true）
   validate : Bool
+  /// 联邦场景自身实例标识（写入 dan_any.instance_id 标准扩展）
+  instance_id : String?
 }
 
 ///|
 pub fn DanuniV3BundleAdapter::new() -> Self {
-  { validate: true, }
+  { validate: true, instance_id: None, }
+}
+
+///|
+/// 带自身实例标识的构造器：导入时为每个 origin 幂等写入 dan_any.instance_id。
+pub fn DanuniV3BundleAdapter::new_with_instance_id(instance_id : String) -> Self {
+  { validate: true, instance_id: Some(instance_id), }
 }
 
 ///|
@@ -100,6 +108,22 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
       }
       _ => ()
     }
+    // 联邦自身实例标识（幂等：已有标准扩展不覆盖）
+    match self.instance_id {
+      Some(id) if !id.is_empty() => {
+        let mut has_instance_id = false
+        for e in o.extensions {
+          if e.payload_type == @json_ext.INSTANCE_ID_EXT_TYPE {
+            has_instance_id = true
+            break
+          }
+        }
+        if !has_instance_id {
+          o.extensions.push(@json_ext.make_instance_id_ext(o.platform, id))
+        }
+      }
+      _ => ()
+    }
   }
   {
     records: bundle.records,
@@ -110,6 +134,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
     weight_signals: bundle.weight_signals,
     relations: bundle.relations,
     merge_groups: bundle.merge_groups,
+    dedupe_report: None
   }
 }
 
@@ -150,7 +175,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn e
     attachments: batch.attachments,
     weight_signals: batch.weight_signals,
     relations: batch.relations,
-    merge_groups: batch.merge_groups,
+    merge_groups: batch.merge_groups
   }
   let buf : @buffer.Buffer = Buffer()
   bundle.write(buf)

@@ -91,6 +91,7 @@ test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let t = BiliPbBstarTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -130,6 +131,7 @@ test "Lossy 策略：重导入被拒绝" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let t = BiliPbBstarTransformer::with_options(true, BiliPbBstarEmbedMode::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -170,6 +172,7 @@ test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" 
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let t = BiliPbBstarTransformer::new()
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(t, batch)

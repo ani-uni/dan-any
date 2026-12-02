@@ -141,6 +141,7 @@ test "ImportBatch 往返（Adapter 产物形态，含 PreservationReport）" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let buf : @buffer.Buffer = Buffer()
   batch.write(buf)

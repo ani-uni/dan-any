@@ -68,6 +68,7 @@ test "跨格式：无来源记录 Embed 内嵌 hex，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let out = texport(naked)
   assert_true(out.contains("\"dan_any\":\""))
@@ -139,6 +140,7 @@ test "跨格式：重建 item 使用官方 15 键与默认 dfopt" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let out = texport(naked)
   for key in [

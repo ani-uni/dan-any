@@ -545,6 +545,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

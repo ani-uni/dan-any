@@ -52,3 +52,17 @@ const client2 = await initDanAny("/path/to/dan-any.wasm"); // Node：文件路�
 
 `./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./adapters/all`、
 `./gen/*`。
+
+## 非 JS 宿主
+
+裸 WASM 模块只导出上面的 7 个标量 ABI，**没有组件注册函数**。Rust/Go 等宿主直接加载
+`.wasm` 时可以发送 `OP_COMPONENT_CALL`，但无法在执行中注册 adapter/插件组件，会返回
+`STATUS_UNSUPPORTED_OP`。这类宿主有两种可行路径：
+
+1. 使用函数式子路径：导入 `@ani-uni/dan-any/plugins/<name>` 的
+   `runPlugin(PluginRequest bytes) -> PluginResponse bytes`（由 MoonBit JS 产物提供），
+   在自己的 JS/Node 侧完成组件调用；
+2. 自行实现 `bindings/abi` 分发（Request/Response proto 在 `proto/dan_any/abi/v1/abi.proto`），
+   并把 `core`/`plugins/*` 编译为目标语言，或在宿主进程中提供等价的组件注册与调用。
+
+WASM 组件回调需要宿主函数指针 import，当前 MoonBit WASM 后端未提供稳定导出，不在 ABI v1 范围内。

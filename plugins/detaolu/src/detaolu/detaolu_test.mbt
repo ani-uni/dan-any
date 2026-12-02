@@ -34,7 +34,7 @@ fn config() -> @v3.DetaoluConfig {
 
 ///|
 fn batch(records : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
 }
 
 ///|

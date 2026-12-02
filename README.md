@@ -78,6 +78,28 @@ const batch = client.importBatch(file, "dan_any.adapter.bili-xml", { filename: f
 `convert` 走 ABI `OP_CONVERT`（MoonBit core 内完成识别/导入/导出），adapter 由调用方通过
 `options.adapters` 显式注入；`./adapters/all` 子路径提供全体内置 adapter 的显式注册表。
 
+### 插件调用
+
+所有插件统一使用 `PluginRequest/PluginResponse`：`config` / `batch` 必须是按插件 proto
+用 `toBinary` 编码的 `Uint8Array`，`report` 是响应中的 protobuf 字节。函数式子路径：
+
+```js
+import { callPlugin, PLUGIN_ID, PLUGIN_METHODS } from "@dan-uni/dan-any/plugins/federation-dedupe";
+import { FederationDedupeConfigSchema, FederationDedupeReportSchema } from "@dan-uni/dan-any/gen/dan_any/v3/federation_dedupe_pb";
+
+const report = callPlugin(
+  PLUGIN_ID, "dedupe",
+  FederationDedupeConfigSchema, { selfInstanceId: "instance-a" },
+  batchBytes,
+  FederationDedupeReportSchema,
+);
+```
+
+`PLUGIN_METHODS` 给出每个 method 的 config/report 消息名；client 式通道用
+`client.registerPluginModule(id, component)` 后 `client.plugin(id, method, configBytes, batchBytes)`。
+导入期自动去重（namespace = adapter_id）写入 `ImportBatch.dedupe_report`；
+跨批次去重由宿主持久化 `./core/processing` 的 `extract_dedupe_keys` / `filter_by_keys` 返回的键。
+
 ## WebAssembly（`@ani-uni/dan-any`）
 
 ```sh

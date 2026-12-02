@@ -31,3 +31,7 @@ API：`detaolu(batch, config, idp, created_at_ms) -> DetaoluOutcome`。返回的
 ## 代表记录
 
 合并簇生成一条派生记录：继承首成员的时间/样式/发送时间，文本取簇内出现次数最多者，作者为 `detaolu[bot]@dan_any`，追加 `TAG_PROTECTED`，重算 `content_digest`；`MergeGroup` 记录 count/duration/senders，`RELATION_DERIVED` 指向每个成员。代表记录不写 `dan_any` 载体，删除/保留只体现在报告与原记录集合上。
+
+## strict_deduplicate 的键口径
+
+`strict_deduplicate` 用 `(platform, platform_id)` 作键，跨 adapter/格式生效（同一平台弹幕通过 XML/PB/JSON 多接口取到时合并）。`core/processing/import_dedupe` 用 `(adapter_id, platform, platform_id)`，只在单格式/接口内约束，二者互不替代。两处都只在传入的单个 `ImportBatch` 内生效；跨批次去重由宿主持久化 `core/processing` 的 `extract_dedupe_keys` / `filter_by_keys` 返回的键完成。`cross_mode=false` 时不同 placement（滚动/顶/底）不参与相似聚类，样式语义不丢。

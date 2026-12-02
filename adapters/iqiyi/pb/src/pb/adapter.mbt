@@ -514,6 +514,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

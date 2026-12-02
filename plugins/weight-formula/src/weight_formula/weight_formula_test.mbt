@@ -16,7 +16,7 @@ fn batch_with(exts : Array[@v3.ExtensionPayload]) -> @v3.ImportBatch {
   { records: [{ id: "r1", data: Some(d), content_digest: None }],
     origins: [{ id: "o1", platform: "bili", format: "bili.xml", source_media: None, source_danmaku: None, source_author: None, adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: exts }],
     origin_links: [{ record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] }],
-    attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+    attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
 }
 
 ///|
@@ -83,6 +83,7 @@ test "default formula：从 raw payload 读 iqiyi scoreLevel" {
     origins: [{ id: "o1", platform: "iqiyi", format: "iqiyi.xml", source_media: None, source_danmaku: None, source_author: None, adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [raw_ext] }],
     origin_links: [{ record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] }],
     attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [],
+    dedupe_report: None
   }
   let out = apply_formulas(b, default_config("iqiyi").unwrap(), None)
   assert_eq(out.signals.length(), 1)

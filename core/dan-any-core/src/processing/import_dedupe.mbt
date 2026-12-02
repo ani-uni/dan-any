@@ -1,17 +1,19 @@
-// 导入期无重复约束（core/parser.parse_for / import_parsed 自动调用）。
+// 导入期无重复约束（core/parser.import_parsed 自动调用；ABI 组件入口见 dispatch）。
 //
 // 三层去重中的「同一 adapter 内」两层，namespace = OriginRecord.adapter_id
 // （它编码 platform+format+source；bili-pb / bili-json-up / bili-xml 天然隔离）。
 //
 // ① platform_id 严格去重：键 (adapter_id, platform, dan_any.platform_id)。
-//    同组删后到记录，来源关联合并到保留记录。无标准扩展的记录不参与。
-// ② 内容主键 upsert：记录 PK (adapter_id, content_digest)、来源 PK origin_id、
-//    关联 PK (adapter_id, content_digest, origin_id)。同 namespace 同内容只留一条
-//    记录并挂 multi-origin；同来源只留一条 OriginRecord（扩展取并集、保守保真）。
+// ② 内容主键 upsert：记录 PK (adapter_id, content_digest)。
+// 同一键的重复记录以「最后一条提交」为准（整条记录胜出），来源关联并到保留记录。
+// 无可靠平台 ID / 无合法 digest 的记录跳过对应层。
 //
 // 不记 FieldLoss、不写 relation/merge_group——这是无重复约束，不是有损处理。
 
-///| 去重统计（诊断用，不写进 ImportBatch）。
+const DEDUPE_ALGO_ID : String = "dan_any.processing.import_dedupe"
+const DEDUPE_ALGO_VERSION : String = "1"
+
+///| 去重统计（诊断用；同步写入 ImportBatch.dedupe_report）。
 pub(all) struct ImportDedupeStats {
   mut input_records : Int
   mut output_records : Int
@@ -19,6 +21,13 @@ pub(all) struct ImportDedupeStats {
   mut content_key_removed : Int
   mut origin_merged : Int
   mut link_merged : Int
+}
+
+///| 跨批次去重键：strict = (adapter_id, platform, platform_id)，content = (adapter_id, digest_hex)。
+///| 由宿主持久化为唯一索引；长度前缀拼接避免分隔符歧义。
+pub(all) struct DedupeKeys {
+  strict : Array[String]
+  content : Array[String]
 }
 
 ///| 记录 → 其来源关联（经 origin_links），保留原始顺序。
@@ -36,7 +45,6 @@ fn links_by_record(links : Array[@v3.OriginLink]) -> Map[String, Array[@v3.Origi
   out
 }
 
-///|
 fn copy_array(a : Array[@v3.OriginAttachment]) -> Array[@v3.OriginAttachment] {
   let out = []
   for x in a {
@@ -97,8 +105,99 @@ fn primary_origin(
   }
 }
 
-///| 导入期去重主入口。输入 adapter.import_bytes 的产物，输出约束后的 batch。
-pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeStats) {
+///| 长度前缀拼接（消除分隔符歧义）。
+fn length_key(s : String) -> String {
+  "\{s.length()}:\{s}"
+}
+
+///| 严格键：(adapter_id, platform, platform_id)。无可靠 ID → None。
+fn strict_key(
+  record_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+  by_id : Map[String, @v3.OriginRecord],
+) -> String? {
+  match primary_origin(record_id, links, by_id) {
+    Some(o) =>
+      match @json_ext.read_platform_id(o) {
+        Some(pid) =>
+          if pid.is_empty() {
+            None
+          } else {
+            Some(length_key(o.adapter_id) + length_key(o.platform) + length_key(pid))
+          }
+        None => None
+      }
+    None => None
+  }
+}
+
+///| 内容键：(adapter_id, digest_hex)。无合法 digest → None。
+fn content_key(
+  record_id : String,
+  record : @v3.DanmakuRecord,
+  links : Map[String, Array[@v3.OriginAttachment]],
+  by_id : Map[String, @v3.OriginRecord],
+) -> String? {
+  match primary_origin(record_id, links, by_id) {
+    Some(o) =>
+      match digest_hex(record) {
+        Some(hex) => Some(length_key(o.adapter_id) + length_key(hex))
+        None => None
+      }
+    None => None
+  }
+}
+
+///| 提取批次全部去重键（按记录顺序，重复键只出现一次）。供宿主持久化到外部索引。
+pub fn extract_dedupe_keys(batch : @v3.ImportBatch) -> DedupeKeys {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let strict : Array[String] = []
+  let content : Array[String] = []
+  let seen_strict : Map[String, Bool] = Map([])
+  let seen_content : Map[String, Bool] = Map([])
+  for r in batch.records {
+    match strict_key(r.id, links, by_id) {
+      Some(k) =>
+        if !seen_strict.contains(k) {
+          seen_strict[k] = true
+          strict.push(k)
+        }
+      None => ()
+    }
+    match content_key(r.id, r, links, by_id) {
+      Some(k) =>
+        if !seen_content.contains(k) {
+          seen_content[k] = true
+          content.push(k)
+        }
+      None => ()
+    }
+  }
+  { strict, content }
+}
+
+///| 统计 → proto 报告。
+fn make_report(stats : ImportDedupeStats) -> @v3.ImportDedupeReport {
+  {
+    input_count: stats.input_records.reinterpret_as_uint(),
+    output_count: stats.output_records.reinterpret_as_uint(),
+    platform_id_removed: stats.platform_id_removed.reinterpret_as_uint(),
+    content_key_removed: stats.content_key_removed.reinterpret_as_uint(),
+    origin_merged: stats.origin_merged.reinterpret_as_uint(),
+    link_merged: stats.link_merged.reinterpret_as_uint(),
+    algorithm_id: DEDUPE_ALGO_ID,
+    algorithm_version: DEDUPE_ALGO_VERSION,
+  }
+}
+
+///| 公共去重核心：seen_strict/seen_content 为外部已存键（空集合 = 单批次去重）。
+///| 返回 (约束后 batch, 新键, 统计)。重复记录以最后一条提交为准。
+fn dedupe_core(
+  batch : @v3.ImportBatch,
+  seen_strict : Map[String, Bool],
+  seen_content : Map[String, Bool],
+) -> (@v3.ImportBatch, DedupeKeys, ImportDedupeStats) {
   let stats = ImportDedupeStats::{
     input_records: batch.records.length(),
     output_records: 0,
@@ -109,88 +208,113 @@ pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeS
   }
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
-
-  // ---- ① platform_id 严格去重（namespace = adapter_id）----
-  let pid_groups : Map[String, Array[String]] = Map([]) // key → record ids
-  let pid_of : Map[String, String] = Map([]) // record id → key
-  let pid_order : Array[String] = []
-  for r in batch.records {
-    match primary_origin(r.id, links, by_id) {
-      Some(o) =>
-        match @json_ext.read_platform_id(o) {
-          Some(pid) =>
-            if !pid.is_empty() {
-              let key = length_key(o.adapter_id) + length_key(o.platform) + length_key(pid)
-              pid_of[r.id] = key
-              match pid_groups.get(key) {
-                Some(arr) => arr.push(r.id)
-                None => {
-                  pid_groups[key] = [r.id]
-                  pid_order.push(key)
-                }
-              }
-            }
-          None => ()
-        }
-      None => ()
-    }
-  }
-  let pid_keep : Map[String, String] = Map([]) // key → 保留的 record id
-  let pid_drop : Map[String, Bool] = Map([]) // 被删记录 id
-  for key in pid_order {
-    let ids = pid_groups[key]
-    let head = ids[0]
-    pid_keep[key] = head
-    let mut i = 1
-    while i < ids.length() {
-      let dropped = ids[i]
-      // 来源关联并入同组保留记录，避免平台 ID 严格去重丢失来源证据
-      merge_links(head, dropped, links)
-      pid_drop[dropped] = true
-      stats.platform_id_removed += 1
-      i += 1
-    }
-  }
-
-  // ---- ② 内容主键 upsert（记录 PK = (adapter_id, content_digest)）----
-  let record_keep : Array[String] = [] // 保留的 record id（按输入顺序）
-  let key_head : Map[String, String] = Map([]) // PK → 保留的 record id
   let record_of : Map[String, @v3.DanmakuRecord] = Map([])
   for r in batch.records {
     record_of[r.id] = r
   }
+
+  // ---- ① platform_id 严格去重：组内最后一条记录胜出，位置保留首次出现 ----
+  let groups : Map[String, Array[String]] = Map([])
+  let order : Array[String] = []
+  let in_seen : Map[String, Bool] = Map([]) // 外部已有键：组内全部丢弃
   for r in batch.records {
-    if pid_drop.contains(r.id) {
-      continue
-    }
-    let o = primary_origin(r.id, links, by_id)
-    let dhex = digest_hex(r)
-    match (o, dhex) {
-      (Some(origin), Some(hex)) => {
-        let key = length_key(origin.adapter_id) + length_key(hex)
-        match key_head.get(key) {
-          Some(head) => {
-            // 同内容同 namespace：来源关联并入保留记录
-            merge_links(head, r.id, links)
-            stats.content_key_removed += 1
-          }
+    match strict_key(r.id, links, by_id) {
+      Some(k) => {
+        match groups.get(k) {
+          Some(arr) => arr.push(r.id)
           None => {
-            key_head[key] = r.id
-            record_keep.push(r.id)
+            groups[k] = [r.id]
+            order.push(k)
           }
         }
+        if seen_strict.contains(k) {
+          in_seen[k] = true
+        }
       }
-      _ => record_keep.push(r.id)
+      None => ()
+    }
+  }
+  let winner_of : Map[String, String] = Map([]) // key 位置持有者 → 记录胜出者（末条）
+  let strict_winner : Map[String, Bool] = Map([]) // 已由严格键决定胜出者的位置持有者
+  let pid_drop : Map[String, Bool] = Map([])
+  let new_strict : Array[String] = []
+  for k in order {
+    let ids = groups[k]
+    let head = ids[0]
+    winner_of[head] = ids[ids.length() - 1]
+    strict_winner[head] = true
+    if in_seen.contains(k) {
+      for id in ids {
+        pid_drop[id] = true
+        stats.platform_id_removed += 1
+      }
+    } else {
+      if !seen_strict.contains(k) {
+        new_strict.push(k)
+      }
+      let mut i = 1
+      while i < ids.length() {
+        let dropped = ids[i]
+        merge_links(head, dropped, links)
+        pid_drop[dropped] = true
+        winner_of[head] = dropped
+        stats.platform_id_removed += 1
+        i += 1
+      }
+    }
+  }
+
+  // ---- ② 内容主键 upsert：同键最后一条胜出，位置保留首次出现 ----
+  let keep_order : Array[String] = [] // 保留记录的位置持有者 id（输入顺序）
+  let content_head : Map[String, String] = Map([]) // 内容键 → 位置持有者
+  let new_content : Array[String] = []
+  for r in batch.records {
+    if !pid_drop.contains(r.id) {
+      match content_key(r.id, r, links, by_id) {
+        Some(k) => {
+          match content_head.get(k) {
+            Some(head) => {
+              merge_links(head, r.id, links)
+              // 严格键（dmid）胜出者优先：内容键只是无可靠 ID 时的兜底，不覆盖 dmid 的决定
+              if !strict_winner.contains(head) {
+                winner_of[head] = r.id
+              }
+              stats.content_key_removed += 1
+            }
+            None => {
+              if seen_content.contains(k) {
+                pid_drop[r.id] = true
+                stats.content_key_removed += 1
+              } else {
+                content_head[k] = r.id
+                if !winner_of.contains(r.id) {
+                  winner_of[r.id] = r.id
+                }
+                keep_order.push(r.id)
+                new_content.push(k)
+              }
+            }
+          }
+        }
+        None => {
+          if !winner_of.contains(r.id) {
+            winner_of[r.id] = r.id
+          }
+          keep_order.push(r.id)
+        }
+      }
     }
   }
 
   // ---- 重建 records / origin_links / origins ----
-  let records : Array[@v3.DanmakuRecord] = []
-  for id in record_keep {
-    records.push(record_of[id])
-  }
+  let out_records : Array[@v3.DanmakuRecord] = []
   let origin_links : Array[@v3.OriginLink] = []
-  for id in record_keep {
+  for id in keep_order {
+    let wid = match winner_of.get(id) {
+      Some(w) => w
+      None => id
+    }
+    out_records.push(record_of[wid])
     match links.get(id) {
       Some(arr) =>
         if arr.length() > 0 {
@@ -201,14 +325,71 @@ pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeS
   }
   let (origins, origin_merged) = merge_origins(batch.origins)
   stats.origin_merged = origin_merged
-  stats.link_merged = stats.content_key_removed + stats.platform_id_removed
-  stats.output_records = records.length()
-  ({ ..batch, records, origin_links, origins }, stats)
+  stats.link_merged = stats.platform_id_removed + stats.content_key_removed
+  stats.output_records = out_records.length()
+  let report = make_report(stats)
+  ({ ..batch, records: out_records, origin_links, origins, dedupe_report: Some(report) }, { strict: new_strict, content: new_content }, stats)
 }
 
-///| 长度前缀拼接（消除分隔符歧义）。
-fn length_key(s : String) -> String {
-  "\{s.length()}:\{s}"
+///| 导入期去重主入口。输入 adapter.import_bytes 的产物，输出约束后的 batch。
+pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeStats) {
+  let (out, _, stats) = dedupe_core(batch, Map([]), Map([]))
+  (out, stats)
+}
+
+///| 跨批次过滤：seen_strict/seen_content 为宿主已持久化的键映射（true = 已存在）。
+///| 已存在的键在本批次中的所有记录都会被过滤；返回的 DedupeKeys 只含新键。
+pub fn filter_by_keys(
+  batch : @v3.ImportBatch,
+  seen_strict : Map[String, Bool],
+  seen_content : Map[String, Bool],
+) -> (@v3.ImportBatch, DedupeKeys, ImportDedupeStats) {
+  dedupe_core(batch, seen_strict, seen_content)
+}
+
+///| proto 桥：ImportBatch bytes → DedupeKeys bytes（供 core/processing 子路径）。
+pub fn extract_dedupe_keys_bytes(batch_bytes : Bytes) -> Bytes {
+  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(batch_bytes)) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  let keys = extract_dedupe_keys(batch)
+  let msg : @v3.DedupeKeys = { strict: keys.strict, content: keys.content, }
+  encode_or_empty(msg)
+}
+
+///| proto 桥：FilterByKeysInput bytes → FilterByKeysResult bytes。
+pub fn filter_by_keys_bytes(input_bytes : Bytes) -> Bytes {
+  let input = try @v3.FilterByKeysInput::read(@lib.BytesReader::from_bytes(input_bytes)) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  let batch = match input.batch {
+    Some(b) => b
+    None => return Bytes::make(0, b'\x00')
+  }
+  let seen = match input.seen {
+    Some(s) => s
+    None => @v3.DedupeKeys::default()
+  }
+  let seen_strict : Map[String, Bool] = Map([])
+  let seen_content : Map[String, Bool] = Map([])
+  for k in seen.strict { seen_strict[k] = true }
+  for k in seen.content { seen_content[k] = true }
+  let (out, new_keys, _) = filter_by_keys(batch, seen_strict, seen_content)
+  let result : @v3.FilterByKeysResult = {
+    batch: Some(out),
+    new_keys: Some({ strict: new_keys.strict, content: new_keys.content, }),
+    report: out.dedupe_report,
+  }
+  encode_or_empty(result)
+}
+
+fn[T : @lib.Write] encode_or_empty(msg : T) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  let r : Result[Unit, Error] = try Ok(msg.write(buf)) catch { e => Err(e) }
+  match r {
+    Ok(_) => buf.to_bytes()
+    Err(_) => Bytes::make(0, b'\x00')
+  }
 }
 
 ///| 把 dup_id 的来源关联并入 keep_id（去重后 keep_id 才保留）。

@@ -744,6 +744,7 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   let text = @utf8.decode(out)

@@ -68,9 +68,12 @@ function batchBytes(batch: ImportBatch | Uint8Array): Uint8Array {
   return batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
 }
 
-/** 插件 config/batch：字节原样透传；普通对象退化为 JSON 字节（需用具体 schema 时请传 toBinary 的结果）。 */
-function pluginPayloadBytes(value: Uint8Array | object): Uint8Array {
-  return value instanceof Uint8Array ? value : new TextEncoder().encode(JSON.stringify(value));
+/** 插件 config/batch：必须是按插件 schema 编码的 protobuf 二进制；拒绝普通对象。 */
+function pluginPayloadBytes(value: unknown, label: string): Uint8Array {
+  if (!(value instanceof Uint8Array)) {
+    throw new TypeError(`dan-any 插件 ${label} 必须是 Uint8Array（按插件 proto 用 toBinary 编码）`);
+  }
+  return value;
 }
 
 function buildDetectOptions(init?: DetectOptionsInit, filename?: string) {
@@ -210,8 +213,8 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
         create(PluginRequestSchema, {
           pluginId,
           method,
-          config: pluginPayloadBytes(config),
-          batch: pluginPayloadBytes(batch),
+          config: pluginPayloadBytes(config, "config"),
+          batch: pluginPayloadBytes(batch, "batch"),
           createdAtMs: options?.createdAtMs ?? 0n,
         }),
       );

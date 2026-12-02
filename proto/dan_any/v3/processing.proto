@@ -65,3 +65,17 @@ message FilterReport {
   uint32 kept_count = 4;
   uint32 dropped_count = 5;
 }
+
+// 导入期无重复约束报告：记录被严格键/内容键去除的数量与来源合并数量。
+// 不记 FieldLoss：这是无重复约束，不是有损转换。
+message ImportDedupeReport {
+  uint32 input_count = 1;
+  uint32 output_count = 2;
+  uint32 platform_id_removed = 3;
+  uint32 content_key_removed = 4;
+  uint32 origin_merged = 5;
+  uint32 link_merged = 6;
+  string algorithm_id = 7;
+  string algorithm_version = 8;
+}
+

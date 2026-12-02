@@ -446,6 +446,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       weight_signals: [],
       relations: [],
       merge_groups: [],
+    dedupe_report: None
     }
   }
   let items = match root_map.get("barrage_list") {
@@ -573,6 +574,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

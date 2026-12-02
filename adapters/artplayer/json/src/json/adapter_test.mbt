@@ -306,6 +306,7 @@ test "导出：无来源 → Embed 内嵌还原（含 send_time / 作者 domain 
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer =
     @json.ArtplayerJsonTransformer::new()
@@ -365,6 +366,7 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let lossy : &@adapter_api.DanmakuTransformer =
     @json.ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Lossy)

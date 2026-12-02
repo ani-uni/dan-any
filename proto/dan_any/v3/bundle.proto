@@ -49,4 +49,22 @@ message ImportBatch {
   repeated WeightSignal weight_signals = 6; // v2 weight 等平台分数的落点（2026-11-28 P3 增加）
   repeated DanmakuRelation relations = 7;   // P4：处理标注（Adapter 导入时为空）
   repeated MergeGroup merge_groups = 8;     // P4：merge 操作记录（Adapter 导入时为空）
+  ImportDedupeReport dedupe_report = 9;     // 导入期无重复约束报告（parser 导入时写入）
+}
+
+// 跨批次去重键：宿主把 strict/content 键持久化为唯一索引（PG 等）。
+message DedupeKeys {
+  repeated string strict = 1;  // (adapter_id, platform, platform_id) 长度前缀拼接
+  repeated string content = 2; // (adapter_id, digest_hex) 长度前缀拼接
+}
+
+message FilterByKeysInput {
+  ImportBatch batch = 1;
+  DedupeKeys seen = 2;         // 已持久化的键
+}
+
+message FilterByKeysResult {
+  ImportBatch batch = 1;
+  DedupeKeys new_keys = 2;
+  ImportDedupeReport report = 3;
 }

@@ -11,6 +11,8 @@ interop/gen/
 bindings/exports/
 bindings/js/src/ts/exports/
 bindings/wasm/src/ts/exports/
+bindings/js/src/ts/gen/
+bindings/wasm/src/ts/gen/
 bindings/js/moonbit-dist/
 bindings/wasm/moonbit-dist/
 bindings/npm-shared/src/gen/

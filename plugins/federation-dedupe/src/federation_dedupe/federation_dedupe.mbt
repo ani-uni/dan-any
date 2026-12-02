@@ -71,7 +71,8 @@ fn instance_id_of(o : @v3.OriginRecord, ext_type : String) -> String? {
   None
 }
 
-///| 记录的首个来源实例 ID：优先标准/指定扩展，其次 source_danmaku.domain。
+///| 记录的首个来源实例 ID：只读标准/指定扩展（dan_any.instance_id）。
+///| source_danmaku.domain 是平台命名空间而非实例 ID，不再作为回退。
 fn source_instance_id(
   record_id : String,
   links : Map[String, Array[@v3.OriginAttachment]],
@@ -85,11 +86,7 @@ fn source_instance_id(
           Some(o) =>
             match instance_id_of(o, ext_type) {
               Some(id) => return Some(id)
-              None =>
-                match o.source_danmaku {
-                  Some(sd) => if !sd.domain.is_empty() { return Some(sd.domain) }
-                  None => ()
-                }
+              None => ()
             }
           None => ()
         }
@@ -150,7 +147,8 @@ fn dedupe(
         keep.push(r.id)
       }
       Some(hex) => {
-        let key = key_part(hex)
+        // 命名空间：federation 插件跨 adapter 按 digest 判重，但用固定域隔离其它 key 空间
+        let key = key_part("federation") + key_part(hex)
         match digest_head.get(key) {
           Some(head) => {
             external_duplicate_count += 1U
@@ -168,12 +166,21 @@ fn dedupe(
   let records : Array[@v3.DanmakuRecord] = []
   for id in keep { records.push(record_of[id]) }
   let origin_links : Array[@v3.OriginLink] = []
+  let referenced : Map[String, Bool] = Map([]) // 仍被保留记录引用的 origin_id
   for id in keep {
     match links.get(id) {
       Some(arr) =>
-        if arr.length() > 0 { origin_links.push({ record_id: id, origins: arr.copy() }) }
+        if arr.length() > 0 {
+          origin_links.push({ record_id: id, origins: arr.copy() })
+          for a in arr { referenced[a.origin_id] = true }
+        }
       None => ()
     }
+  }
+  // 清理无引用的孤儿 origins（被删记录的来源已并入保留记录的 links）
+  let origins : Array[@v3.OriginRecord] = []
+  for o in batch.origins {
+    if referenced.contains(o.id) { origins.push(o) }
   }
   let report : @v3.FederationDedupeReport = @v3.FederationDedupeReport::{
     input_count: batch.records.length().reinterpret_as_uint(),
@@ -185,7 +192,7 @@ fn dedupe(
     algorithm_id: ALGO_ID,
     algorithm_version: ALGO_VERSION,
   }
-  ({ ..batch, records, origin_links }, report)
+  ({ ..batch, records, origin_links, origins }, report)
 }
 
 ///| 把结果编码到字节（编码失败返回 None）。
@@ -202,6 +209,14 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 
 ///| 插件入口：PluginRequest 二进制 → PluginResponse 二进制。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  if req.plugin_id != ALGO_ID {
+    return @v3.PluginResponse::{
+      status: STATUS_BAD_INPUT,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "unknown plugin_id: \{req.plugin_id}",
+    }
+  }
   if req.method_ != "dedupe" {
     return @v3.PluginResponse::{
       status: STATUS_UNKNOWN_METHOD,
@@ -228,6 +243,14 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         report: Bytes::make(0, b'\x00'),
         error: "config decode failed",
       }
+    }
+  }
+  if config.self_instance_id.is_empty() {
+    return @v3.PluginResponse::{
+      status: STATUS_BAD_INPUT,
+      batch: Bytes::make(0, b'\x00'),
+      report: Bytes::make(0, b'\x00'),
+      error: "self_instance_id 不可为空",
     }
   }
   let (out_batch, report) = dedupe(batch, config)

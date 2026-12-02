@@ -321,6 +321,7 @@ pub fn map_batch_import(
     weight_signals: batch.weight_signals.map(s => map_signal(s, true)),
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 
@@ -338,6 +339,7 @@ pub fn map_batch_export(batch : @v3.ImportBatch) -> @v3.ImportBatch {
     weight_signals: batch.weight_signals,
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

@@ -23,4 +23,14 @@ rm -rf bindings/npm-shared/src/gen
 mkdir -p bindings/npm-shared/src/gen
 cp -r interop/gen/dan_any interop/gen/compat bindings/npm-shared/src/gen/ 2>/dev/null || cp -r interop/gen/dan_any bindings/npm-shared/src/gen/
 
+# 两个 npm 包的 ./gen/* 子路径：把生成的 proto TS 复制到打包入口树。
+for target in js wasm; do
+  rm -rf "bindings/$target/src/ts/gen"
+  mkdir -p "bindings/$target/src/ts/gen"
+  cp -r bindings/npm-shared/src/gen/dan_any "bindings/$target/src/ts/gen/"
+  if [ -d bindings/npm-shared/src/gen/compat ]; then
+    cp -r bindings/npm-shared/src/gen/compat "bindings/$target/src/ts/gen/"
+  fi
+done
+
 echo "code generation complete"

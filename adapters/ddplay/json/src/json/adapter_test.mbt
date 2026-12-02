@@ -284,6 +284,7 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let out = transformer.export_bytes(manual)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -372,6 +373,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

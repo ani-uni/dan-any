@@ -292,6 +292,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 
@@ -536,6 +537,7 @@ fn edited_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 
@@ -741,6 +743,7 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)

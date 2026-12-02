@@ -64,6 +64,8 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
     d.mkdir(parents=True, exist_ok=True)
     imports = [f'  "{pkg_path}" @target,']
     is_plugin = npm_path.startswith("plugins/")
+    if npm_path in CORE_FUNCS:
+        imports += ['  "moonbitlang/protobuf" @lib,']
     if adapter or transformer or is_plugin:
         imports += [
             '  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,',
@@ -83,6 +85,22 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
     )
 
     lines = [f"// dan-any npm 子路径 {npm_path} 的薄包装（自动生成）。", ""]
+    if npm_path == "core/processing":
+        lines += [
+            '#export_name("extract_dedupe_keys")',
+            "pub fn extract_dedupe_keys_wrap(bytes : Bytes) -> Bytes {",
+            "  @target.extract_dedupe_keys_bytes(bytes)",
+            "}",
+            "",
+            '#export_name("filter_by_keys")',
+            "pub fn filter_by_keys_wrap(bytes : Bytes) -> Bytes {",
+            "  @target.filter_by_keys_bytes(bytes)",
+            "}",
+            "",
+            '#export_name("available")',
+            "pub fn available() -> Int32 { 1 }",
+            "",
+        ]
     if adapter or transformer:
         lines += [
             "fn encode_batch(b : @v3.ImportBatch) -> Bytes {",
@@ -142,17 +160,31 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             ]
     elif is_plugin:
         # 插件统一入口：PluginRequest 二进制 → run_plugin → PluginResponse 二进制。
-        # 其它 agent 会并行给每个插件补 run_plugin；此处仅生成调用它的包装。
+        # 解码/编码失败返回合法的 PluginResponse{status: BAD_INPUT/INTERNAL}，不是裸字节。
         lines += [
+            "fn plugin_error(status : Int32, message : String) -> Bytes {",
+            "  let resp : @v3.PluginResponse = {",
+            "    status,",
+            "    batch: Bytes::make(0, b'\\x00'),",
+            "    report: Bytes::make(0, b'\\x00'),",
+            "    error: message,",
+            "  }",
+            "  let buf : @buffer.Buffer = Buffer()",
+            "  ignore(try { resp.write(buf); Ok(()) } catch { e => Err(e) })",
+            "  buf.to_bytes()",
+            "}",
+            "",
             '#export_name("component_call")',
             "pub fn component_call(bytes : Bytes) -> Bytes {",
-            "  let req = try @v3.PluginRequest::read(@lib.BytesReader::from_bytes(bytes)) catch { _ => return Bytes::make(0, b'\\x00') }",
+            "  let req = try @v3.PluginRequest::read(@lib.BytesReader::from_bytes(bytes)) catch {",
+            "    _ => return plugin_error(3, \"PluginRequest decode failed\")",
+            "  }",
             "  let resp = @target.run_plugin(req)",
             "  let buf : @buffer.Buffer = Buffer()",
             "  let r : Result[Unit, Error] = try Ok(resp.write(buf)) catch { e => Err(e) }",
             "  match r {",
             "    Ok(_) => buf.to_bytes()",
-            "    Err(_) => Bytes::make(0, b'\\x00')",
+            "    Err(_) => plugin_error(4, \"PluginResponse encode failed\")",
             "  }",
             "}",
             "",
@@ -160,7 +192,7 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "pub fn available() -> Int32 { 1 }",
             "",
         ]
-    else:
+    elif not adapter and not transformer and npm_path != "core/processing":
         lines += [
             "// 该子包无组件 ABI；通过主入口 DanAnyClient 的对应 ABI op 使用。",
             '#export_name("available")',

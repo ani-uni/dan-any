@@ -2,7 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   pack: {
-    entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts"],
+    entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts", "src/ts/gen/**/*.ts"],
     platform: "neutral",
     dts: true,
     // exports map is hand-written in package.json
@@ -11,8 +11,8 @@ export default defineConfig({
   },
   lint: {
     options: { typeAware: true, typeCheck: true },
-    ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**"],
+    ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"],
   },
-  fmt: { ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**"] },
+  fmt: { ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"] },
   test: { environment: "edge-runtime" },
 });

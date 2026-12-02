@@ -352,6 +352,7 @@ fn restore_biliy_raw(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   })
 }
 

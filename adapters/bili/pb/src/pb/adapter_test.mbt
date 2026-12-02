@@ -331,6 +331,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 
@@ -448,6 +449,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   // 默认（skip_command=true）→ elems 为空
   let t1 : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
@@ -520,6 +522,7 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   // 导出：升级+有损 → dan_any_lossy=true
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
@@ -603,6 +606,7 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
   let out = transformer.export_bytes(batch)

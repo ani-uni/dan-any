@@ -72,8 +72,8 @@ export interface ComponentModule {
   component_call?: (bytes: Uint8Array) => Uint8Array;
 }
 
-/** 插件调用：config / batch 可为已编码的 protobuf 二进制或普通对象（按插件 schema）。 */
-export type PluginBytesOrObject = Uint8Array | object;
+/** 插件调用：config / batch 必须是按插件 schema 编码的 protobuf 二进制。 */
+export type PluginBytes = Uint8Array;
 
 export interface DanAnyClient {
   abiVersion(): number;
@@ -88,8 +88,8 @@ export interface DanAnyClient {
   plugin(
     pluginId: string,
     method: string,
-    config: PluginBytesOrObject,
-    batch: PluginBytesOrObject,
+    config: PluginBytes,
+    batch: PluginBytes,
     options?: { createdAtMs?: bigint },
   ): PluginResponse;
   registerAdapterComponent(id: string, handler: ComponentHandler): void;

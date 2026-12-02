@@ -500,5 +500,6 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }

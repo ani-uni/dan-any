@@ -56,6 +56,7 @@ impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(self, byte
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

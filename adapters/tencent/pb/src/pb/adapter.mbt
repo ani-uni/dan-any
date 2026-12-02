@@ -255,6 +255,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       weight_signals: [],
       relations: [],
       merge_groups: [],
+    dedupe_report: None
     }
   }
   let source_media : @v3.MediaIdentifier = {
@@ -359,6 +360,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
 }
 

@@ -404,12 +404,13 @@ pub fn parse_for(
   })
 }
 
-///| 模式③ 完整导入：parse_for → adapter.import_bytes（调用方自行把原始字节入附件）。
-pub fn import_parsed(
+///| 模式③ 完整导入：parse_for → adapter.import_bytes → 导入期无重复约束 + 原始字节入附件。
+///| 返回去重的 batch 与统计（统计同时写入 batch.dedupe_report）。
+pub fn import_parsed_with_stats(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[@v3.ImportBatch, String] raise {
+) -> Result[(@v3.ImportBatch, @processing.ImportDedupeStats), String] raise {
   let id = match parsed.chosen {
     Some(c) => c.adapter_id
     None => return Err("ParsedInput 缺少 chosen")
@@ -419,14 +420,24 @@ pub fn import_parsed(
     None => return Err("未注册的 adapter: \{id}")
   }
   let batch = adapter.import_bytes(parsed.normalized_bytes, idp)
-  // 导入期无重复约束（adapter_id 为 namespace）：平台弹幕 ID 严格去重 + 内容主键 upsert。
-  // 不记 loss、不写 relation/merge_group；adapter「不合并记录」契约由 parser 层承担。
-  let (deduped, _) = @processing.import_dedupe(batch)
+  let (deduped, stats) = @processing.import_dedupe(batch)
   // 原始字节内嵌附件（EXACT_BYTE）；若 batch 已有附件则追加（去重由调用方负责）
   let attachments = deduped.attachments
   attachments.push({
     sha256: Bytes::from_array(@crypto.sha256(parsed.original_bytes)),
     data: parsed.original_bytes,
   })
-  Ok({ ..deduped, attachments })
+  Ok(({ ..deduped, attachments }, stats))
+}
+
+///| 模式③ 完整导入（兼容入口，不返回统计）。
+pub fn import_parsed(
+  parsed : @parserproto.ParsedInput,
+  registry : @adapter_api.Registry,
+  idp : &@identity.RecordIdProvider,
+) -> Result[@v3.ImportBatch, String] raise {
+  match import_parsed_with_stats(parsed, registry, idp) {
+    Ok((batch, _)) => Ok(batch)
+    Err(e) => Err(e)
+  }
 }

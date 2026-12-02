@@ -737,6 +737,7 @@ pub fn parse_visible_ass(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    dedupe_report: None
   }
   batch
 }

@@ -13,6 +13,37 @@ import re
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "scripts" / "exports-manifest.tsv"
 
+# plugin_id → method → (config proto message, report proto message, proto file)
+# 供生成的子路径导出 PLUGIN_METHODS 目录，宿主无需读 MoonBit 源码即可知道如何编码。
+PLUGIN_METHODS = {
+    "dan_any.plugin.curation": {"curate": ("CurationInput", "CurationReport", "curation")},
+    "dan_any.plugin.ad-offset": {"apply": ("AdOffsetConfig", "AdOffsetReport", "ad_offset")},
+    "dan_any.plugin.detaolu": {
+        "run": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+        "strict_deduplicate": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+        "dedupe": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+        "merge": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+        "similar": ("DetaoluConfig", "DetaoluReport", "detaolu"),
+    },
+    "dan_any.plugin.weight-formula": {"apply": ("WeightFormulaConfig", "WeightFormulaReport", "weight_formula")},
+    "dan_any.plugin.analytics": {
+        "heatmap": ("HeatmapConfig", "HeatmapReport", "analytics"),
+        "content_stats": ("ContentStatsConfig", "ContentStatsReport", "analytics"),
+        "field_stats": ("FieldStatsConfig", "FieldStatsReport", "analytics"),
+        "find_peak": ("HeatmapConfig", "HeatmapPoint", "analytics"),
+    },
+    "dan_any.plugin.federation-dedupe": {"dedupe": ("FederationDedupeConfig", "FederationDedupeReport", "federation_dedupe")},
+}
+
+PLUGIN_ID_BY_PATH = {
+    "plugins/curation": "dan_any.plugin.curation",
+    "plugins/ad-offset": "dan_any.plugin.ad-offset",
+    "plugins/detaolu": "dan_any.plugin.detaolu",
+    "plugins/weight-formula": "dan_any.plugin.weight-formula",
+    "plugins/analytics": "dan_any.plugin.analytics",
+    "plugins/federation-dedupe": "dan_any.plugin.federation-dedupe",
+}
+
 
 def parse_manifest():
     rows = []
@@ -86,9 +117,15 @@ export const component: ComponentModule = {{
 
 def plugin_ts(npm_path, up):
     """函数式插件子路径：直接调用 component_call，不经过主入口 client。"""
+    plugin_id = PLUGIN_ID_BY_PATH.get(npm_path, "")
+    catalog = PLUGIN_METHODS.get(plugin_id, {})
+    catalog_lines = "\n".join(
+        f"    {method!r}: {{ config: {cfg!r}, report: {rep!r}, proto: {proto!r} }},"
+        for method, (cfg, rep, proto) in catalog.items()
+    )
     return f'''// 自动生成的插件子路径：{npm_path}
 // 函数式通道：直接调用 MoonBit 导出的 component_call（PluginRequest bytes → PluginResponse bytes）。
-import {{ create, toBinary, fromBinary }} from "@bufbuild/protobuf";
+import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
 import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import {{
   PluginRequestSchema,
@@ -141,6 +178,32 @@ export function pluginCall(
   return response;
 }}
 
+/** 强类型调用：传入 config/report 的 protobuf schema 与普通对象，返回解码后的 report。 */
+export function callPlugin<C extends Message, R extends Message>(
+  pluginId: string,
+  method: string,
+  configSchema: Schema<C>,
+  config: Partial<C>,
+  batch: Uint8Array,
+  reportSchema: Schema<R>,
+  createdAtMs?: bigint,
+): R {{
+  const response = pluginCall(
+    pluginId,
+    method,
+    toBinary(configSchema, create(configSchema, config)),
+    batch,
+    createdAtMs,
+  );
+  return fromBinary(reportSchema, response.report) as R;
+}}
+
+/** 该插件 method → config/report proto 消息名目录。 */
+export const PLUGIN_ID = "{plugin_id}";
+export const PLUGIN_METHODS: Record<string, {{ config: string; report: string; proto: string }}> = {{
+{catalog_lines}
+}};
+
 /** 作为 ComponentModule 传给主入口 DanAnyClient.registerPluginModule（client 式通道）。 */
 export const component: ComponentModule = {{
   component_call: (bytes) => runPlugin(bytes),
@@ -148,11 +211,50 @@ export const component: ComponentModule = {{
 '''
 
 
+def core_processing_ts(up):
+    return f'''// 自动生成的 core/processing 子路径：跨批次去重键 API。
+import {{ create, toBinary, fromBinary }} from "@bufbuild/protobuf";
+import * as mb from "{up}moonbit-dist/exports/core/processing/api.js";
+import {{
+  ImportBatchSchema,
+  DedupeKeysSchema,
+  FilterByKeysInputSchema,
+  FilterByKeysResultSchema,
+  type ImportBatch,
+  type DedupeKeys,
+  type FilterByKeysResult,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
+
+export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
+export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js";
+
+export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
+
+/** 提取批次去重键（严格键 + 内容键），供宿主持久化到唯一索引。 */
+export function extractDedupeKeys(batch: ImportBatch | Uint8Array): DedupeKeys {{
+  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
+  return fromBinary(DedupeKeysSchema, mb.extract_dedupe_keys(bytes) as Uint8Array) as DedupeKeys;
+}}
+
+/** 按已持久化键过滤批次：返回保留的 batch、新增键与报告。 */
+export function filterByKeys(
+  batch: ImportBatch | Uint8Array,
+  seen: DedupeKeys,
+): FilterByKeysResult {{
+  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
+  const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{ batch: bytes, seen }}));
+  return fromBinary(FilterByKeysResultSchema, mb.filter_by_keys(input) as Uint8Array) as FilterByKeysResult;
+}}
+'''
+
+
 def main():
     for npm_path in parse_manifest():
         depth = 3 + len(npm_path.split("/"))
         up = "../" * depth
-        if has_plugin_call(npm_path):
+        if npm_path == "core/processing":
+            content = core_processing_ts(up)
+        elif has_plugin_call(npm_path):
             content = plugin_ts(npm_path, up)
         elif has_component(npm_path):
             content = adapter_ts(npm_path, up, has_export(npm_path))

@@ -53,7 +53,7 @@ impl @adapter_api.DanmakuAdapter for FakeAdapter with fn import_bytes(
   ignore(self)
   ignore(bytes)
   ignore(idp)
-  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [] }
+  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
 }
 
 ///|
