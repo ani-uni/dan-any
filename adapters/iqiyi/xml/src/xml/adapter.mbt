@@ -611,3 +611,9 @@ fn restore_origin_extensions(
   }
   out
 }
+
+
+///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
+pub impl @adapter_api.StreamParsable for IqiyiXmlAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

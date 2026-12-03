@@ -48,10 +48,10 @@ export async function initDanAny(
     throw new Error(`dan-any ABI 版本不匹配：期望 ${ABI_VERSION}`);
   }
 
-  // 组件驱动型 op（DETECT=6 / PARSE_IMPORT=7 / COMPONENT_CALL=8 / CONVERT=9 / EXPORT=10）
-  // 需要宿主组件回调；WASM 线性内存后端不提供执行中回调宿主的能力，这类 op 走
-  // 同一 bindings/abi 分发编译出的 MoonBit JS 核心（逐字节一致）。其余 op 走 WASM。
-  const COMPONENT_OPS = new Set([6, 7, 8, 9, 10]);
+  // 组件驱动型 op（COMPONENT_CALL=8、STREAM_* 11-16）需要宿主组件回调，
+  // 且会话 handle/状态与组件注册都按模块实例隔离；WASM 线性内存后端不提供执行中回调，
+  // 这些 op 必须统一走同一 JS 核心实例（与 JS 绑定逐字节一致）。
+  const COMPONENT_OPS = new Set([8, 11, 12, 13, 14, 15, 16]);
   const transport: Transport = {
     abiVersion: () => e.dan_any_abi_version!() as number,
     process(request: Uint8Array) {
@@ -110,3 +110,16 @@ export * from "../../../npm-shared/src/gen/dan_any/abi/v1/abi_pb.js";
 export * as v3 from "../../../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
 export * as plugin from "../../../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 export * as parser from "../../../npm-shared/src/gen/dan_any/parser/v1/parser_pb.js";
+
+// 宿主编排：多作业并行 / 无 Worker 顺序回退。
+export { runJobsParallel, concatOutputs } from "../../../npm-shared/src/parallel.js";
+export type {
+  ParallelMode,
+  ParallelJob,
+  ParallelOptions,
+} from "../../../npm-shared/src/parallel.js";
+export type { DanAnyStream, StreamOptionsInit } from "../../../npm-shared/src/types.js";
+
+// WASM 多实例编排（每作业一个独立线性内存实例）。
+export { createWasmInstancePool, runOnWasmPool } from "./instance-pool.js";
+export type { WasmInstance, WasmInstancePoolOptions } from "./instance-pool.js";

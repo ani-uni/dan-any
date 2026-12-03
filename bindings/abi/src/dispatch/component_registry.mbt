@@ -131,3 +131,7 @@ pub fn registry_from_registrations(
   }
   registry
 }
+
+impl @adapter_api.StreamParsable for ComponentAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

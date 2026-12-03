@@ -181,3 +181,7 @@ test "无候选 / 未注册输入 / 未注册输出 → 错误" {
   }
   assert_true(r3 is Err(OutputAdapterNotFound(_)))
 }
+
+impl @adapter_api.StreamParsable for FakeAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

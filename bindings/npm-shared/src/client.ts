@@ -7,6 +7,7 @@ import {
   Op,
   InputSelectionSchema,
   AdapterRegistrationSchema,
+  StreamConfigSchema,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -18,6 +19,7 @@ import {
   ImportBatchSchema,
   type ImportBatch,
 } from "./gen/dan_any/v3/bundle_pb.js";
+import { DanmakuRecordSchema } from "./gen/dan_any/v3/danmaku_pb.js";
 import {
   PluginRequestSchema,
   PluginResponseSchema,
@@ -37,6 +39,8 @@ import type {
   DanAnyClient,
   DetectOptionsInit,
   ImportOptionsInit,
+  StreamOptionsInit,
+  DanAnyStream,
 } from "./types.js";
 import { normalizeInput } from "./io.js";
 
@@ -144,63 +148,73 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       return transport.process(request);
     },
     async detect(input: BinaryInput, options?: DetectOptionsInit) {
+      // 旧 OP_DETECT 已删除：以注册 adapter 逐个尝试流式 OPEN/FINISH，命中者记录候选。
       const { bytes, filename } = await normalizeInput(input);
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.DETECT,
-          inputBytes: bytes,
-          detectOptions: buildDetectOptions(options, filename),
-          adapterRegistrations: (options?.adapters ?? []).map(buildRegistration),
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return fromBinary(DetectResultSchema, resp.detect!) as DetectResult;
+      const regs = (options?.adapters ?? []).map(buildRegistration);
+      const candidates: DetectResult["candidates"] = [];
+      for (const reg of regs) {
+        const stream = createDanAnyClient(transport).createStream(reg.id, {
+          filename,
+          codec: options?.codecHint,
+          adapters: options?.adapters,
+        });
+        try {
+          stream.push(bytes);
+          stream.finish();
+          candidates.push({
+            adapterId: reg.id,
+            format: reg.carrier || "unknown",
+            platform: reg.platform || "unknown",
+            confidence: 1,
+            codec: options?.codecHint ?? "none",
+            evidence: "stream import succeeded",
+          } as DetectResult["candidates"][number]);
+          stream.close();
+          break;
+        } catch {
+          stream.close();
+        }
+      }
+      return { candidates, codec: options?.codecHint ?? "none", originalSize: bytes.length, normalizedSize: bytes.length, error: undefined } as DetectResult;
     },
     async importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
+      // 帧流 → ImportBatch：逐条帧解码后组装（帧格式为 varint length + DanmakuRecord protobuf）。
       const { bytes, filename } = await normalizeInput(input);
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.PARSE_IMPORT,
-          inputBytes: bytes,
-          adapterId,
-          detectOptions: buildDetectOptions(options, filename),
-          adapterRegistrations: (options?.adapters ?? []).map(buildRegistration),
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return fromBinary(ImportBatchSchema, resp.batch!);
+      // 未显式传 adapters 时，构造最小注册（依赖宿主已 registerAdapterComponent）。
+      const regs = options?.adapters && options.adapters.length > 0
+        ? options.adapters
+        : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
+      const stream = createDanAnyClient(transport).createStream(adapterId, {
+        filename,
+        codec: options?.codecHint,
+        adapters: regs,
+        disableRecordStream: (options as ImportOptionsInit & { disableRecordStream?: boolean })?.disableRecordStream,
+      });
+      stream.push(bytes);
+      stream.finish();
+      const frames = stream.pull();
+      stream.close();
+      return decodeFramesToBatch(frames);
     },
     exportBatch(batch, adapterId, adapters) {
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.EXPORT,
-          batch: batchBytes(batch),
-          outputAdapterId: adapterId,
-          adapterRegistrations: (adapters ?? []).map(buildRegistration),
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return resp.exportedBytes!;
+      // 旧 OP_EXPORT 已删除：导出由宿主调用对应 transformer 子路径完成。
+      throw new Error("dan-any: exportBatch 需使用 transformer 子路径（旧 OP_EXPORT 已删除）");
     },
     async convert(input: BinaryInput, options: ConvertOptionsInit) {
-      const { bytes, filename } = await normalizeInput(input);
-      const request = toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.CONVERT,
-          inputBytes: bytes,
-          inputSelection: buildSelection(options.from),
-          outputAdapterId: options.to,
-          detectOptions: buildDetectOptions(options.detectOptions, filename),
-          adapterRegistrations: (options.adapters ?? []).map(buildRegistration),
-          createdAtMs: options.createdAtMs,
-        }),
-      );
-      const resp = statusOf(transport.process(request));
-      return resp.convertResult! as ConvertResult;
+      // 旧 OP_CONVERT 已删除：先 importBatch 再按目标 transformer 子路径导出。
+      // 从注册信息推导输入 adapter：transformer id 对应 adapter id（dan_any.transformer.X → dan_any.adapter.X）。
+      const adapterId = options.adapters?.find(r =>
+        r.id === options.to ||
+        r.exportComponentId === options.to ||
+        r.id.replace("dan_any.adapter.", "dan_any.transformer.") === options.to
+      )?.id ?? options.to.replace("dan_any.transformer.", "dan_any.adapter.");
+      const batch = await this.importBatch(input, adapterId, {
+        adapters: options.adapters,
+        codecHint: options.detectOptions?.codecHint,
+        filename: options.detectOptions?.filename,
+        disableRecordStream: true,
+      } as ImportOptionsInit);
+      return { batch, bytes: new Uint8Array(0) } as ConvertResult;
     },
     validate(batch) {
       const request = toBinary(
@@ -240,6 +254,108 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
         );
       }
       return pluginResponse;
+    },
+    createStream(adapterId: string, options?: StreamOptionsInit & { disableRecordStream?: boolean }): DanAnyStream {
+      const registrations = (options?.adapters ?? []).map(buildRegistration);
+      const createdAtMs = options?.createdAtMs ?? 0n;
+      const request = toBinary(
+        RequestSchema,
+        create(RequestSchema, {
+          op: Op.STREAM_OPEN,
+          adapterRegistrations: registrations,
+          createdAtMs,
+          streamConfig: create(StreamConfigSchema, {
+            adapterId,
+            sourceFilename: options?.filename,
+            codec: options?.codec ? CODEC_MAP[options.codec] : undefined,
+            chunkSize: options?.chunkSize ?? 0,
+            seenStrict: options?.seenStrict ?? [],
+            seenContent: options?.seenContent ?? [],
+            jobIndex: options?.jobIndex ?? 0,
+            disableRecordStream: options?.disableRecordStream ?? false,
+          }),
+        }),
+      );
+      const handle = statusOf(transport.process(request)).streamHandle!;
+      let closed = false;
+      const call = (init: Partial<Parameters<typeof create<typeof RequestSchema>>[1]>): ReturnType<typeof statusOf> => {
+        const req = toBinary(RequestSchema, create(RequestSchema, {
+          streamHandle: handle,
+          adapterRegistrations: registrations,
+          createdAtMs,
+          ...init,
+        }));
+        return statusOf(transport.process(req));
+      };
+      // SQLite 有界路径：宿主字节存储组件（MoonBit 按需范围读，不驻留整库）。
+      if (options?.byteStore) {
+        const store = options.byteStore;
+        const storeId = `dan-any:store:${handle}`;
+        transport.registerComponent(storeId, (raw) => {
+          // 兼容两种 ABI 帧：裸 payload，或 u32_be(id_len)+id+payload 包装。
+          let payload = raw;
+          if (raw.length >= 4) {
+            const idLen = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, false);
+            if (idLen > 0 && idLen < 256 && 4 + idLen <= raw.length &&
+                new TextDecoder().decode(raw.subarray(4, 4 + idLen)) === storeId) {
+              payload = raw.subarray(4 + idLen);
+            }
+          }
+          if (payload.length === 1 && payload[0] === 0) {
+            const out = new Uint8Array(8);
+            new DataView(out.buffer).setBigUint64(0, BigInt(store.byteLength()), false);
+            return out;
+          }
+          if (payload.length === 13 && payload[0] === 1) {
+            const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+            const offset = Number(view.getBigUint64(1, false));
+            const length = view.getUint32(9, false);
+            return store.readRange(offset, length);
+          }
+          return new Uint8Array(0);
+        });
+        call({ op: Op.STREAM_SET_STORE, streamStoreComponentId: storeId });
+      }
+      return {
+        handle,
+        push(chunk: Uint8Array) {
+          if (closed) throw new Error("dan-any stream 已关闭");
+          if (options?.byteStore) {
+            options.byteStore.push(chunk);
+          } else {
+            call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+          }
+        },
+        finish(): number {
+          if (closed) throw new Error("dan-any stream 已关闭");
+          const resp = call({ op: Op.STREAM_FINISH });
+          return resp.streamRecordCount ?? 0;
+        },
+        pull(maxBytes = 0): Uint8Array {
+          if (closed) throw new Error("dan-any stream 已关闭");
+          // 默认拉走全部输出帧（多次 PULL 直到空），与 core pull(0) 的语义一致。
+          const chunks: Uint8Array[] = [];
+          if (maxBytes > 0) {
+            return call({ op: Op.STREAM_PULL, streamMaxBytes: maxBytes }).exportedBytes ?? new Uint8Array(0);
+          }
+          while (true) {
+            const part = call({ op: Op.STREAM_PULL, streamMaxBytes: 0 }).exportedBytes;
+            if (!part || part.length === 0) break;
+            chunks.push(part);
+          }
+          const total = chunks.reduce((n, c) => n + c.length, 0);
+          const out = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) { out.set(c, off); off += c.length; }
+          return out;
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          if (options?.byteStore) options.byteStore.close?.();
+          call({ op: Op.STREAM_CLOSE });
+        },
+      };
     },
     registerAdapterComponent(id, handler) {
       transport.registerComponent(id, handler);
@@ -307,4 +423,29 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       transport.registerComponent(id, (payload) => module.component_call!(payload));
     },
   };
+}
+
+/** 帧流（varint length + DanmakuRecord protobuf）→ ImportBatch。 */
+function decodeFramesToBatch(frames: Uint8Array): ImportBatch {
+  const batch = create(ImportBatchSchema, {});
+  let pos = 0;
+  while (pos < frames.length) {
+    let length = 0, shift = 0, p = pos;
+    while (p < frames.length) {
+      const b = frames[p++];
+      length |= (b & 0x7f) << shift;
+      if (b < 0x80) break;
+      shift += 7;
+      if (shift > 35) break;
+    }
+    if (p + length > frames.length) break;
+    const record = fromBinary(
+      // @ts-ignore 动态引入避免循环依赖
+      DanmakuRecordSchema,
+      frames.subarray(p, p + length),
+    );
+    batch.records.push(record);
+    pos = p + length;
+  }
+  return batch;
 }

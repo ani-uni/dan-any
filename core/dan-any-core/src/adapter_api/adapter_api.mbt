@@ -45,7 +45,7 @@ pub fn AdapterInfo::format_string(self : AdapterInfo) -> String {
 
 ///|
 /// 弹幕导入适配器
-pub(open) trait DanmakuAdapter {
+pub(open) trait DanmakuAdapter : StreamParsable {
   ///| 元信息
   fn info(self : Self) -> AdapterInfo
   ///| 格式检测（提示性；实现仍须对解析失败返回 MalformedInput）
@@ -122,4 +122,45 @@ pub fn Registry::detect(self : Registry, bytes : Bytes) -> &DanmakuAdapter? {
     }
   }
   None
+}
+
+///| 统一流式导入能力：所有 adapter 实现此 trait，返回有状态的流式会话。
+///|
+/// `parse_stream(adapter)` 是统一入口，返回 `ChunkAccumulatingStream`：
+/// 逐块累积后委托 adapter.import_bytes，保真/语义与整块路径完全一致。
+/// 载体特化（SQLite / ASS / PB 分段）可在自己的 new_stream 中返回自定义会话对象
+/// （实现 StreamSession trait），接口与调度保持不变。
+pub(open) trait StreamParsable {
+  ///| 创建该 adapter 的流式会话（有状态；由调用方持有直到 EOF）。
+  fn new_stream(self : Self) -> ChunkAccumulatingStream
+}
+
+///| 统一入口：任何 adapter 都以同一方式创建流式会话。
+pub fn parse_stream(adapter : &DanmakuAdapter) -> ChunkAccumulatingStream {
+  StreamParsable::new_stream(adapter)
+}
+
+///| 通用流式会话：所有 adapter 共用。
+///| 逐块累积后委托 adapter.import_bytes（等价性由 chunk 边界测试保证）。
+pub struct ChunkAccumulatingStream {
+  adapter : &DanmakuAdapter
+  normalized : Buffer
+}
+
+pub fn ChunkAccumulatingStream::new(adapter : &DanmakuAdapter) -> Self {
+  { adapter, normalized: Buffer() }
+}
+
+pub fn ChunkAccumulatingStream::info(self : Self) -> AdapterInfo {
+  self.adapter.info()
+}
+
+///| 喂一块输入（可在任意字节边界切分）。
+pub fn ChunkAccumulatingStream::push(self : Self, chunk : Bytes) -> Unit {
+  self.normalized.write_bytesview(chunk[:])
+}
+
+///| EOF：返回 ImportBatch。
+pub fn ChunkAccumulatingStream::finish(self : Self, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch raise {
+  self.adapter.import_bytes(self.normalized.to_bytes(), idp)
 }

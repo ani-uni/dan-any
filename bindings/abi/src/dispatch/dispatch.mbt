@@ -47,15 +47,18 @@ fn decode_batch(bytes : Bytes) -> Result[@v3.ImportBatch, Unit] {
 ///|
 fn error_response(status : Int32, message : String) -> @abiv1.Response {
   {
+    ..@abiv1.Response::default(),
     status,
-    batch: None,
-    errors: [],
     error: Some(message),
-    detect: None,
-    component_result: None,
-          convert_result: None,
-          exported_bytes: None,
   }
+}
+
+fn decode_be_u64(b : Bytes, at : Int) -> UInt64 {
+  let mut v = 0UL
+  for i in 0..<8 {
+    v = (v << 8) | b[at + i].to_uint64()
+  }
+  v
 }
 
 ///| 组件调用器：由宿主注入的 map（id -> (Bytes) -> Bytes?）
@@ -64,6 +67,41 @@ let component_registry : Ref[Map[String, (Bytes) -> Bytes?]] = Ref(Map([]))
 ///| 注册组件调用器（宿主 JS/WASM loader 初始化时调用）
 pub fn register_component(id : String, handler : (Bytes) -> Bytes?) -> Unit {
   component_registry.val[id] = handler
+}
+
+///| 流式会话表（模块级；每次 handle_request 独立调用也能跨请求保持状态）。
+let stream_sessions : Ref[Map[UInt, @stream.StreamSession]] = Ref(Map([]))
+let stream_next_handle : Ref[UInt] = Ref(1U)
+
+///| 把生成的 StreamConfig（abi proto）转成 core 的 StreamConfig。
+fn to_stream_config(c : @abiv1.StreamConfig) -> @stream.StreamConfig {
+  let cfg = @stream.StreamConfig::default(c.adapter_id)
+  {
+    ..cfg,
+    source_hint_filename: c.source_filename,
+    codec_hint: match c.codec {
+      Some(v) => Some(codec_from_number(v.reinterpret_as_int()))
+      None => None
+    },
+    chunk_size: c.chunk_size.reinterpret_as_int(),
+    seen_strict: c.seen_strict,
+    seen_content: c.seen_content,
+    job_index: c.job_index.reinterpret_as_int(),
+    disable_record_stream: c.disable_record_stream,
+    disable_stream_dedupe: c.disable_stream_dedupe,
+  }
+}
+
+fn codec_from_number(v : Int) -> @parserproto.Codec {
+  match v {
+    0 => @parserproto.CODEC_UNKNOWN
+    1 => @parserproto.CODEC_NONE
+    2 => @parserproto.CODEC_GZIP
+    3 => @parserproto.CODEC_ZLIB
+    4 => @parserproto.CODEC_DEFLATE
+    5 => @parserproto.CODEC_BROTLI
+    _ => @parserproto.CODEC_UNKNOWN
+  }
 }
 
 ///|
@@ -94,33 +132,6 @@ fn encode_component_request(input : Bytes, adapter_id : String, options : @parse
   buf.to_bytes()
 }
 
-///| 广播 detect：对每个组件调用器调用，payload 为 input_bytes（组件自行解析）
-fn detect_via_components(input : Bytes, options : @parserproto.DetectOptions?) -> @parserproto.DetectResult {
-  ignore(options)
-  let candidates : Array[@parserproto.FormatCandidate] = []
-  for id, handler in component_registry.val {
-    match handler(input) {
-      Some(_) =>
-        candidates.push({
-          adapter_id: id,
-          format: id,
-          platform: "",
-          confidence: 1.0,
-          codec: None,
-          evidence: "组件 detect 命中",
-        })
-      None => ()
-    }
-  }
-  if candidates.length() > 0 { candidates.sort_by(fn(a,b) { if a.adapter_id < b.adapter_id { -1 } else if a.adapter_id > b.adapter_id { 1 } else { 0 } }) }
-  {
-    candidates,
-    codec: @parserproto.CODEC_NONE,
-    original_size: input.length(),
-    normalized_size: input.length(),
-    error: None,
-  }
-}
 
 ///| parse_for 错误归一（Result[String]）
 
@@ -131,20 +142,6 @@ fn component_caller(id : String, input : Bytes) -> Bytes? {
   component_call(id, encode_component_request(input, id, None))
 }
 
-///| Request.input_selection → @converter.InputAdapterSelection
-fn to_input_selection(sel : @abiv1.InputSelection?) -> @converter.InputAdapterSelection {
-  match sel {
-    None => @converter.InputAdapterSelection::Auto
-    Some(s) =>
-      match s.kind {
-        @abiv1.InputSelection_Kind::NotSet => @converter.InputAdapterSelection::Auto
-        @abiv1.InputSelection_Kind::Auto(_) => @converter.InputAdapterSelection::Auto
-        @abiv1.InputSelection_Kind::Platform(p) => @converter.InputAdapterSelection::PlatformAuto(p)
-        @abiv1.InputSelection_Kind::ExplicitAdapterId(id) => @converter.InputAdapterSelection::Explicit(id)
-        @abiv1.InputSelection_Kind::Group(g) => @converter.InputAdapterSelection::GroupAuto(g.adapter_ids)
-      }
-  }
-}
 
 ///| 从 Request.adapter_registrations 构造组件桥接 Registry
 fn registry_for_request(req : @abiv1.Request) -> @adapter_api.Registry {
@@ -166,14 +163,9 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
     @abiv1.OP_ECHO =>
       match encode_batch(batch) {
         Some(bytes) => {
+          ..@abiv1.Response::default(),
           status: STATUS_OK,
           batch: Some(bytes),
-          errors: [],
-          error: None,
-          detect: None,
-          component_result: None,
-          convert_result: None,
-          exported_bytes: None,
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
@@ -187,6 +179,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         }
       }
       {
+        ..@abiv1.Response::default(),
         status: if errors.length() > 0 {
           STATUS_VALIDATION_ISSUES
         } else {
@@ -201,99 +194,6 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           exported_bytes: None,
       }
     }
-    @abiv1.OP_DETECT => {
-      // 统一解析器模式①②：DetectOptions 决定仅文件/平台收窄/指定解析器。
-      // 带 adapter_registrations 时走注册表 + core parser（与 OP_CONVERT 一致），
-      // 服从 detect_options 与 can_detect 门槛；不再向所有组件广播裸字节
-      // （裸广播会误触 import handler，且完全忽略 hints）。
-      // 无 registrations 时回退旧的全局组件广播，兼容 dan_any_detect 语义导出。
-      let detected = if req.adapter_registrations.length() > 0 {
-        let registry = registry_for_request(req)
-        let options = match req.detect_options {
-          Some(o) => o
-          None => @parserproto.DetectOptions::DetectOptions()
-        }
-        @parser.detect_all(req.input_bytes, registry, options)
-      } else {
-        detect_via_components(req.input_bytes, req.detect_options)
-      }
-      let buf : @buffer.Buffer = Buffer()
-      let wr : Result[Unit, Error] = try Ok(detected.write(buf)) catch { e => Err(e) }
-      match wr {
-        Err(_) => return error_response(STATUS_INTERNAL, "detect result encode failed")
-        Ok(_) => ()
-      }
-      {
-        status: STATUS_OK,
-        batch: None,
-        errors: [],
-        error: None,
-        detect: Some(buf.to_bytes()),
-        component_result: None,
-          convert_result: None,
-          exported_bytes: None,
-      }
-    }
-    @abiv1.OP_PARSE_IMPORT => {
-      let adapter_id = match req.adapter_id {
-        Some(id) => id
-        None => return error_response(STATUS_INTERNAL, "OP_PARSE_IMPORT 需要 adapter_id")
-      }
-      let options = match req.detect_options {
-        Some(o) => o
-        None => @parserproto.DetectOptions::DetectOptions()
-      }
-      // deduped：带注册信息时走统一解析器（import_parsed 内部已做导入期无重复约束
-      // 并内嵌原始字节附件）；无注册信息时回退组件直调，需在这里补做 dedupe。
-      let deduped = if req.adapter_registrations.length() > 0 {
-        // 带注册信息：走统一解析器 parse_for + import_parsed，
-        // source_hint（filename/content_type）/codec_hint 生效，且用 adapter.detect 校验格式。
-        let registry = registry_for_request(req)
-        let ts = match req.created_at_ms {
-          Some(v) => v.reinterpret_as_int64()
-          None => 0L
-        }
-        let idp = @identity.DeterministicRecordIdProvider::new(ts)
-        let parsed = match @parser.parse_for(req.input_bytes, adapter_id, registry, options) {
-          Ok(p) => p
-          Err(e) => return convert_response_error(e)
-        }
-        let imported : Result[@v3.ImportBatch, String] = try @parser.import_parsed(parsed, registry, idp) catch {
-          e => Err(e.to_string())
-        }
-        match imported {
-          Ok(b) => b
-          Err(e) => return convert_response_error(e)
-        }
-      } else {
-        // 回退：组件调用器接收 input_bytes，返回 ImportBatch 编码（兼容 dan_any_import 语义导出）。
-        let payload = encode_component_request(req.input_bytes, adapter_id, req.detect_options)
-        let batch_bytes = match component_call(adapter_id, payload) {
-          Some(b) => b
-          None => return error_response(STATUS_UNSUPPORTED_OP, "adapter 组件未注册: \{adapter_id}")
-        }
-        let batch = match decode_batch(batch_bytes) {
-          Ok(b) => b
-          Err(_) => return error_response(STATUS_BATCH_DECODE, "component returned invalid ImportBatch")
-        }
-        // 导入期自动无重复约束（namespace = adapter_id）
-        let (d, _) = @processing.import_dedupe(batch)
-        d
-      }
-      match encode_batch(deduped) {
-        Some(bytes) => {
-          status: STATUS_OK,
-          batch: Some(bytes),
-          errors: [],
-          error: None,
-          detect: None,
-          component_result: None,
-          convert_result: None,
-          exported_bytes: None,
-        }
-        None => error_response(STATUS_INTERNAL, "batch encode failed")
-      }
-    }
     @abiv1.OP_COMPONENT_CALL => {
       let component_id = match req.component_id {
         Some(id) => id
@@ -301,92 +201,160 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       }
       match component_call(component_id, req.component_payload) {
         Some(result) => {
+          ..@abiv1.Response::default(),
           status: STATUS_OK,
-          batch: None,
-          errors: [],
-          error: None,
-          detect: None,
           component_result: Some(result),
-          convert_result: None,
-          exported_bytes: None,
         }
         None => error_response(STATUS_UNSUPPORTED_OP, "unknown component: \{component_id}")
       }
     }
-    @abiv1.OP_CONVERT => {
-      let output = match req.output_adapter_id {
-        Some(id) if id != "" => id
-        _ => return convert_response_error("OP_CONVERT 需要 output_adapter_id")
+    @abiv1.OP_STREAM_OPEN => {
+      let cfg = match req.stream_config {
+        Some(c) => to_stream_config(c)
+        None => return error_response(STATUS_INTERNAL, "OP_STREAM_OPEN 需要 stream_config")
       }
-      let registry = registry_for_request(req)
+      let handle = stream_next_handle.val
+      stream_next_handle.val = handle + 1U
+      // OPEN 时用请求携带的注册信息构造 registry/idp，注入会话，
+      // 让 push 阶段即可走逐条流式路径（四目标统一）。
+      let open_registry = if req.adapter_registrations.length() > 0 {
+        registry_for_request(req)
+      } else {
+        let auto : Array[@abiv1.AdapterRegistration] = []
+        for id, _ in component_registry.val {
+          auto.push({
+            ..@abiv1.AdapterRegistration::default(),
+            id,
+            component_id: id,
+            can_import: true,
+            can_detect: true,
+            detect_component_id: id,
+          })
+        }
+        registry_from_registrations(auto, component_caller)
+      }
+      let open_ts = match req.created_at_ms {
+        Some(v) => v.reinterpret_as_int64()
+        None => 0L
+      }
+      let open_idp = @identity.DeterministicRecordIdProvider::new(open_ts)
+      let session = @stream.StreamSession::new_with_context(cfg, open_registry, open_idp)
+      session.handle = handle
+      stream_sessions.val[handle] = session
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+        stream_handle: Some(handle),
+      }
+    }
+    @abiv1.OP_STREAM_PUSH => {
+      let session = match stream_sessions.val.get(req.stream_handle) {
+        Some(s) => s
+        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
+      }
+      session.push(req.stream_chunk)
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+      }
+    }
+    @abiv1.OP_STREAM_FINISH => {
+      let session = match stream_sessions.val.get(req.stream_handle) {
+        Some(s) => s
+        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
+      }
+      let registry = if req.adapter_registrations.length() == 0 {
+        // 无显式注册时，用全局组件表构造（client.createStream 未传 adapters 的场景）。
+        let auto : Array[@abiv1.AdapterRegistration] = []
+        for id, _ in component_registry.val {
+          auto.push({
+            ..@abiv1.AdapterRegistration::default(),
+            id,
+            component_id: id,
+            can_import: true,
+            can_detect: true,
+            can_export: true,
+            detect_component_id: id,
+            export_component_id: if id.has_prefix("dan_any.adapter.") {
+              "dan_any.transformer." + id[16:].to_owned()
+            } else {
+              id
+            },
+          })
+        }
+        registry_from_registrations(auto, component_caller)
+      } else {
+        registry_for_request(req)
+      }
       let ts = match req.created_at_ms {
         Some(v) => v.reinterpret_as_int64()
         None => 0L
       }
       let idp = @identity.DeterministicRecordIdProvider::new(ts)
-      let selection = to_input_selection(req.input_selection)
-      let options = match req.detect_options {
-        Some(o) => o
-        None => @parserproto.DetectOptions::DetectOptions()
-      }
-      let result = try @converter.convert(
-        req.input_bytes,
-        selection,
-        output,
-        registry,
-        idp,
-        options,
-      ) catch {
-        e => return convert_response_error(e.message())
+      session.finish(registry, idp)
+      match session.take_error() {
+        Some(e) => return convert_response_error(e)
+        None => ()
       }
       {
+        ..@abiv1.Response::default(),
         status: STATUS_OK,
-        batch: None,
-        errors: [],
-        error: None,
-        detect: None,
-        component_result: None,
-        convert_result: Some({
-          bytes: result.bytes,
-          input_adapter_id: result.input_adapter_id,
-          input_format: result.input_format,
-          output_transformer_id: result.output_transformer_id,
-          output_format: result.output_format,
-        }),
-        exported_bytes: None,
+        stream_record_count: Some(session.record_count().reinterpret_as_uint()),
       }
     }
-    @abiv1.OP_EXPORT => {
-      let output_id = match req.output_adapter_id {
-        Some(id) if id != "" => id
-        _ => return convert_response_error("OP_EXPORT 需要 output_adapter_id")
+    @abiv1.OP_STREAM_PULL => {
+      let session = match stream_sessions.val.get(req.stream_handle) {
+        Some(s) => s
+        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
       }
-      let batch = match decode_batch(req.batch) {
-        Ok(b) => b
-        Err(_) => return error_response(STATUS_BATCH_DECODE, "batch decode failed")
+      let bytes = session.pull(req.stream_max_bytes.reinterpret_as_int())
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+        exported_bytes: Some(bytes),
       }
-      let registry = registry_for_request(req)
-      let transformer : &@adapter_api.DanmakuTransformer = if output_id == "auto" || output_id == "dan_any.adapter.auto" {
-        try @converter.infer_transformer(batch, registry) catch {
-          e => return convert_response_error(e.message())
+    }
+    @abiv1.OP_STREAM_SET_STORE => {
+      let cid = match req.stream_store_component_id {
+        Some(c) => c
+        None => return error_response(STATUS_INTERNAL, "OP_STREAM_SET_STORE 需要 component id")
+      }
+      let handle = req.stream_handle
+      // 宿主组件协议：payload = u64_be(offset) + u32_be(len) → 返回恰好 len 字节。
+      let store = @stream.HostByteStore::new(
+        () => {
+          let r = component_call(cid, @stream.encode_store_length_request())
+          match r {
+            Some(b) if b.length() == 8 => decode_be_u64(b, 0).reinterpret_as_int64()
+            _ => 0L
+          }
+        },
+        (offset, count) => {
+          let r = component_call(cid, @stream.encode_store_read_request(offset, count))
+          match r {
+            Some(b) => b
+            None => Bytes::make(0, b'\x00')
+          }
+        },
+      )
+      @stream.register_host_byte_store(handle, store)
+      @stream.set_current_stream_handle(handle)
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+      }
+    }
+    @abiv1.OP_STREAM_CLOSE => {
+      match stream_sessions.val.get(req.stream_handle) {
+        Some(_) => {
+          @stream.unregister_host_byte_store(req.stream_handle)
+          stream_sessions.val.remove(req.stream_handle)
         }
-      } else {
-        try @converter.resolve_transformer(output_id, registry) catch {
-          e => return convert_response_error(e.message())
-        }
-      }
-      let bytes = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
-        e => return convert_response_error(e.to_string())
+        None => ()
       }
       {
+        ..@abiv1.Response::default(),
         status: STATUS_OK,
-        batch: None,
-        errors: [],
-        error: None,
-        detect: None,
-        component_result: None,
-        convert_result: None,
-        exported_bytes: Some(bytes),
       }
     }
     _ => error_response(STATUS_UNSUPPORTED_OP, "unsupported op")
@@ -415,4 +383,80 @@ fn encode_response(response : @abiv1.Response) -> Bytes raise {
   let buf : @buffer.Buffer = Buffer()
   response.write(buf)
   buf.to_bytes()
+}
+
+///| 一次性流式导入（供语义入口使用）：OPEN → PUSH(input) → FINISH → 全部 PULL → CLOSE。
+///| registry 由宿主组件表提供；无注册组件时无法解析（显式错误）。
+pub fn process_stream_once(
+  input : Bytes,
+  adapter_id : String,
+  registrations : Array[@abiv1.AdapterRegistration],
+) -> @abiv1.Response {
+  let cfg : @abiv1.StreamConfig = {
+    ..@abiv1.StreamConfig::default(),
+    adapter_id,
+  }
+  let opened = process_request({
+    ..@abiv1.Request::default(),
+    op: @abiv1.OP_STREAM_OPEN,
+    stream_config: Some(cfg),
+  })
+  let h = match opened.stream_handle {
+    Some(v) => v
+    None => return opened
+  }
+  let pushed = process_request({
+    ..@abiv1.Request::default(),
+    op: @abiv1.OP_STREAM_PUSH,
+    stream_handle: h,
+    stream_chunk: input,
+  })
+  if pushed.status < 0 {
+    return pushed
+  }
+  // 若调用方未显式给注册列表，用当前组件注册表自动构造（语义入口兼容）。
+  let regs = if registrations.length() > 0 {
+    registrations
+  } else {
+    let out : Array[@abiv1.AdapterRegistration] = []
+    for id, _ in component_registry.val {
+      out.push({
+        ..@abiv1.AdapterRegistration::default(),
+        id,
+        component_id: id,
+      })
+    }
+    out
+  }
+  let finished = process_request({
+    ..@abiv1.Request::default(),
+    op: @abiv1.OP_STREAM_FINISH,
+    stream_handle: h,
+    adapter_registrations: regs,
+  })
+  let frames : Buffer = Buffer()
+  if finished.status >= 0 {
+    let mut keep = true
+    while keep {
+      let pulled = process_request({
+        ..@abiv1.Request::default(),
+        op: @abiv1.OP_STREAM_PULL,
+        stream_handle: h,
+        stream_max_bytes: 65536U,
+      })
+      match pulled.exported_bytes {
+        Some(b) if b.length() > 0 => frames.write_bytesview(b[:])
+        _ => keep = false
+      }
+    }
+  }
+  ignore(process_request({
+    ..@abiv1.Request::default(),
+    op: @abiv1.OP_STREAM_CLOSE,
+    stream_handle: h,
+  }))
+  {
+    ..finished,
+    exported_bytes: Some(frames.to_bytes()),
+  }
 }

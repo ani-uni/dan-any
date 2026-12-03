@@ -45,6 +45,16 @@ export interface ConvertOptionsInit {
   /** 宿主显式注入的 adapter 描述；主入口不内置任何 adapter。 */
   adapters?: AdapterRegistrationInit[];
   createdAtMs?: bigint;
+  /** 宿主字节存储：SQLite 有界流式路径。push 的块由此存储持有，MoonBit 只按需读页。 */
+  byteStore?: ByteStore;
+}
+
+/** 宿主字节存储：把流式的块拼成可按范围读取的数据。 */
+export interface ByteStore {
+  push(chunk: Uint8Array): void;
+  byteLength(): number;
+  readRange(offset: number, length: number): Uint8Array;
+  close?(): void;
 }
 
 export interface AdapterRegistrationInit {
@@ -77,6 +87,33 @@ export interface ComponentModule {
 /** 插件调用：config / batch 必须是按插件 schema 编码的 protobuf 二进制。 */
 export type PluginBytes = Uint8Array;
 
+/** 流式会话配置（对应 ABI OP_STREAM_OPEN 的 StreamConfig）。 */
+export interface StreamOptionsInit {
+  /** 文件名提示：参与 codec / 格式识别收窄。 */
+  filename?: string;
+  codec?: "unknown" | "none" | "gzip" | "zlib" | "deflate" | "brotli";
+  chunkSize?: number;
+  /** 外部已持久化的去重键（跨批次过滤）。 */
+  seenStrict?: string[];
+  seenContent?: string[];
+  jobIndex?: number;
+  /** 宿主注册的 adapter 描述；finish 阶段需要。 */
+  adapters?: AdapterRegistrationInit[];
+  createdAtMs?: bigint;
+}
+
+/** 流式会话：OPEN → PUSH* → FINISH → PULL* → CLOSE。 */
+export interface DanAnyStream {
+  readonly handle: number;
+  /** 喂一块输入；可在任意字节边界切分。 */
+  push(chunk: Uint8Array): void;
+  /** 结束输入并执行解析 + 去重；返回去重后记录数。 */
+  finish(): number;
+  /** 拉取输出帧流（length-delimited protobuf DanmakuRecord）；maxBytes<=0 拉全部。 */
+  pull(maxBytes?: number): Uint8Array;
+  close(): void;
+}
+
 export interface DanAnyClient {
   abiVersion(): number;
   /** 底层 ABI：Request 二进制 → Response 二进制。 */
@@ -108,4 +145,6 @@ export interface DanAnyClient {
   registerComponentModule(id: string, component: ComponentModule): AdapterRegistrationInit;
   /** 注册插件组件（component_call 收到已解包的 PluginRequest 二进制）。 */
   registerPluginModule(id: string, module: ComponentModule): void;
+  /** 创建流式会话（会话式 ABI）。 */
+  createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream;
 }

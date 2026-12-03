@@ -121,6 +121,54 @@ fn import_parsed_safe(parsed : @parser.ParsedInput) -> @v3.ImportBatch raise Cli
   }
 }
 
+///| 解析十进制正整数；失败返回 None
+fn parse_positive_int(s : String) -> Int? {
+  let len = s.length()
+  if len == 0 {
+    return None
+  }
+  let mut v = 0
+  for i = 0; i < len; i = i + 1 {
+    match s.get_char(i) {
+      Some(c) if c >= '0' && c <= '9' => v = v * 10 + (c.to_int() - 48)
+      _ => return None
+    }
+  }
+  if v > 0 { Some(v) } else { None }
+}
+
+///| stream-import：逐块读取输入文件，喂给流式会话后输出帧流
+fn stream_import(opts : Map[String, String], path : String) -> Unit raise CliError {
+  let adapter_id = match opts.get("adapter") {
+    Some(a) => a
+    None => raise CliError::Usage("stream-import 需要 --adapter ADAPTER")
+  }
+  let chunk_size = match opts.get("chunk") {
+    Some(s) => match parse_positive_int(s) {
+      Some(n) => n
+      None => raise CliError::Usage("分块大小必须为正整数")
+    }
+    None => 65536
+  }
+  let cfg : @stream.StreamConfig = {
+    ..@stream.StreamConfig::default(adapter_id),
+    chunk_size,
+    source_hint_filename: Some(path),
+    disable_stream_dedupe: true,
+  }
+  // SQLite 载体特化：文件直读 RangeSource（DB 不进入内存），逐行吐帧。
+  if adapter_id == "dan_any.adapter.animeko-sqlite" {
+    match try_sqlite_direct(opts.get("o"), path) {
+      Some(_) => return
+      None => ()
+    }
+  }
+  let registry = make_registry()
+  let idp = @identity.DeterministicRecordIdProvider::new(@env.now().reinterpret_as_int64())
+  let session = @stream.StreamSession::new_with_context(cfg, registry, idp)
+  run_stream_import(session, path, chunk_size, registry, idp, opts.get("o"))
+}
+
 ///| 内置命令定义（clap 子命令：detect/import/export/convert）
 fn parser() -> @clap.Parser {
   @clap.Parser::new(subcmds={
@@ -163,13 +211,31 @@ fn parser() -> @clap.Parser {
       },
       help="文件直接转换为目标格式",
     ),
+    "stream-import": @clap.SubCommand::new(
+      args={
+        "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::One, help="输入 adapter id（必填）"),
+        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        // -c 已被 codec 占用，这里用 --chunk 指定分块大小
+        "chunk": @clap.Arg::named(help="分块大小（字节，缺省 65536）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+      },
+      help="分块流式导入为帧流",
+    ),
+    "parallel-import": @clap.SubCommand::new(
+      args={
+        "adapter": @clap.Arg::named(short='a', help="输入 adapter id（必填）"),
+        "chunk": @clap.Arg::named(help="分块大小（缺省 65536）"),
+        "spec": @clap.Arg::positional(nargs=@clap.Nargs::Any, help="成对的 <输出文件> <输入文件>"),
+      },
+      help="native 多进程并行导入多个文件",
+    ),
   })
 }
 
 ///| 从 clap 子命令取值构造旧的 opts（供现有命令实现复用）
 fn opts_of(value : @clap.SimpleValue, slow : Bool) -> Map[String, String] raise @clap.ParserError {
   let opts : Map[String, String] = Map([])
-  for key in ["adapter", "to", "from", "platform", "codec", "output"] {
+  for key in ["adapter", "to", "from", "platform", "codec", "output", "chunk"] {
     match value.get_option(key) {
       Some(v) => opts[key] = v
       None => ()
@@ -201,7 +267,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
   }
   let sub = match value.subcmd {
     Some(s) => s
-    None => raise CliError::Usage("缺少子命令: detect|import|export|convert")
+    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|stream-import")
   }
   let cmd = sub.name
   let slow = match sub.get_flag("slow") {
@@ -318,6 +384,14 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         e => raise CliError::Import(e.to_string())
       }
       write_output(opts.get("o"), out)
+      EXIT_USAGE - 2
+    }
+    "stream-import" => {
+      stream_import(opts, path)
+      EXIT_USAGE - 2
+    }
+    "parallel-import" => {
+      parallel_import_dispatch(opts)
       EXIT_USAGE - 2
     }
     _ => {

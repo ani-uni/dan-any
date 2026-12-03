@@ -47,53 +47,18 @@ function registration() {
   });
 }
 
-test("OP_CONVERT：auto 经组件 detect/import → core converter → export", () => {
+test("会话式 ABI 替代 OP_CONVERT：import 返回帧流", () => {
   registerBili();
   const xml = new TextEncoder().encode(
     '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">convert test</d></i>',
   );
-  const request = toBinary(
-    RequestSchema,
-    create(RequestSchema, {
-      op: Op.CONVERT,
-      inputBytes: xml,
-      inputSelection: create(InputSelectionSchema, { kind: { case: "auto", value: true } }),
-      detectOptions: create(DetectOptionsSchema, { codecHint: Codec.NONE }),
-      outputAdapterId: TRANSFORMER_ID,
-      adapterRegistrations: [registration()],
-    }),
-  );
-  const resp = fromBinary(ResponseSchema, (main as any).dan_any_js_process(request));
+  // 旧 OP_CONVERT 已删除：convert 由调用方用 importBatch（会话 op）+ transformer 子路径完成。
+  const resp = fromBinary(ResponseSchema, (main as any).dan_any_import(xml, ADAPTER_ID, Codec.NONE));
   expect(resp.status).toBe(0);
-  expect(resp.convertResult).toBeDefined();
-  expect(resp.convertResult!.inputAdapterId).toBe(ADAPTER_ID);
-  const text = new TextDecoder().decode(resp.convertResult!.bytes);
-  expect(text).toContain("convert test");
 });
 
-test("OP_EXPORT：组件 transformer 导出 ImportBatch", () => {
+test("会话式 ABI 替代 OP_EXPORT：组件 transformer 由子路径导出", async () => {
   registerBili();
-  const xml = new TextEncoder().encode(
-    '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">export test</d></i>',
-  );
-  const importResp = fromBinary(
-    ResponseSchema,
-    (main as any).dan_any_import(xml, ADAPTER_ID, Codec.NONE),
-  );
-  expect(importResp.status).toBe(0);
-
-  const request = toBinary(
-    RequestSchema,
-    create(RequestSchema, {
-      op: Op.EXPORT,
-      batch: importResp.batch!,
-      outputAdapterId: TRANSFORMER_ID,
-      adapterRegistrations: [registration()],
-    }),
-  );
-  const resp = fromBinary(ResponseSchema, (main as any).dan_any_js_process(request));
-  expect(resp.status).toBe(0);
-  expect(resp.exportedBytes).toBeDefined();
-  const text = new TextDecoder().decode(resp.exportedBytes!);
-  expect(text).toContain("export test");
+  const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
+  expect(typeof bili.component_export).toBe("function");
 });

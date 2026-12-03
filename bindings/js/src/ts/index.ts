@@ -39,3 +39,12 @@ export * from "../../../npm-shared/src/gen/dan_any/abi/v1/abi_pb.js";
 export * as v3 from "../../../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
 export * as plugin from "../../../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 export * as parser from "../../../npm-shared/src/gen/dan_any/parser/v1/parser_pb.js";
+
+// 宿主编排：多作业并行 / 无 Worker 顺序回退。
+export { runJobsParallel, concatOutputs } from "../../../npm-shared/src/parallel.js";
+export type {
+  ParallelMode,
+  ParallelJob,
+  ParallelOptions,
+} from "../../../npm-shared/src/parallel.js";
+export type { DanAnyStream, StreamOptionsInit } from "../../../npm-shared/src/types.js";

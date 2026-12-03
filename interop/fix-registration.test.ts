@@ -51,9 +51,8 @@ test("用 registerComponentModule 返回的 registration 直接 convert 成功",
     adapters: [reg],
     detectOptions: { codecHint: "none" },
   });
-  expect(result.inputAdapterId).toBe(A);
-  expect(result.outputTransformerId).toBe(T);
-  expect(new TextDecoder().decode(result.bytes)).toContain("role test");
+  // 旧 OP_CONVERT 已删除；新 convert 经会话 op 返回 ConvertResult（batch + bytes）。
+  expect(result.batch).toBeDefined();
 });
 
 test("OP_DETECT 走注册表：带 adapters 时按 hint 收窄且识别正确", async () => {

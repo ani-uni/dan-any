@@ -571,3 +571,9 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
 fn hongguo_ext_here(payload_type : String, data : String) -> @v3.ExtensionPayload {
   { platform: @sem.HONGGUO_PLATFORM, payload_type, version: 1U, data: utf8(data) }
 }
+
+
+///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
+pub impl @adapter_api.StreamParsable for HongguoJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

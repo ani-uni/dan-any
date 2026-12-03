@@ -541,3 +541,9 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
     dedupe_report: None
   }
 }
+
+
+///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
+pub impl @adapter_api.StreamParsable for VodJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

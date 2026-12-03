@@ -14,15 +14,33 @@ enum Op {
   OP_VALIDATE = 2; // 校验全部记录（问题写入 errors）
   reserved 3, 4, 5; // 旧 OP_DEDUPE / OP_MERGE / OP_SIMILAR：已移至 detaolu 插件 method
 
-  OP_DETECT = 6;   // 统一解析器：格式识别（三模式），结果写入 Response.detect
-  OP_PARSE_IMPORT = 7; // 统一解析器：指定 adapter 解压+导入，结果写入 Response.batch
+  reserved 6, 7, 9, 10; // 旧 OP_DETECT / OP_PARSE_IMPORT / OP_CONVERT / OP_EXPORT 已删除（未发布，无兼容负担）
   OP_COMPONENT_CALL = 8; // 组件调用：component_id + component_payload → Response.component_result
-  OP_CONVERT = 9;  // core converter：输入文件 → 输入 adapter → ImportBatch → 输出 transformer
-  OP_EXPORT = 10;  // core transformer：ImportBatch → 目标格式字节
+
+  // 流式会话 ABI（多线程 + 防 OOM 设计）。按 OPEN → PUSH* → FINISH → PULL* → CLOSE 使用。
+  // 旧整块 op 保留仅供 conformance/interop 使用，新调用方应走会话 op。
+  OP_STREAM_OPEN = 11;   // 创建会话：config 从 stream_config 读，返回 handle
+  OP_STREAM_PUSH = 12;   // 喂一块输入：stream_handle + stream_chunk
+  OP_STREAM_FINISH = 13; // 结束输入并执行解析/去重
+  OP_STREAM_PULL = 14;   // 拉取输出帧：stream_max_bytes → exported_bytes
+  OP_STREAM_CLOSE = 15;  // 释放会话
+  OP_STREAM_SET_STORE = 16; // 注册宿主字节存储（stream_store_component_id）；SQLite 有界路径
 }
 
-// 输入 adapter 选择（OP_CONVERT）。auto/platform/group 的识别由 parser.detect 完成，
-// converter 只消费识别结果，不内置任何 adapter。
+// 流式会话配置（OP_STREAM_OPEN）。
+message StreamConfig {
+  string adapter_id = 1;               // 输入 adapter id
+  optional string source_filename = 2;  // 文件名提示（参与 codec/格式识别）
+  optional uint32 codec = 3;            // dan_any.parser.v1.Codec 数值；未设置则嗅探
+  uint32 chunk_size = 4;                // 建议分块大小；0 = 默认 64 KiB
+  repeated string seen_strict = 5;      // 外部已持久化 strict 去重键
+  repeated string seen_content = 6;     // 外部已持久化 content 去重键
+  uint32 job_index = 7;                 // 并行作业序号（确定性 ID 命名空间）
+  bool disable_record_stream = 8;       // true=禁用逐条流式路径（用于非标准组件 mock）
+  bool disable_stream_dedupe = 9;       // true=流式路径不做批内去重（避免 seen 键集合随记录数线性增长）
+}
+
+// 输入 adapter 选择（供宿主编排使用）。auto/platform/group 的识别由宿主完成。
 message InputSelection {
   oneof kind {
     bool auto = 1;                 // 全量检测取排序首位
@@ -67,16 +85,22 @@ message Request {
   bytes batch = 2;                   // dan_any.v3.ImportBatch 编码
   reserved 3, 4; // 旧 lifetime_ms / threshold（OP_MERGE / OP_SIMILAR 已移至 detaolu 插件）
   optional uint64 created_at_ms = 5; // 过程元数据；UUIDv7 时间种子
-  // 统一解析器 / 组件调用（OP_DETECT / OP_PARSE_IMPORT / OP_COMPONENT_CALL）
+  // 组件调用 / 流式会话
   bytes input_bytes = 6;             // 外部原始文件字节（压缩或未压缩）
   dan_any.parser.v1.DetectOptions detect_options = 7;
-  optional string adapter_id = 8;    // OP_PARSE_IMPORT：指定解析器
+  optional string adapter_id = 8;    // 兼容字段（旧 OP_PARSE_IMPORT 已删除）
   optional string component_id = 9;  // OP_COMPONENT_CALL：组件标识
   bytes component_payload = 10;      // OP_COMPONENT_CALL：组件调用参数
-  // OP_CONVERT / OP_EXPORT
+  // 兼容字段（旧 OP_CONVERT / OP_EXPORT 已删除）
   InputSelection input_selection = 11;
   optional string output_adapter_id = 12; // OP_CONVERT / OP_EXPORT：输出 transformer
   repeated AdapterRegistration adapter_registrations = 13; // 宿主显式注入，非内置
+  // 流式会话 op（OP_STREAM_*）
+  StreamConfig stream_config = 14;
+  uint32 stream_handle = 15;
+  bytes stream_chunk = 16;
+  uint32 stream_max_bytes = 17;
+  optional string stream_store_component_id = 18; // OP_STREAM_SET_STORE：宿主 range reader 组件 id
 }
 
 // 响应
@@ -88,8 +112,10 @@ message Response {
   optional bytes batch = 2;   // 结果 ImportBatch（ECHO/DEDUPE/MERGE/SIMILAR/PARSE_IMPORT）
   repeated string errors = 3; // OP_VALIDATE 的问题（"record_id: CODE@path: message"）
   optional string error = 4;  // 传输/解码/内部错误说明
-  optional bytes detect = 5;  // OP_DETECT：dan_any.parser.v1.DetectResult 编码
+  optional bytes detect = 5;  // 兼容字段（旧 OP_DETECT 已删除）
   optional bytes component_result = 6; // OP_COMPONENT_CALL：组件返回字节
-  optional ConvertResult convert_result = 7; // OP_CONVERT
-  optional bytes exported_bytes = 8; // OP_EXPORT
+  optional ConvertResult convert_result = 7; // 兼容字段（旧 OP_CONVERT 已删除）
+  optional bytes exported_bytes = 8; // OP_STREAM_PULL：输出帧流
+  optional uint32 stream_handle = 9;  // OP_STREAM_OPEN：新会话句柄
+  optional uint32 stream_record_count = 10; // OP_STREAM_FINISH：去重后记录数
 }

@@ -88,6 +88,26 @@ pub fn required_columns() -> Array[String] {
 
 ///|
 /// 数据库里是否有 `danmaku` 表（读 sqlite_master）
+///| danmaku 表的根页号（供流式游标使用）。
+pub fn danmaku_root_page(db : @sqlite.Database) -> Int? {
+  let entries : Result[Array[@sqlite.SchemaEntry], Error] = try {
+    Ok(db.schema())
+  } catch {
+    _ => Err(Failure("schema read failed"))
+  }
+  match entries {
+    Ok(list) => {
+      for e in list {
+        if e.object_type == "table" && e.name == "danmaku" {
+          return Some(e.root_page)
+        }
+      }
+      None
+    }
+    Err(_) => None
+  }
+}
+
 pub fn has_danmaku_table(db : @sqlite.Database) -> Bool {
   let entries : Result[Array[@sqlite.SchemaEntry], Error] = try {
     Ok(db.schema())

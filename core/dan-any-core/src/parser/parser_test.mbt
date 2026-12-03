@@ -354,3 +354,7 @@ test "文件头 magic：[Script Info] 不按 JSON 收窄" {
   assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.ass")
 }
 
+
+impl @adapter_api.StreamParsable for TestAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}

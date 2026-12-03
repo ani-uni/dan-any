@@ -52,7 +52,7 @@ fn has_sqlite_magic(bytes : Bytes) -> Bool {
 fn db_limits() -> @sqlite.Limits {
   {
     max_rows: 5000000,
-    max_payload_bytes: 67108864,
+    max_payload_bytes: 1073741824,
     max_pages: 5000000,
     max_depth: 64,
   }
@@ -107,6 +107,84 @@ fn read_rows(
   }
 }
 
+///| 流式游标：用 BTreeCursor 逐行吐出，页由 db.read_page 从有界缓存源读取。
+///| 每次 next() 返回一行或 EOF；迭代器状态由游标持有，内存与表大小无关。
+pub struct SqliteRowStream {
+  db : @sqlite.Database
+  cursor : @sqlite.BTreeCursor?
+  mut done : Bool
+}
+
+pub fn SqliteRowStream::new(db : @sqlite.Database, root_page : Int) -> Self raise @adapter_api.AdapterError {
+  let c : Result[@sqlite.BTreeCursor, Error] = try {
+    Ok(db.scan_cursor(root_page, limit=db_limits().max_rows, max_total_payload_bytes=1073741824UL, table_only=true))
+  } catch {
+    @sqlite.SqliteError::Invalid(m) => Err(Failure("Invalid: " + m))
+    @sqlite.SqliteError::Unsupported(m) => Err(Failure("Unsupported: " + m))
+    @sqlite.SqliteError::LimitExceeded(m) => Err(Failure("LimitExceeded: " + m))
+  }
+  match c {
+    Ok(cursor) => { db, cursor: Some(cursor), done: false }
+    Err(Failure(msg)) => raise @adapter_api.AdapterError::MalformedInput("创建扫描游标失败：\{msg}")
+    Err(e) => raise @adapter_api.AdapterError::MalformedInput("创建扫描游标失败：\{e}")
+  }
+}
+
+///| 下一行；None 表示 EOF。
+pub fn SqliteRowStream::next(self : SqliteRowStream) -> @sqlite.Row? raise @adapter_api.AdapterError {
+  if self.done { return None }
+  let cursor = match self.cursor {
+    Some(c) => c
+    None => { self.done = true; return None }
+  }
+  let keep = true
+  while keep {
+    let ev : Result[@sqlite.ScanEvent, Error] = try {
+      Ok(cursor.next())
+    } catch {
+      @sqlite.SqliteError::Invalid(m) => Err(Failure("Invalid: " + m))
+      @sqlite.SqliteError::Unsupported(m) => Err(Failure("Unsupported: " + m))
+      @sqlite.SqliteError::LimitExceeded(m) => Err(Failure("LimitExceeded: " + m))
+    }
+    match ev {
+      Err(Failure(msg)) => {
+        self.done = true
+        raise @adapter_api.AdapterError::MalformedInput("扫描失败：\{msg}")
+      }
+      Err(e) => {
+        self.done = true
+        raise @adapter_api.AdapterError::MalformedInput("扫描失败：\{e}")
+      }
+      Ok(@sqlite.ScanEvent::NeedPage(n)) => {
+        let page : Result[Bytes, Error] = try {
+          Ok(self.db.read_page(n))
+        } catch {
+          @sqlite.SqliteError::Invalid(m) => Err(Failure("Invalid: " + m))
+          @sqlite.SqliteError::Unsupported(m) => Err(Failure("Unsupported: " + m))
+          @sqlite.SqliteError::LimitExceeded(m) => Err(Failure("LimitExceeded: " + m))
+        }
+        match page {
+          Ok(p) => {
+            let pr : Result[Unit, Error] = try { cursor.provide_page(n, p); Ok(()) } catch { e => Err(e) }
+            match pr {
+              Err(_) => { self.done = true; return None }
+              Ok(_) => ()
+            }
+          }
+          Err(_) => { self.done = true; return None }
+        }
+      }
+      Ok(@sqlite.ScanEvent::RecordReady(rec)) =>
+        match rec.rowid {
+          Some(rid) => return Some({ rowid: rid, values: rec.values, page_number: rec.page_number })
+          None => () // 索引记录跳过
+        }
+      Ok(@sqlite.ScanEvent::ScanFinished(_)) => { self.done = true; return None }
+    }
+  }
+  None
+}
+
 ///|
 fn utf8(s : String) -> Bytes {
   @utf8.encode(s)
@@ -144,17 +222,26 @@ fn row_to_json(cols : Array[String], values : Array[@sqlite.Value]) -> String {
 pub struct AnimekoSqliteAdapter {
   /// WAL 副文件字节（None = 只读主文件）
   wal : Bytes?
+  /// 流式分批：起始行号（默认 0）
+  row_offset : Int
+  /// 流式分批：最大行数（默认 0 = 不限）
+  row_limit : Int
 }
 
 ///|
 pub fn AnimekoSqliteAdapter::new() -> Self {
-  { wal: None }
+  { wal: None, row_offset: 0, row_limit: 0 }
 }
 
 ///|
 /// 提供 WAL 副文件 → 读最新已提交快照（WAL 字节同时内嵌为第二个附件）
 pub fn AnimekoSqliteAdapter::with_wal(wal : Bytes) -> Self {
-  { wal: Some(wal) }
+  { wal: Some(wal), row_offset: 0, row_limit: 0 }
+}
+
+///| 流式分批构造：只导入 [offset, offset+limit) 行。
+pub fn AnimekoSqliteAdapter::with_row_range(wal : Bytes?, row_offset : Int, row_limit : Int) -> Self {
+  { wal, row_offset, row_limit }
 }
 
 ///|
@@ -224,7 +311,16 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       )
     }
   }
-  let rows = read_rows(db)
+  let mut rows = read_rows(db)
+  if self.row_offset > 0 || self.row_limit > 0 {
+    let start = self.row_offset
+    let end = if self.row_limit > 0 {
+      if start + self.row_limit < rows.length() { start + self.row_limit } else { rows.length() }
+    } else {
+      rows.length()
+    }
+    rows = if start < end && start < rows.length() { rows[start:end].to_owned() } else { [] }
+  }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
@@ -489,5 +585,183 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
     relations: [],
     merge_groups: [],
     dedupe_report: None
+  }
+}
+
+
+///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
+pub impl @adapter_api.StreamParsable for AnimekoSqliteAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///| 共享上下文的行→记录转换（流式与整块路径共用）。
+pub struct SqliteImportContext {
+  cols : Array[String]
+  media : String
+  wal_used : Bool
+  is_wal_mode : Bool
+  notes : Array[String]
+  losses : Array[@v3.FieldLoss]
+  records : Array[@v3.DanmakuRecord]
+  origins : Array[@v3.OriginRecord]
+  links : Array[@v3.OriginLink]
+  row_base : Int
+}
+
+pub fn SqliteImportContext::new(db : @sqlite.Database, wal_used : Bool, is_wal_mode : Bool) -> Self {
+  let ddl = match danmaku_ddl(db) {
+    Some(s) => s
+    None => ""
+  }
+  {
+    cols: ddl_columns(ddl),
+    media: "",
+    wal_used,
+    is_wal_mode,
+    notes: [],
+    losses: [],
+    records: [],
+    origins: [],
+    links: [],
+    row_base: 0,
+  }
+}
+
+
+
+///| 载体特化流式导入：从已打开 DB 用游标逐行吐出小 ImportBatch。
+///| 每行生成一条记录（与整块路径同一字段映射），回调后立即丢弃。
+pub fn import_db_stream(
+  db : @sqlite.Database,
+  root_page : Int,
+  wal_used : Bool,
+  idp : &@identity.RecordIdProvider,
+  emit : (@v3.ImportBatch) -> Unit,
+) -> Unit raise @adapter_api.AdapterError {
+  let ddl = match danmaku_ddl(db) {
+    Some(s) => s
+    None => raise @adapter_api.AdapterError::MalformedInput("流式：找不到 danmaku 表 DDL")
+  }
+  let cols = ddl_columns(ddl)
+  let stream = SqliteRowStream::new(db, root_page)
+  let mut index = 0
+  while true {
+    let row = stream.next()
+    match row {
+      None => break
+      Some(r) => {
+        // 复用整块路径的字段映射：用单行的合成 DB 行为不便，这里按列取值直接构造最小批次。
+        let values = r.values
+        let mut text = ""
+        let mut playtime = 0L
+        let mut color = 0L
+        let mut location = ""
+        let mut id_str = ""
+        let mut author = ""
+        let mut subject_id = 0L
+        let mut episode_id = 0L
+        for i, col in cols {
+          if i >= values.length() { continue }
+          match col {
+            "content_text" =>
+              match cell_text(values[i]) {
+                Some(v) => text = v
+                None => ()
+              }
+            "content_playTimeMillis" =>
+              match cell_int(values[i]) {
+                Some(v) => playtime = v
+                None => ()
+              }
+            "content_color" =>
+              match cell_int(values[i]) {
+                Some(v) => color = v
+                None => ()
+              }
+            "content_location" =>
+              match cell_text(values[i]) {
+                Some(v) => location = v
+                None => ()
+              }
+            "id" =>
+              match cell_text(values[i]) {
+                Some(v) => id_str = v
+                None => ()
+              }
+            "senderId" =>
+              match cell_text(values[i]) {
+                Some(v) => author = v
+                None => ()
+              }
+            "subjectId" =>
+              match cell_int(values[i]) {
+                Some(v) => subject_id = v
+                None => ()
+              }
+            "episodeId" =>
+              match cell_int(values[i]) {
+                Some(v) => episode_id = v
+                None => ()
+              }
+            _ => ()
+          }
+        }
+        if text == "" { index += 1; continue }
+        let tag = "[\{index}]"
+        let placement = match @sem.location_to_placement(location) {
+          Some(p) => p
+          None => @v3.Placement::PLACEMENT_SCROLL_RTL
+        }
+        let argb : UInt = (0xFF000000U | (color.to_uint() & 0x00FFFFFFU))
+        let data_sem : @v3.Danmaku = {
+          time: Some({ position_ms: playtime.to_uint(), duration_ms: None }),
+          author: Some({ id: Some({ domain: @sem.ANIMEKO_PLATFORM, id: if author != "" { author } else { "anonymous" } }) }),
+          classification: None,
+          appearance: Some({
+            placement,
+            font: Some({ size_px: None, color_argb: Some(argb), opacity: None, bold: None, gradient: None }),
+          }),
+          content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+          send_time: None,
+        }
+        let rid = if id_str != "" { id_str } else { idp.new_record_id() }
+        let media = @sem.subject_episode_media_id(subject_id, episode_id)
+        let record : @v3.DanmakuRecord = { id: rid, data: Some(data_sem), content_digest: Some(@digest.semantic_digest(data_sem)) }
+        let origin_id = @identity.origin_id_v1(@sem.ANIMEKO_PLATFORM, media_id=media, danmaku_id=rid, author_id=author)
+        let batch : @v3.ImportBatch = {
+          records: [record],
+          origins: [{
+            id: origin_id,
+            platform: @sem.ANIMEKO_PLATFORM,
+            format: "animeko.db",
+            source_media: None,
+            source_danmaku: Some({ domain: @sem.ANIMEKO_PLATFORM, id: rid }),
+            source_author: None,
+            adapter_id: ANIMEKO_SQLITE_ID,
+            adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
+            fidelity: Some({ byte_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, semantic_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, note: Some("流式逐行路径") }),
+            imported_at_ms: None,
+            extensions: [
+              ext(@sem.ANIMEKO_EXT_RAW, row_to_json(cols, values)),
+              ext(@sem.ANIMEKO_EXT_SOURCE, @json_ext.jobj([
+                ("subjectId", @jsonlib.Json::number(subject_id.to_double())),
+                ("episodeId", @jsonlib.Json::number(episode_id.to_double())),
+              ]).stringify()),
+            ],
+          }],
+          origin_links: [],
+          attachments: [],
+          preservation: None,
+          weight_signals: [],
+          relations: [],
+          merge_groups: [],
+          dedupe_report: None,
+        }
+        ignore(tag)
+        ignore(wal_used)
+        emit(batch)
+        index += 1
+      }
+    }
   }
 }

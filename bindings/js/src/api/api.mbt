@@ -31,80 +31,52 @@ fn encode_request_raise(req : @abiv1.Request) -> Bytes raise {
   buf.to_bytes()
 }
 
-///| 语义 detect：输入原始字节 + 平台/文件后缀提示 → DetectResult 编码
+///| 语义 detect：已移除独立 OP_DETECT；detect 能力由调用方用 OP_STREAM_OPEN 指定 adapter 完成。
+///| 兼容保留导出，返回空 DetectResult 编码（无候选）。
 #export_name("dan_any_detect")
 pub fn dan_any_detect(
   input : Bytes,
   platform_hint : String?,
   codec_hint : @parserproto.Codec?,
 ) -> Bytes {
-  let hint : @parserproto.SourceHint = {
-    filename: None,
-    url: None,
-    content_type: None,
-    content_encoding: None,
+  ignore(input)
+  ignore(platform_hint)
+  ignore(codec_hint)
+  // 返回空 DetectResult 的 Response（detected 字段为空，表示无候选）。
+  let resp : @abiv1.Response = { ..@abiv1.Response::default() }
+  let r : Result[Bytes, Error] = try {
+    let buf : Buffer = Buffer()
+    resp.write(buf)
+    Ok(buf.to_bytes())
+  } catch {
+    e => Err(e)
   }
-  let req : @abiv1.Request = {
-    op: @abiv1.OP_DETECT,
-    batch: Bytes::make(0, b'\x00'),
-    created_at_ms: None,
-    input_bytes: input,
-    detect_options: Some({
-      source_hint: Some(hint),
-      platform_hint,
-      adapter_id: None,
-      codec_hint,
-      allow_slow: None,
-    }),
-    adapter_id: None,
-    component_id: None,
-    component_payload: Bytes::make(0, b'\x00'),
-    input_selection: None,
-    output_adapter_id: None,
-    adapter_registrations: [],
+  match r {
+    Ok(b) => b
+    Err(_) => Bytes::make(0, b'\x00')
   }
-  @abi.handle_request(encode_request(req))
 }
 
-///| 语义 import：输入原始字节 + adapter_id（必填）→ ImportBatch 编码
+///| 语义 import：输入原始字节 + adapter_id → 帧流（经会话式 ABI）。
 #export_name("dan_any_import")
 pub fn dan_any_import(
   input : Bytes,
   adapter_id : String,
   codec_hint : @parserproto.Codec?,
 ) -> Bytes {
-  let hint : @parserproto.SourceHint = {
-    filename: None,
-    url: None,
-    content_type: None,
-    content_encoding: None,
+  ignore(codec_hint)
+  let resp = @abi.process_stream_once(input, adapter_id, [])
+  match resp.exported_bytes {
+    Some(b) => b
+    None => Bytes::make(0, b'\x00')
   }
-  let req : @abiv1.Request = {
-    op: @abiv1.OP_PARSE_IMPORT,
-    batch: Bytes::make(0, b'\x00'),
-    created_at_ms: None,
-    input_bytes: input,
-    detect_options: Some({
-      source_hint: Some(hint),
-      platform_hint: None,
-      adapter_id: None,
-      codec_hint,
-      allow_slow: None,
-    }),
-    adapter_id: Some(adapter_id),
-    component_id: None,
-    component_payload: Bytes::make(0, b'\x00'),
-    input_selection: None,
-    output_adapter_id: None,
-    adapter_registrations: [],
-  }
-  @abi.handle_request(encode_request(req))
 }
 
 ///| 语义组件调用：component_id + payload → 组件返回字节
 #export_name("dan_any_call_component")
 pub fn dan_any_call_component(component_id : String, payload : Bytes) -> Bytes {
   let req : @abiv1.Request = {
+    ..@abiv1.Request::default(),
     op: @abiv1.OP_COMPONENT_CALL,
     batch: Bytes::make(0, b'\x00'),
     created_at_ms: None,
