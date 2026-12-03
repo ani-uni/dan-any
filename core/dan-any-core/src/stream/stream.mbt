@@ -63,6 +63,8 @@ pub(all) struct StreamConfig {
   disable_record_stream : Bool
   /// 禁用流式批内去重（宿主保证无重复时可开启，避免 seen 键集合线性驻留）。
   disable_stream_dedupe : Bool
+  /// 输入总字节数（0=未知）；进度上报用。
+  total_bytes : Int64
 }
 
 pub fn StreamConfig::default(adapter_id : String) -> Self {
@@ -76,6 +78,7 @@ pub fn StreamConfig::default(adapter_id : String) -> Self {
     job_index: 0,
     disable_record_stream: false,
     disable_stream_dedupe: false,
+    total_bytes: 0L,
   }
 }
 
@@ -127,6 +130,10 @@ pub(all) struct StreamSession {
   mut ass_header : String
   /// ABI 会话 handle（用于宿主字节存储注册）。
   mut handle : UInt
+  /// 进度：已读输入字节数。
+  mut read_bytes : Int64
+  /// 进度回调：每块输入后调用（宿主可节流）。
+  mut progress_callback : ((Int64, Int64) -> Unit)?
 }
 
 pub fn StreamSession::new(config : StreamConfig) -> Self {
@@ -157,6 +164,8 @@ pub fn StreamSession::new(config : StreamConfig) -> Self {
     output_sink: None,
     ass_header: "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
     handle: 0U,
+    read_bytes: 0L,
+    progress_callback: None,
   }
 }
 
@@ -698,6 +707,12 @@ pub fn StreamSession::push(self : StreamSession, chunk : Bytes) -> Unit {
   if self.error is Some(_) {
     return
   }
+  // 进度：每块输入后累加并上报（输入字节口径）。
+  self.read_bytes += chunk.length().to_int64()
+  match self.progress_callback {
+    Some(cb) => cb(self.read_bytes, self.config.total_bytes)
+    None => ()
+  }
   match self.inflater {
     Some(_) => {
       if self.is_gzip {
@@ -1017,6 +1032,16 @@ pub fn StreamSession::pull(self : StreamSession, max_bytes : Int) -> Bytes {
 ///| 本次会话是否还有可拉取的输出。
 pub fn StreamSession::has_output(self : StreamSession) -> Bool {
   self.output.length() > 0
+}
+
+///| 设置进度回调（输入字节口径，每块上报）。
+pub fn StreamSession::set_progress_callback(self : StreamSession, cb : (Int64, Int64) -> Unit) -> Unit {
+  self.progress_callback = Some(cb)
+}
+
+///| 进度快照：(已读字节, 总字节)。
+pub fn StreamSession::progress(self : StreamSession) -> (Int64, Int64) {
+  (self.read_bytes, self.config.total_bytes)
 }
 
 ///| 设置输出汇（宿主在 finish 期间排空输出，避免帧缓冲累积）。

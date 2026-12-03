@@ -19,6 +19,8 @@ fn parallel_import_dispatch(opts : Map[String, String]) -> Unit raise CliError {
       i += 2
     } else if args[i] == "--" {
       i += 1
+    } else if args[i] == "--progress" || args[i] == "-r" {
+      i += 1
     } else {
       pairs.push((args[i], args[i + 1]))
       i += 2
@@ -27,5 +29,6 @@ fn parallel_import_dispatch(opts : Map[String, String]) -> Unit raise CliError {
   if pairs.length() == 0 {
     raise CliError::Usage("parallel-import 需要成对的 <输出> <输入>")
   }
-  @async.run_async_main(async fn() { parallel_import_native(adapter, pairs, chunk) })
+  let progress = opts.get("progress") == Some("1")
+  @async.run_async_main(async fn() { parallel_import_native(adapter, pairs, chunk, progress) })
 }

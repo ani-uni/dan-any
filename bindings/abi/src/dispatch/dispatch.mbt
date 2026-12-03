@@ -89,6 +89,7 @@ fn to_stream_config(c : @abiv1.StreamConfig) -> @stream.StreamConfig {
     job_index: c.job_index.reinterpret_as_int(),
     disable_record_stream: c.disable_record_stream,
     disable_stream_dedupe: c.disable_stream_dedupe,
+    total_bytes: c.total_bytes.reinterpret_as_int64(),
   }
 }
 
@@ -253,9 +254,12 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
       }
       session.push(req.stream_chunk)
+      let (read, total) = session.progress()
       {
         ..@abiv1.Response::default(),
         status: STATUS_OK,
+        progress_read: Some(read.reinterpret_as_uint64()),
+        progress_total: Some(total.reinterpret_as_uint64()),
       }
     }
     @abiv1.OP_STREAM_FINISH => {

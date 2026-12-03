@@ -273,10 +273,12 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
             seenContent: options?.seenContent ?? [],
             jobIndex: options?.jobIndex ?? 0,
             disableRecordStream: options?.disableRecordStream ?? false,
+            totalBytes: BigInt(Math.trunc(options?.totalBytes ?? 0)),
           }),
         }),
       );
       const handle = statusOf(transport.process(request)).streamHandle!;
+      let localRead = 0n;
       let closed = false;
       const call = (init: Partial<Parameters<typeof create<typeof RequestSchema>>[1]>): ReturnType<typeof statusOf> => {
         const req = toBinary(RequestSchema, create(RequestSchema, {
@@ -320,10 +322,22 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
         handle,
         push(chunk: Uint8Array) {
           if (closed) throw new Error("dan-any stream 已关闭");
+          if (!options?.onProgress && !options?.byteStore) {
+            call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+            return;
+          }
+          let read = Number(localRead);
+          const total = options?.totalBytes ?? 0;
           if (options?.byteStore) {
             options.byteStore.push(chunk);
+            read += chunk.length;
           } else {
-            call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+            const resp = call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+            read = Number(resp.progressRead ?? read);
+          }
+          localRead = BigInt(read);
+          if (options?.onProgress) {
+            options.onProgress({ readBytes: read, totalBytes: total, ratio: total > 0 ? read / total : undefined });
           }
         },
         finish(): number {

@@ -150,11 +150,13 @@ fn stream_import(opts : Map[String, String], path : String) -> Unit raise CliErr
     }
     None => 65536
   }
+  let file_size = progress_file_size(path)
   let cfg : @stream.StreamConfig = {
     ..@stream.StreamConfig::default(adapter_id),
     chunk_size,
     source_hint_filename: Some(path),
     disable_stream_dedupe: true,
+    total_bytes: if opts.get("progress") == Some("1") { file_size } else { 0L },
   }
   // SQLite 载体特化：文件直读 RangeSource（DB 不进入内存），逐行吐帧。
   if adapter_id == "dan_any.adapter.animeko-sqlite" {
@@ -166,6 +168,9 @@ fn stream_import(opts : Map[String, String], path : String) -> Unit raise CliErr
   let registry = make_registry()
   let idp = @identity.DeterministicRecordIdProvider::new(@env.now().reinterpret_as_int64())
   let session = @stream.StreamSession::new_with_context(cfg, registry, idp)
+  if opts.get("progress") == Some("1") {
+    install_progress_bar(session, file_size)
+  }
   run_stream_import(session, path, chunk_size, registry, idp, opts.get("o"))
 }
 
@@ -217,6 +222,7 @@ fn parser() -> @clap.Parser {
         "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
         // -c 已被 codec 占用，这里用 --chunk 指定分块大小
         "chunk": @clap.Arg::named(help="分块大小（字节，缺省 65536）"),
+        "progress": @clap.Arg::flag(help="显示输入字节进度条"),
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
       },
       help="分块流式导入为帧流",
@@ -225,6 +231,7 @@ fn parser() -> @clap.Parser {
       args={
         "adapter": @clap.Arg::named(short='a', help="输入 adapter id（必填）"),
         "chunk": @clap.Arg::named(help="分块大小（缺省 65536）"),
+        "progress": @clap.Arg::flag(short='r', help="显示输入字节进度条"),
         "spec": @clap.Arg::positional(nargs=@clap.Nargs::Any, help="成对的 <输出文件> <输入文件>"),
       },
       help="native 多进程并行导入多个文件",
@@ -276,6 +283,10 @@ fn run(args : Array[String]) -> Int32 raise CliError {
   }
   let opts : Map[String, String] = try opts_of(sub, slow) catch {
     e => raise CliError::Usage(@clap.ParserError::to_string(e))
+  }
+  match sub.get_flag("progress") {
+    Some(true) => opts["progress"] = "1"
+    _ => ()
   }
   let file_values = try sub.get_positional() catch {
     e => raise CliError::Usage(@clap.ParserError::to_string(e))

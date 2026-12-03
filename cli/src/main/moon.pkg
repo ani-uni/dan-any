@@ -27,6 +27,8 @@ options(
     "stream_io_native.mbt": [ "native", "js", "wasm" ],
     "stream_io_wasmgc.mbt": [ "wasm-gc" ],
     "parallel_native.mbt": [ "native" ],
+    "progress_native.mbt": [ "native", "js", "wasm" ],
+    "progress_stub.mbt": [ "wasm-gc" ],
     "parallel_dispatch_native.mbt": [ "native" ],
     "parallel_dispatch_wasmgc.mbt": [ "js", "wasm", "wasm-gc" ],
     "sqlite_file_native.mbt": [ "native" ],

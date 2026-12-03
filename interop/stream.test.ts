@@ -8,6 +8,7 @@ import {
   Op,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import { runJobsParallel, concatOutputs } from "../bindings/npm-shared/src/parallel.js";
+import { readFileSync } from "node:fs";
 
 const js = await import("../bindings/js/moonbit-dist/api.js");
 const { loadDanAnyFromFile } = await import("../bindings/wasm/loader.mjs");
@@ -231,5 +232,29 @@ for (const backend of ["js", "wasm"] as const) {
       expect(decoded[0].data?.content?.body?.value).toContain("message 0");
       stream.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
+for (const backend of ["js", "wasm"] as const) {
+  test(`${backend} createStream onProgress 每块上报输入字节进度`, async () => {
+    const jsPkg = await import("../bindings/js/dist/index.js");
+    const client = backend === "js"
+      ? jsPkg.createClient()
+      : await (await import("../bindings/wasm/dist/index.js")).initDanAny(
+          await Promise.resolve(readFileSync(new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url))),
+        );
+    const events: Array<{ read: number; total: number; ratio?: number }> = [];
+    const stream = client.createStream("dan_any.adapter.bili-xml", {
+      totalBytes: 100,
+      onProgress: (p) => events.push({ read: p.readBytes, total: p.totalBytes, ratio: p.ratio }),
+    });
+    stream.push(new Uint8Array(40));
+    stream.push(new Uint8Array(60));
+    expect(events.length).toBe(2);
+    expect(events[0].read).toBe(40);
+    expect(events[1].read).toBe(100);
+    expect(events[1].total).toBe(100);
+    expect(events[1].ratio).toBeCloseTo(1, 5);
+    stream.close();
   });
 }

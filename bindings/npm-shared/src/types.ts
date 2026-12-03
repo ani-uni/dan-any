@@ -47,6 +47,10 @@ export interface ConvertOptionsInit {
   createdAtMs?: bigint;
   /** 宿主字节存储：SQLite 有界流式路径。push 的块由此存储持有，MoonBit 只按需读页。 */
   byteStore?: ByteStore;
+  /** 输入总字节数（未知时省略）；进度按输入字节口径。 */
+  totalBytes?: number;
+  /** 每块输入后回调；readBytes/totalBytes 单位字节，totalBytes=0 表示未知。 */
+  onProgress?: (p: { readBytes: number; totalBytes: number; ratio?: number }) => void;
 }
 
 /** 宿主字节存储：把流式的块拼成可按范围读取的数据。 */

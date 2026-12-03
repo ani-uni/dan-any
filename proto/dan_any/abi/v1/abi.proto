@@ -38,6 +38,7 @@ message StreamConfig {
   uint32 job_index = 7;                 // 并行作业序号（确定性 ID 命名空间）
   bool disable_record_stream = 8;       // true=禁用逐条流式路径（用于非标准组件 mock）
   bool disable_stream_dedupe = 9;       // true=流式路径不做批内去重（避免 seen 键集合随记录数线性增长）
+  uint64 total_bytes = 10;             // 输入总字节数（0=未知）；用于进度上报
 }
 
 // 输入 adapter 选择（供宿主编排使用）。auto/platform/group 的识别由宿主完成。
@@ -118,4 +119,6 @@ message Response {
   optional bytes exported_bytes = 8; // OP_STREAM_PULL：输出帧流
   optional uint32 stream_handle = 9;  // OP_STREAM_OPEN：新会话句柄
   optional uint32 stream_record_count = 10; // OP_STREAM_FINISH：去重后记录数
+  optional uint64 progress_read = 11;   // 进度：已读输入字节
+  optional uint64 progress_total = 12;  // 进度：输入总字节（0=未知）
 }

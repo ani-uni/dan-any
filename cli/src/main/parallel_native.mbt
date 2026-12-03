@@ -3,6 +3,7 @@ pub async fn parallel_import_native(
   adapter_id : String,
   pairs : Array[(String, String)],
   chunk_size : Int,
+  progress : Bool,
 ) -> Unit {
   let cmd = @env.args()[0]
   @async.with_task_group() <| tg => {
@@ -11,7 +12,11 @@ pub async fn parallel_import_native(
         let proc = @process.spawn(
           tg,
           cmd,
-          ["stream-import", input, "-a", adapter_id, "--chunk", "\{chunk_size}", "-o", out],
+          {
+            let args = ["stream-import", input, "-a", adapter_id, "--chunk", "\{chunk_size}", "-o", out]
+            if progress { args.push("--progress") }
+            args
+          },
           accepted_exit_code=(_ => true),
         )
         ignore(proc.wait())
