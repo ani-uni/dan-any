@@ -902,3 +902,87 @@ test "导出：& / NBSP / emoji 往返闭环" {
     _ => fail("应为纯文本弹幕")
   }
 }
+
+// ---------------------------------------------------------------------------
+// 正文未转义的 `<`（导出方用模板拼 XML、没走 XML 库）
+// ---------------------------------------------------------------------------
+
+///|
+/// 拼一条带 userInfo/name 的最小可导入 iqiyi XML（content 与 name 原样嵌入，不做转义）
+fn one_bullet_raw(content_id : String, content : String, name : String) -> String {
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?><danmu><code>A00000</code><data><entry><int>1</int><list><bulletInfo><contentId>\{content_id}</contentId><content>\{content}</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid><name>\{name}</name></userInfo></bulletInfo></list></entry></data><sum>1</sum></danmu>"
+}
+
+///|
+/// 取第 i 条记录的正文
+fn iq_text(batch : @v3.ImportBatch, i : Int) -> String raise {
+  match batch.records[i].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => t
+    _ => fail("应为纯文本弹幕")
+  }
+}
+
+///|
+/// 导出方用模板拼 XML、没走 XML 库时正文里的 `<` 不会转义。
+/// `<content>` 与 userInfo 的 `<name>` 是用户自由文本的叶子元素：其中未转义的 `<`
+/// 不论后面接什么（能起名的 CJK / 泰文数字 / `<b>` 标签状片段 / em dash / 空格）都是字面文本——
+/// 既不能当成子元素把标签状片段吞掉，也不能让严格解析器整份拒绝。
+test "容错：content 与 name 里未转义的 < 按字面量保留，ByteRange 切回原始字节" {
+  let cases = [
+    ("1626608551914000010", "前<b>中</b>后"),
+    ("1626608551914000011", "o(๑><๑）"),
+    ("1626608551914000012", "<——钢丝玩家"),
+    ("1626608551914000013", "Ciallo～(∠・ω< )⌒★"),
+  ]
+  for case in cases {
+    let (id, raw) = case
+    let name = "昵<称>称"
+    let xml = one_bullet_raw(id, raw, name)
+    let bytes = @utf8.encode(xml)
+    let batch = import_ok(xml, "t")
+    assert_eq(batch.records.length(), 1)
+    assert_eq(iq_text(batch, 0), raw)
+    // 记录级 ByteRange 切出的是**原始**记录：裸 < 原样在
+    let br = match batch.origin_links[0].origins[0].locator.unwrap().locator {
+      @v3.RecordLocator_Locator::ByteRange(br) => br
+      _ => fail("应为 ByteRange")
+    }
+    let slice = Bytes::from_array(
+      Array::makei(br.length.to_int(), i => bytes[br.offset.to_int() + i]),
+    )
+    let expect = "<bulletInfo><contentId>\{id}</contentId><content>\{raw}</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType><userInfo><uid>1</uid><name>\{name}</name></userInfo></bulletInfo>"
+    assert_eq(@utf8.decode(slice), expect)
+    // 昵称同样保留字面量，导出时正确转义
+    let tf = @xml.IqiyiXmlTransformer::new()
+    let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(tf, batch))
+    assert_true(out.contains("<name>昵&lt;称&gt;称</name>"))
+    assert_false(out.contains("<称>"))
+    assert_true(batch.preservation.unwrap().note.unwrap().contains("转义非法片段"))
+  }
+}
+
+///|
+/// 导出必须正确转义：content / name 里的 `<` `>` `&` `]]>` 走 XML 库转义输出，
+/// 绝不像模板拼接那样把裸 `<` 写进正文；产物能被自身重导入还原
+test "导出：content 与 name 里的 < > & 与 ]]> 正确转义，产物可被自身重导入" {
+  let xml = one_bullet_raw(
+    "1626608551914000020",
+    "&lt;b&gt;中&lt;/b&gt;后 &amp; &quot;q&quot; &apos;a&apos; &gt; &lt;3]]&gt;",
+    "名&amp;字&lt;x&gt;",
+  )
+  let batch = import_ok(xml, "t")
+  let text = "<b>中</b>后 & \"q\" 'a' > <3]]>"
+  assert_eq(iq_text(batch, 0), text)
+  let tf = @xml.IqiyiXmlTransformer::new()
+  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(tf, batch))
+  // 必须转义的字符都转义了，正文里没有裸 <
+  assert_true(out.contains("<content>&lt;b&gt;中&lt;/b&gt;后 &amp;"))
+  assert_true(out.contains("&lt;3]]&gt;</content>"))
+  assert_true(out.contains("<name>名&amp;字&lt;x&gt;</name>"))
+  assert_false(out.contains("<b>"))
+  assert_false(out.contains("<x>"))
+  assert_false(out.contains("<3"))
+  let again = import_ok(out, "t")
+  assert_eq(again.records.length(), 1)
+  assert_eq(iq_text(again, 0), text)
+}

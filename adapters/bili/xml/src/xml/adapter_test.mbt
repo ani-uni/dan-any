@@ -625,28 +625,56 @@ test "ByteRange：修复混排后仍切回原始字节" {
 }
 
 ///|
-/// <d> 内嵌子元素：文本按子文本拼接（严格解析器给出更完整的语义）
-test "结构：<d> 内嵌子元素时文本按子文本拼接" {
+/// 导出方用模板拼 XML、没走 XML 库时正文里的 `<` 不会转义（非标 bili XML 的实测形态）。
+/// `<d>` 是没有子元素的叶子：正文里未转义的 `<` 不论后面接空格 / em dash / 能起名的字符 /
+/// `<b>` 这样的标签状片段，都是用户输入的字面文本，不能当成子元素把标签状片段吞掉。
+test "结构：<d> 正文按纯文本处理，未转义的 < 保留字面量且 ByteRange 切回原始字节" {
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
   )
-  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">前<b>中</b>后</d></i>"
-  let batch = adapter.import_bytes(@utf8.encode(body), idp)
-  match batch.records[0].data.unwrap().content.unwrap().body {
-    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "前中后")
-    _ => fail("应为纯文本弹幕")
+  let p1 = "<d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">"
+  let p2 = "<d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">"
+  let p3 = "<d p=\"3.00000,1,25,16777215,1584268894,0,c,3,5\">"
+  let p4 = "<d p=\"4.00000,1,25,16777215,1584268895,0,d,4,5\">"
+  let raws = ["前<b>中</b>后", "Ciallo～(∠・ω< )⌒★", "o(๑><๑）", "<——无处不在"]
+  let body = "<i><chatid>7</chatid>" +
+    p1 + raws[0] + "</d>" +
+    p2 + raws[1] + "</d>" +
+    p3 + raws[2] + "</d>" +
+    p4 + raws[3] + "</d></i>"
+  let bytes = @utf8.encode(body)
+  let batch = adapter.import_bytes(bytes, idp)
+  assert_eq(batch.records.length(), 4)
+  for i, raw in raws {
+    match batch.records[i].data.unwrap().content.unwrap().body {
+      @v3.DanmakuContent_Body::Text(t) => assert_eq(t, raw)
+      _ => fail("应为纯文本弹幕")
+    }
+    // 记录级 ByteRange 切出的是**原始**记录：裸 < 原样在
+    let br = match batch.origin_links[i].origins[0].locator.unwrap().locator {
+      @v3.RecordLocator_Locator::ByteRange(br) => br
+      _ => fail("应为 ByteRange")
+    }
+    let slice = Bytes::from_array(
+      Array::makei(br.length.to_int(), j => bytes[br.offset.to_int() + j]),
+    )
+    let expect = match i {
+      0 => p1 + raws[0] + "</d>"
+      1 => p2 + raws[1] + "</d>"
+      2 => p3 + raws[2] + "</d>"
+      _ => p4 + raws[3] + "</d>"
+    }
+    assert_eq(@utf8.decode(slice), expect)
   }
+  // 修复项进 preservation note（不静默）
+  assert_true(batch.preservation.unwrap().note.unwrap().contains("转义非法片段"))
 }
 
 ///|
-/// 未闭合根元素：抛 MalformedInput 且消息含行列定位
-test "错误：未闭合根元素 → MalformedInput 带行:列" {
+/// 取导入失败时的 MalformedInput 消息（成功返回空串）
+fn malformed_reason(body : String, idp : &@identity.RecordIdProvider) -> String {
   let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
-  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
-    1764312000000L,
-  )
-  let body = "<i><chatid>7</chatid><d p=\"1.0,1,25,0,0,0,a,1,5\">x</d>"
   let reason = Ref("")
   let r : Result[Unit, Error] = try {
     ignore(adapter.import_bytes(@utf8.encode(body), idp))
@@ -661,8 +689,98 @@ test "错误：未闭合根元素 → MalformedInput 带行:列" {
     }
   }
   let _ = r
-  assert_true(reason.val.contains("<i>") || reason.val.contains("unclosed"))
-  assert_true(reason.val.contains(":"))
+  reason.val
+}
+
+///|
+/// 取第 i 条记录的正文
+fn text_of(batch : @v3.ImportBatch, i : Int) -> String raise {
+  match batch.records[i].data.unwrap().content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => t
+    _ => fail("应为纯文本弹幕")
+  }
+}
+
+///|
+/// 爬虫 / 下载中断：文件在最后一条完整记录之后被截断，没有 `</i>`。
+/// 完整记录照常导入，补全事实进 note。
+test "容错：文件截断缺 </i>，完整记录照常导入并上报补全" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">x</d>\n<d p=\"2.00000,5,25,16777215,1584268893,0,b,2,5\">y</d>\n"
+  let bytes = @utf8.encode(body)
+  let batch = adapter.import_bytes(bytes, idp)
+  assert_eq(batch.records.length(), 2)
+  assert_eq(text_of(batch, 0), "x")
+  assert_eq(text_of(batch, 1), "y")
+  // 第二条的 ByteRange 不含补全的结束标签
+  let br = match batch.origin_links[1].origins[0].locator.unwrap().locator {
+    @v3.RecordLocator_Locator::ByteRange(br) => br
+    _ => fail("应为 ByteRange")
+  }
+  let slice = Bytes::from_array(
+    Array::makei(br.length.to_int(), j => bytes[br.offset.to_int() + j]),
+  )
+  assert_eq(@utf8.decode(slice), "<d p=\"2.00000,5,25,16777215,1584268893,0,b,2,5\">y</d>")
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("补全结束标签 1 处"))
+}
+
+///|
+/// 增量追加型爬虫：文档早已写完 `</i>`，之后又往文件尾追加新记录，
+/// 于是 `</i>` 出现在文件中间（实测样本 muli-1.xml 第 11446 行）。前后两段记录都要。
+test "容错：</i> 出现在文件中间、其后继续追加的记录照常导入" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">x</d></i><d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">y</d>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  assert_eq(batch.records.length(), 2)
+  assert_eq(text_of(batch, 0), "x")
+  assert_eq(text_of(batch, 1), "y")
+  let note = batch.preservation.unwrap().note.unwrap()
+  assert_true(note.contains("忽略其闭合标签 1 处"))
+  // 末尾同样没有 </i>
+  assert_true(note.contains("补全结束标签 1 处"))
+}
+
+///|
+/// 写到一半被打断：末尾那条记录不完整（半截正文不是一条真实弹幕），剔除并上报；
+/// 之前的完整记录不受影响
+test "容错：末尾写到一半的记录剔除并上报" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let head = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">x</d>"
+  for tail in [
+       "<d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">半截正文",
+       "<d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">",
+       "<d p=\"2.00000,1,25,167",
+     ] {
+    let batch = adapter.import_bytes(@utf8.encode(head + tail), idp)
+    assert_eq(batch.records.length(), 1)
+    assert_eq(text_of(batch, 0), "x")
+    assert_true(batch.preservation.unwrap().note.unwrap().contains("不完整片段"))
+  }
+}
+
+///|
+/// 容错不等于什么都收：多余 / 错配的结束标签仍是畸形输入，报 MalformedInput 并带行列定位
+test "错误：多余或错配的结束标签 → MalformedInput 带行:列" {
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let extra = "<i><chatid>7</chatid><d p=\"1.0,1,25,0,0,0,a,1,5\">x</d></i></i>"
+  let reason = malformed_reason(extra, idp)
+  assert_true(reason.contains("XML 解析失败"))
+  assert_true(reason.contains("at 1:"))
+  // 中途的错配：第一条 <d> 没闭合就来了 </i>，之后还有别的记录
+  let mismatch = "<i><d p=\"1.0,1,25,0,0,0,a,1,5\">a</i><d p=\"2.0,1,25,0,0,0,b,2,5\">b</d></i>"
+  assert_true(malformed_reason(mismatch, idp).contains("XML 解析失败"))
 }
 
 ///|
@@ -716,4 +834,79 @@ test "XML 无 p8 权重段：合法输入，不产出信号扩展" {
   for ext in origins.extensions {
     assert_true(ext.payload_type != @sem.BILI_EXT_SIGNALS)
   }
+}
+
+///|
+/// 真实样本里同一个文件三种写法并存：裸 `&`、已转义的 `&lt;`、未转义的裸 `<`。
+/// 三者都应还原成用户输入的字面文本（转义与否不影响结果）
+test "容错：裸 & 与转义 / 未转义的 < 混排，均还原为字面文本" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid>" +
+    "<d p=\"358.128,1,25,16777215,1750931065,0,cf687d44,1877704888365603584\">哈哈&哈哈哈哈</d>" +
+    "<d p=\"614.668,5,25,15138834,1751933921,0,e21b9e2b,1886117449095932416\">&lt;——无处不在的钢丝玩家</d>" +
+    "<d p=\"614.668,5,25,15138834,1751933921,0,e21b9e2b,1886117449095932417\"><——无处不在的钢丝玩家</d>" +
+    "</i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  assert_eq(batch.records.length(), 3)
+  assert_eq(text_of(batch, 0), "哈哈&哈哈哈哈")
+  assert_eq(text_of(batch, 1), "<——无处不在的钢丝玩家")
+  assert_eq(text_of(batch, 2), "<——无处不在的钢丝玩家")
+}
+
+///|
+/// 正文里未转义的 `<!--`：当成真注释会把后面的 `</d><d>…` 一直吞到文件尾，
+/// 结果后续记录全部丢失。它是用户输入的字面文本，后面的记录必须照常导入。
+test "容错：正文里未转义的 <!-- 不当成注释，后续记录不受影响" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">a<!--b</d><d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">c</d><d p=\"3.00000,1,25,16777215,1584268894,0,c,3,5\">x <?y?> z</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  assert_eq(batch.records.length(), 3)
+  assert_eq(text_of(batch, 0), "a<!--b")
+  assert_eq(text_of(batch, 1), "c")
+  assert_eq(text_of(batch, 2), "x <?y?> z")
+  assert_eq(batch.preservation.unwrap().field_losses.length(), 0)
+}
+
+///|
+/// 同理：正文里没有闭合的 `<![CDATA[` 不能当成 CDATA 开始
+test "容错：正文里没有闭合的 <![CDATA[ 不吞后续记录" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">a<![CDATA[b</d><d p=\"2.00000,1,25,16777215,1584268893,0,b,2,5\">c</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  assert_eq(batch.records.length(), 2)
+  assert_eq(text_of(batch, 0), "a<![CDATA[b")
+  assert_eq(text_of(batch, 1), "c")
+}
+
+///|
+/// 导出必须正确转义：正文里的 `<` `>` `&` `]]>` 走 XML 库转义输出，
+/// 绝不像模板拼接那样把裸 `<` 写进正文；产物能被自身重导入还原
+test "导出：正文里的 < > & 与 ]]> 正确转义，产物可被自身重导入" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let body = "<i><chatid>7</chatid><d p=\"1.00000,1,25,16777215,1584268892,0,a,1,5\">&lt;b&gt;中&lt;/b&gt;后 &amp; &quot;q&quot; &apos;a&apos; &gt; &lt;3]]&gt;</d></i>"
+  let batch = adapter.import_bytes(@utf8.encode(body), idp)
+  let text = "<b>中</b>后 & \"q\" 'a' > <3]]>"
+  assert_eq(text_of(batch, 0), text)
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  // 必须转义的字符都转义了，正文里没有裸 `<`
+  assert_true(out.contains("&lt;b&gt;中&lt;/b&gt;后"))
+  assert_true(out.contains("&amp;"))
+  assert_true(out.contains("&lt;3]]&gt;"))
+  assert_false(out.contains("<b>"))
+  assert_false(out.contains("<3"))
+  let again = adapter.import_bytes(@utf8.encode(out), idp)
+  assert_eq(text_of(again, 0), text)
 }

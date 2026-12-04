@@ -104,7 +104,15 @@ fn client_tag_of(elem : @x.XmlElement) -> BiliXmlClientTag {
 ///|
 /// 字符串入口（测试便利）
 pub fn parse_bili_xml_str(text : String) -> BiliXmlDoc raise {
-  let norm = @xmlcore.normalize_xml(text)
+  // 非标 bili XML 的三种实测形态（第三方爬虫 / 转存工具，多数是模板拼字符串、不走 XML 库）：
+  //   - 正文里的 `<` 不转义（`Ciallo～(∠・ω< )⌒★`、`<——钢丝玩家`）→ `<d>` 按纯文本叶子处理；
+  //   - 文件被截断，没有 `</i>`（或最后一条记录只写了一半）→ 补全 / 剔除；
+  //   - 文档闭合后又被追加记录，`</i>` 出现在文件中间 → 忽略该闭合标签。
+  // 修复全部在归一化层完成并逐项计数（repair_note），原始字节仍整块保留在附件里。
+  let norm = @xmlcore.normalize_xml_with(
+    text,
+    { text_only_elements: ["d"], repair_structure: true },
+  )
   let reader = @x.Reader::from_string(norm.text)
   let chatserver : Ref[String] = Ref("")
   let chatid : Ref[String] = Ref("")

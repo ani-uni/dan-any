@@ -16,6 +16,14 @@
 //   - 属性值内 TAB/LF/CR → `&#9;`/`&#10;`/`&#13;`（抵消解析器的属性空白归一）。
 //   - 文本内 `]]>` → `]]&gt;`（解析器禁止字面 `]]>`）；属性值内 `<` → `&lt;`。
 //   - 注释 / CDATA / PI / DOCTYPE 内部不改写（按 XML 定义即字面量），只剔除非法字符。
+//
+// 以上是默认规则。另有按需开启的结构规则（NormalizeOptions，默认全关），供"格式本身
+// 简单、但导出方不守 XML 规矩"的文件使用——非标 bili XML 三种实测形态都靠它：
+//   - text_only_elements：指定元素（如 bili 的 `<d>`，格式上是没有子元素的叶子）内容按
+//     纯文本处理，其中未转义的 `<` 不论后面接什么（空格 / em dash / 能起名的 CJK、泰文
+//     数字 / `<b>` 标签状片段 / `<!--`）一律转义成字面量；只有结束标签与闭合的 CDATA 仍是标记。
+//   - repair_structure：文件截断没写 `</i>` → 补全；写到一半的记录 / 标签 / 注释 → 剔除；
+//     已闭合的 `</i>` 后面又被追加了记录 → 忽略那个闭合标签。
 
 ///|
 /// 归一化结果
@@ -26,12 +34,19 @@ pub(all) struct Normalized {
   anchors : Array[(Int32, Int32, Int32)]
   /// 按语义解码的命名实体处数
   named_entities : Int32
-  /// 为可解析而补的转义处数（裸 `&` / 表外实体 / 非法数字引用 / 属性内空白 / `<`）
+  /// 为可解析而补的转义处数（裸 `&` / 表外实体 / 非法数字引用 / 属性内空白 / `<`，
+  /// 含文本叶子元素内的裸 `<`）
   escaped_parts : Int32
   /// 剔除的非法字符个数（XML 无法表达的码点）
   dropped_chars : Int32
   /// 文本内保留 CR 的处数（写成 `&#13;`）
   preserved_crs : Int32
+  /// 文件末尾未闭合、补了结束标签的元素个数
+  auto_closed_tags : Int32
+  /// 根元素闭合后又出现元素、因而被忽略的闭合标签个数
+  stray_end_tags : Int32
+  /// 文件末尾不完整（写到一半）而被剔除的片段个数
+  dropped_tails : Int32
 }
 
 ///|
@@ -52,7 +67,28 @@ pub fn Normalized::repair_summary(self : Normalized) -> String {
       "剔除 XML 无法表示的非法字符 \{self.dropped_chars} 个",
     )
   }
+  if self.auto_closed_tags > 0 {
+    parts.push("文件末尾未闭合，补全结束标签 \{self.auto_closed_tags} 处")
+  }
+  if self.stray_end_tags > 0 {
+    parts.push("根元素闭合后仍有元素，忽略其闭合标签 \{self.stray_end_tags} 处")
+  }
+  if self.dropped_tails > 0 {
+    parts.push("剔除文件末尾不完整片段 \{self.dropped_tails} 处")
+  }
   parts.join("，")
+}
+
+///|
+/// 归一化的可选结构修复。默认全关：输出与严格 XML 的要求一致，畸形结构留给解析器拒绝。
+pub(all) struct NormalizeOptions {
+  /// 内容按纯文本处理的元素名（如 bili 的 `<d>`，格式上是没有子元素的叶子）。
+  /// 其中未转义的 `<` 除结束标签与闭合的 `<![CDATA[` 外一律按字面量转义——包括注释 /
+  /// PI / 标签状片段，适配"导出方用模板拼 XML、根本不转义正文"的非标文件。
+  text_only_elements : Array[String]
+  /// 容忍截断 / 增量追加型文件：文件末尾未闭合的元素补全结束标签，
+  /// 写到一半的片段剔除；根元素闭合后又出现元素时忽略那个闭合标签。
+  repair_structure : Bool
 }
 
 ///|
@@ -101,14 +137,41 @@ pub fn Normalized::byte_offset(self : Normalized, norm_u16 : Int32) -> Int32 {
 }
 
 ///|
-/// 归一化串的 [start, end) u16 区间 → 原始文本的 (offset, length) 字节区间
+/// 归一化下标 n 上最早的锚点（n 上没有锚点返回 None）
+fn Normalized::anchor_at(self : Normalized, n : Int32) -> (Int32, Int32, Int32)? {
+  let count = self.anchors.length()
+  // 二分找第一个 a.0 >= n
+  let mut lo = 0
+  let mut hi = count
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if self.anchors[mid].0 < n {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  if lo < count && self.anchors[lo].0 == n {
+    Some(self.anchors[lo])
+  } else {
+    None
+  }
+}
+
+///|
+/// 归一化串的 [start, end) u16 区间 → 原始文本的 (offset, length) 字节区间。
+/// 终点恰好落在锚点上时取该下标**最早**的锚点：纯删除（剔除非法字符 / 忽略闭合标签）
+/// 的前后在归一化串上是同一下标，被删内容不属于该区间——起点取删除之后、终点取删除之前。
 pub fn Normalized::byte_range(
   self : Normalized,
   start : Int32,
   end : Int32,
 ) -> (Int32, Int32) {
   let off = self.byte_offset(start)
-  let stop = self.byte_offset(end)
+  let stop = match self.anchor_at(end) {
+    Some(a) => a.2
+    None => self.byte_offset(end)
+  }
   (off, stop - off)
 }
 
@@ -338,11 +401,39 @@ fn Sink::mark(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
 }
 
 ///|
+/// 纯删除的起点：归一化串上不产生任何输出，所以"删除之前"的锚点要立刻落表，
+/// 否则会与紧随其后的 resume_after（"删除之后"）挤在同一下标上丢掉。
+fn Sink::delete_begin(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
+  self.mark(s_u16, s_byte)
+  self.flush_anchor()
+}
+
+///|
 /// 变更区段结束后的复位锚点：此后归一化串与原始串重新逐字符对应。
 /// 必须在替换文本写完之后调用，并在下一次输出前落表（flush_anchor）。
 fn Sink::resume_after(self : Sink, s_u16 : Int32, s_byte : Int32) -> Unit {
   self.pending = None
   self.anchors.push((self.n, s_u16, s_byte))
+  self.since_anchor = 0
+}
+
+///|
+/// 把输出回退到归一化下标 n（只用于文件末尾没写完的片段）。
+/// 落在回退点之后的锚点一并丢弃；之前的区间映射不受影响。
+fn Sink::truncate(self : Sink, n : Int32) -> Unit {
+  if self.n <= n {
+    return
+  }
+  let kept = self.anchors.filter(a => a.0 < n)
+  self.anchors.clear()
+  for a in kept {
+    self.anchors.push(a)
+  }
+  let text = self.buf.to_string()
+  self.buf.reset()
+  self.buf.write_string(text[:n].to_owned())
+  self.n = n
+  self.pending = None
   self.since_anchor = 0
 }
 
@@ -379,8 +470,20 @@ priv enum ScanState {
 }
 
 ///|
-/// 归一化：返回严格 XML 文本 + 位置映射 + 修复计数
+/// 归一化（不带结构修复）：返回严格 XML 文本 + 位置映射 + 修复计数
 pub fn normalize_xml(source : String) -> Normalized {
+  normalize_xml_with(source, { text_only_elements: [], repair_structure: false })
+}
+
+///|
+/// 归一化：返回严格 XML 文本 + 位置映射 + 修复计数
+pub fn normalize_xml_with(
+  source : String,
+  options : NormalizeOptions,
+) -> Normalized {
+  // 结构规则（文本叶子元素 / 截断修复）需要跟踪元素栈；都没开时不介入
+  let track_tags = options.repair_structure ||
+    options.text_only_elements.length() > 0
   let sink = Sink::new()
   let len = source.length()
   let mut i = 0
@@ -390,6 +493,14 @@ pub fn normalize_xml(source : String) -> Normalized {
   let mut escaped_parts = 0
   let mut dropped_chars = 0
   let mut preserved_crs = 0
+  let mut auto_closed_tags = 0
+  let mut stray_end_tags = 0
+  let mut dropped_tails = 0
+  // 元素栈 / 当前标签的扫描态
+  let open_stack : Array[OpenElem] = []
+  let scan = TagScan::new()
+  // 没写完的注释 / CDATA / PI 的起点（归一化下标；-1 = 无）
+  let mut unterminated_special_n = -1
   while i < len {
     let c = match source.get_char(i) {
       Some(c) => c
@@ -398,23 +509,31 @@ pub fn normalize_xml(source : String) -> Normalized {
     let code = c.to_int()
     // 非法字符：任何上下文都剔除
     if !is_legal_char(code) {
-      sink.mark(i, bi)
+      sink.delete_begin(i, bi)
       dropped_chars += 1
       i += u16_width(c)
       bi += utf8_len(code)
       sink.resume_after(i, bi)
       continue
     }
-    // 特殊区段（仅内容态识别）：内部原样复制，只剔除非法字符
+    // 特殊区段（仅内容态识别）：内部原样复制，只剔除非法字符。
+    // 文本叶子元素内只认**闭合的** CDATA：未转义正文里的 `<!--` / `<?` / `<!`（以及没有
+    // 闭合的 `<![CDATA[`）若当成标记开始，会把后面的记录一路吞到文件尾
+    let top_text_only = match stack_top(open_stack) {
+      Some(top) => top.text_only
+      None => false
+    }
+    let in_text_only = track_tags && top_text_only
     let special_end = match state {
       Content =>
-        if starts_at(source, i, "<!--") {
+        if !in_text_only && starts_at(source, i, "<!--") {
           Some("-->")
-        } else if starts_at(source, i, "<![CDATA[") {
+        } else if starts_at(source, i, "<![CDATA[") &&
+          (!in_text_only || has_sub_from(source, i + 9, "]]>")) {
           Some("]]>")
-        } else if starts_at(source, i, "<?") {
+        } else if !in_text_only && starts_at(source, i, "<?") {
           Some("?>")
-        } else if starts_at(source, i, "<!") {
+        } else if !in_text_only && starts_at(source, i, "<!") {
           Some(">")
         } else {
           None
@@ -423,6 +542,7 @@ pub fn normalize_xml(source : String) -> Normalized {
     }
     match special_end {
       Some(terminator) => {
+        let section_n = sink.n
         let mut j = i
         let mut done = false
         while j < len {
@@ -440,7 +560,7 @@ pub fn normalize_xml(source : String) -> Normalized {
             sink.put(cc)
             bi += utf8_len(cc_code)
           } else {
-            sink.mark(j, bi)
+            sink.delete_begin(j, bi)
             dropped_chars += 1
             bi += utf8_len(cc_code)
             sink.resume_after(j + u16_width(cc), bi)
@@ -463,6 +583,10 @@ pub fn normalize_xml(source : String) -> Normalized {
           i = j + terminator.length()
         } else {
           i = len
+          // 没等到结束符：整个区段没写完，末尾修复时回退到这里
+          if options.repair_structure {
+            unterminated_special_n = section_n
+          }
         }
         continue
       }
@@ -516,6 +640,45 @@ pub fn normalize_xml(source : String) -> Normalized {
     match state {
       Content =>
         if c == '<' {
+          if track_tags {
+            // 文本叶子元素内：除结束标签（自身或仍打开的祖先）外都是字面量。
+            // CDATA 已在前面按特殊区段处理，不会走到这里。
+            match stack_top(open_stack) {
+              Some(top) =>
+                if top.text_only && !starts_open_end_tag(source, i, open_stack) {
+                  sink.mark(i, bi)
+                  sink.put_str("&lt;")
+                  escaped_parts += 1
+                  bi += 1
+                  i += 1
+                  sink.resume_after(i, bi)
+                  continue
+                }
+              None => ()
+            }
+            // 栈里只剩根、这是它的结束标签、后面又紧跟新元素：
+            // 这是被追加内容"越过"的闭合标签，忽略
+            if options.repair_structure &&
+              open_stack.length() == 1 &&
+              source.get_char(i + 1) == Some('/') &&
+              is_stray_root_close(source, i, open_stack) {
+              let after = tag_close_at(source, i + 2)
+              sink.delete_begin(i, bi)
+              while i < after {
+                match source.get_char(i) {
+                  Some(sk) => {
+                    bi += utf8_len(sk.to_int())
+                    i += u16_width(sk)
+                  }
+                  None => break
+                }
+              }
+              sink.resume_after(i, bi)
+              stray_end_tags += 1
+              continue
+            }
+            scan.begin(sink.n)
+          }
           state = InTag
           sink.put(c)
           bi += 1
@@ -546,6 +709,9 @@ pub fn normalize_xml(source : String) -> Normalized {
           sink.put(c)
           bi += 1
           i += u16_width(c)
+          if track_tags {
+            scan.complete(open_stack, options)
+          }
         } else if c == '"' || c == '\'' {
           state = InAttrValue(c)
           sink.put(c)
@@ -557,6 +723,9 @@ pub fn normalize_xml(source : String) -> Normalized {
           sink.put(c)
           bi += utf8_len(code)
           i += u16_width(c)
+          if track_tags {
+            scan.feed(c)
+          }
         }
       InAttrValue(quote) =>
         if c == quote {
@@ -600,6 +769,45 @@ pub fn normalize_xml(source : String) -> Normalized {
         }
     }
   }
+  if options.repair_structure {
+    // 没写完的标签 / 注释 / CDATA：回退到它的起点
+    let cut_n = match state {
+      Content =>
+        if unterminated_special_n >= 0 {
+          Some(unterminated_special_n)
+        } else {
+          None
+        }
+      _ => Some(scan.start_n)
+    }
+    match cut_n {
+      Some(n) => {
+        sink.truncate(n)
+        dropped_tails += 1
+      }
+      None => ()
+    }
+    // 没写完的文本叶子元素整条剔除：半截正文不是一条真实内容
+    match stack_top(open_stack) {
+      Some(top) =>
+        if top.text_only {
+          sink.truncate(top.start_n)
+          ignore(open_stack.pop())
+          dropped_tails += 1
+        }
+      None => ()
+    }
+    // 其余未闭合的元素补全结束标签
+    while open_stack.length() > 0 {
+      match open_stack.pop() {
+        Some(e) => {
+          sink.put_str("</\{e.name}>")
+          auto_closed_tags += 1
+        }
+        None => break
+      }
+    }
+  }
   sink.flush_anchor()
   {
     text: sink.buf.to_string(),
@@ -608,5 +816,230 @@ pub fn normalize_xml(source : String) -> Normalized {
     escaped_parts,
     dropped_chars,
     preserved_crs,
+    auto_closed_tags,
+    stray_end_tags,
+    dropped_tails,
+  }
+}
+
+///|
+/// 已打开的元素（结构规则用）
+priv struct OpenElem {
+  name : String
+  /// 在 text_only_elements 里（内容按纯文本处理）
+  text_only : Bool
+  /// 起始 `<` 在归一化串里的 u16 下标
+  start_n : Int32
+}
+
+///|
+/// 正在扫描的标签
+priv struct TagScan {
+  mut name : String
+  mut is_end : Bool
+  /// 标签名已读完（其后是空白 / `/` / `>`）
+  mut name_done : Bool
+  /// `>` 之前最后一个标签内字符是否 `/`（自闭合判定）
+  mut prev_slash : Bool
+  /// 起始 `<` 在归一化串里的 u16 下标
+  mut start_n : Int32
+}
+
+///|
+fn TagScan::new() -> TagScan {
+  { name: "", is_end: false, name_done: false, prev_slash: false, start_n: 0 }
+}
+
+///|
+fn TagScan::begin(self : TagScan, start_n : Int32) -> Unit {
+  self.name = ""
+  self.is_end = false
+  self.name_done = false
+  self.prev_slash = false
+  self.start_n = start_n
+}
+
+///|
+/// 标签内（非属性值）的一个字符：取标签名、识别结束标签
+fn TagScan::feed(self : TagScan, c : Char) -> Unit {
+  self.prev_slash = c == '/'
+  if self.name_done {
+    return
+  }
+  let code = c.to_int()
+  if self.name == "" && c == '/' && !self.is_end {
+    self.is_end = true
+  } else if is_xml_ws(code) || c == '/' {
+    self.name_done = true
+  } else {
+    self.name = self.name + c.to_string()
+  }
+}
+
+///|
+/// 标签 `>` 读完：维护元素栈。结束标签只在名字对得上栈顶时出栈——
+/// 对不上的结束标签不在这里"修"，原样留给严格解析器报错
+fn TagScan::complete(
+  self : TagScan,
+  stack : Array[OpenElem],
+  options : NormalizeOptions,
+) -> Unit {
+  if self.is_end {
+    match stack_top(stack) {
+      Some(top) =>
+        if top.name == self.name {
+          ignore(stack.pop())
+        }
+      None => ()
+    }
+  } else if !self.prev_slash {
+    stack.push({
+      name: self.name,
+      text_only: options.text_only_elements.contains(self.name),
+      start_n: self.start_n,
+    })
+  }
+}
+
+///|
+fn stack_top(stack : Array[OpenElem]) -> OpenElem? {
+  if stack.length() == 0 {
+    None
+  } else {
+    Some(stack[stack.length() - 1])
+  }
+}
+
+///|
+fn is_xml_ws(code : Int32) -> Bool {
+  code == 0x20 || code == 0x9 || code == 0xA || code == 0xD
+}
+
+///|
+/// `source[i]` 为 `<`：读出 (是否结束标签, 标签名, 标签名后的下标)
+fn scan_tag_head(source : String, i : Int32) -> (Bool, String, Int32)? {
+  if source.get_char(i) != Some('<') {
+    return None
+  }
+  let mut j = i + 1
+  let mut is_end = false
+  if source.get_char(j) == Some('/') {
+    is_end = true
+    j += 1
+  }
+  let mut name = ""
+  let mut scanning = true
+  while scanning {
+    match source.get_char(j) {
+      Some(nc) => {
+        if is_xml_ws(nc.to_int()) || nc == '>' || nc == '/' {
+          scanning = false
+        } else {
+          name = name + nc.to_string()
+          j += u16_width(nc)
+        }
+      }
+      None => scanning = false
+    }
+  }
+  Some((is_end, name, j))
+}
+
+///|
+/// 标签名之后必须是 `>` / 空白 / `/` 到头（避免 `</dx>` 误配 `</d`）
+fn tag_name_ends(source : String, j : Int32) -> Bool {
+  match source.get_char(j) {
+    Some(c) => c == '>' || c == '/' || is_xml_ws(c.to_int())
+    None => true
+  }
+}
+
+///|
+/// `source[i]`（`<`）处是否栈中某个已打开元素的结束标签
+fn starts_open_end_tag(source : String, i : Int32, stack : Array[OpenElem]) -> Bool {
+  match scan_tag_head(source, i) {
+    Some((true, name, after)) =>
+      tag_name_ends(source, after) && stack.any(e => e.name == name)
+    _ => false
+  }
+}
+
+///|
+/// 下标 j 起跳过空白后，是否是新的元素起始（`<` + 名称起始字符）
+fn element_follows(source : String, j : Int32) -> Bool {
+  let mut k = j
+  let mut skipping = true
+  while skipping {
+    match source.get_char(k) {
+      Some(c) =>
+        if is_xml_ws(c.to_int()) {
+          k += u16_width(c)
+        } else {
+          skipping = false
+        }
+      None => skipping = false
+    }
+  }
+  if source.get_char(k) != Some('<') {
+    return false
+  }
+  match source.get_char(k + 1) {
+    // ASCII 字母 / `_` / `:`；非 ASCII 一律按可能起名处理
+    Some(c) => {
+      let code = c.to_int()
+      (code >= 0x41 && code <= 0x5A) ||
+      (code >= 0x61 && code <= 0x7A) ||
+      code == 0x5F ||
+      code == 0x3A ||
+      code >= 0x80
+    }
+    None => false
+  }
+}
+
+///|
+/// 下标 j 起找结束标签的 `>`，返回其后的下标；没有则返回串长
+fn tag_close_at(source : String, j : Int32) -> Int32 {
+  let len = source.length()
+  let mut k = j
+  while k < len {
+    match source.get_char(k) {
+      Some('>') => return k + 1
+      Some(c) => k += u16_width(c)
+      None => return len
+    }
+  }
+  len
+}
+
+///|
+/// `from` 起是否还有 `needle`（线性扫描；只用来确认 CDATA 是否闭合）
+fn has_sub_from(source : String, from : Int32, needle : String) -> Bool {
+  let mut j = from
+  let limit = source.length() - needle.length()
+  while j <= limit {
+    if starts_at(source, j, needle) {
+      return true
+    }
+    j += 1
+  }
+  false
+}
+
+///|
+/// `source[i]`（`<`）处是否"被越过的根闭合标签"：栈里只剩一个元素、
+/// 这是它的结束标签，且其后（跳过空白）紧跟着新的元素
+fn is_stray_root_close(source : String, i : Int32, stack : Array[OpenElem]) -> Bool {
+  if stack.length() != 1 {
+    return false
+  }
+  match scan_tag_head(source, i) {
+    Some((true, name, after)) =>
+      if tag_name_ends(source, after) && name == stack[0].name {
+        element_follows(source, tag_close_at(source, after))
+      } else {
+        false
+      }
+    _ => false
   }
 }

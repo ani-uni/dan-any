@@ -124,7 +124,12 @@ fn client_tag_of(elem : @x.XmlElement) -> IqiyiXmlClientTag {
 ///|
 /// 字符串入口
 pub fn parse_iqiyi_xml_str(text : String) -> IqiyiXmlDoc raise {
-  let norm = @xmlcore.normalize_xml(text)
+  // content（弹幕正文）与 userInfo/name（昵称）是用户自由文本的叶子元素。导出方若用模板
+  // 拼 XML 而不走 XML 库，其中的 `<` 不会转义：按字面量修复，不当成子元素、也不整份拒绝。
+  let norm = @xmlcore.normalize_xml_with(
+    text,
+    { text_only_elements: ["content", "name"], repair_structure: false },
+  )
   let reader = @x.Reader::from_string(norm.text)
   let code : Ref[String] = Ref("")
   let sum : Ref[String] = Ref("")
