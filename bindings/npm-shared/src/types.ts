@@ -120,6 +120,23 @@ export interface StreamOptionsInit {
   totalBytes?: number;
   /** 每块输入后回调（输入字节口径）。 */
   onProgress?: (p: { readBytes: number; totalBytes: number; ratio?: number }) => void;
+  /**
+   * 可选流式处理器：每次 PUSH/FINISH 解析出的记录组成一批交给该插件处理，
+   * 插件输出替换该批帧。不传则不启用，流行为与未引入该特性前一致。
+   * `config` 为插件专有 Config 的 protobuf 编码（如 DetaoluConfig）。
+   * 注意：byteStore（SQLite 有界路径）下 `push` 不发送 STREAM_PUSH，处理器只在
+   * FINISH 处理整批；CLI 的 output_sink 直出路径不支持处理器。
+   */
+  processor?: StreamProcessorInit;
+}
+
+export interface StreamProcessorInit {
+  /** 插件 id，如 `dan_any.plugin.detaolu`。 */
+  pluginId: string;
+  /** 插件 method；缺省 `run`。 */
+  method?: string;
+  /** 插件 Config 的 protobuf 字节。 */
+  config: Uint8Array;
 }
 
 /** 流式会话：OPEN → PUSH* → FINISH → PULL* → CLOSE。 */

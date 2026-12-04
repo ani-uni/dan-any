@@ -73,6 +73,32 @@ pub fn register_component(id : String, handler : (Bytes) -> Bytes?) -> Unit {
 let stream_sessions : Ref[Map[UInt, @stream.StreamSession]] = Ref(Map([]))
 let stream_next_handle : Ref[UInt] = Ref(1U)
 
+///| 流式处理器（可选）：按会话 handle 保存插件调用参数。
+priv struct ProcessorSpec {
+  plugin_id : String
+  method_name : String
+  config : Bytes
+  created_at_ms : UInt64
+  /// 每次处理器调用的单调序号，保证各批合并记录的确定性 ID 不复用。
+  seq : Ref[Int]
+}
+
+let stream_processors : Ref[Map[UInt, ProcessorSpec]] = Ref(Map([]))
+
+///| detaolu 插件 id（非严格模式的跨批去重作用域由插件配置决定）。
+const DETEOLU_PLUGIN_ID : String = "dan_any.plugin.detaolu"
+
+///| 从处理器配置解出 detaolu 的 non_strict；其它插件/解码失败一律 false。
+fn detaolu_non_strict(c : @abiv1.StreamConfig) -> Bool {
+  if c.processor_plugin_id != DETEOLU_PLUGIN_ID || c.processor_config.length() == 0 {
+    return false
+  }
+  let cfg = try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(c.processor_config)) catch {
+    _ => return false
+  }
+  cfg.non_strict
+}
+
 ///| 把生成的 StreamConfig（abi proto）转成 core 的 StreamConfig。
 fn to_stream_config(c : @abiv1.StreamConfig) -> @stream.StreamConfig {
   let cfg = @stream.StreamConfig::default(c.adapter_id)
@@ -111,6 +137,108 @@ fn component_call(id : String, payload : Bytes) -> Bytes? {
     Some(handler) => handler(payload)
     None => None
   }
+}
+
+///|
+fn encode_plugin_request_raise(r : @v3.PluginRequest) -> Bytes raise {
+  let buf : @buffer.Buffer = Buffer()
+  r.write(buf)
+  buf.to_bytes()
+}
+
+///|
+fn encode_plugin_request(r : @v3.PluginRequest) -> Bytes? {
+  let result : Result[Bytes, Error] = try Ok(encode_plugin_request_raise(r)) catch {
+    e => Err(e)
+  }
+  match result {
+    Ok(v) => Some(v)
+    Err(_) => None
+  }
+}
+
+///|
+fn decode_plugin_response(bytes : Bytes) -> Result[@v3.PluginResponse, Unit] {
+  let result : Result[@v3.PluginResponse, Error] = try Ok(
+    @v3.PluginResponse::read(@lib.BytesReader::from_bytes(bytes)),
+  ) catch {
+    e => Err(e)
+  }
+  match result {
+    Ok(v) => Ok(v)
+    Err(_) => Err(())
+  }
+}
+
+///| 对本次 PUSH/FINISH 新产生的记录帧运行处理器插件，用插件输出替换这些帧。
+/// 失败时恢复原始帧并返回错误（不静默丢记录）。
+fn run_processor_on_new_frames(
+  session : @stream.StreamSession,
+  marker : Int,
+  spec : ProcessorSpec,
+) -> Result[Unit, String] {
+  let frames = session.take_output_since(marker)
+  if frames.length() == 0 {
+    return Ok(())
+  }
+  let restore = fn() { session.append_frames(frames) }
+  let records = @stream.decode_frames(frames)
+  let batch : @v3.ImportBatch = { ..@v3.ImportBatch::default(), records }
+  let batch_bytes = match encode_batch(batch) {
+    Some(v) => v
+    None => {
+      restore()
+      return Err("processor: batch encode failed")
+    }
+  }
+  // 每次 PUSH 的处理种子取会话内单调序号，避免各批合并记录的确定性 ID 碰撞；
+  // 不用 record_count（它会被处理器输出条数调整，可能重复或回退）。
+  let seq = spec.seq.val
+  spec.seq.val = seq + 1
+  let seed_ms = spec.created_at_ms + seq.to_uint64()
+  let req : @v3.PluginRequest = {
+    ..@v3.PluginRequest::default(),
+    plugin_id: spec.plugin_id,
+    method_: spec.method_name,
+    batch: batch_bytes,
+    config: spec.config,
+    created_at_ms: seed_ms,
+  }
+  let req_bytes = match encode_plugin_request(req) {
+    Some(v) => v
+    None => {
+      restore()
+      return Err("processor: request encode failed")
+    }
+  }
+  let resp_bytes = match component_call(spec.plugin_id, req_bytes) {
+    Some(v) => v
+    None => {
+      restore()
+      return Err("processor: plugin not registered: \{spec.plugin_id}")
+    }
+  }
+  let resp = match decode_plugin_response(resp_bytes) {
+    Ok(v) => v
+    Err(_) => {
+      restore()
+      return Err("processor: response decode failed")
+    }
+  }
+  if resp.status != 0 {
+    restore()
+    return Err("processor failed: \{resp.error}")
+  }
+  let out_batch = match decode_batch(resp.batch) {
+    Ok(v) => v
+    Err(_) => {
+      restore()
+      return Err("processor: output batch decode failed")
+    }
+  }
+  session.append_frames(@stream.encode_record_frames(out_batch.records))
+  session.adjust_record_count(out_batch.records.length() - records.length())
+  Ok(())
 }
 
 ///|
@@ -214,6 +342,30 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         Some(c) => to_stream_config(c)
         None => return error_response(STATUS_INTERNAL, "OP_STREAM_OPEN 需要 stream_config")
       }
+      // 可选处理器：仅在显式配置时启用；detaolu 非严格模式额外关闭跨批严格去重。
+      let proc = match req.stream_config {
+        Some(c) if c.processor_plugin_id.length() > 0 =>
+          Some({
+            plugin_id: c.processor_plugin_id,
+            method_name: if c.processor_method.length() > 0 { c.processor_method } else { "run" },
+            config: c.processor_config,
+            created_at_ms: match req.created_at_ms {
+              Some(v) => v
+              None => 0UL
+            },
+            seq: Ref(0),
+          })
+        _ => None
+      }
+      let non_strict_proc = match req.stream_config {
+        Some(c) => detaolu_non_strict(c)
+        None => false
+      }
+      let cfg = if non_strict_proc {
+        { ..cfg, disable_stream_dedupe: true }
+      } else {
+        cfg
+      }
       let handle = stream_next_handle.val
       stream_next_handle.val = handle + 1U
       // OPEN 时用请求携带的注册信息构造 registry/idp，注入会话，
@@ -242,6 +394,10 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       let session = @stream.StreamSession::new_with_context(cfg, open_registry, open_idp)
       session.handle = handle
       stream_sessions.val[handle] = session
+      match proc {
+        Some(spec) => stream_processors.val[handle] = spec
+        None => ()
+      }
       {
         ..@abiv1.Response::default(),
         status: STATUS_OK,
@@ -253,7 +409,23 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         Some(s) => s
         None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
       }
+      // 会话已因处理器/解析错误中毒：push 内部会直接返回，不能谎报 STATUS_OK。
+      match session.peek_error() {
+        Some(e) => return error_response(STATUS_INTERNAL, e)
+        None => ()
+      }
+      let marker = session.output_chunk_count()
       session.push(req.stream_chunk)
+      match stream_processors.val.get(req.stream_handle) {
+        Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
+          Ok(_) => ()
+          Err(e) => {
+            session.set_error(e)
+            return error_response(STATUS_INTERNAL, e)
+          }
+        }
+        None => ()
+      }
       let (read, total) = session.progress()
       {
         ..@abiv1.Response::default(),
@@ -295,9 +467,20 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         None => 0L
       }
       let idp = @identity.DeterministicRecordIdProvider::new(ts)
+      let marker = session.output_chunk_count()
       session.finish(registry, idp)
       match session.take_error() {
         Some(e) => return convert_response_error(e)
+        None => ()
+      }
+      match stream_processors.val.get(req.stream_handle) {
+        Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
+          Ok(_) => ()
+          Err(e) => {
+            session.set_error(e)
+            return convert_response_error(e)
+          }
+        }
         None => ()
       }
       {
@@ -382,6 +565,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         }
         None => ()
       }
+      stream_processors.val.remove(req.stream_handle)
       {
         ..@abiv1.Response::default(),
         status: STATUS_OK,

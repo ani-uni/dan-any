@@ -41,6 +41,11 @@ message StreamConfig {
   bool disable_record_stream = 8;       // true=禁用逐条流式路径（用于非标准组件 mock）
   bool disable_stream_dedupe = 9;       // true=流式路径不做批内去重（避免 seen 键集合随记录数线性增长）
   uint64 total_bytes = 10;             // 输入总字节数（0=未知）；用于进度上报
+  // 可选流式处理器：每次 PUSH/FINISH 产生的新帧交给该插件处理，插件输出替换这些帧。
+  // 三者均空/默认时行为与未引入该特性前逐字节一致。
+  string processor_plugin_id = 11;      // 空=不启用；如 dan_any.plugin.detaolu
+  string processor_method = 12;         // 空=默认 "run"
+  bytes processor_config = 13;          // 插件专有 Config proto 字节（如 DetaoluConfig）
 }
 
 // 输入 adapter 选择（供宿主编排使用）。auto/platform/group 的识别由宿主完成。

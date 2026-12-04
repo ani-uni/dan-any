@@ -113,6 +113,8 @@ pub(all) struct StreamSession {
   mut output_offset : Int
   mut error : String?
   mut record_count : Int
+  /// 是否在 push 阶段已产出过记录帧（finish 的“已流式处理”判定，与可被处理器调整的 record_count 解耦）。
+  mut emitted_records : Bool
   /// codec 判定前暂存的前缀（最多 2 字节；首块不足 2 字节时跨块合并）。
   mut pending_prefix : Buffer
   /// gzip 多成员修正：仅 gzip 时保留压缩字节。
@@ -146,6 +148,7 @@ pub fn StreamSession::new(config : StreamConfig) -> Self {
     output_offset: 0,
     error: None,
     record_count: 0,
+    emitted_records: false,
     pending_prefix: Buffer(),
     compressed_gzip: Buffer(),
     is_gzip: false,
@@ -444,6 +447,9 @@ fn StreamSession::drain_ass_lines(self : StreamSession) -> Unit {
           let deduped = StreamSession::dedupe_stream(self, batch)
           for r in deduped.records { write_frame(frames, r) }
           self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
           any = true
         }
         Err(_) => () // 跳过单行解析失败，不终止整流
@@ -579,6 +585,9 @@ fn StreamSession::drain_json(self : StreamSession) -> Unit {
     let deduped = StreamSession::dedupe_stream(self, batch)
     for r in deduped.records { write_frame(frames, r) }
     self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
     any = true
     carry = pos
   }
@@ -663,6 +672,9 @@ fn StreamSession::drain_records(self : StreamSession) -> Unit {
       write_frame(frames, r)
     }
     self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
     pos = end
     last_end = end
   }
@@ -750,6 +762,11 @@ pub fn StreamSession::push(self : StreamSession, chunk : Bytes) -> Unit {
         // 回放暂存前缀后再喂当前块（当前块已在 prefix 中）。
         self.pending_prefix = Buffer()
         StreamSession::feed(self, prefix)
+        // 首块也可能是完整记录（例如首块即含若干条 <d>）：锁定 codec 后立即按块 drain，
+        // 保证“每次 PUSH 的记录各成一批”的语义与后续块一致。
+        StreamSession::drain_records(self)
+        StreamSession::drain_json(self)
+        StreamSession::drain_ass_lines(self)
       }
     }
   }
@@ -896,6 +913,9 @@ pub fn StreamSession::finish(
           }
           self.append_output(frame_buf.to_bytes())
           self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
         },
       )
       match result {
@@ -904,7 +924,7 @@ pub fn StreamSession::finish(
           return
         }
         Ok(n) =>
-          if n > 0 || self.record_count > 0 {
+          if n > 0 || self.emitted_records {
             // 逐条路径已处理（可能在 push 阶段已输出），释放残留字节并返回。
             self.normalized = Buffer()
             return
@@ -914,12 +934,12 @@ pub fn StreamSession::finish(
     None => ()
   }
   // JSON/ASS 流式路径：push 阶段已逐条输出，finish 不再整块重解析。
-  if !self.config.disable_record_stream && is_json_adapter(self.config.adapter_id) && self.record_count > 0 {
+  if !self.config.disable_record_stream && is_json_adapter(self.config.adapter_id) && self.emitted_records {
     self.normalized = Buffer()
     return
   }
   // ASS 仅在 push 已处理且无尾部残留时跳过；尾部无换行的完整行需在 finish 处理。
-  if !self.config.disable_record_stream && self.config.adapter_id == "dan_any.adapter.generic-ass" && self.record_count > 0 && self.normalized.length() == 0 {
+  if !self.config.disable_record_stream && self.config.adapter_id == "dan_any.adapter.generic-ass" && self.emitted_records && self.normalized.length() == 0 {
     return
   }
   // ASS 载体特化流式：逐 Dialogue/Comment 行解析（push 阶段已处理；此处仅兜底空输入）。
@@ -935,6 +955,9 @@ pub fn StreamSession::finish(
         let frame_buf : Buffer = Buffer()
         for r in deduped.records { write_frame(frame_buf, r) }
         self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
         self.append_output(frame_buf.to_bytes())
       },
     )
@@ -966,6 +989,9 @@ pub fn StreamSession::finish(
         for r in deduped.records { write_frame(frame_buf, r) }
         self.append_output(frame_buf.to_bytes())
         self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
         handled.val = true
       },
     )
@@ -1034,6 +1060,51 @@ pub fn StreamSession::has_output(self : StreamSession) -> Bool {
   self.output.length() > 0
 }
 
+///| 输出帧队列当前块数（流式处理器用：PUSH/FINISH 前取快照，之后取回新增帧）。
+pub fn StreamSession::output_chunk_count(self : StreamSession) -> Int {
+  self.output.length()
+}
+
+///| 取走 `marker` 之后追加的全部输出帧，返回拼接后的字节；`marker` 之前的帧保留。
+/// 仅在 PUSH/FINISH 内同步调用（期间无 pull），此时新帧必然位于队列尾部。
+pub fn StreamSession::take_output_since(self : StreamSession, marker : Int) -> Bytes {
+  if marker < 0 || marker >= self.output.length() {
+    return b""
+  }
+  let buf : Buffer = Buffer()
+  for i in marker..<self.output.length() {
+    buf.write_bytesview(self.output[i][:])
+  }
+  let kept : Array[Bytes] = []
+  for i in 0..<marker {
+    kept.push(self.output[i])
+  }
+  self.output = kept
+  if self.output.length() == 0 {
+    self.output_offset = 0
+  }
+  buf.to_bytes()
+}
+
+///| 追加一段已编码的输出帧（流式处理器回写插件结果用）。
+pub fn StreamSession::append_frames(self : StreamSession, bytes : Bytes) -> Unit {
+  self.append_output(bytes)
+}
+
+///| 调整记录计数（流式处理器用插件输出条数替换本批原始条数时使用）。
+pub fn StreamSession::adjust_record_count(self : StreamSession, delta : Int) -> Unit {
+  self.record_count += delta
+}
+
+///| 把记录数组编码为 varint 帧流（流式处理器回写用）。
+pub fn encode_record_frames(records : Array[@v3.DanmakuRecord]) -> Bytes {
+  let buf : Buffer = Buffer()
+  for r in records {
+    write_frame(buf, r)
+  }
+  buf.to_bytes()
+}
+
 ///| 设置进度回调（输入字节口径，每块上报）。
 pub fn StreamSession::set_progress_callback(self : StreamSession, cb : (Int64, Int64) -> Unit) -> Unit {
   self.progress_callback = Some(cb)
@@ -1064,6 +1135,19 @@ pub fn StreamSession::take_error(self : StreamSession) -> String? {
   let e = self.error
   self.error = None
   e
+}
+
+///| 记录会话错误（流式处理器等宿主层回写；保留首个错误）。
+pub fn StreamSession::set_error(self : StreamSession, message : String) -> Unit {
+  match self.error {
+    None => self.error = Some(message)
+    Some(_) => ()
+  }
+}
+
+///| 只读查看会话错误（不清除）；用于每次 PUSH 前判断会话是否已中毒。
+pub fn StreamSession::peek_error(self : StreamSession) -> String? {
+  self.error
 }
 
 ///| 从帧流 bytes 中读取完整记录，返回 (记录, 已消费字节数)。
@@ -1114,6 +1198,9 @@ fn StreamSession::stream_sqlite(
         let frame_buf : Buffer = Buffer()
         for r in deduped.records { write_frame(frame_buf, r) }
         self.record_count += deduped.records.length()
+    if deduped.records.length() > 0 {
+      self.emitted_records = true
+    }
         self.append_output(frame_buf.to_bytes())
       }
       match stream_sqlite_from_host(store, emit) {

@@ -1,6 +1,8 @@
 
 const ALGO_ID : String = "dan_any.plugin.detaolu"
 
+const ALGO_ID_NON_STRICT : String = "dan_any.plugin.detaolu.non_strict"
+
 const ALGO_VERSION : String = "1"
 
 const BOT_DOMAIN : String = "dan_any"
@@ -335,6 +337,7 @@ pub fn detaolu(
     }
   }
   // 生成代表记录与视图
+  let algo_id = if config.non_strict { ALGO_ID_NON_STRICT } else { ALGO_ID }
   let out_records : Array[@v3.DanmakuRecord] = []
   let merged_records : Array[@v3.DanmakuRecord] = []
   let merge_groups : Array[@v3.MergeGroup] = []
@@ -399,13 +402,13 @@ pub fn detaolu(
       senders,
       member_count: group.length().reinterpret_as_uint(),
       duration_ms: duration,
-      algorithm_id: ALGO_ID,
+      algorithm_id: algo_id,
       algorithm_version: ALGO_VERSION,
     })
     for m in group {
       relations.push(@processing.make_relation(
         merged_id, m.id, @v3.RELATION_DERIVED,
-        ALGO_ID, ALGO_VERSION, Some(1.0), created_at_ms,
+        algo_id, ALGO_VERSION, Some(1.0), created_at_ms,
       ))
     }
     cluster_stats.push(@v3.DetaoluClusterStats::{
@@ -425,7 +428,7 @@ pub fn detaolu(
     relations,
   }
   let report : @v3.DetaoluReport = @v3.DetaoluReport::{
-    algorithm_id: ALGO_ID,
+    algorithm_id: algo_id,
     algorithm_version: ALGO_VERSION,
     input_count: batch.records.length().reinterpret_as_uint(),
     kept_count: (batch.records.length() - dropped_count.reinterpret_as_int()).reinterpret_as_uint(),

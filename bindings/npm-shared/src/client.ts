@@ -373,6 +373,9 @@ export function createDanAnyClient(
             jobIndex: options?.jobIndex ?? 0,
             disableRecordStream: options?.disableRecordStream ?? false,
             totalBytes: BigInt(Math.trunc(options?.totalBytes ?? 0)),
+            processorPluginId: options?.processor?.pluginId ?? "",
+            processorMethod: options?.processor?.method ?? "",
+            processorConfig: options?.processor?.config ?? new Uint8Array(0),
           }),
         }),
       );

@@ -29,6 +29,7 @@ fn config() -> @v3.DetaoluConfig {
     keep_whitelist_untouched: false,
     min_weight: 0.0,
     weight_prefixes: [],
+    non_strict: false,
   }
 }
 
@@ -111,3 +112,32 @@ test "归一化：末尾标点/全半角/空白" {
   let out = detaolu(batch(recs), config(), idp(), None)
   assert_eq(out.report.merged_count, 1U)
 }
+
+///|
+test "non_strict 默认关闭：报告使用严格算法 id" {
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), config(), idp(), None)
+  assert_eq(out.report.algorithm_id, "dan_any.plugin.detaolu")
+  assert_eq(out.report.merged_count, 1U)
+}
+
+///|
+test "non_strict 只改作用域：批内聚类不变、报告标注模式" {
+  let c = config()
+  c.non_strict = true
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "另一条", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  // 批内仍合并（算法不变），只是模式标注为 non_strict。
+  assert_eq(out.batch.records.length(), 2)
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.report.algorithm_id, "dan_any.plugin.detaolu.non_strict")
+  assert_eq(out.batch.merge_groups[0].algorithm_id, "dan_any.plugin.detaolu.non_strict")
+}
+

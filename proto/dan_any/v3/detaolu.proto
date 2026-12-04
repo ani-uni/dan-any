@@ -26,6 +26,8 @@ message DetaoluConfig {
   bool keep_whitelist_untouched = 11;
   double min_weight = 12;
   repeated string weight_prefixes = 13;
+  // 可选非严格模式：按调用方分批去重，不跨批比对。默认 false（严格）。
+  bool non_strict = 14;
 }
 
 message DetaoluClusterStats {
