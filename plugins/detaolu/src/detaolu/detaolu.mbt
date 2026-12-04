@@ -265,7 +265,10 @@ pub fn detaolu(
     batch.records, batch.origins, batch.origin_links, batch.weight_signals,
     @processing.WeightPolicy::new(config.weight_prefixes, @processing.WeightAggregation::Max),
   )
+  let mut __pi = 0
   for r in batch.records {
+    __pi += 1
+    if __pi % 100 == 0 { @progress.report_current(__pi, batch.records.length()) }
     let text = text_of(r)
     let weight_value : Double = match ctx.weight_by_record.get(r.id) {
       Some(w) => w.value
@@ -488,7 +491,7 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 
 ///| 构造错误响应。
 fn response_error(status : Int, error : String) -> @v3.PluginResponse {
-  @v3.PluginResponse::{ status, batch: empty_bytes(), report: empty_bytes(), error }
+  @v3.PluginResponse::{ ..Default::default(), status, batch: empty_bytes(), report: empty_bytes(), error }
 }
 
 ///| 请求时间为 0 时视为未指定。
@@ -897,6 +900,7 @@ fn similar_plugin(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBa
   let relations = batch.relations.copy()
   let n = batch.records.length()
   for i in 0..<n {
+    if i % 100 == 0 { @progress.report_current(i, n) }
     let ri = batch.records[i]
     let ti = text_of(ri)
     if ti.is_empty() { continue }
@@ -936,6 +940,7 @@ fn similar_plugin(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBa
 
 ///| 插件统一入口：解码 envelope → 按 method 分派 → 编码结果。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  @progress.set_current_name("\{req.plugin_id}:\{req.method_}")
   let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
     _ => return response_error(PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
@@ -991,5 +996,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     batch: batch_bytes,
     report: report_bytes,
     error: "",
+    progress_processed: 0,
+    progress_total: 0,
   }
 }

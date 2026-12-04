@@ -258,3 +258,46 @@ for (const backend of ["js", "wasm"] as const) {
     stream.close();
   });
 }
+
+test("analytics plugin reports incremental progress during computation", async () => {
+  const { create, toBinary } = await import("@bufbuild/protobuf");
+  const { ImportBatchSchema } = await import("./gen/dan_any/v3/bundle_pb.js");
+  const { DanmakuRecordSchema, DanmakuSchema } = await import("./gen/dan_any/v3/danmaku_pb.js");
+  const { HeatmapConfigSchema } = await import("./gen/dan_any/v3/analytics_pb.js");
+  const { PluginRequestSchema } = await import("./gen/dan_any/v3/plugin_pb.js");
+  const analytics = await import("../bindings/js/moonbit-dist/exports/plugins/analytics/api.js");
+  const records = [];
+  for (let i = 0; i < 250; i++) {
+    records.push(create(DanmakuRecordSchema, { id: "r" + i, data: create(DanmakuSchema, { time: { positionMs: i * 100 } }) }));
+  }
+  const events: number[] = [];
+  // 真实增量：通过插件模块自身的 progress 导出注册回调（与计算同一模块实例）。
+  analytics.set_progress_callback((processed, total) => events.push(processed));
+  const req = toBinary(PluginRequestSchema, create(PluginRequestSchema, {
+    pluginId: "dan_any.plugin.analytics",
+    method: "heatmap",
+    config: toBinary(HeatmapConfigSchema, create(HeatmapConfigSchema, { granularityMs: 1000, videoDurationMs: 30000 })),
+    batch: toBinary(ImportBatchSchema, create(ImportBatchSchema, { records })),
+  }));
+  analytics.component_call(req);
+  expect(events.length).toBeGreaterThan(1);
+  expect(events[0]).toBe(100);
+  expect(events[events.length - 1]).toBe(250);
+
+  // 公开 client.plugin 路径：注册同一模块后 onProgress 也应收到增量事件。
+  const publicAnalytics = await import("../bindings/js/dist/exports/plugins/analytics/index.js");
+  const jsPkg = await import("../bindings/js/dist/index.js");
+  const client = jsPkg.createClient();
+  client.registerPluginModule("dan_any.plugin.analytics", publicAnalytics.component);
+  const events2: number[] = [];
+  client.plugin("dan_any.plugin.analytics", "heatmap",
+    toBinary(HeatmapConfigSchema, create(HeatmapConfigSchema, { granularityMs: 1000, videoDurationMs: 30000 })),
+    toBinary(ImportBatchSchema, create(ImportBatchSchema, { records })),
+    { onProgress: (p) => events2.push(p.processed) },
+  );
+  expect(events2.length).toBeGreaterThan(1);
+  expect(events2[0]).toBe(100);
+  expect(events2[events2.length - 1]).toBe(250);
+});
+
+

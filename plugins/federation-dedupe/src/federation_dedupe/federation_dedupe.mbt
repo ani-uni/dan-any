@@ -211,6 +211,7 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   if req.plugin_id != ALGO_ID {
     return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_BAD_INPUT,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -219,6 +220,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   }
   if req.method_ != "dedupe" {
     return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_UNKNOWN_METHOD,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -227,6 +229,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   }
   let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
     _ => return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_BAD_INPUT,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -238,6 +241,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   } else {
     try @v3.FederationDedupeConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
       _ => return @v3.PluginResponse::{
+        ..Default::default(),
         status: STATUS_BAD_INPUT,
         batch: Bytes::make(0, b'\x00'),
         report: Bytes::make(0, b'\x00'),
@@ -247,6 +251,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   }
   if config.self_instance_id.is_empty() {
     return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_BAD_INPUT,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -257,6 +262,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   let batch_bytes = match encode_message(out_batch) {
     Some(v) => v
     None => return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_INTERNAL,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -266,6 +272,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   let report_bytes = match encode_message(report) {
     Some(v) => v
     None => return @v3.PluginResponse::{
+      ..Default::default(),
       status: STATUS_INTERNAL,
       batch: Bytes::make(0, b'\x00'),
       report: Bytes::make(0, b'\x00'),
@@ -273,6 +280,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     }
   }
   @v3.PluginResponse::{
+    ..Default::default(),
     status: STATUS_OK,
     batch: batch_bytes,
     report: report_bytes,

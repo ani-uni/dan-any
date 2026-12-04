@@ -46,6 +46,7 @@ fn d_call(digests : Array[@v3.DanmakuRecord], origins : Array[@v3.OriginRecord])
   let cr : Result[Unit, Error] = try { cfg.write(cbuf); Ok(()) } catch { e => Err(e) }
   ignore(cr)
   let req : @v3.PluginRequest = {
+    ..Default::default(),
     plugin_id: "dan_any.plugin.federation-dedupe",
     method_: "dedupe",
     batch: buf.to_bytes(),
@@ -84,6 +85,7 @@ fn d_call_with(
   let cbuf : @buffer.Buffer = Buffer()
   ignore(try { cfg.write(cbuf); Ok(()) } catch { e => Err(e) })
   run_plugin(@v3.PluginRequest::{
+    ..Default::default(),
     plugin_id,
     method_: "dedupe",
     batch: buf.to_bytes(),

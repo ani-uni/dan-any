@@ -72,6 +72,8 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             '  "moonbitlang/protobuf" @lib,',
             '  "moonbitlang/core/buffer" @buffer,',
         ]
+    if is_plugin:
+        imports.append('  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,')
     if adapter or transformer:
         imports += [
             '  "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,',
@@ -97,7 +99,6 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "  @target.filter_by_keys_bytes(bytes)",
             "}",
             "",
-            '#export_name("available")',
             "pub fn available() -> Int32 { 1 }",
             "",
         ]
@@ -164,6 +165,7 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
         lines += [
             "fn plugin_error(status : Int32, message : String) -> Bytes {",
             "  let resp : @v3.PluginResponse = {",
+            "    ..Default::default(),",
             "    status,",
             "    batch: Bytes::make(0, b'\\x00'),",
             "    report: Bytes::make(0, b'\\x00'),",
@@ -186,6 +188,11 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "    Ok(_) => buf.to_bytes()",
             "    Err(_) => plugin_error(4, \"PluginResponse encode failed\")",
             "  }",
+            "}",
+            "",
+            '#export_name("set_progress_callback")',
+            "pub fn set_progress_callback(cb : (Int, Int) -> Unit) -> Unit {",
+            '  @progress.set_wildcard_sink(cb)',
             "}",
             "",
             '#export_name("available")',

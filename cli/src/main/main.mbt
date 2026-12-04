@@ -201,6 +201,7 @@ fn parser() -> @clap.Parser {
       args={
         "adapter": @clap.Arg::named(short='a', help="输出 adapter id（缺省 auto）"),
         "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "progress": @clap.Arg::flag(help="显示按记录数的进度"),
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="ImportBatch 文件"),
       },
       help="导出目标格式",
@@ -391,10 +392,20 @@ fn run(args : Array[String]) -> Int32 raise CliError {
             e => raise CliError::Usage(@converter.ConvertError::message(e))
           }
       }
-      let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
-        e => raise CliError::Import(e.to_string())
+      if opts.get("progress") == Some("1") {
+        let bar = ComputeProgressBar::new(batch.records.length())
+        bar.update(0)
+        let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
+          e => raise CliError::Import(e.to_string())
+        }
+        bar.update(batch.records.length())
+        write_output(opts.get("o"), out)
+      } else {
+        let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
+          e => raise CliError::Import(e.to_string())
+        }
+        write_output(opts.get("o"), out)
       }
-      write_output(opts.get("o"), out)
       EXIT_USAGE - 2
     }
     "stream-import" => {
