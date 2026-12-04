@@ -348,6 +348,32 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         status: STATUS_OK,
       }
     }
+    @abiv1.OP_PROGRESS_REGISTER => {
+      let cid = match req.component_id {
+        Some(c) => c
+        None => return error_response(STATUS_INTERNAL, "OP_PROGRESS_REGISTER 需要 component_id")
+      }
+      let name = match req.stream_store_component_id {
+        Some(n) => n
+        None => cid
+      }
+      // 进度事件帧：u32_be(processed) + u32_be(total)。
+      @progress.register_progress_sink(name, (processed, total) => {
+        let buf : Buffer = Buffer()
+        for v in [processed, total] {
+          let x = v.reinterpret_as_uint()
+          buf.write_byte(((x >> 24) & 0xFFU).to_int().to_byte())
+          buf.write_byte(((x >> 16) & 0xFFU).to_int().to_byte())
+          buf.write_byte(((x >> 8) & 0xFFU).to_int().to_byte())
+          buf.write_byte((x & 0xFFU).to_int().to_byte())
+        }
+        ignore(component_call(cid, buf.to_bytes()))
+      })
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+      }
+    }
     @abiv1.OP_STREAM_CLOSE => {
       match stream_sessions.val.get(req.stream_handle) {
         Some(_) => {
@@ -360,6 +386,12 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         ..@abiv1.Response::default(),
         status: STATUS_OK,
       }
+    }
+    @abiv1.OP_ENV_SET => {
+      for entry in req.env_entries {
+        @hostenv.set_env(entry.key, entry.value)
+      }
+      { ..@abiv1.Response::default(), status: STATUS_OK }
     }
     _ => error_response(STATUS_UNSUPPORTED_OP, "unsupported op")
   }

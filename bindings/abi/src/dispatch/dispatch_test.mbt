@@ -67,3 +67,19 @@ test "stream ABI unknown handle" {
   })
   assert_true(r.status < 0)
 }
+
+///|
+test "OP_ENV_SET：写 env 后可读出" {
+  let resp = call({
+    ..@abiv1.Request::default(),
+    op: @abiv1.OP_ENV_SET,
+    env_entries: [
+      { key: "TZ", value: b"UTC" },
+      { key: "TZ_OFFSET_SECONDS", value: b"28800" },
+    ],
+  })
+  assert_eq(resp.status, 0)
+  assert_eq(@hostenv.get_env_string("TZ"), Some("UTC"))
+  assert_eq(@hostenv.get_env_string("TZ_OFFSET_SECONDS"), Some("28800"))
+  @hostenv.clear_env()
+}

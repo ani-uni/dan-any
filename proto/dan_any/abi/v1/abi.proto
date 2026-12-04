@@ -25,6 +25,8 @@ enum Op {
   OP_STREAM_PULL = 14;   // 拉取输出帧：stream_max_bytes → exported_bytes
   OP_STREAM_CLOSE = 15;  // 释放会话
   OP_STREAM_SET_STORE = 16; // 注册宿主字节存储（stream_store_component_id）；SQLite 有界路径
+  OP_PROGRESS_REGISTER = 17; // 注册进度监听（component_id + stream_store_component_id=监听名）
+  OP_ENV_SET = 18; // 设置宿主环境变量（可重复调用；同 key 覆盖）
 }
 
 // 流式会话配置（OP_STREAM_OPEN）。
@@ -80,6 +82,11 @@ message ConvertResult {
   string output_format = 5;
 }
 
+message EnvEntry {
+  string key = 1;
+  bytes value = 2;
+}
+
 // 请求
 message Request {
   Op op = 1;
@@ -102,6 +109,7 @@ message Request {
   bytes stream_chunk = 16;
   uint32 stream_max_bytes = 17;
   optional string stream_store_component_id = 18; // OP_STREAM_SET_STORE：宿主 range reader 组件 id
+  repeated EnvEntry env_entries = 19; // OP_ENV_SET：宿主环境变量
 }
 
 // 响应
