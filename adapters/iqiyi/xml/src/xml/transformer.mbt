@@ -128,6 +128,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
   let mut count = 0
   let mut seq = 0
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

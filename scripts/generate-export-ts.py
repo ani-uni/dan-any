@@ -84,7 +84,20 @@ def adapter_ts(npm_path, up, has_export_cap):
         '  return mb.component_export(bytes) as Uint8Array;\n'
         '}\n\n'
     ) if has_export_cap else ""
+    # 真实增量进度：transformer 包装层导出 set_progress_callback，
+    # exportBatch 经此注入回调（与计算在同一 MoonBit 模块实例）。
+    progress_fn = (
+        '/** 设置导出进度回调（计算过程中同步调用）。 */\n'
+        'export function setProgressCallback(cb: (p: { processed: number; total: number }) => void): void {\n'
+        '  (mb as typeof mb & { set_progress_callback?: (cb: (processed: number, total: number) => void) => void })'
+        '.set_progress_callback?.((processed, total) => cb({ processed, total }));\n'
+        '}\n\n'
+    ) if has_export_cap else ""
     component_export = "  component_export: mb.component_export as (b: Uint8Array) => Uint8Array,\n" if has_export_cap else ""
+    component_progress = (
+        "  set_progress_callback: mb.set_progress_callback as "
+        "(cb: (processed: number, total: number) => void) => void,\n"
+    ) if has_export_cap else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
 import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
@@ -109,12 +122,12 @@ export async function importBatch(input: BinaryInput): Promise<Uint8Array> {{
   return mb.component_import(bytes) as Uint8Array;
 }}
 
-{export_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
+{export_fn}{progress_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,
   component_import: mb.component_import as (b: Uint8Array) => Uint8Array,
-{component_export}}};
+{component_export}{component_progress}}};
 '''
 
 def plugin_ts(npm_path, up):

@@ -52,6 +52,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
   }
   let items : Array[@json.Json] = []
   for r in batch.records {
+    @progress.report_advance()
     items.push(record_to_json(self, r, origin_by_record, weight_by_record))
   }
   utf8(@json.Json::array(items).stringify())

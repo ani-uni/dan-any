@@ -317,6 +317,7 @@ fn export_with_policy(
   // 冲突追加项：Ordinal 已被占用时按原顺序追加到尾部，绝不因字节相同而静默丢弃。
   let trailing : Array[@jsonlib.Json] = []
   for rec in batch.records {
+    @progress.report_advance()
     let oid = link_map.get(rec.id)
     let origin = match oid {
       Some(id) => origin_by_id.get(id)

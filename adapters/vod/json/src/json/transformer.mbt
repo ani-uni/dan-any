@@ -162,6 +162,7 @@ pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_b
     rows.push(line)
   }
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

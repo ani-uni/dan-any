@@ -144,6 +144,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
   let rows : Array[ExportRow] = []
   let mut count = 0
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

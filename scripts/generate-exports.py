@@ -72,7 +72,8 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             '  "moonbitlang/protobuf" @lib,',
             '  "moonbitlang/core/buffer" @buffer,',
         ]
-    if is_plugin:
+    if is_plugin or transformer:
+        # transformer 包装层需要 set_progress_callback + begin_batch（按记录增量上报）。
         imports.append('  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,')
     if adapter or transformer:
         imports += [
@@ -151,11 +152,18 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                 "pub fn component_export(bytes : Bytes) -> Bytes {",
                 f"  let t : &@adapter_api.DanmakuTransformer = @target.{transformer}::new()",
                 "  let b = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch { _ => return Bytes::make(0, b'\\x00') }",
+                "  @progress.begin_batch(b.records.length())",
                 "  let r : Result[Bytes, Error] = try Ok(t.export_bytes(b)) catch { e => Err(e) }",
+                "  @progress.finish_batch()",
                 "  match r {",
                 "    Ok(v) => v",
                 "    Err(_) => Bytes::make(0, b'\\x00')",
                 "  }",
+                "}",
+                "",
+                '#export_name("set_progress_callback")',
+                "pub fn set_progress_callback(cb : (Int, Int) -> Unit) -> Unit {",
+                '  @progress.set_wildcard_sink(cb)',
                 "}",
                 "",
             ]

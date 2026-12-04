@@ -104,6 +104,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
   let mut media_id = ""
   let danmu : Array[@jsonlib.Json] = []
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

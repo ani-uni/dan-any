@@ -86,7 +86,7 @@ export interface ComponentModule {
   component_export?: (bytes: Uint8Array) => Uint8Array;
   /** 插件统一入口：接收 PluginRequest 二进制，返回 PluginResponse 二进制。 */
   component_call?: (bytes: Uint8Array) => Uint8Array;
-  /** 真实增量进度回调（插件模块导出 setProgressCallback 时提供）。 */
+  /** 真实增量进度回调（插件/transformer 模块导出 setProgressCallback 时提供）。 */
   set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
 }
 

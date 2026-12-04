@@ -285,6 +285,7 @@ fn export_with_policy(
   // 排序会破坏逐字节保真。记录顺序即官方顺序（Ordinal），导出不得重排。
   let item_json : Array[@jsonlib.Json] = []
   for rec in batch.records {
+    @progress.report_advance()
     let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
       Some(oid) =>
         match origin_by_id.get(oid) {

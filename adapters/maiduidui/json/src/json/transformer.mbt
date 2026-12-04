@@ -374,6 +374,7 @@ fn export_with_policy(
   // ---- 按秒分桶（官方 data 结构）----
   let buckets : Array[(Int64, Array[@jsonlib.Json])] = []
   for rec in batch.records {
+    @progress.report_advance()
     let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
       Some(oid) =>
         match origin_by_id.get(oid) {

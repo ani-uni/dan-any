@@ -47,6 +47,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
   }
   let danmakus : Array[@danuniv1.Danmaku] = []
   for r in batch.records {
+    @progress.report_advance()
     danmakus.push(record_to_pb(self, r, origin_by_record, weight_by_record))
   }
   let resp : @danuniv1.ListDanResponse = { danmakus, }

@@ -205,6 +205,7 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
   let mut max_time_ms : UInt32 = 0U
   let items : Array[@jsonlib.Json] = []
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

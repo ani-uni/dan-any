@@ -257,6 +257,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
   let mut seq = 0
   let mut client_written = false
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

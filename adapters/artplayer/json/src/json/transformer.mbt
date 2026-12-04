@@ -85,6 +85,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
   let mut player_id = ""
   let danmuku : Array[@jsonlib.Json] = []
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

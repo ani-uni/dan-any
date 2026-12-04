@@ -139,6 +139,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
   let comments : Array[@tp.DMComment] = []
   let mut first = true
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

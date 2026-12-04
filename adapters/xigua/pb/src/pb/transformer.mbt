@@ -204,6 +204,7 @@ fn export_with_policy(
   let page : @xpb.DanmakuPageListResponse = Default::default()
   let items : Array[@xpb.Danmaku] = []
   for rec in batch.records {
+    @progress.report_advance()
     let origin = match link_map.get(rec.id) {
       Some(id) => origin_by_id.get(id)
       None => None

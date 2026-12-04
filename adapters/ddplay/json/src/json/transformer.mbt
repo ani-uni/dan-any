@@ -110,6 +110,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
   let mut episode_id = "0"
   let comments : Array[@jsonlib.Json] = []
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

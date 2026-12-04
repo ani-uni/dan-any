@@ -178,6 +178,8 @@ export function createDanAnyClient(
   const transportList = Array.isArray(transports) ? transports : [transports];
   const transport = transportList[0];
   const pluginModules = new Map<string, ComponentModule>();
+  // exportComponentId → 注册它的 ComponentModule（含 set_progress_callback）。
+  const exportModules = new Map<string, ComponentModule>();
   let envSnapshot: EnvEntryInit[] = [];
   const client: DanAnyClient = {
     abiVersion() {
@@ -242,6 +244,15 @@ export function createDanAnyClient(
         r.id.replace("dan_any.adapter.", "dan_any.transformer.") === adapterId,
       );
       const cid = reg?.exportComponentId || adapterId;
+      // 真实增量进度：把回调注入到 transformer 所在的 MoonBit 模块实例
+      // （与 plugin 通道同构：同实例 set_progress_callback → report_current）。
+      const mod = exportModules.get(cid);
+      const setCb = options?.onProgress ? mod?.set_progress_callback : undefined;
+      if (setCb) {
+        setCb((processed, total) => {
+          options.onProgress!({ processed, total });
+        });
+      }
       // registerComponentModule 的 handler 会 unframe(u32_be(id_len)+id+payload)。
       const body = batchBytes(batch);
       const idBytes = new TextEncoder().encode(cid);
@@ -254,11 +265,16 @@ export function createDanAnyClient(
         componentId: cid,
         componentPayload: frame,
       }));
-      const resp = statusOf(transport.process(req));
-      if (!resp.componentResult || resp.componentResult.length === 0) {
-        throw new Error(`dan-any: transformer 未注册: \{cid}`);
+      try {
+        const resp = statusOf(transport.process(req));
+        if (!resp.componentResult || resp.componentResult.length === 0) {
+          throw new Error(`dan-any: transformer 未注册: \{cid}`);
+        }
+        return resp.componentResult;
+      } finally {
+        // 清理回调，避免后续无 onProgress 的导出继续触发上一次监听。
+        if (setCb) setCb(() => {});
       }
-      return resp.componentResult;
     },
     async convert(input: BinaryInput, options: ConvertOptionsInit) {
       // 旧 OP_CONVERT 已删除：先 importBatch 再按目标 transformer 子路径导出。
@@ -482,6 +498,7 @@ export function createDanAnyClient(
         });
       }
       if (component.component_export) {
+        exportModules.set(transformerId, component);
         transport.registerComponent(transformerId, (payload) => component.component_export!(unframe(payload)));
       }
 

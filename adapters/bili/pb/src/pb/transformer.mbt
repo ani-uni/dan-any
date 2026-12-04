@@ -97,6 +97,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
   }
   let elems : Array[@bilidm.DanmakuElem] = []
   for r in batch.records {
+    @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue

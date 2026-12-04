@@ -54,6 +54,7 @@ fn collect_items(batch : @v3.ImportBatch, options : AssOptions) -> Array[AssItem
   let items : Array[AssItem] = []
   let mut order = 0
   for record in batch.records {
+    @progress.report_advance()
     let data = match record.data {
       Some(d) => d
       None => continue

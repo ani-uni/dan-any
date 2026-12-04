@@ -50,3 +50,34 @@ pub fn set_current_name(name : String) -> Unit { current_name.val = name }
 pub fn report_current(processed : Int, total : Int) -> Unit {
   report_progress(current_name.val, processed, total)
 }
+
+// 批量计算（transformer export）进度：每次 export 以 begin_batch 设总数，
+// 循环内 report_advance 逐条推进。与 report_current 共用 current_name 通道，
+// 但把「当前 processed/total」放到模块级，调用点只需一行且不必自持计数器。
+
+///| 当前批量进度（processed, total）；由 begin_batch 初始化。
+let batch_progress : Ref[(Int, Int)] = Ref((0, 0))
+
+///| 开始一次批量计算：记录总数并上报 0/total。
+pub fn begin_batch(total : Int) -> Unit {
+  batch_progress.val = (0, total)
+  report_current(0, total)
+}
+
+///| 推进一条记录：processed +1；每 100 条及最后一条上报（与插件节流一致）。
+pub fn report_advance() -> Unit {
+  let (processed, total) = batch_progress.val
+  let next = processed + 1
+  batch_progress.val = (next, total)
+  if next % 100 == 0 || next == total {
+    report_current(next, total)
+  }
+}
+
+///| 收尾：未上报到 total 时补一个 final 事件（无记录循环的 transformer 也保证 N/N）。
+pub fn finish_batch() -> Unit {
+  let (processed, total) = batch_progress.val
+  if processed < total {
+    report_current(total, total)
+  }
+}
