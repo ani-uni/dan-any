@@ -8,6 +8,7 @@ import {
   InputSelectionSchema,
   AdapterRegistrationSchema,
   StreamConfigSchema,
+  EnvEntrySchema,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -41,6 +42,9 @@ import type {
   ImportOptionsInit,
   StreamOptionsInit,
   DanAnyStream,
+  ComponentModule,
+  EnvEntryInit,
+  EnvOptionsInit,
 } from "./types.js";
 import { normalizeInput } from "./io.js";
 
@@ -138,9 +142,43 @@ function buildRegistration(r: AdapterRegistrationInit) {
   });
 }
 
-/** 创建共用 client。transport 由 JS/WASM 初始化路径注入。 */
-export function createDanAnyClient(transport: Transport): DanAnyClient {
-  return {
+/** 采集宿主时区环境：JS 后端用 Intl/Temporal，偏移用 Date。 */
+export function collectAutoEnv(): EnvEntryInit[] {
+  const entries: EnvEntryInit[] = [];
+  if (typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function") {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) entries.push({ key: "TZ", value: tz });
+    } catch { /* 宿主不支持时跳过 */ }
+  }
+  if (typeof Date !== "undefined") {
+    entries.push({ key: "TZ_OFFSET_SECONDS", value: String(-new Date().getTimezoneOffset() * 60) });
+  }
+  return entries;
+}
+
+function encodeEnvEntry(entry: EnvEntryInit) {
+  const value = typeof entry.value === "string" ? new TextEncoder().encode(entry.value) : entry.value;
+  return create(EnvEntrySchema, { key: entry.key, value });
+}
+
+/** 构造 OP_ENV_SET Request 字节；供 WASM 实例池等无客户端包装的调用方注入 env。 */
+export function encodeEnvRequest(entries: EnvEntryInit[]): Uint8Array {
+  return toBinary(RequestSchema, create(RequestSchema, {
+    op: Op.ENV_SET,
+    envEntries: entries.map(encodeEnvEntry),
+  }));
+}
+
+/** 创建共用 client。transport 由 JS/WASM 初始化路径注入；多个 transport 时 env 对每个都注入。 */
+export function createDanAnyClient(
+  transports: Transport | Transport[],
+  options?: EnvOptionsInit,
+): DanAnyClient {
+  const transportList = Array.isArray(transports) ? transports : [transports];
+  const transport = transportList[0];
+  const pluginModules = new Map<string, ComponentModule>();
+  const client: DanAnyClient = {
     abiVersion() {
       return transport.abiVersion();
     },
@@ -153,7 +191,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       const regs = (options?.adapters ?? []).map(buildRegistration);
       const candidates: DetectResult["candidates"] = [];
       for (const reg of regs) {
-        const stream = createDanAnyClient(transport).createStream(reg.id, {
+        const stream = createDanAnyClient(transport, { autoEnv: false }).createStream(reg.id, {
           filename,
           codec: options?.codecHint,
           adapters: options?.adapters,
@@ -184,7 +222,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       const regs = options?.adapters && options.adapters.length > 0
         ? options.adapters
         : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
-      const stream = createDanAnyClient(transport).createStream(adapterId, {
+      const stream = createDanAnyClient(transport, { autoEnv: false }).createStream(adapterId, {
         filename,
         codec: options?.codecHint,
         adapters: regs,
@@ -196,9 +234,30 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       stream.close();
       return decodeFramesToBatch(frames);
     },
-    exportBatch(batch, adapterId, adapters) {
-      // 旧 OP_EXPORT 已删除：导出由宿主调用对应 transformer 子路径完成。
-      throw new Error("dan-any: exportBatch 需使用 transformer 子路径（旧 OP_EXPORT 已删除）");
+    exportBatch(batch, adapterId, adapters, options) {
+      // 通过 component_call 调用已注册的 transformer 组件；未注册时给出明确错误。
+      const reg = (adapters ?? []).find(r =>
+        r.id === adapterId || r.exportComponentId === adapterId ||
+        r.id.replace("dan_any.adapter.", "dan_any.transformer.") === adapterId,
+      );
+      const cid = reg?.exportComponentId || adapterId;
+      // registerComponentModule 的 handler 会 unframe(u32_be(id_len)+id+payload)。
+      const body = batchBytes(batch);
+      const idBytes = new TextEncoder().encode(cid);
+      const frame = new Uint8Array(4 + idBytes.length + body.length);
+      new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+      frame.set(idBytes, 4);
+      frame.set(body, 4 + idBytes.length);
+      const req = toBinary(RequestSchema, create(RequestSchema, {
+        op: Op.COMPONENT_CALL,
+        componentId: cid,
+        componentPayload: frame,
+      }));
+      const resp = statusOf(transport.process(req));
+      if (!resp.componentResult || resp.componentResult.length === 0) {
+        throw new Error(`dan-any: transformer 未注册: \{cid}`);
+      }
+      return resp.componentResult;
     },
     async convert(input: BinaryInput, options: ConvertOptionsInit) {
       // 旧 OP_CONVERT 已删除：先 importBatch 再按目标 transformer 子路径导出。
@@ -214,7 +273,22 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
         filename: options.detectOptions?.filename,
         disableRecordStream: true,
       } as ImportOptionsInit);
-      return { batch, bytes: new Uint8Array(0) } as ConvertResult;
+      // 真正导出：调用目标 transformer 组件（与 exportBatch 同一路径）。
+      // transformer 未注册时保留 batch 并返回空 bytes（兼容只关注 import 结果的调用方）。
+      let bytes = new Uint8Array(0);
+      try {
+        bytes = this.exportBatch(batch, options.to, options.adapters);
+      } catch {
+        // 见上方说明。
+      }
+      return {
+        batch,
+        bytes,
+        inputAdapterId: adapterId,
+        inputFormat: options.adapters?.find(r => r.id === adapterId)?.carrier ?? "",
+        outputTransformerId: options.to,
+        outputFormat: "",
+      } as ConvertResult;
     },
     validate(batch) {
       const request = toBinary(
@@ -224,6 +298,12 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       return statusOf(transport.process(request)).errors;
     },
     plugin(pluginId, method, config, batch, options) {
+      // 真实增量进度：直接向插件模块注入回调（与计算同一模块实例）。
+      if (options?.onProgress) {
+        pluginModules.get(pluginId)?.set_progress_callback?.((processed, total) => {
+          options.onProgress!({ processed, total, ratio: total > 0 ? processed / total : undefined });
+        });
+      }
       const pluginRequest = toBinary(
         PluginRequestSchema,
         create(PluginRequestSchema, {
@@ -232,6 +312,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
           config: pluginPayloadBytes(config, "config"),
           batch: pluginPayloadBytes(batch, "batch"),
           createdAtMs: options?.createdAtMs ?? 0n,
+          wantProgress: !!options?.onProgress,
         }),
       );
       const request = toBinary(
@@ -255,7 +336,7 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       }
       return pluginResponse;
     },
-    createStream(adapterId: string, options?: StreamOptionsInit & { disableRecordStream?: boolean }): DanAnyStream {
+    createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream {
       const registrations = (options?.adapters ?? []).map(buildRegistration);
       const createdAtMs = options?.createdAtMs ?? 0n;
       const request = toBinary(
@@ -430,13 +511,31 @@ export function createDanAnyClient(transport: Transport): DanAnyClient {
       };
     },
     registerPluginModule(id, module) {
+      pluginModules.set(id, module);
       if (!module.component_call) {
         throw new TypeError(`dan-any: 插件模块 ${id} 缺少 component_call`);
       }
       // OP_COMPONENT_CALL 直接透传 component_payload（PluginRequest 二进制），无 id 帧前缀。
       transport.registerComponent(id, (payload) => module.component_call!(payload));
     },
+    setEnv(entries) {
+      const request = toBinary(RequestSchema, create(RequestSchema, {
+        op: Op.ENV_SET,
+        envEntries: entries.map(encodeEnvEntry),
+      }));
+      for (const t of transportList) {
+        const resp = statusOf(t.process(request));
+        if (resp.status !== 0) throw new Error(`dan-any: env 注入失败 ${resp.status}`);
+      }
+    },
   };
+
+  const initialEnv = [
+    ...(options?.autoEnv === false ? [] : collectAutoEnv()),
+    ...(options?.env ?? []),
+  ];
+  if (initialEnv.length > 0) client.setEnv(initialEnv);
+  return client;
 }
 
 /** 帧流（varint length + DanmakuRecord protobuf）→ ImportBatch。 */

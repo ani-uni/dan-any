@@ -77,7 +77,7 @@ test("normalizeInputSync 仍然拒绝 File/Blob（唯一理由是异步读取）
 test("client.detect(File) 接受 File（旧 OP_DETECT 已删除）", async () => {
   const detectResult = toBinary(DetectResultSchema, create(DetectResultSchema, {}));
   const { transport, process } = makeTransport(responseWith({ detect: detectResult }));
-  const client = createDanAnyClient(transport);
+  const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml", { type: "application/xml" });
 
   const result = await client.detect(file);
@@ -89,7 +89,7 @@ test("client.detect(File) 接受 File（旧 OP_DETECT 已删除）", async () =>
 test("client.importBatch(File) 经会话 op 透传 filename", async () => {
   const batch = toBinary(ImportBatchSchema, create(ImportBatchSchema, {}));
   const { transport, process } = makeTransport(responseWith({ batch }));
-  const client = createDanAnyClient(transport);
+  const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml");
 
   const result = await client.importBatch(file, "dan_any.adapter.bili-xml");
@@ -102,7 +102,7 @@ test("client.importBatch(File) 经会话 op 透传 filename", async () => {
 
 test("client.convert(File) 经会话 op 透传 filename", async () => {
   const { transport, process } = makeTransport(responseWith({}));
-  const client = createDanAnyClient(transport);
+  const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml");
 
   await client.convert(file, { to: "dan_any.transformer.bili-xml" });
@@ -114,7 +114,7 @@ test("client.convert(File) 经会话 op 透传 filename", async () => {
 test("client 的 string / JSON / ArrayBuffer 原生输入仍可用", async () => {
   const detectResult = toBinary(DetectResultSchema, create(DetectResultSchema, {}));
   const { transport, process } = makeTransport(responseWith({ detect: detectResult }));
-  const client = createDanAnyClient(transport);
+  const client = createDanAnyClient(transport, { autoEnv: false });
 
   await client.detect(xml);
   await client.detect({ a: 1 });

@@ -1,7 +1,11 @@
 // @ani-uni/dan-any (WASM)：标准 WebAssembly.instantiate，除初始化外与 JS 版等效。
 
 import { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
-import type { ComponentHandler, DanAnyClient } from "../../../npm-shared/src/types.js";
+import type {
+  ComponentHandler,
+  DanAnyClient,
+  EnvOptionsInit,
+} from "../../../npm-shared/src/types.js";
 // 组件回调型 op（detect/import/convert/export）走 MoonBit JS 核心：WASM 线性内存后端
 // 仅导出标量 ABI，无法在执行中回调宿主组件；JS 后端由同一 bindings/abi 分发实现，
 // 与 WASM 逐字节一致。纯 ABI op 仍使用已加载的 WASM 模块。
@@ -27,6 +31,7 @@ async function toBufferSource(
 /** 初始化 WASM 模块。返回与 JS 版等效的 DanAnyClient。 */
 export async function initDanAny(
   source: BufferSource | Response | Promise<BufferSource | Response>,
+  options?: EnvOptionsInit,
 ): Promise<DanAnyClient> {
   const bufferSource = await toBufferSource(source);
   const { instance } = await WebAssembly.instantiate(bufferSource, {});
@@ -52,7 +57,7 @@ export async function initDanAny(
   // 且会话 handle/状态与组件注册都按模块实例隔离；WASM 线性内存后端不提供执行中回调，
   // 这些 op 必须统一走同一 JS 核心实例（与 JS 绑定逐字节一致）。
   const COMPONENT_OPS = new Set([8, 11, 12, 13, 14, 15, 16]);
-  const transport: Transport = {
+  const wasmTransport: Transport = {
     abiVersion: () => e.dan_any_abi_version!() as number,
     process(request: Uint8Array) {
       // Request.op 是 field 1（varint）；本 ABI 下 op 值均 < 128，单字节即可读出。
@@ -80,19 +85,31 @@ export async function initDanAny(
       moonbitJs.dan_any_register_component(id, handler as never);
     },
   };
-  return createDanAnyClient(transport);
+  // 组件类 op 由 JS 核心处理，env 也必须注入到 JS 核心，否则插件读不到宿主时区。
+  const jsCoreTransport: Transport = {
+    abiVersion: () => moonbitJs.dan_any_js_abi_version() as number,
+    process: (request) => moonbitJs.dan_any_js_process(request) as Uint8Array,
+    registerComponent: (id, handler) => moonbitJs.dan_any_register_component(id, handler as never),
+  };
+  return createDanAnyClient([wasmTransport, jsCoreTransport], options);
 }
 
 /** 默认 WASM 模块来源（打包进 npm 包）；可用 initDanAny 覆盖。 */
 export async function createWasmClient(
   source?: Parameters<typeof initDanAny>[0],
+  options?: EnvOptionsInit,
 ): Promise<DanAnyClient> {
-  if (source !== undefined) return initDanAny(source);
+  if (source !== undefined) return initDanAny(source, options);
   const url = new URL("../../moonbit-dist/dan-any.wasm", import.meta.url);
-  return initDanAny(fetch(url));
+  return initDanAny(fetch(url), options);
 }
 
-export { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
+export {
+  createDanAnyClient,
+  collectAutoEnv,
+  encodeEnvRequest,
+  type Transport,
+} from "../../../npm-shared/src/client.js";
 export type {
   BinaryInput,
   AdapterSelection,
@@ -103,6 +120,8 @@ export type {
   ComponentHandler,
   ComponentModule,
   DanAnyClient,
+  EnvEntryInit,
+  EnvOptionsInit,
 } from "../../../npm-shared/src/types.js";
 export { normalizeInput, normalizeInputSync } from "../../../npm-shared/src/io.js";
 export { create, toBinary, fromBinary, createRegistry, type Message } from "@bufbuild/protobuf";

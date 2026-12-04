@@ -86,7 +86,15 @@ export interface ComponentModule {
   component_export?: (bytes: Uint8Array) => Uint8Array;
   /** 插件统一入口：接收 PluginRequest 二进制，返回 PluginResponse 二进制。 */
   component_call?: (bytes: Uint8Array) => Uint8Array;
+  /** 真实增量进度回调（插件模块导出 setProgressCallback 时提供）。 */
+  set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
 }
+
+/** 宿主注入的环境变量条目。 */
+export interface EnvEntryInit { key: string; value: string | Uint8Array }
+
+/** 客户端构造选项：自动采集宿主时区；env 可显式覆盖或补充（如 TZif 字节）。 */
+export interface EnvOptionsInit { env?: EnvEntryInit[]; autoEnv?: boolean }
 
 /** 插件调用：config / batch 必须是按插件 schema 编码的 protobuf 二进制。 */
 export type PluginBytes = Uint8Array;
@@ -104,6 +112,14 @@ export interface StreamOptionsInit {
   /** 宿主注册的 adapter 描述；finish 阶段需要。 */
   adapters?: AdapterRegistrationInit[];
   createdAtMs?: bigint;
+  /** 禁用逐条流式路径（非标准组件/测试 mock 使用）。 */
+  disableRecordStream?: boolean;
+  /** 宿主字节存储：SQLite 有界路径。 */
+  byteStore?: ByteStore;
+  /** 输入总字节数；进度上报用。 */
+  totalBytes?: number;
+  /** 每块输入后回调（输入字节口径）。 */
+  onProgress?: (p: { readBytes: number; totalBytes: number; ratio?: number }) => void;
 }
 
 /** 流式会话：OPEN → PUSH* → FINISH → PULL* → CLOSE。 */
@@ -124,7 +140,7 @@ export interface DanAnyClient {
   process(request: Uint8Array): Uint8Array;
   detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
   importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
-  exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[]): Uint8Array;
+  exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: { onProgress?: (p: { processed: number; total: number }) => void }): Uint8Array;
   convert(input: BinaryInput, options: ConvertOptionsInit): Promise<ConvertResult>;
   validate(batch: ImportBatch | Uint8Array): string[];
   /** 调用插件：经 OP_COMPONENT_CALL 转发到已注册的插件组件；返回解出的 PluginResponse。 */
@@ -133,7 +149,7 @@ export interface DanAnyClient {
     method: string,
     config: PluginBytes,
     batch: PluginBytes,
-    options?: { createdAtMs?: bigint },
+    options?: { createdAtMs?: bigint; onProgress?: (p: { processed: number; total: number; ratio?: number }) => void },
   ): PluginResponse;
   registerAdapterComponent(id: string, handler: ComponentHandler): void;
   /**
@@ -151,4 +167,6 @@ export interface DanAnyClient {
   registerPluginModule(id: string, module: ComponentModule): void;
   /** 创建流式会话（会话式 ABI）。 */
   createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream;
+  /** 设置注入到 MoonBit 的环境变量；同 key 覆盖。 */
+  setEnv(entries: EnvEntryInit[]): void;
 }

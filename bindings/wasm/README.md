@@ -53,6 +53,17 @@ const client = await initDanAny(fetch(wasmUrl));
 `./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./adapters/all`、
 `./gen/*`。
 
+## 环境注入
+
+JS 与 WASM 客户端在构造时自动采集宿主时区并注入 MoonBit：`TZ`（`Intl`）与
+`TZ_OFFSET_SECONDS`（`Date` 当前偏移）。WASM 客户端同时注入线性内存实例与 JS 核心，
+因为组件类 op 由 JS 核心执行。可用 `createClient(options)` / `initDanAny(source, options)`
+的 `env` 补充或覆盖（如 `TZIF_ID`/`TZIF_BYTES`），`autoEnv: false` 关闭自动采集，
+或构造后调用 `client.setEnv(entries)`。实例池用 `envRequest: encodeEnvRequest(entries)`
+为每个新实例注入同一份快照。裸 WASM 调用方可直接发送 `OP_ENV_SET` Request。
+
+固定偏移不反映历史夏令时；需要精确的本地日历日请提供 TZif 字节。
+
 ## 非 JS 宿主
 
 裸 WASM 模块只导出上面的 7 个标量 ABI，**没有组件注册函数**。Rust/Go 等宿主直接加载

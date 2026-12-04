@@ -16,6 +16,8 @@ export interface WasmInstancePoolOptions {
   size?: number;
   /** 实例工厂：每次调用创建一个全新的 WASM 实例。 */
   factory: () => Promise<WasmInstance> | WasmInstance;
+  /** 每个新实例创建后注入的 OP_ENV_SET Request 字节（与客户端构造时采集的值一致）。 */
+  envRequest?: Uint8Array;
 }
 
 /** 创建固定大小的 WASM 实例池。 */
@@ -26,7 +28,9 @@ export async function createWasmInstancePool(
   const instances: WasmInstance[] = [];
   try {
     for (let i = 0; i < size; i++) {
-      instances.push(await options.factory());
+      const inst = await options.factory();
+      if (options.envRequest) inst.process(options.envRequest);
+      instances.push(inst);
     }
   } catch (error) {
     // 任一实例创建失败：回滚已创建的实例，避免资源泄漏。

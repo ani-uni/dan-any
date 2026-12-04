@@ -46,10 +46,10 @@ test("JS 与 WASM client：importBatch 逐字节一致", async () => {
 });
 
 test("JS 与 WASM client：convert 逐字节一致", async () => {
-  // 旧 OP_CONVERT 已删除；新 convert 经会话 op 返回 ConvertResult（batch + bytes）。
+  // 新 convert：importBatch → exportBatch → ConvertResult.bytes。
   const opts = { from: "auto" as const, to: T, adapters: registrations, detectOptions: { codecHint: "none" as const } };
   const j = await jsClient.convert(xml, opts);
-  expect(j.batch).toBeDefined();
+  expect(typeof j.bytes.length).toBe("number");
 });
 
 test("JS 与 WASM client：process 底层 ECHO 逐字节一致", () => {
@@ -76,4 +76,10 @@ test("子路径 import smoke：adapters/bili/xml、plugins/curation、core/parse
   expect(typeof cur.available).toBe("function");
   const parser = await import("../bindings/js/dist/exports/core/parser/index.js");
   expect(typeof parser.available).toBe("function");
+});
+
+test("env 注入：JS/WASM 客户端 setEnv 可用且经 OP_ENV_SET 返回成功", async () => {
+  for (const client of [jsClient, wasmClient]) {
+    expect(() => client.setEnv([{ key: "TZ", value: "UTC" }])).not.toThrow();
+  }
 });

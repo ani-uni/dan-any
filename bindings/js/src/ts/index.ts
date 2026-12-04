@@ -2,7 +2,11 @@
 
 import * as moonbit from "../../moonbit-dist/api.js";
 import { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
-import type { ComponentHandler, DanAnyClient } from "../../../npm-shared/src/types.js";
+import type {
+  ComponentHandler,
+  DanAnyClient,
+  EnvOptionsInit,
+} from "../../../npm-shared/src/types.js";
 
 const transport: Transport = {
   abiVersion: () => moonbit.dan_any_js_abi_version() as number,
@@ -13,8 +17,8 @@ const transport: Transport = {
 };
 
 /** 创建 JS 版 client（同步，无需 await）。 */
-export function createClient(_options?: unknown): DanAnyClient {
-  return createDanAnyClient(transport);
+export function createClient(options?: EnvOptionsInit): DanAnyClient {
+  return createDanAnyClient(transport, options);
 }
 
 /** 默认 client（JS 版无异步初始化，直接可用）。 */
@@ -31,6 +35,8 @@ export type {
   ComponentHandler,
   ComponentModule,
   DanAnyClient,
+  EnvEntryInit,
+  EnvOptionsInit,
 } from "../../../npm-shared/src/types.js";
 export { normalizeInput, normalizeInputSync } from "../../../npm-shared/src/io.js";
 export { create, toBinary, fromBinary, createRegistry, type Message } from "@bufbuild/protobuf";
