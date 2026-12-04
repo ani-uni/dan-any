@@ -86,6 +86,7 @@ fn empty_heatmap_report(
     video_duration_ms: duration,
     algorithm_id: HEATMAP_ALGO_ID,
     algorithm_version: HEATMAP_ALGO_VERSION,
+    filtered_out_count: 0U,
   }
 }
 
@@ -106,9 +107,17 @@ pub fn compute_heatmap(
     Some(v) => v
     None => DEFAULT_MAX_BUCKETS
   }
+  match validate_filter(filter_or_default(config.filter)) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let (records, filtered_out_count) = filter_records(batch.records, filter_or_default(config.filter))
   let mut max_position = 0U
   let mut missing_time = 0U
-  for record in batch.records {
+  let mut __pi = 0
+  for record in records {
+    __pi += 1
+    if __pi % 100 == 0 { @progress.report_current(__pi, records.length()) }
     match record.data {
       Some(data) =>
         match data.time {
@@ -140,7 +149,10 @@ pub fn compute_heatmap(
   let buckets = Array::make(bucket_count, 0U)
   let mut counted = 0U
   let mut out_of_range = 0U
-  for record in batch.records {
+  let mut __pi = 0
+  for record in records {
+    __pi += 1
+    if __pi % 100 == 0 { @progress.report_current(__pi, records.length()) }
     match record.data {
       Some(data) =>
         match data.time {
@@ -164,7 +176,7 @@ pub fn compute_heatmap(
       count: buckets[i],
     })
   }
-  Ok({
+  let report : @v3.HeatmapReport = {
     points,
     input_count,
     counted_count: counted,
@@ -174,7 +186,11 @@ pub fn compute_heatmap(
     video_duration_ms: duration,
     algorithm_id: HEATMAP_ALGO_ID,
     algorithm_version: HEATMAP_ALGO_VERSION,
-  })
+    filtered_out_count,
+  }
+  // 上报完成（只有注册了监听才有开销）
+  @progress.report_current(batch.records.length(), batch.records.length())
+  Ok(report)
 }
 
 ///| 返回计数最大的桶；并列时取最早桶。
@@ -214,7 +230,6 @@ pub fn compute_field_stats(
   let tag_counts : Map[UInt, UInt] = Map([])
   let author_counts : Map[String, (String, String, UInt)] = Map([])
   let platform_counts : Map[String, UInt] = Map([])
-  let mut input_count = 0U
   let mut missing_appearance = 0U
   let mut missing_color = 0U
   let mut missing_size = 0U
@@ -240,8 +255,15 @@ pub fn compute_field_stats(
       }
     }
   }
-  for record in batch.records {
-    input_count += 1U
+  match validate_filter(filter_or_default(config.filter)) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let (records, filtered_out_count) = filter_records(batch.records, filter_or_default(config.filter))
+  let mut __pi = 0
+  for record in records {
+    __pi += 1
+    if __pi % 100 == 0 { @progress.report_current(__pi, records.length()) }
     match record.data {
       Some(data) => {
         match data.appearance {
@@ -397,7 +419,7 @@ pub fn compute_field_stats(
     tags,
     authors,
     platforms,
-    input_count,
+    input_count: batch.records.length().reinterpret_as_uint(),
     missing_appearance_count: missing_appearance,
     missing_color_count: missing_color,
     missing_size_count: missing_size,
@@ -414,6 +436,7 @@ pub fn compute_field_stats(
     min_count,
     algorithm_id: FIELD_STATS_ALGO_ID,
     algorithm_version: FIELD_STATS_ALGO_VERSION,
+    filtered_out_count,
   })
 }
 
@@ -436,13 +459,19 @@ pub fn compute_content_stats(
   }
   let counts : Map[String, UInt] = Map([])
   let order : Array[String] = []
-  let mut input_count = 0U
   let mut counted = 0U
   let mut missing_content = 0U
   let mut non_text = 0U
   let mut empty_text = 0U
-  for record in batch.records {
-    input_count += 1U
+  match validate_filter(filter_or_default(config.filter)) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
+  let (records, filtered_out_count) = filter_records(batch.records, filter_or_default(config.filter))
+  let mut __pi = 0
+  for record in records {
+    __pi += 1
+    if __pi % 100 == 0 { @progress.report_current(__pi, records.length()) }
     match record.data {
       Some(data) =>
         match data.content {
@@ -505,7 +534,7 @@ pub fn compute_content_stats(
   }
   Ok({
     items,
-    input_count,
+    input_count: batch.records.length().reinterpret_as_uint(),
     counted_count: counted,
     skipped_missing_content_count: missing_content,
     skipped_non_text_count: non_text,
@@ -515,6 +544,7 @@ pub fn compute_content_stats(
     min_count,
     algorithm_id: CONTENT_STATS_ALGO_ID,
     algorithm_version: CONTENT_STATS_ALGO_VERSION,
+    filtered_out_count,
   })
 }
 
@@ -547,6 +577,7 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 ///| find_peak 没有专用 envelope 字段：简化为从 batch 计算热力图，再取峰值；
 ///| 空 batch / 无点返回空 report。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  @progress.set_current_name("\{req.plugin_id}:\{req.method_}")
   let batch_res : Result[@v3.ImportBatch, Error] = decode_message(req.batch)
   let batch = match batch_res {
     Ok(v) => v
@@ -563,6 +594,8 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
           Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
         }
       }
+      // 复用批量实现的完整语义（配置校验、空输入早退、duration=max_position、桶数上限）；
+      // streaming.mbt 的 HeatmapStream 供真正的逐条流式调用方使用。
       let report = match compute_heatmap(batch, config) {
         Ok(v) => v
         Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
@@ -587,6 +620,8 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
           Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
         }
       }
+      // 复用批量实现的完整语义（top_n/min_count 校验、并列排序等）；
+      // streaming.mbt 的 ContentStatsStream 供真正的逐条流式调用方使用。
       let report = match compute_content_stats(batch, config) {
         Ok(v) => v
         Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)

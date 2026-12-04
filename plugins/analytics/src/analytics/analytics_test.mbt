@@ -168,6 +168,48 @@ fn sum_heatmap(points : Array[@v3.HeatmapPoint]) -> UInt {
   total
 }
 
+
+///|
+fn mk_record_at_time(id : String, position : UInt, send_sec : Int64?) -> @v3.DanmakuRecord {
+  let time : @v3.DanmakuTime? = Some({ position_ms: position, duration_ms: None })
+  let send_time : @protobuf.Timestamp? = match send_sec {
+    Some(sec) => Some({ seconds: sec, nanos: 0 })
+    None => None
+  }
+  {
+    id,
+    data: Some({
+      time,
+      author: None,
+      classification: None,
+      appearance: None,
+      content: Some({ body: @v3.DanmakuContent_Body::Text("t"), }),
+      send_time,
+    }),
+    content_digest: None,
+  }
+}
+
+///|
+fn mk_record_with_placement(id : String, placement : @v3.Placement?) -> @v3.DanmakuRecord {
+  let app : @v3.Appearance? = match placement {
+    Some(p) => Some({ placement: p, font: None })
+    None => None
+  }
+  {
+    id,
+    data: Some({
+      time: Some({ position_ms: 0U, duration_ms: None }),
+      author: None,
+      classification: None,
+      appearance: app,
+      content: Some({ body: @v3.DanmakuContent_Body::Text("t"), }),
+      send_time: None,
+    }),
+    content_digest: None,
+  }
+}
+
 ///|
 test "heatmap：空批次返回空 points" {
   let report = heatmap_of(batch_of([]), @v3.HeatmapConfig::default())
@@ -179,7 +221,7 @@ test "heatmap：空批次返回空 points" {
 
 ///|
 test "heatmap：空批次即使指定时长也返回空 points" {
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: None,
     video_duration_ms: Some(10000U),
     max_buckets: None,
@@ -204,7 +246,7 @@ test "heatmap：默认粒度 1 秒" {
 ///|
 test "heatmap：自定义粒度 500ms" {
   let batch = batch_of([record_at("a", 0U), record_at("b", 500U), record_at("c", 1500U)])
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: Some(500U),
     video_duration_ms: None,
     max_buckets: None,
@@ -233,7 +275,7 @@ test "heatmap：自动计算视频时长并保留末端桶" {
 ///|
 test "heatmap：手动指定视频时长" {
   let batch = batch_of([record_at("a", 1000U), record_at("b", 2000U)])
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: None,
     video_duration_ms: Some(10000U),
     max_buckets: None,
@@ -246,7 +288,7 @@ test "heatmap：手动指定视频时长" {
 ///|
 test "heatmap：超出指定时长的记录被跳过" {
   let batch = batch_of([record_at("a", 1000U), record_at("b", 2000U), record_at("c", 10000U)])
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: None,
     video_duration_ms: Some(5000U),
     max_buckets: None,
@@ -292,7 +334,7 @@ test "heatmap：只有 position=0 时仍产生一个桶" {
 
 ///|
 test "heatmap：显式 granularity=0 报错" {
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: Some(0U),
     video_duration_ms: None,
     max_buckets: None,
@@ -302,7 +344,7 @@ test "heatmap：显式 granularity=0 报错" {
 
 ///|
 test "heatmap：显式 video_duration_ms=0 报错" {
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: None,
     video_duration_ms: Some(0U),
     max_buckets: None,
@@ -313,7 +355,7 @@ test "heatmap：显式 video_duration_ms=0 报错" {
 ///|
 test "heatmap：超过 max_buckets 报错" {
   let batch = batch_of([record_at("a", 0U)])
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: Some(1U),
     video_duration_ms: Some(10U),
     max_buckets: Some(2U),
@@ -324,7 +366,7 @@ test "heatmap：超过 max_buckets 报错" {
 ///|
 test "heatmap：max_buckets 足够时正常输出" {
   let batch = batch_of([record_at("a", 0U)])
-  let config : @v3.HeatmapConfig = {
+  let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: Some(1U),
     video_duration_ms: Some(10U),
     max_buckets: Some(11U),
@@ -392,13 +434,13 @@ test "content：top_n 截断，min_count 过滤" {
     record_text("d", "b"),
     record_text("e", "c"),
   ])
-  let top1 : @v3.ContentStatsConfig = { top_n: Some(1U), min_count: None }
+  let top1 : @v3.ContentStatsConfig = { ..Default::default(), top_n: Some(1U), min_count: None }
   let report1 = stats_of(batch, top1)
   assert_eq(report1.items.length(), 1)
   assert_eq(report1.items[0].text, "b")
   assert_eq(report1.items[0].count, 2U)
 
-  let repeated : @v3.ContentStatsConfig = { top_n: None, min_count: Some(2U) }
+  let repeated : @v3.ContentStatsConfig = { ..Default::default(), top_n: None, min_count: Some(2U) }
   let report2 = stats_of(batch, repeated)
   assert_eq(report2.items.length(), 2)
   assert_eq(report2.items[0].text, "b")
@@ -467,9 +509,9 @@ test "content：无 time 的记录仍参与内容统计" {
 
 ///|
 test "content：top_n 或 min_count 显式为 0 报错" {
-  let top_zero : @v3.ContentStatsConfig = { top_n: Some(0U), min_count: None }
+  let top_zero : @v3.ContentStatsConfig = { ..Default::default(), top_n: Some(0U), min_count: None }
   assert_eq(stats_error(batch_of([]), top_zero), "INVALID_TOP_N")
-  let min_zero : @v3.ContentStatsConfig = { top_n: None, min_count: Some(0U) }
+  let min_zero : @v3.ContentStatsConfig = { ..Default::default(), top_n: None, min_count: Some(0U) }
   assert_eq(stats_error(batch_of([]), min_zero), "INVALID_MIN_COUNT")
 }
 
@@ -647,7 +689,7 @@ test "field：top_n 与 min_count 按组过滤，并列按首次出现" {
     record_meta("e", None, Some(author("bili", "a")), None),
     record_meta("f", None, Some(author("bili", "c")), None),
   ])
-  let top_two : @v3.FieldStatsConfig = { top_n: Some(2U), min_count: None }
+  let top_two : @v3.FieldStatsConfig = { ..Default::default(), top_n: Some(2U), min_count: None }
   let report = field_stats_of(batch, top_two)
   assert_eq(report.colors.length(), 2)
   assert_eq(report.colors[0].color_argb, 1U)
@@ -661,14 +703,14 @@ test "field：top_n 与 min_count 按组过滤，并列按首次出现" {
   assert_eq(report.authors[1].count, 2U)
   assert_eq(report.distinct_author_count, 3U)
 
-  let top_one : @v3.FieldStatsConfig = { top_n: Some(1U), min_count: None }
+  let top_one : @v3.FieldStatsConfig = { ..Default::default(), top_n: Some(1U), min_count: None }
   let report2 = field_stats_of(batch, top_one)
   assert_eq(report2.colors.length(), 1)
   assert_eq(report2.colors[0].color_argb, 1U)
   assert_eq(report2.placements.length(), 1)
   assert_eq(report2.placements[0].placement, @v3.Placement::PLACEMENT_TOP)
 
-  let repeated : @v3.FieldStatsConfig = { top_n: None, min_count: Some(2U) }
+  let repeated : @v3.FieldStatsConfig = { ..Default::default(), top_n: None, min_count: Some(2U) }
   let report3 = field_stats_of(batch, repeated)
   assert_eq(report3.authors.length(), 2)
   assert_eq(report3.authors[0].id, "a")
@@ -703,8 +745,67 @@ test "field：缺失外观与字体字段计数" {
 
 ///|
 test "field：top_n 或 min_count 显式为 0 报错" {
-  let top_zero : @v3.FieldStatsConfig = { top_n: Some(0U), min_count: None }
+  let top_zero : @v3.FieldStatsConfig = { ..Default::default(), top_n: Some(0U), min_count: None }
   assert_eq(field_stats_error(batch_of([]), top_zero), "INVALID_TOP_N")
-  let min_zero : @v3.FieldStatsConfig = { top_n: None, min_count: Some(0U) }
+  let min_zero : @v3.FieldStatsConfig = { ..Default::default(), top_n: None, min_count: Some(0U) }
   assert_eq(field_stats_error(batch_of([]), min_zero), "INVALID_MIN_COUNT")
+}
+
+///|
+test "filter：位置区间、send_time 区间" {
+  let records = [
+    mk_record_at_time("a", 100U, Some(1000L)),
+    mk_record_at_time("b", 200U, Some(2000L)),
+    mk_record_at_time("c", 300U, None),
+  ]
+  let filter : @v3.StatsFilter = {
+    min_position_ms: Some(150U),
+    max_position_ms: Some(250U),
+    min_send_time_sec: Some(1000L),
+    max_send_time_sec: Some(2000L),
+    placements: [],
+  }
+  let (kept, dropped) = filter_records(records, filter)
+  assert_eq(kept.length(), 1)
+  assert_eq(kept[0].id, "b")
+  assert_eq(dropped, 2U)
+}
+
+///|
+test "filter：Placement 集合与非法配置" {
+  let rec = mk_record_with_placement("top", Some(@v3.Placement::PLACEMENT_TOP))
+  let only_scroll : @v3.StatsFilter = { ..Default::default(), placements: [@v3.Placement::PLACEMENT_SCROLL_RTL] }
+  let (kept, _) = filter_records([rec], only_scroll)
+  assert_eq(kept.length(), 0)
+  let bad : @v3.StatsFilter = { ..Default::default(), min_position_ms: Some(10U), max_position_ms: Some(5U) }
+  assert_eq(validate_filter(bad), Err("INVALID_FILTER"))
+  let unspecified : @v3.StatsFilter = { ..Default::default(), placements: [@v3.Placement::PLACEMENT_UNSPECIFIED] }
+  assert_eq(validate_filter(unspecified), Err("INVALID_FILTER"))
+}
+
+///|
+test "流式：过滤与批量一致" {
+  let records = [
+    mk_record_at_time("a", 100U, Some(1000L)),
+    mk_record_at_time("b", 200U, Some(2000L)),
+    mk_record_at_time("c", 300U, Some(3000L)),
+  ]
+  let filter : @v3.StatsFilter = {
+    ..Default::default(),
+    min_position_ms: Some(200U),
+    max_position_ms: Some(200U),
+  }
+  let config : @v3.HeatmapConfig = {
+    ..Default::default(),
+    granularity_ms: Some(100U),
+    video_duration_ms: Some(400U),
+    filter: Some(filter),
+  }
+  let batch_report = heatmap_of(batch_of(records), config)
+  let stream = HeatmapStream::new(100U, 400U, 100U, filter=filter).unwrap()
+  for r in records { stream.consume(r) }
+  let stream_report = stream.finish()
+  assert_eq(stream_report.counted_count, batch_report.counted_count)
+  assert_eq(stream_report.filtered_out_count, 2U)
+  assert_eq(sum_heatmap(stream_report.points), sum_heatmap(batch_report.points))
 }

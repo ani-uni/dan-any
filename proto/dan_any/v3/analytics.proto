@@ -5,10 +5,20 @@ package dan_any.v3;
 import "dan_any/v3/appearance.proto";
 import "dan_any/v3/danmaku.proto";
 
+// 统计插件统一输入过滤：时间段、视频位置、弹幕类型。
+message StatsFilter {
+  optional uint32 min_position_ms = 1;
+  optional uint32 max_position_ms = 2;
+  optional int64 min_send_time_sec = 3;
+  optional int64 max_send_time_sec = 4;
+  repeated Placement placements = 5;
+}
+
 message HeatmapConfig {
   optional uint32 granularity_ms = 1;
   optional uint32 video_duration_ms = 2;
   optional uint32 max_buckets = 3;
+  StatsFilter filter = 4;
 }
 
 message HeatmapPoint {
@@ -26,11 +36,13 @@ message HeatmapReport {
   uint32 video_duration_ms = 7;
   string algorithm_id = 8;
   string algorithm_version = 9;
+  uint32 filtered_out_count = 10;
 }
 
 message ContentStatsConfig {
   optional uint32 top_n = 1;
   optional uint32 min_count = 2;
+  StatsFilter filter = 3;
 }
 
 message ContentCount {
@@ -50,11 +62,13 @@ message ContentStatsReport {
   uint32 min_count = 9;
   string algorithm_id = 10;
   string algorithm_version = 11;
+  uint32 filtered_out_count = 12;
 }
 
 message FieldStatsConfig {
   optional uint32 top_n = 1;
   optional uint32 min_count = 2;
+  StatsFilter filter = 3;
 }
 
 message PlacementCount {
@@ -112,4 +126,31 @@ message FieldStatsReport {
   uint32 min_count = 21;
   string algorithm_id = 22;
   string algorithm_version = 23;
+  uint32 filtered_out_count = 24;
+}
+
+message DailyHeatmapConfig {
+  optional string start_date = 1;
+  optional string end_date = 2;
+  StatsFilter filter = 3;
+}
+
+message DailyCount {
+  string date = 1;
+  uint32 count = 2;
+}
+
+message DailyHeatmapReport {
+  repeated DailyCount days = 1;
+  uint32 input_count = 2;
+  uint32 filtered_out_count = 3;
+  uint32 counted_count = 4;
+  uint32 skipped_no_send_time_count = 5;
+  uint32 skipped_invalid_send_time_count = 6;
+  uint32 skipped_out_of_range_date_count = 7;
+  string timezone_id = 8;
+  string start_date = 9;
+  string end_date = 10;
+  string algorithm_id = 11;
+  string algorithm_version = 12;
 }

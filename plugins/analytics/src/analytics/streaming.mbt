@@ -1,0 +1,171 @@
+// analytics 流式累加器：逐条弹幕更新统计状态，结束时生成报告。
+// 内存 O(bucket 数 + distinct 词数)，与输入记录数无关（统计结果本身除外）。
+
+///| 热力图流式累加器：调用方必须提供 duration（批量版会预扫描 max_position）。
+///| max_position 仅作记账，不用于推断 duration。
+pub struct HeatmapStream {
+  granularity : UInt
+  duration : UInt
+  max_buckets : UInt
+  buckets : Array[UInt]
+  mut input_count : UInt
+  mut counted : UInt
+  mut missing_time : UInt
+  mut out_of_range : UInt
+  mut max_position : UInt
+  filter : @v3.StatsFilter
+  mut filtered_out : UInt
+}
+
+pub fn HeatmapStream::new(
+  granularity : UInt,
+  duration : UInt,
+  max_buckets : UInt,
+  filter~ : @v3.StatsFilter = Default::default(),
+) -> Result[Self, String] {
+  let n64 = duration.to_uint64() / granularity.to_uint64() + 1UL
+  if n64 > max_buckets.to_uint64() {
+    return Err("TOO_MANY_BUCKETS")
+  }
+  let n = n64.to_int()
+  Ok({ granularity, duration, max_buckets, buckets: Array::make(n, 0U), input_count: 0U, counted: 0U, missing_time: 0U, out_of_range: 0U, max_position: 0U, filter, filtered_out: 0U })
+}
+
+pub fn HeatmapStream::consume(self : HeatmapStream, record : @v3.DanmakuRecord) -> Unit {
+  if !passes_filter(record, self.filter) {
+    self.filtered_out += 1U
+    return
+  }
+  self.input_count += 1U
+  match record.data {
+    Some(data) =>
+      match data.time {
+        Some(time) => {
+          if time.position_ms > self.max_position {
+            self.max_position = time.position_ms
+          }
+          if time.position_ms > self.duration {
+            self.out_of_range += 1U
+          } else {
+            let idx = (time.position_ms / self.granularity).reinterpret_as_int()
+            if idx < self.buckets.length() {
+              self.buckets[idx] += 1U
+              self.counted += 1U
+            } else {
+              self.out_of_range += 1U
+            }
+          }
+        }
+        None => self.missing_time += 1U
+      }
+    None => self.missing_time += 1U
+  }
+}
+
+pub fn HeatmapStream::finish(self : HeatmapStream) -> @v3.HeatmapReport {
+  let points : Array[@v3.HeatmapPoint] = []
+  for i in 0..<self.buckets.length() {
+    points.push({ time_ms: (i.to_uint64() * self.granularity.to_uint64()).to_uint(), count: self.buckets[i] })
+  }
+  {
+    points,
+    input_count: self.input_count,
+    counted_count: self.counted,
+    skipped_missing_time_count: self.missing_time,
+    skipped_out_of_range_count: self.out_of_range,
+    granularity_ms: self.granularity,
+    video_duration_ms: self.duration,
+    algorithm_id: HEATMAP_ALGO_ID,
+    algorithm_version: HEATMAP_ALGO_VERSION,
+    filtered_out_count: self.filtered_out,
+  }
+}
+
+///| 内容统计流式累加器：O(distinct 文本数)。
+pub struct ContentStatsStream {
+  top_n : UInt
+  min_count : UInt
+  counts : Map[String, UInt]
+  order : Array[String]
+  mut input_count : UInt
+  mut counted : UInt
+  mut missing_content : UInt
+  mut non_text : UInt
+  mut empty_text : UInt
+  filter : @v3.StatsFilter
+  mut filtered_out : UInt
+}
+
+pub fn ContentStatsStream::new(
+  top_n : UInt,
+  min_count : UInt,
+  filter~ : @v3.StatsFilter = Default::default(),
+) -> Self {
+  { top_n, min_count, counts: Map([]), order: [], input_count: 0U, counted: 0U, missing_content: 0U, non_text: 0U, empty_text: 0U, filter, filtered_out: 0U }
+}
+
+pub fn ContentStatsStream::consume(self : ContentStatsStream, record : @v3.DanmakuRecord) -> Unit {
+  if !passes_filter(record, self.filter) {
+    self.filtered_out += 1U
+    return
+  }
+  self.input_count += 1U
+  match record.data {
+    Some(data) =>
+      match data.content {
+        Some(content) =>
+          match content.body {
+            @v3.DanmakuContent_Body::Text(text) => {
+              if text.is_empty() {
+                self.empty_text += 1U
+              } else {
+                self.counted += 1U
+                match self.counts.get(text) {
+                  Some(c) => self.counts[text] = c + 1U
+                  None => {
+                    self.counts[text] = 1U
+                    self.order.push(text)
+                  }
+                }
+              }
+            }
+            _ => self.non_text += 1U
+          }
+        None => self.missing_content += 1U
+      }
+    None => self.missing_content += 1U
+  }
+}
+
+pub fn ContentStatsStream::finish(self : ContentStatsStream) -> @v3.ContentStatsReport {
+  // 与批量版采用同样的 top_items 语义：按 count 降序、并列按首次出现。
+  let items : Array[(String, UInt)] = []
+  for text in self.order {
+    match self.counts.get(text) {
+      Some(c) => if c >= self.min_count { items.push((text, c)) }
+      None => ()
+    }
+  }
+  items.sort_by(fn(a, b) {
+    if a.1 > b.1 { -1 } else if a.1 < b.1 { 1 } else { 0 } // 稳定排序保留首次出现顺序
+  })
+  let out : Array[@v3.ContentCount] = []
+  let n = if items.length() < self.top_n.reinterpret_as_int() { items.length() } else { self.top_n.reinterpret_as_int() }
+  for i in 0..<n {
+    out.push({ text: items[i].0, count: items[i].1 })
+  }
+  {
+    items: out,
+    input_count: self.input_count,
+    counted_count: self.counted,
+    skipped_missing_content_count: self.missing_content,
+    skipped_non_text_count: self.non_text,
+    skipped_empty_count: self.empty_text,
+    distinct_content_count: self.counts.length().reinterpret_as_uint(),
+    top_n: self.top_n,
+    min_count: self.min_count,
+    algorithm_id: CONTENT_STATS_ALGO_ID,
+    algorithm_version: CONTENT_STATS_ALGO_VERSION,
+    filtered_out_count: self.filtered_out,
+  }
+}
