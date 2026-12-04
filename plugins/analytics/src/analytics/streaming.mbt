@@ -169,3 +169,158 @@ pub fn ContentStatsStream::finish(self : ContentStatsStream) -> @v3.ContentStats
     filtered_out_count: self.filtered_out,
   }
 }
+
+///| 每日热力流式累加器：逐条记录按 send_time 的本地日累加。
+///| 采用与批量版相同的 env 时区解析、过滤和密集输出语义。
+pub struct DailyHeatmapStream {
+  zone : @time.Zone
+  zone_id : String
+  filter : @v3.StatsFilter
+  counts : Map[Int64, UInt]
+  mut input_count : UInt
+  mut filtered_out : UInt
+  mut counted : UInt
+  mut missing_send_time : UInt
+  mut invalid_send_time : UInt
+  out_of_range : UInt
+}
+
+pub fn DailyHeatmapStream::new(filter~ : @v3.StatsFilter = Default::default()) -> Self {
+  let (zone, zone_id) = resolve_zone()
+  {
+    zone,
+    zone_id,
+    filter,
+    counts: Map([]),
+    input_count: 0U,
+    filtered_out: 0U,
+    counted: 0U,
+    missing_send_time: 0U,
+    invalid_send_time: 0U,
+    out_of_range: 0U,
+  }
+}
+
+pub fn DailyHeatmapStream::consume(self : DailyHeatmapStream, record : @v3.DanmakuRecord) -> Unit {
+  self.input_count += 1U
+  if !passes_filter(record, self.filter) {
+    self.filtered_out += 1U
+    return
+  }
+  let no_time = match record.data {
+    Some(data) => data.send_time == None
+    None => true
+  }
+  if no_time {
+    self.missing_send_time += 1U
+    return
+  }
+  match record_day(record, self.zone) {
+    Some(day) => {
+      match self.counts.get(day) {
+        Some(c) => self.counts[day] = c + 1U
+        None => self.counts[day] = 1U
+      }
+      self.counted += 1U
+    }
+    None => self.invalid_send_time += 1U
+  }
+}
+
+///| finish：按显式日期范围或有效记录范围输出密集 days[]。
+pub fn DailyHeatmapStream::finish(
+  self : DailyHeatmapStream,
+  start_date~ : String? = None,
+  end_date~ : String? = None,
+) -> Result[@v3.DailyHeatmapReport, String] {
+  let explicit_start = match start_date {
+    Some(s) => match parse_day(s) {
+      Some(day) => Some(day)
+      None => return Err("INVALID_DATE")
+    }
+    None => None
+  }
+  let explicit_end = match end_date {
+    Some(s) => match parse_day(s) {
+      Some(day) => Some(day)
+      None => return Err("INVALID_DATE")
+    }
+    None => None
+  }
+  let mut min_day : Int64? = None
+  let mut max_day : Int64? = None
+  for (day, _) in self.counts {
+    min_day = match min_day {
+      Some(v) => Some(if day < v { day } else { v })
+      None => Some(day)
+    }
+    max_day = match max_day {
+      Some(v) => Some(if day > v { day } else { v })
+      None => Some(day)
+    }
+  }
+  let start_day = match explicit_start {
+    Some(v) => v
+    None => match min_day {
+      Some(v) => v
+      None => return Ok({
+        days: [],
+        input_count: self.input_count,
+        filtered_out_count: self.filtered_out,
+        counted_count: 0U,
+        skipped_no_send_time_count: self.missing_send_time,
+        skipped_invalid_send_time_count: self.invalid_send_time,
+        skipped_out_of_range_date_count: 0U,
+        timezone_id: self.zone_id,
+        start_date: "",
+        end_date: "",
+        algorithm_id: DAILY_ALGO_ID,
+        algorithm_version: DAILY_ALGO_VERSION,
+      })
+    }
+  }
+  let end_day = match explicit_end {
+    Some(v) => v
+    None => match max_day {
+      Some(v) => v
+      None => start_day
+    }
+  }
+  if end_day < start_day {
+    return Err("INVALID_DATE_RANGE")
+  }
+  let days : Array[@v3.DailyCount] = []
+  let mut counted = 0U
+  let mut out_of_range = 0U
+  let total = end_day - start_day + 1L
+  let mut i = 0L
+  while i < total {
+    let day = start_day + i
+    let count = match self.counts.get(day) {
+      Some(v) => v
+      None => 0U
+    }
+    days.push({ date: day_string(day), count })
+    counted += count
+    i += 1L
+  }
+  for (day, count) in self.counts {
+    if day < start_day || day > end_day {
+      out_of_range += count
+    }
+  }
+  Ok({
+    days,
+    input_count: self.input_count,
+    filtered_out_count: self.filtered_out,
+    counted_count: counted,
+    skipped_no_send_time_count: self.missing_send_time,
+    skipped_invalid_send_time_count: self.invalid_send_time,
+    skipped_out_of_range_date_count: out_of_range,
+    timezone_id: self.zone_id,
+    start_date: day_string(start_day),
+    end_date: day_string(end_day),
+    algorithm_id: DAILY_ALGO_ID,
+    algorithm_version: DAILY_ALGO_VERSION,
+  })
+}

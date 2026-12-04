@@ -1,6 +1,6 @@
 # analytics plugin
 
-时间轴热力图与弹幕内容计数：纯函数、无网络/副作用，不修改 `ImportBatch`。
+时间轴热力图、每日弹幕热力与弹幕内容计数：纯函数、无网络/副作用，不修改 `ImportBatch`。
 
 API：
 
@@ -8,6 +8,15 @@ API：
 - `find_peak(points) -> HeatmapPoint?`
 - `compute_content_stats(batch, ContentStatsConfig) -> Result[ContentStatsReport, String]`
 - `compute_field_stats(batch, FieldStatsConfig) -> Result[FieldStatsReport, String]`
+- `compute_daily_heatmap(batch, DailyHeatmapConfig) -> Result[DailyHeatmapReport, String]`
+
+## 统一输入过滤
+
+`StatsFilter` 对所有统计方法与流式累加器生效：位置毫秒闭区间、发送墙钟秒闭区间、
+`Placement` 集合（空=不过滤，含 UNSPECIFIED 为非法配置）。缺字段的记录在对应范围
+未指定时通过、指定时被排除。各 Config 的 `filter` 字段为可空 proto message，空等价
+于空过滤；非法配置返回 `INVALID_FILTER`。报告的 `filtered_out_count` 为被排除条数，
+`input_count` 是过滤前记录数。
 
 ## 热力图
 
@@ -77,3 +86,28 @@ API：
 | `distinct_*_count` | 过滤/截断前的各组不同值数量 |
 | `top_n` / `min_count` | 实际使用的参数 |
 | `algorithm_id` / `algorithm_version` | `dan_any.plugin.analytics.field-stats` / `1` |
+
+## 每日弹幕热力
+
+按 `Danmaku.send_time`（发送墙钟）归入本地日历日，输出 GitHub 贡献格子图所需的密集
+`days[]`：统计范围内每天一条（含 `count=0`），不设条数上限。播放位置 `position_ms`
+不参与归日；`send_time` 缺失的记录不参与统计，计入 `skipped_no_send_time_count`。
+
+| 配置字段 | 缺省 | 含义 |
+|---|---|---|
+| `start_date` / `end_date` | 有效记录的最小/最大本地日期 | `YYYY-MM-DD` 闭区间；非法返回 `INVALID_DATE`，起止倒置返回 `INVALID_DATE_RANGE` |
+| `filter` | 空 | `StatsFilter`，见「统一输入过滤」 |
+
+| 报告字段 | 含义 |
+|---|---|
+| `days` | 每天一条 `date` + `count`（含零、无上限） |
+| `input_count` / `filtered_out_count` | 过滤前记录数 / 被过滤排除条数 |
+| `counted_count` | 成功归日且落在显式日期范围内的记录数 |
+| `skipped_no_send_time_count` / `skipped_invalid_send_time_count` / `skipped_out_of_range_date_count` | 缺发送时间 / 时间戳无法解析 / 归日后超出显式范围 |
+| `timezone_id` / `start_date` / `end_date` | 实际使用的时区标识与实际日期范围 |
+| `algorithm_id` / `algorithm_version` | `dan_any.plugin.analytics.daily-heatmap` / `1` |
+
+日界时区由宿主注入的 env 决定，优先级：`TZIF_BYTES`（+`TZIF_ID`）→ `TZ_OFFSET_SECONDS`
+（+`TZ` 作为标识）→ 宿主本地时区（native/JS）→ UTC。固定偏移不反映历史夏令时；
+需要精确本地日历日请提供 TZif 字节。JS/WASM 客户端构造时自动注入 `TZ` 与
+`TZ_OFFSET_SECONDS`，调用方也可 `setEnv` 覆盖。插件 method 名 `daily_heatmap`。

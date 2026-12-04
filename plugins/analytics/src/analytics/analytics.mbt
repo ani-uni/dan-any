@@ -578,6 +578,10 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 ///| 空 batch / 无点返回空 report。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   @progress.set_current_name("\{req.plugin_id}:\{req.method_}")
+  // env 随请求传递：JS 下插件子路径与主核心是独立 MoonBit 模块实例，各自持有 env store。
+  for entry in req.env_entries {
+    @env.set_env(entry.key, entry.value)
+  }
   let batch_res : Result[@v3.ImportBatch, Error] = decode_message(req.batch)
   let batch = match batch_res {
     Ok(v) => v
@@ -679,6 +683,30 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         None => @v3.HeatmapPoint::{ time_ms: 0U, count: 0U }
       }
       let bytes = match encode_message(peak) {
+        Some(v) => v
+        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+      }
+      @v3.PluginResponse::{
+        ..Default::default(),
+        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        report: bytes,
+      }
+    }
+    "daily_heatmap" => {
+      let config : @v3.DailyHeatmapConfig = if req.config.length() == 0 {
+        Default::default()
+      } else {
+        let r : Result[@v3.DailyHeatmapConfig, Error] = decode_message(req.config)
+        match r {
+          Ok(v) => v
+          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+        }
+      }
+      let report = match compute_daily_heatmap(batch, config) {
+        Ok(v) => v
+        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+      }
+      let bytes = match encode_message(report) {
         Some(v) => v
         None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
       }

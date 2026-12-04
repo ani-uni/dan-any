@@ -178,6 +178,7 @@ export function createDanAnyClient(
   const transportList = Array.isArray(transports) ? transports : [transports];
   const transport = transportList[0];
   const pluginModules = new Map<string, ComponentModule>();
+  let envSnapshot: EnvEntryInit[] = [];
   const client: DanAnyClient = {
     abiVersion() {
       return transport.abiVersion();
@@ -313,6 +314,7 @@ export function createDanAnyClient(
           batch: pluginPayloadBytes(batch, "batch"),
           createdAtMs: options?.createdAtMs ?? 0n,
           wantProgress: !!options?.onProgress,
+          envEntries: envSnapshot.map(encodeEnvEntry),
         }),
       );
       const request = toBinary(
@@ -519,6 +521,7 @@ export function createDanAnyClient(
       transport.registerComponent(id, (payload) => module.component_call!(payload));
     },
     setEnv(entries) {
+      envSnapshot = [...entries];
       const request = toBinary(RequestSchema, create(RequestSchema, {
         op: Op.ENV_SET,
         envEntries: entries.map(encodeEnvEntry),

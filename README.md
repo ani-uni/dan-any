@@ -14,7 +14,7 @@
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
 - **插件统一 API**：所有插件共用 `PluginRequest/PluginResponse` envelope；函数式（子路径直接调用 `pluginCall`）与 client 式（`registerPluginModule` 后 `client.plugin`）双通道。`plugins/all` 一次汇总全部内置插件组件。
 - **Curation 插件**：跨来源 ID 匹配与时间轴对齐建议（`plugins/curation`）；不做合并/过滤/去重。
-- **Analytics 插件**：时间轴热力图与弹幕内容计数（`plugins/analytics`）。
+- **Analytics 插件**：时间轴热力图、每日弹幕热力与弹幕内容统计（`plugins/analytics`）。
 - **Ad-offset 插件**：renren 等源的前置广告时长补偿（负时间丢弃并出报告，`plugins/ad-offset`）。
 - **Detaolu 插件**：过滤、去重、合并、相似度（`run`/`strict_deduplicate`/`dedupe`/`merge`/`similar` method）。
 - **Federation-dedupe 插件**：danuni 联邦实例间按摘要避免重复缓存外部来源弹幕（`plugins/federation-dedupe`）。

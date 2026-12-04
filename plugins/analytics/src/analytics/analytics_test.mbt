@@ -809,3 +809,100 @@ test "流式：过滤与批量一致" {
   assert_eq(stream_report.filtered_out_count, 2U)
   assert_eq(sum_heatmap(stream_report.points), sum_heatmap(batch_report.points))
 }
+
+///|
+fn daily_of(batch : @v3.ImportBatch, config : @v3.DailyHeatmapConfig) -> @v3.DailyHeatmapReport {
+  match compute_daily_heatmap(batch, config) {
+    Ok(report) => report
+    Err(e) => abort("unexpected daily error: \{e}")
+  }
+}
+
+///|
+fn daily_error(batch : @v3.ImportBatch, config : @v3.DailyHeatmapConfig) -> String {
+  match compute_daily_heatmap(batch, config) {
+    Ok(_) => abort("expected daily error")
+    Err(e) => e
+  }
+}
+
+///|
+test "daily：本地时区日界、密集零天、缺 send_time 计数" {
+  @env.set_env_string("TZ_OFFSET_SECONDS", "28800")
+  @env.set_env_string("TZ", "UTC+08:00")
+  let records = [
+    mk_record_at_time("a", 0U, Some(1704069000L)), // 2024-01-01T00:30Z → 2024-01-01 +08
+    mk_record_at_time("b", 0U, Some(1704240000L)), // 2024-01-03T04:00Z → 2024-01-03 +08
+    mk_record_at_time("c", 0U, None),
+  ]
+  let report = daily_of(batch_of(records), {
+    ..Default::default(),
+    start_date: Some("2024-01-01"),
+    end_date: Some("2024-01-03"),
+  })
+  assert_eq(report.days.length(), 3)
+  assert_eq(report.days[0].date, "2024-01-01")
+  assert_eq(report.days[0].count, 1U)
+  assert_eq(report.days[1].count, 0U)
+  assert_eq(report.days[2].count, 1U)
+  assert_eq(report.skipped_no_send_time_count, 1U)
+  assert_eq(report.timezone_id, "UTC+08:00")
+  assert_eq(report.counted_count, 2U)
+  @env.clear_env()
+}
+
+///|
+test "daily：无有效记录返回空 days；非法日期与倒置范围报错" {
+  @env.clear_env()
+  let empty = daily_of(batch_of([]), Default::default())
+  assert_eq(empty.days.length(), 0)
+  assert_eq(daily_error(batch_of([]), { ..Default::default(), start_date: Some("bad") }), "INVALID_DATE")
+  assert_eq(daily_error(batch_of([]), {
+    ..Default::default(),
+    start_date: Some("2024-01-03"),
+    end_date: Some("2024-01-01"),
+  }), "INVALID_DATE_RANGE")
+}
+
+///|
+test "daily：自动范围与密集跨度无上限" {
+  @env.set_env_string("TZ_OFFSET_SECONDS", "0")
+  @env.set_env_string("TZ", "UTC")
+  let records = [
+    mk_record_at_time("a", 0U, Some(1704067200L)), // 2024-01-01
+    mk_record_at_time("b", 0U, Some(1735689600L)), // 2025-01-01
+  ]
+  let report = daily_of(batch_of(records), Default::default())
+  assert_eq(report.days.length(), 367)
+  assert_eq(report.days[0].date, "2024-01-01")
+  assert_eq(report.days[366].date, "2025-01-01")
+  @env.clear_env()
+}
+
+///|
+test "daily 流式与批量一致" {
+  @env.set_env_string("TZ_OFFSET_SECONDS", "0")
+  @env.set_env_string("TZ", "UTC")
+  let records = [
+    mk_record_at_time("a", 0U, Some(1704067200L)),
+    mk_record_at_time("b", 0U, Some(1704153600L)),
+    mk_record_at_time("c", 0U, None),
+  ]
+  let batch = batch_of(records)
+  let config : @v3.DailyHeatmapConfig = {
+    ..Default::default(),
+    start_date: Some("2024-01-01"),
+    end_date: Some("2024-01-02"),
+  }
+  let expected = daily_of(batch, config)
+  let stream = DailyHeatmapStream::new()
+  for r in records { stream.consume(r) }
+  let actual = stream.finish(start_date=Some("2024-01-01"), end_date=Some("2024-01-02")).unwrap()
+  assert_eq(actual.days.length(), expected.days.length())
+  assert_eq(actual.counted_count, expected.counted_count)
+  assert_eq(actual.skipped_no_send_time_count, expected.skipped_no_send_time_count)
+  assert_eq(actual.timezone_id, expected.timezone_id)
+  assert_eq(actual.days[0].count, expected.days[0].count)
+  assert_eq(actual.days[1].count, expected.days[1].count)
+  @env.clear_env()
+}

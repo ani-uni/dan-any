@@ -33,6 +33,7 @@ PLUGIN_METHODS = {
         "content_stats": ("ContentStatsConfig", "ContentStatsReport", "analytics"),
         "field_stats": ("FieldStatsConfig", "FieldStatsReport", "analytics"),
         "find_peak": ("HeatmapConfig", "HeatmapPoint", "analytics"),
+        "daily_heatmap": ("DailyHeatmapConfig", "DailyHeatmapReport", "analytics"),
     },
     "dan_any.plugin.federation-dedupe": {"dedupe": ("FederationDedupeConfig", "FederationDedupeReport", "federation_dedupe")},
 }
@@ -142,7 +143,13 @@ export {{ PluginStatus, type PluginResponse }} from "{up}../npm-shared/src/gen/d
 
 const pluginModule = mb as typeof mb & {{
   component_call?: (bytes: Uint8Array) => Uint8Array;
+  set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
 }};
+
+/** 设置真实增量进度回调（计算过程中同步调用）。 */
+export function setProgressCallback(cb: (p: {{ processed: number; total: number }}) => void): void {{
+  pluginModule.set_progress_callback?.((processed, total) => cb({{ processed, total }}));
+}}
 
 export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
 
@@ -216,6 +223,7 @@ export const PLUGIN_METHODS: Record<string, {{ config: string; report: string; p
 /** 作为 ComponentModule 传给主入口 DanAnyClient.registerPluginModule（client 式通道）。 */
 export const component: ComponentModule = {{
   component_call: (bytes) => runPlugin(bytes),
+  set_progress_callback: (cb) => pluginModule.set_progress_callback?.(cb),
 }};
 '''
 

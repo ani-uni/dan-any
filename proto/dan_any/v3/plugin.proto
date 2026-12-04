@@ -12,6 +12,14 @@ message PluginRequest {
   bytes batch = 3;            // ImportBatch / CurationInput 等输入，按插件约定
   bytes config = 4;           // 插件自己的 Config proto 编码，空 = 默认配置
   uint64 created_at_ms = 5;   // 派生记录 ID 的时间种子（可选）
+  bool want_progress = 6;     // 请求按记录数上报进度（插件支持时）
+  // 宿主 env 快照：跨 JS 模块实例传递，插件入口在调用前写入本地 env store。
+  repeated PluginEnvEntry env_entries = 7;
+}
+
+message PluginEnvEntry {
+  string key = 1;
+  bytes value = 2;
 }
 
 // 插件调用响应。
@@ -20,6 +28,8 @@ message PluginResponse {
   bytes batch = 2;            // 结果 ImportBatch（无输出时为空）
   bytes report = 3;           // 插件自己的 Report proto 编码
   string error = 4;           // 错误说明
+  uint32 progress_processed = 5; // 已处理记录数（插件支持时）
+  uint32 progress_total = 6;    // 总记录数
 }
 
 // 插件状态码。与 ABI Response.status 独立（envelope 内部）。
