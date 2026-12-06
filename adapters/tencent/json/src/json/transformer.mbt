@@ -122,10 +122,20 @@ fn ext_int(m : Map[String, @jsonlib.Json], key : String) -> Int? {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct TencentJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn TencentJsonExportSession::new(t : TencentJsonTransformer, batch : @v3.ImportBatch) -> TencentJsonExportSession raise {
+  TencentJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batch : @v3.ImportBatch) -> TencentJsonExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -140,7 +150,38 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
   }
   let mut media_id = ""
   let items : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（根级 dan_any，结构化）----
+  let info = @sem.client_info(
+    TENCENT_JSON_TRANSFORMER_ID,
+    TENCENT_JSON_ADAPTER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root = @json_ext.jobj([
+    ("barrage_list", @jsonlib.Json::array(items)),
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+  ])
+  utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -428,7 +469,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.TencentEmbedMode::Embed =>
           Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
         @sem.TencentEmbedMode::Lossy =>
@@ -440,23 +481,32 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn expo
       None => ()
     }
     items.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化）----
-  let info = @sem.client_info(
-    TENCENT_JSON_TRANSFORMER_ID,
-    TENCENT_JSON_ADAPTER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
-    ("barrage_list", @jsonlib.Json::array(items)),
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-  ])
-  utf8(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn TencentJsonExportSession::step(
+  self : TencentJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = TencentJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 扩展对象里取数字（缺省 dflt）

@@ -95,12 +95,38 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
 ### npm 产物
 
 - JS：`@dan-uni/dan-any`（vite-plus 打包，TS 友好对象 API）。
-- WASM：`@ani-uni/dan-any`（同一 API，初始化异步）。
+- WASM：`@ani-uni/dan-any`（同一 API，初始化异步）。组件都在 `full` 组合包里：ABI 分发 +
+  全部组件薄包装链成一个模块，对外仍是 7 个标量 ABI，由 `scripts/generate-exports.py` 一并生成，
+  `scripts/build-wasm.sh` 构建到 `bindings/wasm/moonbit-dist/full/`（wasm-gc 与线性内存各一个文件）。
 - 两者都以干净路径导出子包：`./core/<name>`、`./adapters/<platform>/<format>`、
-  `./plugins/<name>`、`./adapters/all`（显式注册表，主入口不自动加载）、`./gen/*`。
-- 子包清单 `scripts/exports-manifest.tsv`；薄包装由 `scripts/generate-exports.py` 生成，
-  构建 `scripts/build-exports.sh`，一致性检查 `scripts/check-exports.sh`。
-- MoonBit 产物先构建到 `bindings/{js,wasm}/moonbit-dist/`，`vp pack` 输出 `dist/`。
+  `./plugins/<name>`、`./plugins/all`、`./adapters/all`（显式注册表，主入口不自动加载）、`./gen/*`。
+- 子包清单 `scripts/exports-manifest.tsv`；薄包装由 `scripts/generate-exports.py`、子路径 TS 入口由
+  `scripts/generate-export-ts.py` 生成（`plugins/all` 不在清单里，按清单中的插件行生成），
+  构建 `scripts/build-exports.sh`（只有 JS 目标，WASM 包没有逐包产物），一致性检查
+  `scripts/check-exports.sh`。
+- MoonBit JS 产物先构建到 `bindings/js/moonbit-dist/`，`vp pack` 输出 `dist/`。
+- `scripts/build-js.sh` 还会产出整程序 `bindings/js/.split/all.js`（main + 全部组件包装链成一份），
+  只供 `bindings/js/scripts/split-runtime/` 的切分原型分析用，不进 npm 包。注意它先 `rm -rf`
+  `bindings/js/moonbit-dist/`，单独跑之后要补 `./scripts/build-exports.sh` 才有子路径产物。
+- detect 的进度有两个生产者：核心 `detect_candidates`（CLI 与直接用 core 的路径，逐适配器写 DETECT 状态）
+  与客户端 `detect` 编排（JS/WASM 绑定，逐适配器调用 `<id>:detect` 并发布 processed/total + componentId）。
+  适配器必须实现真实的 `detect`（结构判定），不得在 detect 内部用试导入伪装；只有 detect 组件缺失时，
+  上层调用方（客户端编排）才回退到试导入。
+- 适配器/插件包的 `warnings` 关闭 `unused_error_type`：分片会话（`ExportSession` / `PluginSession`）统一声明
+  `raise` 以便生成包装层一致地 `try` 调用，个别实现的错误分支为空时会提示「未使用」。`core/.../progress`
+  关闭 `unused_package`：`@env` 只在 native/js 的时钟文件里使用（wasm 目标零导入）。
+- 进度统一为 `proto/dan_any/abi/v1/progress.proto`（操作 / 阶段 / 处理流程 / 计数 / 身份）。
+  MoonBit 侧只有 `core/dan-any-core/src/progress` 一份状态；JS 回调与 WASM 快照是同一状态的视图。
+  ABI 用 `Request.want_progress` 控制是否在响应里带 `progress_state`（裸 ABI 默认不带，逐字节比较不受影响）；
+  长调用分片用 `job_budget_units` + `OP_JOB_STEP` / `OP_JOB_ABORT`，可分片组件提供
+  `<Transformer>ExportSession`（`step(budget) -> ExportStep`），插件用 `<Stem>PluginSession`
+  （`new(PluginRequest)` + `step(budget) -> ExportStep`，Done 的字节是编码后的 PluginResponse），
+  由生成器从 `.mbti` 自动发现并导出 `component_export_job/step/abort` 或
+  `component_call_job/step/abort`。没有会话的组件保持单次调用，只报边界快照。
+- WASM 包里 `.wasm` 的路径只出现在 `bindings/wasm/src/ts/full-loader.ts` 的
+  `new URL("<字面量>", import.meta.url)` 中，相对 `dist/` 根目录；字面量必须保持内联写法
+  （打包器据此识别资源），含字面量的模块必须留在 `dist/` 根下。`interop/wasm-source.test.ts`
+  的路径守护断言这两点。
 
 ## 文档规范
 

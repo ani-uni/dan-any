@@ -5,6 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 chmod +x scripts/protoc-gen-mbt.sh
+rm -rf generated
 mkdir -p generated
 
 protoc \

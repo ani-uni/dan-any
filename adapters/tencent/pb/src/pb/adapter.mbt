@@ -552,3 +552,10 @@ fn pb_import_native(
 pub impl @adapter_api.StreamParsable for TencentPbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+
+///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
+pub fn TencentPbAdapter::streaming(self : TencentPbAdapter) -> @import_contract.StreamingAdapter {
+  ignore(self)
+  @import_contract.pb_streaming([1U])
+}

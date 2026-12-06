@@ -239,10 +239,20 @@ fn is_native_tucao(o : @v3.OriginRecord) -> Bool {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct TucaoXmlExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn TucaoXmlExportSession::new(t : TucaoXmlTransformer, batch : @v3.ImportBatch) -> TucaoXmlExportSession raise {
+  TucaoXmlExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v3.ImportBatch) -> TucaoXmlExportSession raise {
+
   // record → origin 索引（取第一条链接）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -259,7 +269,46 @@ pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_
   }
   let rows : Array[ExportRow] = []
   let mut media_id = ""
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 写出（手工拼装：与站点响应的字节布局一致）----
+  let info = @sem.client_info(
+    TUCAO_XML_TRANSFORMER_ID,
+    XML_ADAPTER_VERSION,
+    media_id,
+  )
+  let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>" +
+    client_tag_xml(info)
+  if rows.length() > 0 {
+    let lines : Array[String] = []
+    for row in rows {
+      let mut line = "<d p='" + escape_attr(row.p) + "'"
+      match row.dan_any {
+        Some(v) => line = line + " dan_any='" + escape_attr(v) + "'"
+        None => ()
+      }
+      line = line + ">" + escape_text(row.content) + "</d>"
+      lines.push(line)
+    }
+    out = out + "\n" + lines.join("\n") + "\n"
+  }
+  out = out + "</i>"
+  @utf8.encode(out)
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -365,7 +414,7 @@ pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.TucaoEmbedMode::Embed => Some(@sem.encode_dan_any(r))
         @sem.TucaoEmbedMode::Lossy => Some(@sem.TUCAO_LOSSY_FLAG)
       }
@@ -380,28 +429,29 @@ pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_
         },
       ),
     })
-  }
-  // ---- 写出（手工拼装：与站点响应的字节布局一致）----
-  let info = @sem.client_info(
-    TUCAO_XML_TRANSFORMER_ID,
-    XML_ADAPTER_VERSION,
-    media_id,
-  )
-  let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>" +
-    client_tag_xml(info)
-  if rows.length() > 0 {
-    let lines : Array[String] = []
-    for row in rows {
-      let mut line = "<d p='" + escape_attr(row.p) + "'"
-      match row.dan_any {
-        Some(v) => line = line + " dan_any='" + escape_attr(v) + "'"
-        None => ()
-      }
-      line = line + ">" + escape_text(row.content) + "</d>"
-      lines.push(line)
     }
-    out = out + "\n" + lines.join("\n") + "\n"
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  out = out + "</i>"
-  @utf8.encode(out)
+  { step_fn, }
 }
+
+///|
+pub fn TucaoXmlExportSession::step(
+  self : TucaoXmlExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = TucaoXmlExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

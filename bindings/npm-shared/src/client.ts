@@ -7,8 +7,10 @@ import {
   Op,
   InputSelectionSchema,
   AdapterRegistrationSchema,
-  StreamConfigSchema,
   EnvEntrySchema,
+  ImportConfigSchema,
+  ImportOutput,
+  ImportAttachment,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -20,7 +22,13 @@ import {
   ImportBatchSchema,
   type ImportBatch,
 } from "./gen/dan_any/v3/bundle_pb.js";
-import { DanmakuRecordSchema } from "./gen/dan_any/v3/danmaku_pb.js";
+import {
+  ProgressOperation,
+  ProgressPhase,
+  ProgressUnit,
+  ProgressStateSchema,
+} from "./gen/dan_any/abi/v1/progress_pb.js";
+import type { ProgressState } from "./gen/dan_any/abi/v1/progress_pb.js";
 import {
   PluginRequestSchema,
   PluginResponseSchema,
@@ -53,6 +61,8 @@ export interface Transport {
   abiVersion(): number;
   process(request: Uint8Array): Uint8Array;
   registerComponent(id: string, handler: ComponentHandler): void;
+  /** 是否支持 ABI 作业协议（WASM 宿主：OP_COMPONENT_CALL + job_budget_units）。 */
+  jobs?: boolean;
 }
 
 const CODEC_MAP: Record<string, Codec> = {
@@ -64,12 +74,23 @@ const CODEC_MAP: Record<string, Codec> = {
   brotli: Codec.BROTLI,
 };
 
-function statusOf(response: Uint8Array) {
+function statusOf(response: Uint8Array, observe?: (resp: ReturnType<typeof fromBinary<typeof ResponseSchema>>) => void) {
   const resp = fromBinary(ResponseSchema, response);
+  observe?.(resp);
   if (resp.status < 0) {
     throw new Error(`dan-any ABI 错误 ${resp.status}: ${resp.error ?? ""}`);
   }
   return resp;
+}
+
+/** ABI 组件帧：u32_be(id_len) + id + payload。 */
+function frameOf(componentId: string, payload: Uint8Array): Uint8Array {
+  const idBytes = new TextEncoder().encode(componentId);
+  const frame = new Uint8Array(4 + idBytes.length + payload.length);
+  new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+  frame.set(idBytes, 4);
+  frame.set(payload, 4 + idBytes.length);
+  return frame;
 }
 
 function batchBytes(batch: ImportBatch | Uint8Array): Uint8Array {
@@ -164,7 +185,7 @@ function encodeEnvEntry(entry: EnvEntryInit) {
 
 /** 构造 OP_ENV_SET Request 字节；供 WASM 实例池等无客户端包装的调用方注入 env。 */
 export function encodeEnvRequest(entries: EnvEntryInit[]): Uint8Array {
-  return toBinary(RequestSchema, create(RequestSchema, {
+  return toBinary(RequestSchema, create(RequestSchema, { wantProgress: true,
     op: Op.ENV_SET,
     envEntries: entries.map(encodeEnvEntry),
   }));
@@ -181,61 +202,244 @@ export function createDanAnyClient(
   // exportComponentId → 注册它的 ComponentModule（含 set_progress_callback）。
   const exportModules = new Map<string, ComponentModule>();
   let envSnapshot: EnvEntryInit[] = [];
+  // 统一进度：最近一次快照 + 监听器。各 op 解码响应时都会喂这里；
+  // WASM 上这是宿主能看到的唯一进度视图（执行中无法回调）。
+  let lastProgress: ProgressState | undefined;
+  const progressListeners = new Set<(state: ProgressState) => void>();
+  // revision 是「每个 MoonBit 模块实例」内的计数器：JS 包里各子路径是独立实例，
+  // 跨来源比较 revision 没有意义，所以按来源去重、按观测顺序取最新。
+  const lastRevision = new Map<string, bigint>();
+  // detect 由客户端编排、自己发布聚合进度；期间抑制底层 stream 的 STREAM 快照，
+  // 否则会覆盖「已测试/总数 + 当前适配器」的聚合视图。
+  let suppressMainProgress = 0;
+  const observe = (resp: { progressState?: ProgressState }, source = "main"): void => {
+    const state = resp.progressState;
+    if (!state) return;
+    if (source === "main" && suppressMainProgress > 0) return;
+    // 没有运行过的快照（全默认）不算进度。
+    if (state.operation === 0) return;
+    const previous = lastRevision.get(source);
+    if (previous !== undefined && state.revision <= previous) return;
+    lastRevision.set(source, state.revision);
+    lastProgress = state;
+    for (const listener of progressListeners) listener(state);
+  };
   const client: DanAnyClient = {
     abiVersion() {
       return transport.abiVersion();
     },
     process(request) {
-      return transport.process(request);
+      const bytes = transport.process(request);
+      try {
+        observe(fromBinary(ResponseSchema, bytes));
+      } catch {
+        // 非 Response 的原始字节由调用方自己处理。
+      }
+      return bytes;
+    },
+    progress() {
+      if (!lastProgress) {
+        const request = toBinary(RequestSchema, create(RequestSchema, { wantProgress: true, op: Op.PROGRESS_QUERY }));
+        statusOf(transport.process(request), observe);
+      }
+      return lastProgress;
+    },
+    onProgress(cb) {
+      progressListeners.add(cb);
+      return () => progressListeners.delete(cb);
     },
     async detect(input: BinaryInput, options?: DetectOptionsInit) {
-      // 旧 OP_DETECT 已删除：以注册 adapter 逐个尝试流式 OPEN/FINISH，命中者记录候选。
+      // 逐个适配器调用它的 <id>:detect 组件（与 core detect_all / CLI 同一判定），
+      // 命中后由调用方的 importBatch 解析一次。只有 detect 组件缺失时才由本层
+      // （适配器的上层调用方）回退到流式试导入；适配器自身不做这种伪装。
       const { bytes, filename } = await normalizeInput(input);
       const regs = (options?.adapters ?? []).map(buildRegistration);
+      const total = regs.length;
       const candidates: DetectResult["candidates"] = [];
-      for (const reg of regs) {
-        const stream = createDanAnyClient(transport, { autoEnv: false }).createStream(reg.id, {
+      let detectRevision = 0n;
+      const publish = (args: {
+        processed: number;
+        total: number;
+        componentId: string;
+        phase: number;
+      }) => {
+        detectRevision += 1n;
+        const state = create(ProgressStateSchema, {
+          operation: ProgressOperation.DETECT,
+          phase: args.phase,
+          phasePlan: [ProgressPhase.DETECT],
+          phaseIndex: 0,
+          unit: ProgressUnit.STEPS,
+          processed: BigInt(args.processed),
+          total: BigInt(args.total),
+          componentId: args.componentId,
+          message: args.componentId,
+          revision: detectRevision,
+        });
+        lastProgress = state;
+        for (const listener of progressListeners) listener(state);
+        options?.onProgress?.({ processed: args.processed, total: args.total, state });
+      };
+      /** 上层兜底：detect 组件不可用时，用试导入判断（仅此一处）。 */
+      const trialImportHit = (regId: string): boolean => {
+        const stream = client.createStream(regId, {
           filename,
           codec: options?.codecHint,
           adapters: options?.adapters,
         });
         try {
           stream.push(bytes);
-          stream.finish();
-          candidates.push({
-            adapterId: reg.id,
-            format: reg.carrier || "unknown",
-            platform: reg.platform || "unknown",
-            confidence: 1,
-            codec: options?.codecHint ?? "none",
-            evidence: "stream import succeeded",
-          } as DetectResult["candidates"][number]);
+          const count = stream.finish();
           stream.close();
-          break;
+          return count > 0;
         } catch {
           stream.close();
+          return false;
         }
+      };
+      let tested = 0;
+      suppressMainProgress += 1;
+      try {
+        for (let i = 0; i < regs.length; i++) {
+          const reg = regs[i]!;
+          publish({
+            processed: i,
+            total,
+            componentId: reg.id,
+            phase: ProgressPhase.DETECT,
+          });
+          const detectId = reg.detectComponentId;
+          let hit = false;
+          let usedFallback = false;
+          if (reg.canDetect && detectId.length > 0) {
+            try {
+              const resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+                wantProgress: true,
+                op: Op.COMPONENT_CALL,
+                componentId: detectId,
+                componentPayload: frameOf(detectId, bytes),
+              }))), observe);
+              const result = resp.componentResult;
+              hit = !!result && result.length > 0 && result[0] === 1;
+            } catch {
+              // 组件缺失（JS 未注册 / WASM 不在内置表）：交给上层兜底。
+              usedFallback = true;
+            }
+          } else {
+            usedFallback = true;
+          }
+          if (usedFallback) {
+            hit = trialImportHit(reg.id);
+          }
+          if (hit) {
+            candidates.push({
+              adapterId: reg.id,
+              format: reg.carrier || "unknown",
+              platform: reg.platform || "unknown",
+              confidence: 1,
+              codec: options?.codecHint ?? "none",
+              evidence: usedFallback ? "stream import fallback" : "detect component",
+            } as DetectResult["candidates"][number]);
+            tested = i + 1;
+            publish({ processed: tested, total, componentId: reg.id, phase: ProgressPhase.DONE });
+            break;
+          }
+          tested = i + 1;
+          publish({ processed: tested, total, componentId: reg.id, phase: ProgressPhase.DETECT });
+        }
+        if (candidates.length === 0) {
+          publish({ processed: tested, total, componentId: "", phase: ProgressPhase.DONE });
+        }
+      } finally {
+        suppressMainProgress -= 1;
       }
       return { candidates, codec: options?.codecHint ?? "none", originalSize: bytes.length, normalizedSize: bytes.length, error: undefined } as DetectResult;
     },
     async importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
-      // 帧流 → ImportBatch：逐条帧解码后组装（帧格式为 varint length + DanmakuRecord protobuf）。
+      // 统一 Import Session（BATCH）：分块 push → finish → 分块 pull → 完整 ImportBatch。
+      // 与旧帧流路径不同：origins/权重/preservation 等元数据全部保留，且不默认去重。
       const { bytes, filename } = await normalizeInput(input);
-      // 未显式传 adapters 时，构造最小注册（依赖宿主已 registerAdapterComponent）。
+      const total = options?.totalBytes ?? bytes.length;
       const regs = options?.adapters && options.adapters.length > 0
         ? options.adapters
         : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
-      const stream = createDanAnyClient(transport, { autoEnv: false }).createStream(adapterId, {
-        filename,
-        codec: options?.codecHint,
-        adapters: regs,
-        disableRecordStream: (options as ImportOptionsInit & { disableRecordStream?: boolean })?.disableRecordStream,
-      });
-      stream.push(bytes);
-      stream.finish();
-      const frames = stream.pull();
-      stream.close();
-      return decodeFramesToBatch(frames);
+      const registrations = regs.map(buildRegistration);
+      const createdAtMs = options?.createdAtMs ?? 0n;
+      const common = {
+        wantProgress: true,
+        adapterRegistrations: registrations,
+        createdAtMs,
+      };
+      const attachment = options?.attachment === "original"
+        ? ImportAttachment.ORIGINAL
+        : options?.attachment === "normalized"
+          ? ImportAttachment.NORMALIZED
+          : ImportAttachment.NONE;
+      const opened = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+        ...common,
+        op: Op.IMPORT_OPEN,
+        importConfig: create(ImportConfigSchema, {
+          adapterId,
+          sourceFilename: filename,
+          codec: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
+          jobIndex: options?.jobIndex ?? 0,
+          totalBytes: BigInt(Math.trunc(total)),
+          output: ImportOutput.BATCH,
+          attachment,
+          dedupe: options?.dedupe ?? false,
+        }),
+      }))), observe);
+      const handle = opened.importHandle!;
+      try {
+        const chunkSize = Math.max(1, options?.chunkSize ?? 64 * 1024);
+        let read = 0;
+        for (let off = 0; off < bytes.length; off += chunkSize) {
+          const chunk = bytes.subarray(off, Math.min(off + chunkSize, bytes.length));
+          statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            ...common,
+            op: Op.IMPORT_PUSH,
+            importHandle: handle,
+            importChunk: chunk,
+          }))), observe);
+          read = off + chunk.length;
+          options?.onProgress?.({
+            readBytes: read,
+            totalBytes: total,
+            ratio: total > 0 ? read / total : undefined,
+            state: lastProgress,
+          });
+        }
+        const finished = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+          ...common,
+          op: Op.IMPORT_FINISH,
+          importHandle: handle,
+        }))), observe);
+        const parts: Uint8Array[] = [];
+        let done = finished.importDone ?? false;
+        while (!done) {
+          const pulled = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            wantProgress: true,
+            op: Op.IMPORT_PULL,
+            importHandle: handle,
+            importMaxBytes: 0,
+          }))), observe);
+          if (pulled.importOutput && pulled.importOutput.length > 0) {
+            parts.push(pulled.importOutput);
+          }
+          done = pulled.importDone ?? false;
+          if (!pulled.importOutput || pulled.importOutput.length === 0) break;
+        }
+        return fromBinary(ImportBatchSchema, concatBytes(parts));
+      } finally {
+        try {
+          transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            op: Op.IMPORT_CLOSE,
+            importHandle: handle,
+          })));
+        } catch {
+          // 清理失败不覆盖原始错误。
+        }
+      }
     },
     exportBatch(batch, adapterId, adapters, options) {
       // 通过 component_call 调用已注册的 transformer 组件；未注册时给出明确错误。
@@ -247,28 +451,145 @@ export function createDanAnyClient(
       // 真实增量进度：把回调注入到 transformer 所在的 MoonBit 模块实例
       // （与 plugin 通道同构：同实例 set_progress_callback → report_current）。
       const mod = exportModules.get(cid);
-      const setCb = options?.onProgress ? mod?.set_progress_callback : undefined;
+      const jobCapable = !!((mod as ComponentModule & { component_export_job?: unknown })?.component_export_job) || transport.jobs === true;
+      let lastEmitted = -1;
+      const setCb = options?.onProgress && !jobCapable ? mod?.set_progress_callback : undefined;
       if (setCb) {
         setCb((processed, total) => {
-          options.onProgress!({ processed, total });
+          lastEmitted = processed;
+          // 同步回调发生在响应之前：向该组件模块取当前快照，事件里就能带上阶段。
+          const snapshot = mod?.progress_snapshot?.();
+          if (snapshot && snapshot.length > 0) {
+            observe({ progressState: fromBinary(ProgressStateSchema, snapshot) }, cid);
+          }
+          options.onProgress!({ processed, total, state: lastProgress });
         });
       }
+      const beforeRevision = lastProgress?.revision ?? 0n;
       // registerComponentModule 的 handler 会 unframe(u32_be(id_len)+id+payload)。
       const body = batchBytes(batch);
+      const budget = Math.max(1, (options as { progressStepUnits?: number })?.progressStepUnits ?? 100);
+      // 协同让出：可分片组件按预算推进，每片把统一进度交给监听器。
+      // 不传 onProgress 时仍走一次调用（零开销）。
+      if (options?.onProgress) {
+        const emit = () => {
+          if (!lastProgress) return;
+          options.onProgress!({
+            processed: Number(lastProgress.processed),
+            total: Number(lastProgress.total),
+            state: lastProgress,
+          });
+        };
+        const jobModule = mod as (ComponentModule & {
+          component_export_job?: (bytes: Uint8Array) => Uint8Array;
+          component_export_step?: (budget: number) => Uint8Array;
+          component_export_abort?: () => void;
+        }) | undefined;
+        if (jobModule?.component_export_job && jobModule.component_export_step) {
+          const head = jobModule.component_export_job(body);
+          const total = head.length === 4
+            ? new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
+            : 0;
+          if (total > 0) {
+            let lastRev = -1n;
+            const emitOnce = () => {
+              if (!lastProgress || lastProgress.revision === lastRev) return;
+              lastRev = lastProgress.revision;
+              emit();
+            };
+            let step = jobModule.component_export_step(budget);
+            while (step.length > 0 && step[0] === 0) {
+              const snapshot = mod?.progress_snapshot?.();
+              if (snapshot && snapshot.length > 0) {
+                observe({ progressState: fromBinary(ProgressStateSchema, snapshot) }, cid);
+              }
+              emitOnce();
+              step = jobModule.component_export_step(budget);
+            }
+            const finalSnapshot = mod?.progress_snapshot?.();
+            if (finalSnapshot && finalSnapshot.length > 0) {
+              observe({ progressState: fromBinary(ProgressStateSchema, finalSnapshot) }, cid);
+            }
+            emitOnce();
+            if (step.length === 0 || step[0] !== 1) {
+              jobModule.component_export_abort?.();
+              throw new Error(`dan-any: 导出分片失败: ${cid}`);
+            }
+            return step.subarray(1);
+          }
+        }
+        if (transport.jobs) {
+          const start = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            wantProgress: true,
+            op: Op.COMPONENT_CALL,
+            componentId: cid,
+            componentPayload: frameOf(cid, body),
+            jobBudgetUnits: budget,
+          }))), observe);
+          let resp = start;
+          try {
+            while (resp.status === 2) {
+              emit();
+              const handle = resp.jobHandle ?? 0;
+              resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+                wantProgress: true,
+                op: Op.JOB_STEP,
+                jobHandle: handle,
+                jobBudgetUnits: budget,
+              }))), observe);
+            }
+          } catch (error) {
+            if (resp.jobHandle) {
+              try {
+                transport.process(toBinary(RequestSchema, create(RequestSchema, {
+                  op: Op.JOB_ABORT,
+                  jobHandle: resp.jobHandle,
+                })));
+              } catch {
+                // 忽略清理失败。
+              }
+            }
+            throw error;
+          }
+          if (!resp.componentResult || resp.componentResult.length === 0) {
+            throw new Error(`dan-any: 导出分片未返回结果: ${cid}`);
+          }
+          emit();
+          return resp.componentResult;
+        }
+      }
       const idBytes = new TextEncoder().encode(cid);
       const frame = new Uint8Array(4 + idBytes.length + body.length);
       new DataView(frame.buffer).setUint32(0, idBytes.length, false);
       frame.set(idBytes, 4);
       frame.set(body, 4 + idBytes.length);
-      const req = toBinary(RequestSchema, create(RequestSchema, {
+      const req = toBinary(RequestSchema, create(RequestSchema, { wantProgress: true,
         op: Op.COMPONENT_CALL,
         componentId: cid,
         componentPayload: frame,
       }));
       try {
-        const resp = statusOf(transport.process(req));
+        const resp = statusOf(transport.process(req), observe);
         if (!resp.componentResult || resp.componentResult.length === 0) {
           throw new Error(`dan-any: transformer 未注册: \{cid}`);
+        }
+        // JS 包子路径是独立 MoonBit 模块实例：它的进度状态要向该模块取。
+        const moduleSnapshot = mod?.progress_snapshot?.();
+        if (moduleSnapshot && moduleSnapshot.length > 0) {
+          observe({ progressState: fromBinary(ProgressStateSchema, moduleSnapshot) }, cid);
+        }
+        // WASM 没有同步回调：用本次调用带回的快照补一次最终事件（JS 上多一次幂等事件）。
+        if (
+          options?.onProgress &&
+          lastProgress &&
+          lastProgress.revision > beforeRevision &&
+          Number(lastProgress.processed) > lastEmitted
+        ) {
+          options.onProgress({
+            processed: Number(lastProgress.processed),
+            total: Number(lastProgress.total),
+            state: lastProgress,
+          });
         }
         return resp.componentResult;
       } finally {
@@ -288,13 +609,19 @@ export function createDanAnyClient(
         adapters: options.adapters,
         codecHint: options.detectOptions?.codecHint,
         filename: options.detectOptions?.filename,
+        totalBytes: options.totalBytes,
+        onProgress: options.onProgress,
         disableRecordStream: true,
       } as ImportOptionsInit);
       // 真正导出：调用目标 transformer 组件（与 exportBatch 同一路径）。
       // transformer 未注册时保留 batch 并返回空 bytes（兼容只关注 import 结果的调用方）。
       let bytes = new Uint8Array(0);
       try {
-        bytes = this.exportBatch(batch, options.to, options.adapters);
+        bytes = this.exportBatch(batch, options.to, options.adapters, {
+          onProgress: options.onProgress
+            ? (p) => options.onProgress!({ ...p })
+            : undefined,
+        });
       } catch {
         // 见上方说明。
       }
@@ -310,15 +637,22 @@ export function createDanAnyClient(
     validate(batch) {
       const request = toBinary(
         RequestSchema,
-        create(RequestSchema, { op: Op.VALIDATE, batch: batchBytes(batch) }),
+        create(RequestSchema, { wantProgress: true, op: Op.VALIDATE, batch: batchBytes(batch) }),
       );
-      return statusOf(transport.process(request)).errors;
+      return statusOf(transport.process(request), observe).errors;
     },
     plugin(pluginId, method, config, batch, options) {
       // 真实增量进度：直接向插件模块注入回调（与计算同一模块实例）。
-      if (options?.onProgress) {
+      let lastPluginEmitted = -1;
+      const pluginJobCapable = !!((pluginModules.get(pluginId) as ComponentModule & { component_call_job?: unknown })?.component_call_job) || transport.jobs === true;
+      if (options?.onProgress && !pluginJobCapable) {
         pluginModules.get(pluginId)?.set_progress_callback?.((processed, total) => {
-          options.onProgress!({ processed, total, ratio: total > 0 ? processed / total : undefined });
+          lastPluginEmitted = processed;
+          const snapshot = pluginModules.get(pluginId)?.progress_snapshot?.();
+          if (snapshot && snapshot.length > 0) {
+            observe({ progressState: fromBinary(ProgressStateSchema, snapshot) }, pluginId);
+          }
+          options.onProgress!({ processed, total, ratio: total > 0 ? processed / total : undefined, state: lastProgress });
         });
       }
       const pluginRequest = toBinary(
@@ -335,13 +669,111 @@ export function createDanAnyClient(
       );
       const request = toBinary(
         RequestSchema,
-        create(RequestSchema, {
+        create(RequestSchema, { wantProgress: true,
           op: Op.COMPONENT_CALL,
           componentId: pluginId,
           componentPayload: pluginRequest,
         }),
       );
-      const resp = statusOf(transport.process(request));
+      const beforeRevision = lastProgress?.revision ?? 0n;
+      // 可分片插件：与导出同一套让出循环（JS 直调模块、WASM 走作业协议）。
+      const budget = Math.max(1, (options as { progressStepUnits?: number })?.progressStepUnits ?? 100);
+      if (options?.onProgress) {
+        const emit = () => {
+          if (!lastProgress) return;
+          options.onProgress!({
+            processed: Number(lastProgress.processed),
+            total: Number(lastProgress.total),
+            ratio: lastProgress.total > 0n ? Number(lastProgress.processed) / Number(lastProgress.total) : undefined,
+            state: lastProgress,
+          });
+        };
+        const pluginModule = pluginModules.get(pluginId) as (ComponentModule & {
+          component_call_job?: (bytes: Uint8Array) => Uint8Array;
+          component_call_step?: (budget: number) => Uint8Array;
+          component_call_abort?: () => void;
+        }) | undefined;
+        if (pluginModule?.component_call_job && pluginModule.component_call_step) {
+          const head = pluginModule.component_call_job(pluginRequest);
+          const total = head.length === 4
+            ? new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
+            : 0;
+          if (total > 0) {
+            let lastRev = -1n;
+            const emitOnce = () => {
+              if (!lastProgress || lastProgress.revision === lastRev) return;
+              lastRev = lastProgress.revision;
+              emit();
+            };
+            let step = pluginModule.component_call_step(budget);
+            while (step.length > 0 && step[0] === 0) {
+              const snapshot = pluginModule.progress_snapshot?.();
+              if (snapshot && snapshot.length > 0) {
+                observe({ progressState: fromBinary(ProgressStateSchema, snapshot) }, pluginId);
+              }
+              emitOnce();
+              step = pluginModule.component_call_step(budget);
+            }
+            const finalSnapshot = pluginModule.progress_snapshot?.();
+            if (finalSnapshot && finalSnapshot.length > 0) {
+              observe({ progressState: fromBinary(ProgressStateSchema, finalSnapshot) }, pluginId);
+            }
+            emitOnce();
+            if (step.length === 0 || step[0] !== 1) {
+              pluginModule.component_call_abort?.();
+              throw new Error(`dan-any: 插件分片失败: ${pluginId}.${method}`);
+            }
+            return fromBinary(PluginResponseSchema, step.subarray(1)) as PluginResponse;
+          }
+        }
+        if (transport.jobs) {
+          let resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            wantProgress: true,
+            op: Op.COMPONENT_CALL,
+            componentId: pluginId,
+            componentPayload: pluginRequest,
+            jobBudgetUnits: budget,
+          }))), observe);
+          try {
+            while (resp.status === 2) {
+              emit();
+              resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+                wantProgress: true,
+                op: Op.JOB_STEP,
+                jobHandle: resp.jobHandle ?? 0,
+                jobBudgetUnits: budget,
+              }))), observe);
+            }
+          } catch (error) {
+            if (resp.jobHandle) {
+              try {
+                transport.process(toBinary(RequestSchema, create(RequestSchema, {
+                  op: Op.JOB_ABORT,
+                  jobHandle: resp.jobHandle,
+                })));
+              } catch {
+                // 忽略清理失败。
+              }
+            }
+            throw error;
+          }
+          const result = resp.componentResult;
+          if (!result) throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
+          const pluginResponse = fromBinary(PluginResponseSchema, result) as PluginResponse;
+          if (pluginResponse.status !== PluginStatus.OK) {
+            throw new Error(
+              `dan-any 插件 ${pluginId}.${method} 错误 ${pluginResponse.status}: ${pluginResponse.error || "unknown"}`,
+            );
+          }
+          emit();
+          return pluginResponse;
+        }
+      }
+      const resp = statusOf(transport.process(request), observe);
+      const pluginSnapshot = pluginModules.get(pluginId)?.progress_snapshot?.();
+      if (pluginSnapshot && pluginSnapshot.length > 0) {
+        observe({ progressState: fromBinary(ProgressStateSchema, pluginSnapshot) }, pluginId);
+      }
       const result = resp.componentResult;
       if (!result) {
         throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
@@ -352,6 +784,19 @@ export function createDanAnyClient(
           `dan-any 插件 ${pluginId}.${method} 错误 ${pluginResponse.status}: ${pluginResponse.error || "unknown"}`,
         );
       }
+      if (
+        options?.onProgress &&
+        lastProgress &&
+        lastProgress.revision > beforeRevision &&
+        Number(lastProgress.processed) > lastPluginEmitted
+      ) {
+        options.onProgress({
+          processed: Number(lastProgress.processed),
+          total: Number(lastProgress.total),
+          ratio: lastProgress.total > 0n ? Number(lastProgress.processed) / Number(lastProgress.total) : undefined,
+          state: lastProgress,
+        });
+      }
       return pluginResponse;
     },
     createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream {
@@ -360,36 +805,41 @@ export function createDanAnyClient(
       const request = toBinary(
         RequestSchema,
         create(RequestSchema, {
-          op: Op.STREAM_OPEN,
+          wantProgress: true,
+          op: Op.IMPORT_OPEN,
           adapterRegistrations: registrations,
           createdAtMs,
-          streamConfig: create(StreamConfigSchema, {
+          importConfig: create(ImportConfigSchema, {
             adapterId,
             sourceFilename: options?.filename,
             codec: options?.codec ? CODEC_MAP[options.codec] : undefined,
-            chunkSize: options?.chunkSize ?? 0,
-            seenStrict: options?.seenStrict ?? [],
-            seenContent: options?.seenContent ?? [],
             jobIndex: options?.jobIndex ?? 0,
-            disableRecordStream: options?.disableRecordStream ?? false,
             totalBytes: BigInt(Math.trunc(options?.totalBytes ?? 0)),
+            output: ImportOutput.FRAMES,
+            attachment: ImportAttachment.NONE,
+            dedupe: false,
             processorPluginId: options?.processor?.pluginId ?? "",
             processorMethod: options?.processor?.method ?? "",
             processorConfig: options?.processor?.config ?? new Uint8Array(0),
+            disableRecordStream: options?.disableRecordStream ?? false,
+            chunkSize: options?.chunkSize ?? 0,
+            seenStrict: options?.seenStrict ?? [],
+            seenContent: options?.seenContent ?? [],
           }),
         }),
       );
-      const handle = statusOf(transport.process(request)).streamHandle!;
+      const handle = statusOf(transport.process(request), observe).importHandle!;
       let localRead = 0n;
       let closed = false;
       const call = (init: Partial<Parameters<typeof create<typeof RequestSchema>>[1]>): ReturnType<typeof statusOf> => {
         const req = toBinary(RequestSchema, create(RequestSchema, {
-          streamHandle: handle,
+          wantProgress: true,
+          importHandle: handle,
           adapterRegistrations: registrations,
           createdAtMs,
           ...init,
         }));
-        return statusOf(transport.process(req));
+        return statusOf(transport.process(req), observe);
       };
       // SQLite 有界路径：宿主字节存储组件（MoonBit 按需范围读，不驻留整库）。
       if (options?.byteStore) {
@@ -418,14 +868,14 @@ export function createDanAnyClient(
           }
           return new Uint8Array(0);
         });
-        call({ op: Op.STREAM_SET_STORE, streamStoreComponentId: storeId });
+        call({ op: Op.IMPORT_SET_STORE, streamStoreComponentId: storeId });
       }
       return {
         handle,
         push(chunk: Uint8Array) {
           if (closed) throw new Error("dan-any stream 已关闭");
           if (!options?.onProgress && !options?.byteStore) {
-            call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+            call({ op: Op.IMPORT_PUSH, importChunk: chunk });
             return;
           }
           let read = Number(localRead);
@@ -434,42 +884,43 @@ export function createDanAnyClient(
             options.byteStore.push(chunk);
             read += chunk.length;
           } else {
-            const resp = call({ op: Op.STREAM_PUSH, streamChunk: chunk });
+            const resp = call({ op: Op.IMPORT_PUSH, importChunk: chunk });
             read = Number(resp.progressRead ?? read);
           }
           localRead = BigInt(read);
           if (options?.onProgress) {
-            options.onProgress({ readBytes: read, totalBytes: total, ratio: total > 0 ? read / total : undefined });
+            options.onProgress({
+              readBytes: read,
+              totalBytes: total,
+              ratio: total > 0 ? read / total : undefined,
+              state: lastProgress,
+            });
           }
         },
         finish(): number {
           if (closed) throw new Error("dan-any stream 已关闭");
-          const resp = call({ op: Op.STREAM_FINISH });
-          return resp.streamRecordCount ?? 0;
+          const resp = call({ op: Op.IMPORT_FINISH });
+          return resp.importRecordCount ?? 0;
         },
         pull(maxBytes = 0): Uint8Array {
           if (closed) throw new Error("dan-any stream 已关闭");
           // 默认拉走全部输出帧（多次 PULL 直到空），与 core pull(0) 的语义一致。
           const chunks: Uint8Array[] = [];
           if (maxBytes > 0) {
-            return call({ op: Op.STREAM_PULL, streamMaxBytes: maxBytes }).exportedBytes ?? new Uint8Array(0);
+            return call({ op: Op.IMPORT_PULL, importMaxBytes: maxBytes }).importOutput ?? new Uint8Array(0);
           }
           while (true) {
-            const part = call({ op: Op.STREAM_PULL, streamMaxBytes: 0 }).exportedBytes;
+            const part = call({ op: Op.IMPORT_PULL, importMaxBytes: 0 }).importOutput;
             if (!part || part.length === 0) break;
             chunks.push(part);
           }
-          const total = chunks.reduce((n, c) => n + c.length, 0);
-          const out = new Uint8Array(total);
-          let off = 0;
-          for (const c of chunks) { out.set(c, off); off += c.length; }
-          return out;
+          return concatBytes(chunks);
         },
         close() {
           if (closed) return;
           closed = true;
           if (options?.byteStore) options.byteStore.close?.();
-          call({ op: Op.STREAM_CLOSE });
+          call({ op: Op.IMPORT_CLOSE });
         },
       };
     },
@@ -542,12 +993,12 @@ export function createDanAnyClient(
     },
     setEnv(entries) {
       envSnapshot = [...entries];
-      const request = toBinary(RequestSchema, create(RequestSchema, {
+      const request = toBinary(RequestSchema, create(RequestSchema, { wantProgress: true,
         op: Op.ENV_SET,
         envEntries: entries.map(encodeEnvEntry),
       }));
       for (const t of transportList) {
-        const resp = statusOf(t.process(request));
+        const resp = statusOf(t.process(request), observe);
         if (resp.status !== 0) throw new Error(`dan-any: env 注入失败 ${resp.status}`);
       }
     },
@@ -561,27 +1012,16 @@ export function createDanAnyClient(
   return client;
 }
 
-/** 帧流（varint length + DanmakuRecord protobuf）→ ImportBatch。 */
-function decodeFramesToBatch(frames: Uint8Array): ImportBatch {
-  const batch = create(ImportBatchSchema, {});
-  let pos = 0;
-  while (pos < frames.length) {
-    let length = 0, shift = 0, p = pos;
-    while (p < frames.length) {
-      const b = frames[p++];
-      length |= (b & 0x7f) << shift;
-      if (b < 0x80) break;
-      shift += 7;
-      if (shift > 35) break;
-    }
-    if (p + length > frames.length) break;
-    const record = fromBinary(
-      // @ts-ignore 动态引入避免循环依赖
-      DanmakuRecordSchema,
-      frames.subarray(p, p + length),
-    );
-    batch.records.push(record);
-    pos = p + length;
+/** 拼接 PULL 片段。 */
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!;
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
   }
-  return batch;
+  return out;
 }
+

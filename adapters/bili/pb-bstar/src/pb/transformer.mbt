@@ -49,6 +49,33 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbBstarTransformer with fn info
 ///|
 /// 导出：先把 origins 身份 bstar→bili（供 bili-pb 识别原生来源），再委托 bili-pb；
 /// 最后把产物里的 dan_any_client 改写为 bstar transformer 身份（bili-pb 会写自己的 id）。
+///|
+/// 分片导出会话：委托 bili-pb 的会话，完成后重写产物客户端信息。
+pub struct BiliPbBstarExportSession {
+  inner : @bili_pb.BiliPbExportSession
+}
+
+///|
+pub fn BiliPbBstarExportSession::new(
+  t : BiliPbBstarTransformer,
+  batch : @v3.ImportBatch,
+) -> BiliPbBstarExportSession raise {
+  { inner: @bili_pb.BiliPbExportSession::new(t.inner, map_batch_export(batch)) }
+}
+
+///|
+pub fn BiliPbBstarExportSession::step(
+  self : BiliPbBstarExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  match (self.inner).step(budget) {
+    @adapter_api.ExportStep::Done(bytes) =>
+      @adapter_api.ExportStep::Done(rewrite_client_info(bytes))
+    @adapter_api.ExportStep::Running(processed, total) =>
+      @adapter_api.ExportStep::Running(processed, total)
+  }
+}
+
 pub impl @adapter_api.DanmakuTransformer for BiliPbBstarTransformer with fn export_bytes(
   self,
   batch : @v3.ImportBatch,

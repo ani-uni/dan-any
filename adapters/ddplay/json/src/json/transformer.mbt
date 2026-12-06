@@ -92,10 +92,20 @@ fn format_progress_seconds(ms : UInt32) -> String {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct DdplayJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn DdplayJsonExportSession::new(t : DdplayJsonTransformer, batch : @v3.ImportBatch) -> DdplayJsonExportSession raise {
+  DdplayJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch : @v3.ImportBatch) -> DdplayJsonExportSession raise {
+
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -109,7 +119,39 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
   }
   let mut episode_id = "0"
   let comments : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    DDPLAY_JSON_TRANSFORMER_ID,
+    DDPLAY_ADAPTER_VERSION,
+    episode_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+    ("count", @jsonlib.Json::number(comments.length().to_double())),
+    ("comments", @jsonlib.Json::array(comments)),
+  ])
+  utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -247,7 +289,7 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @common.DdplayEmbedMode::Embed =>
           Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
         @common.DdplayEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
@@ -263,24 +305,32 @@ pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn expor
       None => ()
     }
     comments.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    DDPLAY_JSON_TRANSFORMER_ID,
-    DDPLAY_ADAPTER_VERSION,
-    episode_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("count", @jsonlib.Json::number(comments.length().to_double())),
-    ("comments", @jsonlib.Json::array(comments)),
-  ])
-  utf8(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn DdplayJsonExportSession::step(
+  self : DdplayJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = DdplayJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 无扩展 cid 时的回退：记录 id 为纯数字直接用作 cid，否则 0

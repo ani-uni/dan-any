@@ -250,6 +250,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
   }
   // 文档级身份材料（无平台稳定弹幕 ID；计划 §5.4 允许用定位信息构造：
   // 媒体编号 + 元素序号 → 同一文件同一位置重复导入结果一致）
+  notes.push("格式无 weight 字段：v2 填默认 0，v3 不发 WeightSignal")
   let mut index = 0
   for item in data {
     let tag = "[\{index}]"
@@ -545,7 +546,6 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
     })
     index += 1
   }
-  notes.push("格式无 weight 字段：v2 填默认 0，v3 不发 WeightSignal")
   {
     records,
     origins,
@@ -564,4 +564,46 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for DplayerJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///| 逐 item 单遍解析能力（DPlayer JSON）。
+pub fn DplayerJsonAdapter::streaming(self : DplayerJsonAdapter) -> @import_contract.StreamingAdapter {
+  {
+    carrier: fn() {
+      @import_contract.CarrierSpec::JsonItems({
+        array_keys: ["data"],
+      })
+    },
+    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
+      @import_contract.json_context(
+        prefix,
+        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
+          let adapter : &@adapter_api.DanmakuAdapter = self
+          let r : Result[@v3.ImportBatch, Error] = try Ok(
+            adapter.import_bytes(mini, idp),
+          ) catch {
+            e => Err(e)
+          }
+          match r {
+            Ok(b) => Some(b)
+            Err(_) => None
+          }
+        },
+        fn(_n) { false },
+        fn(o, ordinal) {
+          let author = match o.source_author {
+            Some(a) => a.id
+            None => ""
+          }
+          let new_id = @identity.origin_id_v1(
+            @common.DPLAYER_PLATFORM,
+            media_id=self.player_id,
+            danmaku_id="\{ordinal}",
+            author_id=author,
+          )
+          { ..o, id: new_id }
+        },
+      )
+    },
+  }
 }

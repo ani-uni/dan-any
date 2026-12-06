@@ -74,10 +74,20 @@ fn ext_int(m : Map[String, @json.Json], key : String) -> Int? {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct BiliPbExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn BiliPbExportSession::new(t : BiliPbTransformer, batch : @v3.ImportBatch) -> BiliPbExportSession raise {
+  BiliPbExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.ImportBatch) -> BiliPbExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -96,7 +106,49 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
     }
   }
   let elems : Array[@bilidm.DanmakuElem] = []
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // dan-any v3 产品标记（对齐 v2 tip 结构，便于后续自动迁移）
+  let mut chatid = ""
   for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) =>
+        match o.source_media {
+          Some(m) => if chatid == "" { chatid = m.media_id }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  let reply : @bilidm.DmSegMobileReply = {
+    elems,
+    state: 0,
+    ai_flag: None,
+    segment_rules: [],
+    colorful_src: [],
+    context_src: "",
+    dan_any_client: Some(
+      @sem.client_json("dan_any.transformer.bili-pb", PB_ADAPTER_VERSION, chatid),
+    ),
+  }
+  let buf : @buffer.Buffer = Buffer()
+  reply.write(buf)
+  buf.to_bytes()
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -107,7 +159,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
     match origin {
       Some(o) =>
         if o.extensions.iter().any(e => e.payload_type == "bili.command") &&
-          self.skip_command {
+          t.skip_command {
           continue
         }
       None => ()
@@ -139,7 +191,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
         _ => (None, None)
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.BiliEmbedMode::Embed => {
           let buf : @buffer.Buffer = Buffer()
           r.write(buf)
@@ -307,31 +359,29 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
       dan_any_ext,
       dan_any_lossy,
     })
-  }
-  // dan-any v3 产品标记（对齐 v2 tip 结构，便于后续自动迁移）
-  let mut chatid = ""
-  for r in batch.records {
-    match origin_by_record.get(r.id) {
-      Some(o) =>
-        match o.source_media {
-          Some(m) => if chatid == "" { chatid = m.media_id }
-          None => ()
-        }
-      None => ()
     }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  let reply : @bilidm.DmSegMobileReply = {
-    elems,
-    state: 0,
-    ai_flag: None,
-    segment_rules: [],
-    colorful_src: [],
-    context_src: "",
-    dan_any_client: Some(
-      @sem.client_json("dan_any.transformer.bili-pb", PB_ADAPTER_VERSION, chatid),
-    ),
-  }
-  let buf : @buffer.Buffer = Buffer()
-  reply.write(buf)
-  buf.to_bytes()
+  { step_fn, }
 }
+
+///|
+pub fn BiliPbExportSession::step(
+  self : BiliPbExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = BiliPbExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

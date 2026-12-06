@@ -332,29 +332,19 @@ pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn info(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
-  export_with_policy(self, batch, MaiduiduiExportPolicy::Default)
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct MaiduiduiJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
 }
 
 ///|
-/// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn MaiduiduiJsonAdapter::export_with_policy(
-  self : MaiduiduiJsonAdapter,
-  batch : @v3.ImportBatch,
-  policy : MaiduiduiExportPolicy,
-) -> Bytes raise {
-  export_with_policy(self, batch, policy)
-}
-
-///|
-fn export_with_policy(
+pub fn MaiduiduiJsonExportSession::new_with_state(
   of : MaiduiduiJsonAdapter,
   batch : @v3.ImportBatch,
   policy : MaiduiduiExportPolicy,
-) -> Bytes raise {
+) -> MaiduiduiJsonExportSession raise {
+
   // record_id → origin
   let link_map : Map[String, String] = Map([])
   for l in batch.origin_links {
@@ -373,7 +363,39 @@ fn export_with_policy(
   }
   // ---- 按秒分桶（官方 data 结构）----
   let buckets : Array[(Int64, Array[@jsonlib.Json])] = []
-  for rec in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // 桶按时间升序（官方响应天然升序）
+  buckets.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let bucket_json : Array[@jsonlib.Json] = []
+  for (sec, list) in buckets {
+    bucket_json.push(
+      obj_of([("times", num(sec.to_double())), ("barrageList", @jsonlib.Json::array(list))]),
+    )
+  }
+  // ---- 根级 ----
+  let root_pairs : Array[(String, @jsonlib.Json)] = [
+    ("msgType", num(0.0)),
+    ("msg", @jsonlib.Json::string("操作成功")),
+    ("data", @jsonlib.Json::array(bucket_json)),
+  ]
+  let _ = of
+  utf8(obj_of(root_pairs).stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
       Some(oid) =>
@@ -398,21 +420,53 @@ fn export_with_policy(
       let list : Array[@jsonlib.Json] = [item]
       buckets.push((sec, list))
     }
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // 桶按时间升序（官方响应天然升序）
-  buckets.sort_by(fn(a, b) { a.0.compare(b.0) })
-  let bucket_json : Array[@jsonlib.Json] = []
-  for (sec, list) in buckets {
-    bucket_json.push(
-      obj_of([("times", num(sec.to_double())), ("barrageList", @jsonlib.Json::array(list))]),
-    )
-  }
-  // ---- 根级 ----
-  let root_pairs : Array[(String, @jsonlib.Json)] = [
-    ("msgType", num(0.0)),
-    ("msg", @jsonlib.Json::string("操作成功")),
-    ("data", @jsonlib.Json::array(bucket_json)),
-  ]
-  let _ = of
-  utf8(obj_of(root_pairs).stringify())
+  { step_fn, }
 }
+
+///|
+pub fn MaiduiduiJsonExportSession::step(
+  self : MaiduiduiJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn MaiduiduiJsonExportSession::new(t : MaiduiduiJsonAdapter, batch : @v3.ImportBatch) -> MaiduiduiJsonExportSession raise {
+  MaiduiduiJsonExportSession::new_with_state(t, batch, MaiduiduiExportPolicy::Default)
+}
+
+pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, MaiduiduiExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于"强制有损"路径）
+pub fn MaiduiduiJsonAdapter::export_with_policy(
+  self : MaiduiduiJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : MaiduiduiExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : MaiduiduiJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : MaiduiduiExportPolicy,
+) -> Bytes raise {
+  let session = MaiduiduiJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

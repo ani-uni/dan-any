@@ -13,7 +13,7 @@ pub async fn parallel_import_native(
           tg,
           cmd,
           {
-            let args = ["stream-import", input, "-a", adapter_id, "--chunk", "\{chunk_size}", "-o", out]
+            let args = ["import", input, "--frames", "-a", adapter_id, "--chunk", "\{chunk_size}", "-o", out]
             if progress { args.push("--progress") }
             args
           },

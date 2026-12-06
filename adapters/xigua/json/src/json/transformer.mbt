@@ -249,28 +249,19 @@ pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn info(
   }
 }
 
-pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
-  export_with_policy(self, batch, XiguaExportPolicy::Default)
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct XiguaJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
 }
 
 ///|
-pub fn XiguaJsonAdapter::export_with_policy(
-  self : XiguaJsonAdapter,
-  batch : @v3.ImportBatch,
-  policy : XiguaExportPolicy,
-) -> Bytes {
-  export_with_policy(self, batch, policy)
-}
-
-///|
-fn export_with_policy(
+pub fn XiguaJsonExportSession::new_with_state(
   of : XiguaJsonAdapter,
   batch : @v3.ImportBatch,
   policy : XiguaExportPolicy,
-) -> Bytes {
+) -> XiguaJsonExportSession raise {
+
   let doc = doc_from_batch(batch)
   let env_kind = doc_envelope(doc)
   // link/origin/locator 映射
@@ -316,24 +307,10 @@ fn export_with_policy(
   }
   // 冲突追加项：Ordinal 已被占用时按原顺序追加到尾部，绝不因字节相同而静默丢弃。
   let trailing : Array[@jsonlib.Json] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let oid = link_map.get(rec.id)
-    let origin = match oid {
-      Some(id) => origin_by_id.get(id)
-      None => None
-    }
-    let idx = match ordinal_map.get(rec.id) {
-      Some(i) => i
-      None => -1
-    }
-    let item = item_of(rec, origin, policy)
-    if idx >= 0 && !by_index.contains(idx) {
-      by_index[idx] = item
-    } else {
-      trailing.push(item)
-    }
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   for item in skipped_trailing {
     trailing.push(item)
   }
@@ -391,4 +368,81 @@ fn export_with_policy(
   }
   let root = jobj(root_pairs)
   @utf8.encode(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let oid = link_map.get(rec.id)
+    let origin = match oid {
+      Some(id) => origin_by_id.get(id)
+      None => None
+    }
+    let idx = match ordinal_map.get(rec.id) {
+      Some(i) => i
+      None => -1
+    }
+    let item = item_of(rec, origin, policy)
+    if idx >= 0 && !by_index.contains(idx) {
+      by_index[idx] = item
+    } else {
+      trailing.push(item)
+    }
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn XiguaJsonExportSession::step(
+  self : XiguaJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn XiguaJsonExportSession::new(t : XiguaJsonAdapter, batch : @v3.ImportBatch) -> XiguaJsonExportSession raise {
+  XiguaJsonExportSession::new_with_state(t, batch, XiguaExportPolicy::Default)
+}
+
+pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, XiguaExportPolicy::Default)
+}
+
+///|
+pub fn XiguaJsonAdapter::export_with_policy(
+  self : XiguaJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : XiguaExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : XiguaJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : XiguaExportPolicy,
+) -> Bytes raise {
+  let session = XiguaJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

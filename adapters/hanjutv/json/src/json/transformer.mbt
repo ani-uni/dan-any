@@ -252,29 +252,19 @@ pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn info(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
-  export_with_policy(self, batch, HanjutvExportPolicy::Default)
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct HanjutvJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
 }
 
 ///|
-/// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn HanjutvJsonAdapter::export_with_policy(
-  self : HanjutvJsonAdapter,
-  batch : @v3.ImportBatch,
-  policy : HanjutvExportPolicy,
-) -> Bytes raise {
-  export_with_policy(self, batch, policy)
-}
-
-///|
-fn export_with_policy(
+pub fn HanjutvJsonExportSession::new_with_state(
   of : HanjutvJsonAdapter,
   batch : @v3.ImportBatch,
   policy : HanjutvExportPolicy,
-) -> Bytes raise {
+) -> HanjutvJsonExportSession raise {
+
   // record_id → origin
   let link_map : Map[String, String] = Map([])
   for l in batch.origin_links {
@@ -292,18 +282,10 @@ fn export_with_policy(
     origin_by_id[o.id] = o
   }
   let items : Array[@jsonlib.Json] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    items.push(obj_of(item_of(rec, origin, policy)))
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   // ---- 根级文档字段（首个 origin 的 doc 载荷）----
   let doc : Map[String, @jsonlib.Json] = Map([])
   let mut doc_found = false
@@ -359,4 +341,76 @@ fn export_with_policy(
   // 媒体标识写在根级（官方响应不回传 pid，但导出时保留可追溯性，且 detect 不依赖它）
   let _ = of
   utf8(obj_of(root_pairs).stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    items.push(obj_of(item_of(rec, origin, policy)))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn HanjutvJsonExportSession::step(
+  self : HanjutvJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn HanjutvJsonExportSession::new(t : HanjutvJsonAdapter, batch : @v3.ImportBatch) -> HanjutvJsonExportSession raise {
+  HanjutvJsonExportSession::new_with_state(t, batch, HanjutvExportPolicy::Default)
+}
+
+pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, HanjutvExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于"强制有损"路径）
+pub fn HanjutvJsonAdapter::export_with_policy(
+  self : HanjutvJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HanjutvExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : HanjutvJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HanjutvExportPolicy,
+) -> Bytes raise {
+  let session = HanjutvJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

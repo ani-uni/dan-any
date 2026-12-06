@@ -1,14 +1,15 @@
 // 会话式 ABI + 宿主编排的 interop 测试：JS 与 WASM 绑定同时覆盖。
 import { test, expect } from "vite-plus/test";
+import { ProgressOperation, ProgressPhase } from "../bindings/js/dist/gen/dan_any/abi/v1/progress_pb.js";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
 import {
   RequestSchema,
   ResponseSchema,
-  StreamConfigSchema,
+  ImportConfigSchema,
+  ImportOutput,
   Op,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import { runJobsParallel, concatOutputs } from "../bindings/npm-shared/src/parallel.js";
-import { readFileSync } from "node:fs";
 
 const js = await import("../bindings/js/moonbit-dist/api.js");
 const { loadDanAnyFromFile } = await import("../bindings/wasm/loader.mjs");
@@ -27,30 +28,33 @@ for (const [name, process] of [
   ["js", (b: Uint8Array) => js.dan_any_js_process(b) as Uint8Array],
   ["wasm", (b: Uint8Array) => wasm.process(b) as Uint8Array],
 ] as const) {
-  test(`${name}: stream ABI session lifecycle`, () => {
+  test(`${name}: FRAMES import session lifecycle`, () => {
     const opened = resp(process(req({
-      op: Op.STREAM_OPEN,
-      streamConfig: create(StreamConfigSchema, { adapterId: "unknown.adapter" }),
+      op: Op.IMPORT_OPEN,
+      importConfig: create(ImportConfigSchema, {
+        adapterId: "unknown.adapter",
+        output: ImportOutput.FRAMES,
+      }),
     })));
     expect(opened.status).toBe(0);
-    expect(opened.streamHandle).toBeGreaterThan(0);
+    expect(opened.importHandle).toBeGreaterThan(0);
 
     const pushed = resp(process(req({
-      op: Op.STREAM_PUSH,
-      streamHandle: opened.streamHandle,
-      streamChunk: new TextEncoder().encode("hello"),
+      op: Op.IMPORT_PUSH,
+      importHandle: opened.importHandle,
+      importChunk: new TextEncoder().encode("hello"),
     })));
     expect(pushed.status).toBe(0);
 
     const finished = resp(process(req({
-      op: Op.STREAM_FINISH,
-      streamHandle: opened.streamHandle,
+      op: Op.IMPORT_FINISH,
+      importHandle: opened.importHandle,
     })));
     expect(finished.status).toBeLessThan(0); // 未注册 adapter → 结构化错误
 
     const closed = resp(process(req({
-      op: Op.STREAM_CLOSE,
-      streamHandle: opened.streamHandle,
+      op: Op.IMPORT_CLOSE,
+      importHandle: opened.importHandle,
     })));
     expect(closed.status).toBe(0);
   });
@@ -100,8 +104,11 @@ test("WASM multi-instance pool runs isolated sessions deterministically", async 
     jobs,
     pool,
     (job) => req({
-      op: Op.STREAM_OPEN,
-      streamConfig: create(StreamConfigSchema, { adapterId: `adapter.${job.payload}` }),
+      op: Op.IMPORT_OPEN,
+      importConfig: create(ImportConfigSchema, {
+        adapterId: `adapter.${job.payload}`,
+        output: ImportOutput.FRAMES,
+      }),
     }),
     (bytes) => bytes,
   );
@@ -134,8 +141,11 @@ test("WASM pool isolates a failed job and recovers instance", async () => {
         throw new Error("injected failure");
       }
       return req({
-        op: Op.STREAM_OPEN,
-        streamConfig: create(StreamConfigSchema, { adapterId: `adapter.${job.payload}` }),
+        op: Op.IMPORT_OPEN,
+        importConfig: create(ImportConfigSchema, {
+          adapterId: `adapter.${job.payload}`,
+          output: ImportOutput.FRAMES,
+        }),
       });
     },
     (bytes) => bytes,
@@ -150,8 +160,8 @@ test("WASM pool isolates a failed job and recovers instance", async () => {
   for (const inst of pool) inst.release();
 });
 
-for (const backend of ["js", "wasm"] as const) {
-  test(`${backend} createStream byteStore → finish → pull 端到端（SET_STORE → STREAM_PUSH → byteStore.push → FINISH → PULL）`, async () => {
+// 宿主 byteStore 需要核心在执行中回调宿主读取字节；WASM 包回调不了宿主，只有 JS 包能跑通这条链路。
+test("js createStream byteStore → finish → pull 端到端（SET_STORE → STREAM_PUSH → byteStore.push → FINISH → PULL）", async () => {
     // 自包含 fixture（node:sqlite，不依赖仓库外文件）。
     const { DatabaseSync } = await import("node:sqlite");
     const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
@@ -190,20 +200,16 @@ for (const backend of ["js", "wasm"] as const) {
           },
         };
       };
-      const client = backend === "js"
-        ? (await import("../bindings/js/dist/index.js")).createClient()
-        : await (await import("../bindings/wasm/dist/index.js")).initDanAny(
-            await Promise.resolve(readFileSync(new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url))),
-          );
+      const client = (await import("../bindings/js/dist/index.js")).createClient();
       const stream = client.createStream("dan_any.adapter.animeko-sqlite", {
         byteStore: makeStore(),
       });
-      // 真实覆盖 ABI Op.STREAM_PUSH：byteStore 模式下 client.push 不会发该 op，
+      // 真实覆盖 ABI Op.IMPORT_PUSH：byteStore 模式下 client.push 不会发该 op，
       // 这里用裸 ABI 对同一 handle 发一个空 chunk；byteStore 仍提供范围读。
       const pushResp = resp(client.process(req({
-        op: Op.STREAM_PUSH,
-        streamHandle: stream.handle,
-        streamChunk: new Uint8Array(0),
+        op: Op.IMPORT_PUSH,
+        importHandle: stream.handle,
+        importChunk: new Uint8Array(0),
       })));
       expect(pushResp.status).toBe(0);
       stream.push(dbBytes);
@@ -232,17 +238,27 @@ for (const backend of ["js", "wasm"] as const) {
       expect(decoded[0].data?.content?.body?.value).toContain("message 0");
       stream.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
-}
+});
+
+test("wasm createStream({ byteStore })：WASM 包不支持宿主 byteStore，在创建流时就明确报错", async () => {
+  const client = await (await import("../bindings/wasm/dist/index.js")).createClient();
+  expect(() =>
+    client.createStream("dan_any.adapter.animeko-sqlite", {
+      byteStore: {
+        push() {},
+        byteLength: () => 0,
+        readRange: (_offset: number, length: number) => new Uint8Array(length),
+      },
+    }),
+  ).toThrow(/WASM 包不支持宿主 byteStore/);
+});
 
 for (const backend of ["js", "wasm"] as const) {
   test(`${backend} createStream onProgress 每块上报输入字节进度`, async () => {
     const jsPkg = await import("../bindings/js/dist/index.js");
     const client = backend === "js"
       ? jsPkg.createClient()
-      : await (await import("../bindings/wasm/dist/index.js")).initDanAny(
-          await Promise.resolve(readFileSync(new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url))),
-        );
+      : await (await import("../bindings/wasm/dist/index.js")).createClient();
     const events: Array<{ read: number; total: number; ratio?: number }> = [];
     const stream = client.createStream("dan_any.adapter.bili-xml", {
       totalBytes: 100,
@@ -301,3 +317,27 @@ test("analytics plugin reports incremental progress during computation", async (
 });
 
 
+
+for (const backend of ["js", "wasm"] as const) {
+  test(`${backend} importBatch 进度阶段：DETECT → DONE（Whole 兜底无细粒度解析阶段）`, async () => {
+    const jsPkg = await import("../bindings/js/dist/index.js");
+    const client = backend === "js"
+      ? jsPkg.createClient()
+      : await (await import("../bindings/wasm/dist/index.js")).createClient();
+    if (backend === "js") {
+      const bili = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+      client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
+    }
+    const phases: number[] = [];
+    client.onProgress((state: any) => {
+      if (state.operation === ProgressOperation.IMPORT) phases.push(state.phase);
+    });
+    const xml =
+      '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">phase test</d></i>';
+    await client.importBatch(xml, "dan_any.adapter.bili-xml", { codecHint: "none" });
+    const detect = phases.indexOf(ProgressPhase.DETECT);
+    const done = phases.lastIndexOf(ProgressPhase.DONE);
+    expect(detect).toBeGreaterThanOrEqual(0);
+    expect(done).toBeGreaterThan(detect);
+  });
+}

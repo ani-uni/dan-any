@@ -38,6 +38,33 @@ function responseWith(overrides: Parameters<typeof create<typeof ResponseSchema>
   return toBinary(ResponseSchema, create(ResponseSchema, { status: 0, ...overrides }));
 }
 
+/** 统一 Import Session 的 mock：OPEN 返回句柄，PULL 返回最终 batch 字节。 */
+function makeImportTransport(finalBytes: Uint8Array = new Uint8Array(0)) {
+  const process = vi.fn((reqBytes: Uint8Array) => {
+    const req = fromBinary(RequestSchema, reqBytes);
+    switch (req.op) {
+      case Op.IMPORT_OPEN:
+        return responseWith({ importHandle: 1, importDone: false });
+      case Op.IMPORT_PUSH:
+        return responseWith({ importHandle: 1, importDone: false });
+      case Op.IMPORT_FINISH:
+        return responseWith({ importHandle: 1, importDone: false });
+      case Op.IMPORT_PULL:
+        return responseWith({ importOutput: finalBytes, importDone: true });
+      default:
+        return responseWith({});
+    }
+  });
+  return {
+    transport: {
+      abiVersion: () => 1,
+      process,
+      registerComponent: () => {},
+    },
+    process,
+  };
+}
+
 // 解码 captured Request 的 sourceHint.filename
 function filenameOf(requestBytes: Uint8Array): string | undefined {
   const req = fromBinary(RequestSchema, requestBytes);
@@ -86,29 +113,28 @@ test("client.detect(File) 接受 File（旧 OP_DETECT 已删除）", async () =>
   expect(process.mock.calls.length).toBeGreaterThanOrEqual(0);
 });
 
-test("client.importBatch(File) 经会话 op 透传 filename", async () => {
-  const batch = toBinary(ImportBatchSchema, create(ImportBatchSchema, {}));
-  const { transport, process } = makeTransport(responseWith({ batch }));
+test("client.importBatch(File) 经 Import Session 透传 filename", async () => {
+  const { transport, process } = makeImportTransport();
   const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml");
 
   const result = await client.importBatch(file, "dan_any.adapter.bili-xml");
   expect(result).toBeDefined();
   const req = fromBinary(RequestSchema, process.mock.calls[0][0]);
-  expect(req.op).toBe(Op.STREAM_OPEN);
-  expect(req.streamConfig?.adapterId).toBe("dan_any.adapter.bili-xml");
-  expect(req.streamConfig?.sourceFilename).toBe("sample.xml");
+  expect(req.op).toBe(Op.IMPORT_OPEN);
+  expect(req.importConfig?.adapterId).toBe("dan_any.adapter.bili-xml");
+  expect(req.importConfig?.sourceFilename).toBe("sample.xml");
 });
 
-test("client.convert(File) 经会话 op 透传 filename", async () => {
-  const { transport, process } = makeTransport(responseWith({}));
+test("client.convert(File) 经 Import Session 透传 filename", async () => {
+  const { transport, process } = makeImportTransport();
   const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml");
 
   await client.convert(file, { to: "dan_any.transformer.bili-xml" });
   const req = fromBinary(RequestSchema, process.mock.calls[0][0]);
-  expect(req.op).toBe(Op.STREAM_OPEN);
-  expect(req.streamConfig?.sourceFilename).toBe("sample.xml");
+  expect(req.op).toBe(Op.IMPORT_OPEN);
+  expect(req.importConfig?.sourceFilename).toBe("sample.xml");
 });
 
 test("client 的 string / JSON / ArrayBuffer 原生输入仍可用", async () => {

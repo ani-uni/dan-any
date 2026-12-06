@@ -1,12 +1,13 @@
-// 导入期无重复约束（core/parser.import_parsed 自动调用；ABI 组件入口见 dispatch）。
+// 导入期无重复约束（作为显式步骤调用；默认导入不再自动去重）。
 //
 // 三层去重中的「同一 adapter 内」两层，namespace = OriginRecord.adapter_id
 // （它编码 platform+format+source；bili-pb / bili-json-up / bili-xml 天然隔离）。
 //
 // ① platform_id 严格去重：键 (adapter_id, platform, dan_any.platform_id)。
-// ② 内容主键 upsert：记录 PK (adapter_id, content_digest)。
+// ② 内容主键兜底：键 (adapter_id, content_digest)，只作用于「没有可靠 platform_id」的记录。
+//    有 platform_id 的记录不参与内容层，也绝不因 digest 相同而折叠（不同 dmid 同文本必须保留）。
 // 同一键的重复记录以「最后一条提交」为准（整条记录胜出），来源关联并到保留记录。
-// 无可靠平台 ID / 无合法 digest 的记录跳过对应层。
+// 两层互不交叉；无可靠平台 ID / 无合法 digest 的记录跳过对应层。
 //
 // 不记 FieldLoss、不写 relation/merge_group——这是无重复约束，不是有损处理。
 
@@ -149,6 +150,7 @@ fn content_key(
 }
 
 ///| 提取批次全部去重键（按记录顺序，重复键只出现一次）。供宿主持久化到外部索引。
+///| 有可靠 platform_id 的记录只吐严格键；content 键只给无严格键的记录兜底。
 pub fn extract_dedupe_keys(batch : @v3.ImportBatch) -> DedupeKeys {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
@@ -163,15 +165,15 @@ pub fn extract_dedupe_keys(batch : @v3.ImportBatch) -> DedupeKeys {
           seen_strict[k] = true
           strict.push(k)
         }
-      None => ()
-    }
-    match content_key(r.id, r, links, by_id) {
-      Some(k) =>
-        if !seen_content.contains(k) {
-          seen_content[k] = true
-          content.push(k)
+      None =>
+        match content_key(r.id, r, links, by_id) {
+          Some(k) =>
+            if !seen_content.contains(k) {
+              seen_content[k] = true
+              content.push(k)
+            }
+          None => ()
         }
-      None => ()
     }
   }
   { strict, content }
@@ -214,12 +216,15 @@ fn dedupe_core(
   }
 
   // ---- ① platform_id 严格去重：组内最后一条记录胜出，位置保留首次出现 ----
+  // strict_of：记录 id → 严格键；决定该记录是否进入内容兜底层。
+  let strict_of : Map[String, String] = Map([])
   let groups : Map[String, Array[String]] = Map([])
   let order : Array[String] = []
   let in_seen : Map[String, Bool] = Map([]) // 外部已有键：组内全部丢弃
   for r in batch.records {
     match strict_key(r.id, links, by_id) {
       Some(k) => {
+        strict_of[r.id] = k
         match groups.get(k) {
           Some(arr) => arr.push(r.id)
           None => {
@@ -234,29 +239,26 @@ fn dedupe_core(
       None => ()
     }
   }
-  let winner_of : Map[String, String] = Map([]) // key 位置持有者 → 记录胜出者（末条）
-  let strict_winner : Map[String, Bool] = Map([]) // 已由严格键决定胜出者的位置持有者
-  let pid_drop : Map[String, Bool] = Map([])
+  let winner_of : Map[String, String] = Map([]) // 位置持有者 → 记录胜出者（末条）
+  let strict_head : Map[String, Bool] = Map([]) // 保留的严格组首位
   let new_strict : Array[String] = []
   for k in order {
     let ids = groups[k]
     let head = ids[0]
-    winner_of[head] = ids[ids.length() - 1]
-    strict_winner[head] = true
     if in_seen.contains(k) {
-      for id in ids {
-        pid_drop[id] = true
+      for _ in ids {
         stats.platform_id_removed += 1
       }
     } else {
       if !seen_strict.contains(k) {
         new_strict.push(k)
       }
+      winner_of[head] = ids[ids.length() - 1]
+      strict_head[head] = true
       let mut i = 1
       while i < ids.length() {
         let dropped = ids[i]
         merge_links(head, dropped, links)
-        pid_drop[dropped] = true
         winner_of[head] = dropped
         stats.platform_id_removed += 1
         i += 1
@@ -264,43 +266,51 @@ fn dedupe_core(
     }
   }
 
-  // ---- ② 内容主键 upsert：同键最后一条胜出，位置保留首次出现 ----
+  // ---- ② 内容主键兜底：只对无严格键的记录；同键最后一条胜出，位置保留首次出现 ----
   let keep_order : Array[String] = [] // 保留记录的位置持有者 id（输入顺序）
+  let kept : Map[String, Bool] = Map([]) // record id 可能重复（如同 dmid），同一位置只保留一次
   let content_head : Map[String, String] = Map([]) // 内容键 → 位置持有者
   let new_content : Array[String] = []
   for r in batch.records {
-    if !pid_drop.contains(r.id) {
-      match content_key(r.id, r, links, by_id) {
-        Some(k) => {
-          match content_head.get(k) {
-            Some(head) => {
-              merge_links(head, r.id, links)
-              // 严格键（dmid）胜出者优先：内容键只是无可靠 ID 时的兜底，不覆盖 dmid 的决定
-              if !strict_winner.contains(head) {
-                winner_of[head] = r.id
-              }
-              stats.content_key_removed += 1
-            }
-            None => {
-              if seen_content.contains(k) {
-                pid_drop[r.id] = true
-                stats.content_key_removed += 1
-              } else {
-                content_head[k] = r.id
-                if !winner_of.contains(r.id) {
-                  winner_of[r.id] = r.id
-                }
-                keep_order.push(r.id)
-                new_content.push(k)
-              }
-            }
-          }
-        }
-        None => {
-          if !winner_of.contains(r.id) {
-            winner_of[r.id] = r.id
-          }
+    match strict_of.get(r.id) {
+      Some(_) => {
+        // 严格键记录只保留非 seen 组的首位；重复成员与 seen 组绝不进入内容层
+        if strict_head.contains(r.id) && !kept.contains(r.id) {
+          kept[r.id] = true
           keep_order.push(r.id)
+        }
+      }
+      None => {
+        match content_key(r.id, r, links, by_id) {
+          Some(k) => {
+            match content_head.get(k) {
+              Some(head) => {
+                merge_links(head, r.id, links)
+                winner_of[head] = r.id
+                stats.content_key_removed += 1
+              }
+              None => {
+                if seen_content.contains(k) {
+                  stats.content_key_removed += 1
+                } else {
+                  content_head[k] = r.id
+                  winner_of[r.id] = r.id
+                  if !kept.contains(r.id) {
+                    kept[r.id] = true
+                    keep_order.push(r.id)
+                  }
+                  new_content.push(k)
+                }
+              }
+            }
+          }
+          None => {
+            if !kept.contains(r.id) {
+              kept[r.id] = true
+              winner_of[r.id] = r.id
+              keep_order.push(r.id)
+            }
+          }
         }
       }
     }

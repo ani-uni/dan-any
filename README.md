@@ -40,7 +40,7 @@ moon run cli/src/main -- convert in.xml --from auto --to dan_any.adapter.danuni-
 moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
 ```
 
-`detect` 按文件识别格式；`import` 支持 `--platform`/`--adapter`/`--codec` 指定；
+`detect` 按文件识别格式；`import` 支持 `--platform`/`--adapter`/`--codec` 指定，默认输出完整 ImportBatch，`--frames` 改为逐条 record 帧流（`--chunk` 指定分块字节数）；
 `export` 未指定 `--adapter`（或指定 `auto`）时按 ImportBatch 来源自动选择输出 adapter；
 也可显式指定 adapter。`-o` 缺省时输出到 stdout。
 
@@ -57,7 +57,7 @@ moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
 
 ```sh
 ./scripts/build-js.sh             # MoonBit JS 产物 → bindings/js/moonbit-dist
-./scripts/build-exports.sh js     # core/adapters/plugins 子路径产物
+./scripts/build-exports.sh        # core/adapters/plugins 子路径的 MoonBit JS 产物
 (cd bindings/js && vp install && vp pack)  # npm 包 → bindings/js/dist
 ```
 
@@ -113,24 +113,31 @@ const report = callPlugin(
 `client.registerPluginModule(id, component)` 后 `client.plugin(id, method, configBytes, batchBytes)`。
 导入期自动去重（namespace = adapter_id）写入 `ImportBatch.dedupe_report`；
 跨批次去重由宿主持久化 `./core/processing` 的 `extract_dedupe_keys` / `filter_by_keys` 返回的键。
+`createClient()` 同步返回 client；根入口与子路径都导出 `ready`（已完成的 Promise），
+`await createClient()`、`await ready` 的写法在两个包里通用。
 
 ## WebAssembly（`@ani-uni/dan-any`）
 
 ```sh
 ./scripts/build-npm.sh            # 推荐：自动生成代码 + 两个 npm 包
-./scripts/build-wasm.sh           # → bindings/wasm/moonbit-dist/dan-any.wasm
-./scripts/build-exports.sh wasm   # core/adapters/plugins 子路径 wasm 产物
+./scripts/build-wasm.sh           # → bindings/wasm/moonbit-dist/{dan-any.wasm,full/*.wasm}
+./scripts/build-exports.sh        # core/adapters/plugins 子路径的 MoonBit JS 产物
 (cd bindings/wasm && vp install && vp pack)  # npm 包 → bindings/wasm/dist
 ```
 
 ```js
-import { initDanAny } from "@ani-uni/dan-any";
-const client = await initDanAny(fetch(wasmUrl)); // 初始化接受数据本体（Response/ArrayBuffer/Uint8Array），不读文件路径
+import { createClient } from "@ani-uni/dan-any";
+
+const client = await createClient(); // 异步：初始化 wasm；Vite 8 零配置，不需要复制 .wasm
 ```
 
-初始化后 API 与 JS 版完全等效。WASM 线性内存后端不提供执行中回调宿主组件的能力，
-组件驱动 op（detect/import/convert/export）走同一 `bindings/abi` 分发编译出的 MoonBit 核心；
-纯 ABI op 走已加载的 WASM 模块。底层的 7 个标量 ABI 与加载器见 `bindings/wasm/README.md`。
+包内是一个 `full` 组合包（核心 + 全部内置适配器与插件），分 wasm-gc（默认）与线性内存两个文件。
+初始化后 client 的接口与 JS 包相同，子路径导出名也一致。与 JS 包的差别：`createClient()` 是异步的，
+子路径的同步函数前要先 `await ready`，不支持宿主自定义组件与宿主 `byteStore`。
+进度与 JS 包共用一份定义：`client.progress()` / `client.onProgress(cb)` 能读到正在运行的操作、
+阶段与计数；可分片导出在传 `onProgress` 时按 `progressStepUnits` 让出，单次调用内也有真实百分比。
+Vite 6/7 的开发模式需要 `optimizeDeps.exclude: ["@ani-uni/dan-any"]`。
+`target`、`ready`、能力边界与底层的 7 个标量 ABI 见 `bindings/wasm/README.md`。
 
 ## 贡献
 

@@ -24,10 +24,20 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn info(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct DanuniV2PbExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn DanuniV2PbExportSession::new(t : DanuniV2PbTransformer, batch : @v3.ImportBatch) -> DanuniV2PbExportSession raise {
+  DanuniV2PbExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch : @v3.ImportBatch) -> DanuniV2PbExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -46,15 +56,55 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
     }
   }
   let danmakus : Array[@danuniv1.Danmaku] = []
-  for r in batch.records {
-    @progress.report_advance()
-    danmakus.push(record_to_pb(self, r, origin_by_record, weight_by_record))
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   let resp : @danuniv1.ListDanResponse = { danmakus, }
   let buf : @buffer.Buffer = Buffer()
   resp.write(buf)
   buf.to_bytes()
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    danmakus.push(record_to_pb(t, r, origin_by_record, weight_by_record))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn DanuniV2PbExportSession::step(
+  self : DanuniV2PbExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = DanuniV2PbExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 fn record_to_pb(

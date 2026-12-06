@@ -577,3 +577,34 @@ fn hongguo_ext_here(payload_type : String, data : String) -> @v3.ExtensionPayloa
 pub impl @adapter_api.StreamParsable for HongguoJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+
+///| 逐 item 单遍解析能力。
+pub fn HongguoJsonAdapter::streaming(self : HongguoJsonAdapter) -> @import_contract.StreamingAdapter {
+  {
+    carrier: fn() {
+      @import_contract.CarrierSpec::JsonItems({
+        array_keys: ["items", "data_list"],
+      })
+    },
+    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
+      @import_contract.json_context(
+        prefix,
+        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
+          let adapter : &@adapter_api.DanmakuAdapter = self
+          let r : Result[@v3.ImportBatch, Error] = try Ok(
+            adapter.import_bytes(mini, idp),
+          ) catch {
+            e => Err(e)
+          }
+          match r {
+            Ok(b) => Some(b)
+            Err(_) => None
+          }
+        },
+        fn(_n) { false },
+        fn(o, _ordinal) { o },
+      )
+    },
+  }
+}

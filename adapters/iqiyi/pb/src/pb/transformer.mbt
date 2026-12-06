@@ -186,10 +186,20 @@ fn user_number_of_name(name : String) -> Int? {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct IqiyiPbExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn IqiyiPbExportSession::new(t : IqiyiPbTransformer, batch : @v3.ImportBatch) -> IqiyiPbExportSession raise {
+  IqiyiPbExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.ImportBatch) -> IqiyiPbExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -256,7 +266,52 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
   let mut count = 0
   let mut seq = 0
   let mut client_written = false
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  if sum == "" {
+    sum = count.to_string()
+  }
+  if valid_sum == "" {
+    valid_sum = count.to_string()
+  }
+  // ---- Danmu ----
+  let out : @buffer.Buffer = @buffer.Buffer()
+  write_string_field(out, 1, code)
+  write_string_field(out, 2, sum)
+  write_string_field(out, 3, valid_sum)
+  write_string_field(out, 4, duration)
+  write_string_field(out, 5, ts)
+  // entry{1 int=桶号, 2 bulletInfo*}
+  // 官方 Entry.int 是 60 秒桶编号；按 showTime 重新分桶，与官方分组口径一致，
+  // 避免把所有弹幕吞进单个 int=0（审查发现的结构性往返偏差）。
+  for bucket in sort_uniq(bucket_order) {
+    match buckets.get(bucket) {
+      Some(buf) => {
+        let entry_body : @buffer.Buffer = @buffer.Buffer()
+        write_string_field(entry_body, 1, bucket.to_string())
+        entry_body.write_bytesview(buf.to_bytes())
+        write_bytes_field(out, 6, entry_body.to_bytes())
+      }
+      None => ()
+    }
+  }
+  write_string_field(out, 7, make_version)
+  out.to_bytes()
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -447,7 +502,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.IqiyiEmbedMode::Embed => Some(@sem.encode_dan_any_bytes(r))
         @sem.IqiyiEmbedMode::Lossy => Some(@utf8.encode("lossy"))
       }
@@ -483,37 +538,32 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_b
     }
     count += 1
     seq += 1
-  }
-  if sum == "" {
-    sum = count.to_string()
-  }
-  if valid_sum == "" {
-    valid_sum = count.to_string()
-  }
-  // ---- Danmu ----
-  let out : @buffer.Buffer = @buffer.Buffer()
-  write_string_field(out, 1, code)
-  write_string_field(out, 2, sum)
-  write_string_field(out, 3, valid_sum)
-  write_string_field(out, 4, duration)
-  write_string_field(out, 5, ts)
-  // entry{1 int=桶号, 2 bulletInfo*}
-  // 官方 Entry.int 是 60 秒桶编号；按 showTime 重新分桶，与官方分组口径一致，
-  // 避免把所有弹幕吞进单个 int=0（审查发现的结构性往返偏差）。
-  for bucket in sort_uniq(bucket_order) {
-    match buckets.get(bucket) {
-      Some(buf) => {
-        let entry_body : @buffer.Buffer = @buffer.Buffer()
-        write_string_field(entry_body, 1, bucket.to_string())
-        entry_body.write_bytesview(buf.to_bytes())
-        write_bytes_field(out, 6, entry_body.to_bytes())
-      }
-      None => ()
     }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  write_string_field(out, 7, make_version)
-  out.to_bytes()
+  { step_fn, }
 }
+
+///|
+pub fn IqiyiPbExportSession::step(
+  self : IqiyiPbExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = IqiyiPbExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 升序去重（标准库 Array::sort + 相邻去重，不重复实现排序算法）

@@ -1,0 +1,13 @@
+import {
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/abi/v1" @abiv1,
+  "moonbitlang/core/env" @env,
+}
+
+options(
+  targets: {
+    "clock_host.mbt": [ "native", "js" ],
+    "clock_wasm.mbt": [ "wasm", "wasm-gc" ],
+  },
+)
+
+warnings = "-unused_package"

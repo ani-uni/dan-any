@@ -27,10 +27,20 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn inf
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct DanuniV2JsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn DanuniV2JsonExportSession::new(t : DanuniV2JsonTransformer, batch : @v3.ImportBatch) -> DanuniV2JsonExportSession raise {
+  DanuniV2JsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, batch : @v3.ImportBatch) -> DanuniV2JsonExportSession raise {
+
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -51,12 +61,52 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
     }
   }
   let items : Array[@json.Json] = []
-  for r in batch.records {
-    @progress.report_advance()
-    items.push(record_to_json(self, r, origin_by_record, weight_by_record))
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   utf8(@json.Json::array(items).stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    items.push(record_to_json(t, r, origin_by_record, weight_by_record))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn DanuniV2JsonExportSession::step(
+  self : DanuniV2JsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = DanuniV2JsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 单条 record → UniDMObj JSON

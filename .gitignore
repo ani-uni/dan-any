@@ -14,10 +14,14 @@ bindings/wasm/src/ts/exports/
 bindings/js/src/ts/gen/
 bindings/wasm/src/ts/gen/
 bindings/js/moonbit-dist/
+bindings/js/.split/
 bindings/wasm/moonbit-dist/
 bindings/npm-shared/src/gen/
 bindings/npm-shared/src/*.d.ts
 bindings/npm-shared/src/*.d.ts.map
+
+# Vite 集成测试的临时应用（interop/vite-bundle.test.ts）
+interop/.tmp/
 
 # protoc generated snapshot temp
 *.gen.tmp

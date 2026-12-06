@@ -64,16 +64,42 @@ pub(open) trait DanmakuTransformer {
   fn export_bytes(self : Self, batch : @v3.ImportBatch) -> Bytes raise
 }
 
+///| 分片导出的一步：Running 表示还没跑完（processed/total 供进度显示），Done 表示已产出完整结果。
+pub(all) enum ExportStep {
+  Running(Int, Int)
+  Done(Bytes)
+}
+
 ///|
 /// 显式注册表：只注册需要的适配器，不强制加载全部实现（计划 §8）
 pub struct Registry {
   adapters : Map[String, &DanmakuAdapter]
   transformers : Map[String, &DanmakuTransformer]
+  ///| 可选流式能力（P1+）：逐 item 单遍解析。
+  streaming : Map[String, @import_contract.StreamingAdapter]
 }
 
 ///|
 pub fn Registry::new() -> Self {
-  { adapters: Map([]), transformers: Map([]) }
+  { adapters: Map([]), transformers: Map([]), streaming: Map([]) }
+}
+
+///|
+/// 注册适配器的逐 item 流式能力（与 register 分开：未提供时回退 Whole 兜底）。
+pub fn Registry::register_streaming(
+  self : Registry,
+  id : String,
+  streaming : @import_contract.StreamingAdapter,
+) -> Unit {
+  self.streaming[id] = streaming
+}
+
+///| 取适配器的流式能力。
+pub fn Registry::streaming(
+  self : Registry,
+  id : String,
+) -> @import_contract.StreamingAdapter? {
+  self.streaming.get(id)
 }
 
 ///|

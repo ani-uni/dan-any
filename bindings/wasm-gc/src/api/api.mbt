@@ -31,7 +31,7 @@ fn encode_request_raise(req : @abiv1.Request) -> Bytes raise {
   buf.to_bytes()
 }
 
-///| 语义 detect：已移除独立 OP_DETECT；detect 能力由调用方用 OP_STREAM_OPEN 指定 adapter 完成。
+///| 语义 detect：已移除独立 OP_DETECT；detect 能力由调用方用 OP_IMPORT_OPEN（FRAMES）指定 adapter 完成。
 ///| 兼容保留导出，返回空 DetectResult 编码（无候选）。
 #export_name("dan_any_detect")
 pub fn dan_any_detect(

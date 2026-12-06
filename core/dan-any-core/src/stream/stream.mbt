@@ -47,7 +47,7 @@ pub fn MemorySink::concat(self : Self) -> Bytes {
   buf.to_bytes()
 }
 
-///| 流式会话配置（ABI OP_STREAM_OPEN 的 payload）。
+///| 流式内核配置（Import Session FRAMES 模式，ABI OP_IMPORT_OPEN 的 payload）。
 pub(all) struct StreamConfig {
   adapter_id : String
   source_hint_filename : String?

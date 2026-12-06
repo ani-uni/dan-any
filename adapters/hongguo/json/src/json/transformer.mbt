@@ -459,29 +459,19 @@ pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn info(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
-  export_with_policy(self, batch, HongguoExportPolicy::Default)
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct HongguoJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
 }
 
 ///|
-/// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn HongguoJsonAdapter::export_with_policy(
-  self : HongguoJsonAdapter,
-  batch : @v3.ImportBatch,
-  policy : HongguoExportPolicy,
-) -> Bytes raise {
-  export_with_policy(self, batch, policy)
-}
-
-///|
-fn export_with_policy(
+pub fn HongguoJsonExportSession::new_with_state(
   of : HongguoJsonAdapter,
   batch : @v3.ImportBatch,
   policy : HongguoExportPolicy,
-) -> Bytes raise {
+) -> HongguoJsonExportSession raise {
+
   ignore(of)
   let doc = doc_from_batch(batch)
   let env_kind = match doc_envelope(doc) {
@@ -534,31 +524,10 @@ fn export_with_policy(
     }
   }
   let trailing : Array[@jsonlib.Json] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    let item = item_of(env_kind, rec, origin, policy)
-    match ordinal_map.get(rec.id) {
-      Some(i) => {
-        if by_index.contains(i) {
-          trailing.push(item)
-        } else {
-          by_index[i] = item
-        }
-        if i > max_index {
-          max_index = i
-        }
-      }
-      None => trailing.push(item)
-    }
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   let item_json : Array[@jsonlib.Json] = []
   let mut i = 0
   while i <= max_index {
@@ -619,7 +588,92 @@ fn export_with_policy(
   let data = build_data(doc_object(doc, "data_extra"), doc_data_order(doc), item_key, final_items, doc)
   let root = build_root(doc, env_kind, data)
   utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    let item = item_of(env_kind, rec, origin, policy)
+    match ordinal_map.get(rec.id) {
+      Some(i) => {
+        if by_index.contains(i) {
+          trailing.push(item)
+        } else {
+          by_index[i] = item
+        }
+        if i > max_index {
+          max_index = i
+        }
+      }
+      None => trailing.push(item)
+    }
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn HongguoJsonExportSession::step(
+  self : HongguoJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn HongguoJsonExportSession::new(t : HongguoJsonAdapter, batch : @v3.ImportBatch) -> HongguoJsonExportSession raise {
+  HongguoJsonExportSession::new_with_state(t, batch, HongguoExportPolicy::Default)
+}
+
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, HongguoExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于"强制有损"路径）
+pub fn HongguoJsonAdapter::export_with_policy(
+  self : HongguoJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HongguoExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+fn export_with_policy(
+  of : HongguoJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : HongguoExportPolicy,
+) -> Bytes raise {
+  let session = HongguoJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 未使用参数哨兵（media_id 由调用方注入，导出不强制使用）

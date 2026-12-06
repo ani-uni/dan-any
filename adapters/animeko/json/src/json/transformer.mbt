@@ -59,10 +59,20 @@ fn add(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonlib.Json) 
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct AnimekoJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn AnimekoJsonExportSession::new(t : AnimekoJsonTransformer, batch : @v3.ImportBatch) -> AnimekoJsonExportSession raise {
+  AnimekoJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batch : @v3.ImportBatch) -> AnimekoJsonExportSession raise {
+
   // record_id → animeko origin（只认 animeko，保留首个）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -80,7 +90,48 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
     }
   }
   let result : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 媒体编号（客户端信息用）----
+  let mut media_id = ""
+  for o in batch.origins {
+    match o.source_media {
+      Some(m) =>
+        if media_id == "" && m.media_id != "" {
+          media_id = m.media_id
+        }
+      None => ()
+    }
+  }
+  let client = @sem.client_info(
+    ANIMEKO_JSON_TRANSFORMER_ID,
+    ANIMEKO_TRANSFORMER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in client.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root = @json_ext.jobj([
+    ("danmakuList", @jsonlib.Json::array(result)),
+    (@sem.ANIMEKO_DAN_ANY_FIELD, @json_ext.jobj(info_fields)),
+  ])
+  @utf8.encode(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -192,7 +243,7 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
       None => false
     }
     let needs_carrier = !native_animeko
-    if upgrade_lossy || (needs_carrier && self.embed == @sem.AnimekoEmbedMode::Lossy) {
+    if upgrade_lossy || (needs_carrier && t.embed == @sem.AnimekoEmbedMode::Lossy) {
       add(
         item,
         @sem.ANIMEKO_DAN_ANY_FIELD,
@@ -206,30 +257,29 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
       )
     }
     result.push(@json_ext.jobj(item))
-  }
-  // ---- 媒体编号（客户端信息用）----
-  let mut media_id = ""
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) =>
-        if media_id == "" && m.media_id != "" {
-          media_id = m.media_id
-        }
-      None => ()
     }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  let client = @sem.client_info(
-    ANIMEKO_JSON_TRANSFORMER_ID,
-    ANIMEKO_TRANSFORMER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in client.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
-    ("danmakuList", @jsonlib.Json::array(result)),
-    (@sem.ANIMEKO_DAN_ANY_FIELD, @json_ext.jobj(info_fields)),
-  ])
-  @utf8.encode(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn AnimekoJsonExportSession::step(
+  self : AnimekoJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = AnimekoJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

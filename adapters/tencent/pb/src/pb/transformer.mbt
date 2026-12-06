@@ -119,10 +119,20 @@ fn hex_to_bytes(hex : String) -> Bytes? {
   @dan_any.hex_decode(hex)
 }
 
-pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct TencentPbExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn TencentPbExportSession::new(t : TencentPbTransformer, batch : @v3.ImportBatch) -> TencentPbExportSession raise {
+  TencentPbExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : @v3.ImportBatch) -> TencentPbExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -138,7 +148,40 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
   let mut media_id = ""
   let comments : Array[@tp.DMComment] = []
   let mut first = true
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（只写首条）----
+  if comments.length() > 0 {
+    let info = @sem.client_info(
+      TENCENT_PB_TRANSFORMER_ID,
+      TENCENT_PB_ADAPTER_VERSION,
+      media_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, jstr(pair.1)))
+    }
+    comments[0].dan_any_client = @json_ext.jobj(info_fields).stringify()
+  }
+  let seg : @tp.DMSegment = { comment_list: comments, }
+  let buf : @buffer.Buffer = Buffer()
+  seg.write(buf)
+  buf.to_bytes()
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -472,7 +515,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
         _ => ""
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.TencentEmbedMode::Embed => @sem.encode_dan_any(r)
         @sem.TencentEmbedMode::Lossy => @sem.TENCENT_LOSSY_FLAG
       }
@@ -664,25 +707,32 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export
     comments.push(c)
     let _ = first
     first = false
-  }
-  // ---- 产物客户端信息（只写首条）----
-  if comments.length() > 0 {
-    let info = @sem.client_info(
-      TENCENT_PB_TRANSFORMER_ID,
-      TENCENT_PB_ADAPTER_VERSION,
-      media_id,
-    )
-    let info_fields : Array[(String, @jsonlib.Json)] = []
-    for pair in info.fields() {
-      info_fields.push((pair.0, jstr(pair.1)))
     }
-    comments[0].dan_any_client = @json_ext.jobj(info_fields).stringify()
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  let seg : @tp.DMSegment = { comment_list: comments, }
-  let buf : @buffer.Buffer = Buffer()
-  seg.write(buf)
-  buf.to_bytes()
+  { step_fn, }
 }
+
+///|
+pub fn TencentPbExportSession::step(
+  self : TencentPbExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = TencentPbExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 扩展对象取数组值

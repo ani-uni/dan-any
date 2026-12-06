@@ -241,6 +241,96 @@ pub impl @adapter_api.DanmakuTransformer for MiguJsonAdapter with fn info(
 }
 
 ///|
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct MiguJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn MiguJsonExportSession::new_with_state(
+  of : MiguJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : MiguExportPolicy,
+) -> MiguJsonExportSession raise {
+
+  // record_id → origin
+  let link_map : Map[String, String] = Map([])
+  for l in batch.origin_links {
+    match l.origins {
+      [] => ()
+      first => {
+        if !link_map.contains(l.record_id) {
+          link_map[l.record_id] = first[0].origin_id
+        }
+      }
+    }
+  }
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
+  for o in batch.origins {
+    origin_by_id[o.id] = o
+  }
+  // ---- 扁平条目数组：严格按 ImportBatch.records 顺序回放 ----
+  // 咪咕 result 是扁平数组且官方响应本身不保证按 playtime 排序（实测样本 22→54→43→17→36），
+  // 排序会破坏逐字节保真。记录顺序即官方顺序（Ordinal），导出不得重排。
+  let item_json : Array[@jsonlib.Json] = []
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 根级（对齐官方 AES 解密后的形状）----
+  let root_pairs : Array[(String, @jsonlib.Json)] = [
+    ("code", num(200.0)),
+    ("message", @jsonlib.Json::null()),
+    ("body", @json_ext.jobj([("result", @jsonlib.Json::array(item_json))])),
+  ]
+  let _ = of
+  utf8(obj_of(root_pairs).stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    item_json.push(obj_of(item_of(rec, origin, policy)))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
+}
+
+///|
+pub fn MiguJsonExportSession::step(
+  self : MiguJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn MiguJsonExportSession::new(t : MiguJsonAdapter, batch : @v3.ImportBatch) -> MiguJsonExportSession raise {
+  MiguJsonExportSession::new_with_state(t, batch, MiguExportPolicy::Default)
+}
+
 pub impl @adapter_api.DanmakuTransformer for MiguJsonAdapter with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -264,44 +354,8 @@ fn export_with_policy(
   batch : @v3.ImportBatch,
   policy : MiguExportPolicy,
 ) -> Bytes raise {
-  // record_id → origin
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-      }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-  }
-  // ---- 扁平条目数组：严格按 ImportBatch.records 顺序回放 ----
-  // 咪咕 result 是扁平数组且官方响应本身不保证按 playtime 排序（实测样本 22→54→43→17→36），
-  // 排序会破坏逐字节保真。记录顺序即官方顺序（Ordinal），导出不得重排。
-  let item_json : Array[@jsonlib.Json] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    item_json.push(obj_of(item_of(rec, origin, policy)))
-  }
-  // ---- 根级（对齐官方 AES 解密后的形状）----
-  let root_pairs : Array[(String, @jsonlib.Json)] = [
-    ("code", num(200.0)),
-    ("message", @jsonlib.Json::null()),
-    ("body", @json_ext.jobj([("result", @jsonlib.Json::array(item_json))])),
-  ]
-  let _ = of
-  utf8(obj_of(root_pairs).stringify())
-}
+  let session = MiguJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

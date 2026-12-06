@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+// dan-any 统一进度状态（ABI v1）。
+// 一份定义、三个宿主共用：MoonBit 内部所有生产者写同一份状态，JS / WASM / CLI 读同一份状态。
+// WASM 执行中不能回调宿主，所以状态随每条 Response 返回（Response.progress_state），
+// 也可用 OP_PROGRESS_QUERY 单独查询；长调用可分片时（OP_JOB_STEP）每片返回一次。
+package dan_any.abi.v1;
+
+// 正在运行的操作。
+enum ProgressOperation {
+  PROGRESS_OPERATION_UNSPECIFIED = 0;
+  PROGRESS_OPERATION_IMPORT = 1;   // 单次导入（component_import）
+  PROGRESS_OPERATION_EXPORT = 2;   // 单次导出（component_export）
+  PROGRESS_OPERATION_CONVERT = 3;  // 导入 + 导出
+  PROGRESS_OPERATION_PLUGIN = 4;   // 插件方法
+  PROGRESS_OPERATION_STREAM = 5;   // 流式会话（OPEN/PUSH/FINISH/PULL）
+  PROGRESS_OPERATION_VALIDATE = 6;
+  PROGRESS_OPERATION_DETECT = 7;
+  PROGRESS_OPERATION_PARSE = 8;    // 核心解析器单独使用
+}
+
+// 当前处于哪一步。阶段由生产者按操作流程推进，phase_plan 给出这次运行会经过的顺序。
+enum ProgressPhase {
+  PROGRESS_PHASE_UNSPECIFIED = 0;
+  PROGRESS_PHASE_QUEUED = 1;    // 已建运行，尚未开始
+  PROGRESS_PHASE_DETECT = 2;    // 格式/适配器识别
+  PROGRESS_PHASE_DECODE = 3;    // 解压 / 解码
+  PROGRESS_PHASE_PARSE = 4;     // 解析成标准记录
+  PROGRESS_PHASE_MAP = 5;       // 字段映射 / 合并
+  PROGRESS_PHASE_DEDUPE = 6;    // 去重 / 过滤 / 插件处理
+  PROGRESS_PHASE_SERIALIZE = 7; // 编码输出字节
+  PROGRESS_PHASE_IO = 8;        // 读写宿主存储
+  PROGRESS_PHASE_DONE = 9;
+  PROGRESS_PHASE_ERROR = 10;
+  PROGRESS_PHASE_PROCESS = 11;  // 插件/通用计算（无更细阶段）
+}
+
+// processed / total 的口径。total = 0 表示未知（宿主只显示已处理量）。
+enum ProgressUnit {
+  PROGRESS_UNIT_UNSPECIFIED = 0;
+  PROGRESS_UNIT_BYTES = 1;    // 输入字节
+  PROGRESS_UNIT_RECORDS = 2;  // 弹幕记录数
+  PROGRESS_UNIT_STEPS = 3;    // 阶段步数（无记录口径的操作）
+}
+
+// 当前进度快照。只保留「当前」，不保留历史。
+message ProgressState {
+  ProgressOperation operation = 1;
+  ProgressPhase phase = 2;
+  // 这次运行会经过的阶段（处理流程），当前 phase 是其中之一。
+  repeated ProgressPhase phase_plan = 3;
+  uint32 phase_index = 4;
+  ProgressUnit unit = 5;
+  uint64 processed = 6;
+  uint64 total = 7;
+  // 适配器 / transformer id（如 dan_any.transformer.bili-xml）。
+  string component_id = 8;
+  // 插件身份（operation = PLUGIN 时）。
+  string plugin_id = 9;
+  string method = 10;
+  // 并行作业序号（ImportConfig.job_index / 宿主多作业）。
+  uint32 job_index = 11;
+  uint64 elapsed_ms = 12;
+  // 单调递增：宿主据此判断是否有新进展（WASM 侧每条响应带一次快照）。
+  uint64 revision = 13;
+  // 当前步骤的说明（如 "decode brotli"），可为空。
+  string message = 14;
+  // 这次运行是否支持分片让出（true 时 OP_COMPONENT_CALL 带 job_budget_units 才会分片）。
+  bool resumable = 15;
+}

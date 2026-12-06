@@ -118,10 +118,20 @@ fn read_origin_mode(o : @v3.OriginRecord) -> (Int32?, Int32?) {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct BiliXmlExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn BiliXmlExportSession::new(t : BiliXmlTransformer, batch : @v3.ImportBatch) -> BiliXmlExportSession raise {
+  BiliXmlExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.ImportBatch) -> BiliXmlExportSession raise {
+
   // record → origin / weight 索引
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -143,7 +153,77 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
   let mut chatid = "0"
   let rows : Array[ExportRow] = []
   let mut count = 0
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 写出（@x.Writer 负责转义与结构校验）----
+  let writer = @x.Writer::new()
+  writer.start_element("i", [])
+  writer.start_element("chatserver", [])
+  writer.text("chat.bilibili.com")
+  writer.end_element("chatserver")
+  writer.start_element("chatid", [])
+  writer.text(chatid)
+  writer.end_element("chatid")
+  writer.start_element("mission", [])
+  writer.text("0")
+  writer.end_element("mission")
+  writer.start_element("maxlimit", [])
+  writer.text(count.to_string())
+  writer.end_element("maxlimit")
+  writer.start_element("state", [])
+  writer.text("0")
+  writer.end_element("state")
+  writer.start_element("real_name", [])
+  writer.text("0")
+  writer.end_element("real_name")
+  writer.start_element("source", [])
+  writer.text("k-v")
+  writer.end_element("source")
+  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
+  let info = @sem.client_info(
+    BILI_XML_TRANSFORMER_ID,
+    XML_ADAPTER_VERSION,
+    chatid,
+  )
+  writer.empty_element("dan_any", info.fields())
+  for row in rows {
+    let d_attrs : Array[(String, String)] = [("p", row.p)]
+    match row.dan_any {
+      Some(v) => d_attrs.push(("dan_any", v))
+      None => ()
+    }
+    writer.start_element("d", d_attrs)
+    writer.text(row.content)
+    writer.end_element("d")
+  }
+  writer.end_element("i")
+  let body = writer.to_string() catch {
+    @x.WriterError::InvalidName(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidContent(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidStructure(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidDeclaration(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+  }
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
+  @utf8.encode(xml)
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -153,7 +233,7 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
     match origin {
       Some(o) =>
         if has_extension(o, "bili.command") {
-          if self.skip_command {
+          if t.skip_command {
             continue
           }
         }
@@ -281,66 +361,36 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.BiliEmbedMode::Embed => Some(@sem.encode_dan_any(r))
         @sem.BiliEmbedMode::Lossy => Some("lossy")
       }
     }
     rows.push({ p, dan_any: dan_any_value, content, })
     count += 1
-  }
-  // ---- 写出（@x.Writer 负责转义与结构校验）----
-  let writer = @x.Writer::new()
-  writer.start_element("i", [])
-  writer.start_element("chatserver", [])
-  writer.text("chat.bilibili.com")
-  writer.end_element("chatserver")
-  writer.start_element("chatid", [])
-  writer.text(chatid)
-  writer.end_element("chatid")
-  writer.start_element("mission", [])
-  writer.text("0")
-  writer.end_element("mission")
-  writer.start_element("maxlimit", [])
-  writer.text(count.to_string())
-  writer.end_element("maxlimit")
-  writer.start_element("state", [])
-  writer.text("0")
-  writer.end_element("state")
-  writer.start_element("real_name", [])
-  writer.text("0")
-  writer.end_element("real_name")
-  writer.start_element("source", [])
-  writer.text("k-v")
-  writer.end_element("source")
-  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
-  let info = @sem.client_info(
-    BILI_XML_TRANSFORMER_ID,
-    XML_ADAPTER_VERSION,
-    chatid,
-  )
-  writer.empty_element("dan_any", info.fields())
-  for row in rows {
-    let d_attrs : Array[(String, String)] = [("p", row.p)]
-    match row.dan_any {
-      Some(v) => d_attrs.push(("dan_any", v))
-      None => ()
     }
-    writer.start_element("d", d_attrs)
-    writer.text(row.content)
-    writer.end_element("d")
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  writer.end_element("i")
-  let body = writer.to_string() catch {
-    @x.WriterError::InvalidName(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidContent(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidStructure(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidDeclaration(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-  }
-  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
-  @utf8.encode(xml)
+  { step_fn, }
 }
+
+///|
+pub fn BiliXmlExportSession::step(
+  self : BiliXmlExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = BiliXmlExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

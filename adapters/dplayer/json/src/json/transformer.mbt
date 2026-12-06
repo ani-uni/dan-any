@@ -66,6 +66,30 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
   self,
   batch : @v3.ImportBatch,
 ) -> Bytes raise {
+  let session = DplayerJsonExportSession::new(self, batch)
+  match session.step(batch.records.length()) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}
+
+///|
+/// 分片导出会话：逐条投影到 data 数组，跑完后一次性序列化（JSON 需要先收齐数组）。
+pub struct DplayerJsonExportSession {
+  batch : @v3.ImportBatch
+  embed : @common.DplayerEmbedMode
+  origin_by_record : Map[String, @v3.OriginRecord]
+  mut player_id : String
+  rows : Array[@jsonlib.Json]
+  mut cursor : Int
+  total : Int
+}
+
+///|
+pub fn DplayerJsonExportSession::new(
+  transformer : DplayerJsonTransformer,
+  batch : @v3.ImportBatch,
+) -> DplayerJsonExportSession raise {
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -77,22 +101,45 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
       }
     }
   }
-  let mut player_id = ""
-  let rows : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  {
+    batch,
+    embed: transformer.embed,
+    origin_by_record,
+    player_id: "",
+    rows: [],
+    cursor: 0,
+    total: batch.records.length(),
+  }
+}
+
+///|
+pub fn DplayerJsonExportSession::step(
+  self : DplayerJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  let limit = if budget <= 0 {
+    self.total
+  } else if self.cursor + budget > self.total {
+    self.total
+  } else {
+    self.cursor + budget
+  }
+  while self.cursor < limit {
+    let r = self.batch.records[self.cursor]
+    self.cursor = self.cursor + 1
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
       None => continue
     }
-    let origin = origin_by_record.get(r.id)
+    let origin = self.origin_by_record.get(r.id)
     // ---- 媒体编号（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
         match o.source_media {
           Some(m) =>
-            if player_id == "" && m.media_id != "" {
-              player_id = m.media_id
+            if self.player_id == "" && m.media_id != "" {
+              self.player_id = m.media_id
             }
           None => ()
         }
@@ -197,13 +244,16 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
       Some(v) => row.push(@jsonlib.Json::string(v))
       None => ()
     }
-    rows.push(@jsonlib.Json::array(row))
+    self.rows.push(@jsonlib.Json::array(row))
+  }
+  if self.cursor < self.total {
+    return @adapter_api.ExportStep::Running(self.cursor, self.total)
   }
   // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
   let info = @common.client_info(
     DPLAYER_JSON_TRANSFORMER_ID,
     DPLAYER_ADAPTER_VERSION,
-    player_id,
+    self.player_id,
   )
   let info_fields : Array[(String, @jsonlib.Json)] = []
   for pair in info.fields() {
@@ -212,10 +262,11 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
   let root = @json_ext.jobj([
     (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
     ("code", @jsonlib.Json::number(0.0)),
-    ("data", @jsonlib.Json::array(rows)),
+    ("data", @jsonlib.Json::array(self.rows)),
   ])
-  utf8(root.stringify())
+  @adapter_api.ExportStep::Done(utf8(root.stringify()))
 }
+
 
 ///|
 /// 秒数字面量：值 = ms/1000，repr 保留最短十进制原文（"65" 而非 "65.0"，

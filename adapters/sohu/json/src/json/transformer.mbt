@@ -529,43 +529,19 @@ pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn info(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
-  export_with_policy(self, batch, SohuExportPolicy::Default)
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct SohuJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
 }
 
 ///|
-/// 指定策略导出（Lossy 用于“强制有损”路径）
-pub fn SohuJsonAdapter::export_with_policy(
-  self : SohuJsonAdapter,
-  batch : @v3.ImportBatch,
-  policy : SohuExportPolicy,
-) -> Bytes raise {
-  export_with_policy(self, batch, policy)
-}
-
-///|
-/// 文档里的响应级默认色（info.dfopt.c）；缺失/空串 → None
-fn doc_dfopt_color(doc : Map[String, @jsonlib.Json]) -> String? {
-  let info = doc_object(doc, "info_extra")
-  match info.get("dfopt") {
-    Some(@jsonlib.Json::Object(d)) =>
-      match jstr_opt(d, "c") {
-        Some(c) => if c.trim() == "" { None } else { Some(c) }
-        None => None
-      }
-    _ => None
-  }
-}
-
-///|
-fn export_with_policy(
+pub fn SohuJsonExportSession::new_with_state(
   of : SohuJsonAdapter,
   batch : @v3.ImportBatch,
   policy : SohuExportPolicy,
-) -> Bytes raise {
+) -> SohuJsonExportSession raise {
+
   let doc = doc_from_batch(batch)
   let default_color = match doc_dfopt_color(doc) {
     Some(c) => c
@@ -617,32 +593,10 @@ fn export_with_policy(
     }
   }
   let trailing : Array[@jsonlib.Json] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    let item = item_of(rec, origin, policy, default_color)
-    match ordinal_map.get(rec.id) {
-      Some(i) => {
-        // 多分片合并时 Ordinal 冲突：后来者追加到尾部，绝不静默丢
-        if by_index.contains(i) {
-          trailing.push(item)
-        } else {
-          by_index[i] = item
-        }
-        if i > max_index {
-          max_index = i
-        }
-      }
-      None => trailing.push(item)
-    }
-  }
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
   let item_json : Array[@jsonlib.Json] = []
   let mut i = 0
   while i <= max_index {
@@ -667,4 +621,104 @@ fn export_with_policy(
     build_root(doc, info)
   }
   utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
+      Some(oid) =>
+        match origin_by_id.get(oid) {
+          Some(o) => Some(o)
+          None => None
+        }
+      None => None
+    }
+    let item = item_of(rec, origin, policy, default_color)
+    match ordinal_map.get(rec.id) {
+      Some(i) => {
+        // 多分片合并时 Ordinal 冲突：后来者追加到尾部，绝不静默丢
+        if by_index.contains(i) {
+          trailing.push(item)
+        } else {
+          by_index[i] = item
+        }
+        if i > max_index {
+          max_index = i
+        }
+      }
+      None => trailing.push(item)
+    }
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
 }
+
+///|
+pub fn SohuJsonExportSession::step(
+  self : SohuJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn SohuJsonExportSession::new(t : SohuJsonAdapter, batch : @v3.ImportBatch) -> SohuJsonExportSession raise {
+  SohuJsonExportSession::new_with_state(t, batch, SohuExportPolicy::Default)
+}
+
+pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  export_with_policy(self, batch, SohuExportPolicy::Default)
+}
+
+///|
+/// 指定策略导出（Lossy 用于“强制有损”路径）
+pub fn SohuJsonAdapter::export_with_policy(
+  self : SohuJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : SohuExportPolicy,
+) -> Bytes raise {
+  export_with_policy(self, batch, policy)
+}
+
+///|
+/// 文档里的响应级默认色（info.dfopt.c）；缺失/空串 → None
+fn doc_dfopt_color(doc : Map[String, @jsonlib.Json]) -> String? {
+  let info = doc_object(doc, "info_extra")
+  match info.get("dfopt") {
+    Some(@jsonlib.Json::Object(d)) =>
+      match jstr_opt(d, "c") {
+        Some(c) => if c.trim() == "" { None } else { Some(c) }
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn export_with_policy(
+  of : SohuJsonAdapter,
+  batch : @v3.ImportBatch,
+  policy : SohuExportPolicy,
+) -> Bytes raise {
+  let session = SohuJsonExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

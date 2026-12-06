@@ -1,18 +1,103 @@
 # @ani-uni/dan-any（WASM）
 
-dan-any v3 的 WebAssembly 绑定。用标准 `WebAssembly.instantiate` 初始化，初始化后 API
-与 JS 包 `@dan-uni/dan-any` 完全等效。
+dan-any v3 的 WebAssembly 绑定。包内是一个 `full` 组合包：核心 + 全部内置适配器与插件。
+初始化是异步的；之后 client 的使用方式与 JS 包 `@dan-uni/dan-any` 相同。
 
 ## 使用
 
 ```js
-import { initDanAny } from "@ani-uni/dan-any";
+import { createClient, ready } from "@ani-uni/dan-any";
 
-const client = await initDanAny(fetch(wasmUrl));
-// 也接受 ArrayBuffer / Uint8Array / Promise<BufferSource|Response>；不读文件路径。
+const client = await createClient(); // 异步：需要初始化 wasm
+await ready; // 或者只等初始化完成
 ```
 
-底层为线性内存 ABI v1（7 个标量导出）：
+- **Vite 8 零配置**：`createClient()` 不传参数即可。`.wasm` 是依赖自带的资源，构建时输出为带
+  hash 的文件，不需要复制到 `public/`。
+- **Node**（≥ 20.16 / 22.3）同样不传参数即可，模块直接从包目录读取。
+- `createClient({ wasm })` 使用自定义的模块来源（`ArrayBuffer` / `Uint8Array` / `Response` 或它们的
+  Promise），此时不使用包内的 `full`。不读文件路径。
+
+### `target`
+
+`createClient({ target })`：`"auto"`（默认）、`"wasm-gc"`、`"wasm"`。
+
+| 目标    | 文件                                     | 说明                                                         |
+| ------- | ---------------------------------------- | ------------------------------------------------------------ |
+| wasm-gc | `moonbit-dist/full/dan-any-full.gc.wasm` | 需要 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22 或更新 |
+| wasm    | `moonbit-dist/full/dan-any-full.wasm`    | 线性内存，兼容更早的引擎                                     |
+
+`"auto"` 按宿主能力选择，不支持 wasm-gc 时回退到 `wasm`；显式指定时不回退。
+两个文件各自是按需加载的资源，只会取选中的那个。
+
+### `ready`
+
+`Promise<void>`，根入口与每个子路径都导出。惰性：第一次被 `await`（或 `.then` / `Promise.all`）
+时才开始加载，之后总是返回同一个结果；只导入模块不会产生网络请求。
+
+子路径里的同步函数（`info` / `exportBatch` / `runPlugin` / `pluginCall` / `callPlugin` /
+`extractDedupeKeys` / `filterByKeys`）须先 `await ready`，未就绪时抛错。`detect` / `importBatch`
+本来就是异步的，内部自动等待。
+
+### Vite 6 / 7 的开发模式
+
+Vite 6 / 7 的构建可以直接用。开发模式下依赖预打包会改写模块里的 `.wasm` URL，dev server
+对它返回 `index.html`；在 `vite.config` 里加入：
+
+```js
+optimizeDeps: { exclude: ["@ani-uni/dan-any"] },
+```
+
+加载到的内容不是 WebAssembly 时，报错信息里有同样的提示。
+
+## 能力边界
+
+WASM 在执行中不能回调宿主，与 JS 包相比：
+
+- 全部内置适配器与插件已在 `full` 里，`client.registerComponentModule` / `registerPluginModule`
+  是空操作。**不支持宿主自定义组件**：调用未内置的组件会报错并提示改用 JS 包。
+- **进度**：执行中不能回调宿主，但每次 ABI 响应都带回一份统一进度快照（正在运行什么、处在哪个
+  阶段、已处理/总数）。用 `client.progress()` 读取，`client.onProgress(cb)` 按响应/分片触发；
+  `createStream({ onProgress })` 在每块 PUSH 后同时给字节与阶段。
+- **detect 进度**：`client.detect(input, { onProgress })` 的事件里 `processed/total` 是「已测试/待尝试」
+  的适配器数，`state.componentId` 是当前正在测试的适配器 id；命中即停，`processed` 可能小于 `total`。
+  命中判定用适配器自己的 `<id>:detect`（与 CLI/core 的 `detect_all` 同一口径），命中后交给调用方
+  `importBatch` 解析一次。只有 detect 组件缺失时才由上层调用方回退到试导入；适配器自身不做试导入式 detect。
+- **协同让出**：全部适配器导出（含反向转换器）在传 `onProgress` 时按 `progressStepUnits`
+  （默认 100 条）分片执行，单次调用内能拿到真实百分比；插件 `analytics` 的
+  heatmap / find_peak / content_stats / field_stats / daily_heatmap 与 `detaolu` 的 run / similar
+  同样可分片。不传 `onProgress` 仍是一次调用，零额外开销；产物不受分片影响（逐字节一致）。
+  其余插件方法为边界快照。
+- `createStream({ byteStore })`（宿主提供随机读存储）需要核心回调宿主，创建流时就报错；
+  请改用 `stream.push` 逐块推送，或使用 JS 包。
+- Deno 没有全局 `process` 且 `fetch` 不支持 `file://`，需要 `createClient({ wasm: bytes })`。
+  把 `node_modules` 整体打进产物的 SSR 部署同样需要显式传 `wasm`。
+
+## 环境注入
+
+默认实例加载时自动采集宿主时区并注入 wasm：`TZ`（`Intl`）与 `TZ_OFFSET_SECONDS`（`Date`
+当前偏移），子路径的插件调用与 `client.plugin` 因此都能读到本地时区。`createClient(options)`
+的 `env` 可补充或覆盖（如 `TZIF_ID` / `TZIF_BYTES`），`autoEnv: false` 只关闭该 client 自己的
+自动注入（实例里已有的不受影响），构造后可用 `client.setEnv(entries)`。实例池用
+`envRequest: encodeEnvRequest(entries)` 为每个新实例注入同一份快照。裸 WASM 调用方可直接发送
+`OP_ENV_SET` Request。
+
+固定偏移不反映历史夏令时；需要精确的本地日历日请提供 TZif 字节。
+
+## 子路径
+
+`./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./plugins/all`、
+`./adapters/all`、`./gen/*`，导出名与 JS 包的同名子路径一致，全部经 `full` 的
+`OP_COMPONENT_CALL` 实现。`./core/*`（`core/processing` 除外）与 `./adapters/all` 只有
+`available()` 与 `ready`。
+
+子路径导出的 `component` 对象也可以注册到 JS 包的 client 上：JS 核心编排，wasm 执行组件计算。
+
+## 非 JS 宿主
+
+`moonbit-dist/full/*.wasm` 导出与纯核心相同的 7 个标量函数，并内置全部适配器、插件与
+`core/processing` 工具。Rust / Go 等宿主直接加载 `.wasm`，用 Request / Response 二进制驱动全部
+op；`OP_COMPONENT_CALL` 的 `component_id` 用内置组件的 id。
 
 | 函数                       | 签名                            | 说明                                                     |
 | -------------------------- | ------------------------------- | -------------------------------------------------------- |
@@ -35,45 +120,14 @@ const client = await initDanAny(fetch(wasmUrl));
 
 ## 操作
 
-`Request.op`：`OP_ECHO` / `OP_VALIDATE` / `OP_DEDUPE` / `OP_MERGE` / `OP_SIMILAR` /
-`OP_DETECT` / `OP_PARSE_IMPORT` / `OP_COMPONENT_CALL` / `OP_CONVERT` / `OP_EXPORT`。
+`Request.op`：`OP_ECHO` / `OP_VALIDATE` / `OP_COMPONENT_CALL` / `OP_STREAM_OPEN` / `OP_STREAM_PUSH` /
+`OP_STREAM_FINISH` / `OP_STREAM_PULL` / `OP_STREAM_CLOSE` / `OP_STREAM_SET_STORE` /
+`OP_PROGRESS_REGISTER` / `OP_ENV_SET`。全部 op 都在同一个 wasm 里执行。detect / import / convert /
+export 由会话 op 与 `OP_COMPONENT_CALL` 组合完成，所有转换逻辑始终在 MoonBit 内，不在 TS 中编排。
 
-`OP_DETECT` / `OP_PARSE_IMPORT` / `OP_COMPONENT_CALL` / `OP_CONVERT` / `OP_EXPORT`
-依赖宿主注入的组件回调。WASM 线性内存后端不提供执行中回调宿主的能力，`initDanAny`
-对这些 op 使用同一 `bindings/abi` 分发编译出的 MoonBit 核心（与 WASM 逐字节一致），
-其余 op 走已加载的 WASM 模块；所有转换逻辑始终在 MoonBit 内，不在 TS 中编排。
-
-`OP_CONVERT` / `OP_EXPORT` 的 `Request.adapter_registrations` 由宿主**显式注入**，
-每项含 `id` / `component_id`（导入）/ `detect_component_id` / `export_component_id`，
-能力位与结构化 AdapterInfo。transformer id 由 `dan_any.adapter.<slug>` 推导为
-`dan_any.transformer.<slug>`；`OP_EXPORT` 接受 `output_adapter_id: "auto"`。
-
-## 子路径
-
-`./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./adapters/all`、
-`./gen/*`。
-
-## 环境注入
-
-JS 与 WASM 客户端在构造时自动采集宿主时区并注入 MoonBit：`TZ`（`Intl`）与
-`TZ_OFFSET_SECONDS`（`Date` 当前偏移）。WASM 客户端同时注入线性内存实例与 JS 核心，
-因为组件类 op 由 JS 核心执行。可用 `createClient(options)` / `initDanAny(source, options)`
-的 `env` 补充或覆盖（如 `TZIF_ID`/`TZIF_BYTES`），`autoEnv: false` 关闭自动采集，
-或构造后调用 `client.setEnv(entries)`。实例池用 `envRequest: encodeEnvRequest(entries)`
-为每个新实例注入同一份快照。裸 WASM 调用方可直接发送 `OP_ENV_SET` Request。
-
-固定偏移不反映历史夏令时；需要精确的本地日历日请提供 TZif 字节。
-
-## 非 JS 宿主
-
-裸 WASM 模块只导出上面的 7 个标量 ABI，**没有组件注册函数**。Rust/Go 等宿主直接加载
-`.wasm` 时可以发送 `OP_COMPONENT_CALL`，但无法在执行中注册 adapter/插件组件，会返回
-`STATUS_UNSUPPORTED_OP`。这类宿主有两种可行路径：
-
-1. 使用函数式子路径：导入 `@ani-uni/dan-any/plugins/<name>` 的
-   `runPlugin(PluginRequest bytes) -> PluginResponse bytes`（由 MoonBit JS 产物提供），
-   在自己的 JS/Node 侧完成组件调用；
-2. 自行实现 `bindings/abi` 分发（Request/Response proto 在 `proto/dan_any/abi/v1/abi.proto`），
-   并把 `core`/`plugins/*` 编译为目标语言，或在宿主进程中提供等价的组件注册与调用。
+`OP_STREAM_SET_STORE`（宿主随机读存储）需要回调宿主，在 `full` 里不可用；`OP_PROGRESS_REGISTER`
+依赖宿主注册的回调组件。`OP_JOB_STEP` / `OP_JOB_ABORT` / `OP_PROGRESS_QUERY` 与
+`Request.want_progress` / `job_budget_units`、`Response.progress_state` 承载统一进度与分片让出，
+状态定义见 `proto/dan_any/abi/v1/progress.proto`。
 
 WASM 组件回调需要宿主函数指针 import，当前 MoonBit WASM 后端未提供稳定导出，不在 ABI v1 范围内。

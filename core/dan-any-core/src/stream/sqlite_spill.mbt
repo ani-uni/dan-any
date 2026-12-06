@@ -1,6 +1,6 @@
 // ABI/WASM SQLite 有界流式路径：宿主持有 DB 字节，MoonBit 只持有有界页缓存。
 //
-// 与 CLI FileRangeSource 对称：宿主（JS/WASM）在 OP_STREAM_PUSH 时把每块字节
+// 与 CLI FileRangeSource 对称：宿主（JS/WASM）在 OP_IMPORT_PUSH 时把每块字节
 // 交给宿主存储（如 IndexedDB/内存 Map/Blob），并注册一个 range reader 回调；
 // MoonBit 侧用 HostRangeSource + CachedSource 随机读页，逐行吐出，
 // DB 主体不进入 MoonBit 堆。四目标统一：内存与 DB 文件大小解耦。
@@ -70,7 +70,7 @@ pub fn stream_sqlite_from_host(
   let len = (store.byte_length)()
   let slen = (store.byte_length)()
   let db = try @sqlite.open_range_source(c, limits=limits) catch {
-    e => return Err("open failed len=\{slen}")
+    _ => return Err("open failed len=\{slen}")
   }
   let root = match @animeko_db.danmaku_root_page(db) {
     Some(r) => r
@@ -100,14 +100,14 @@ pub fn encode_store_length_request() -> Bytes {
 pub fn encode_store_read_request(offset : Int64, count : Int) -> Bytes {
   let buf : Buffer = Buffer()
   buf.write_byte(1)
-  let x = offset.to_uint64()
+  let x = offset.reinterpret_as_uint64()
   for i in 0..<8 {
     let shift = (7 - i) * 8
     buf.write_byte(((x >> shift) & 0xFFUL).to_int().to_byte())
   }
-  let n = count.to_uint()
+  let n = count.reinterpret_as_uint()
   for i in 0..<4 {
-    buf.write_byte(((n >> ((3 - i) * 8)) & 0xFFU).to_int().to_byte())
+    buf.write_byte(((n >> ((3 - i) * 8)) & 0xFFU).reinterpret_as_int().to_byte())
   }
   buf.to_bytes()
 }

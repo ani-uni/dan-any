@@ -50,10 +50,49 @@ fn content_text(content : @v3.DanmakuContent) -> String {
 }
 
 ///|
-fn collect_items(batch : @v3.ImportBatch, options : AssOptions) -> Array[AssItem] {
+
+///|
+/// 分片导出会话：状态由闭包捕获；跑完记录后一次性排版并写出 ASS 文本。
+pub struct AssExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn AssExportSession::new(t : AssTransformer, batch : @v3.ImportBatch) -> AssExportSession raise {
+  AssExportSession::new_with_state(batch, t.options, t.measure)
+}
+
+///|
+pub fn AssExportSession::new_with_state(
+  batch : @v3.ImportBatch,
+  options : AssOptions,
+  measure : WidthMeasure?,
+) -> AssExportSession raise {
   let items : Array[AssItem] = []
   let mut order = 0
-  for record in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+    let layout = layout_items(items, options, measure)
+    let raw_lines = if options.include_raw {
+      build_raw_lines(batch)
+    } else {
+      []
+    }
+    @utf8.encode(write_ass(layout, options, raw_lines))
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let record = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let data = match record.data {
       Some(d) => d
@@ -123,8 +162,21 @@ fn collect_items(batch : @v3.ImportBatch, options : AssOptions) -> Array[AssItem
       order,
     })
     order += 1
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  items
+  { step_fn, }
+}
+
+///|
+pub fn AssExportSession::step(
+  self : AssExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
 }
 
 ///| 直接生成 ASS 文本（便于宿主不经 Adapter trait 调用）。
@@ -133,14 +185,19 @@ pub fn generate_ass_text(
   options : AssOptions,
   measure : WidthMeasure?,
 ) -> String {
-  let items = collect_items(batch, options)
-  let layout = layout_items(items, options, measure)
-  let raw_lines = if options.include_raw {
-    build_raw_lines(batch)
-  } else {
-    []
+  let r : Result[String, Error] = try {
+    let session = AssExportSession::new_with_state(batch, options, measure)
+    match session.step(0) {
+      @adapter_api.ExportStep::Done(bytes) => Ok(@utf8.decode(bytes[:]))
+      @adapter_api.ExportStep::Running(_, _) => Ok("")
+    }
+  } catch {
+    e => Err(e)
   }
-  write_ass(layout, options, raw_lines)
+  match r {
+    Ok(text) => text
+    Err(_) => ""
+  }
 }
 
 ///|
@@ -158,6 +215,9 @@ pub impl @adapter_api.DanmakuTransformer for AssTransformer with fn info(self) {
 
 ///|
 pub impl @adapter_api.DanmakuTransformer for AssTransformer with fn export_bytes(self, batch) {
-  let text = generate_ass_text(batch, self.options, self.measure)
-  @utf8.encode(text)
+  let session = AssExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
 }

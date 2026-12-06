@@ -9,6 +9,8 @@ const STATUS_BATCH_DECODE : Int32 = -2
 const STATUS_UNSUPPORTED_OP : Int32 = -3
 const STATUS_INTERNAL : Int32 = -4
 const STATUS_CONVERT_ERROR : Int32 = -5
+///| 分片未完成：调用方带 job_handle 继续（只有显式设置 job_budget_units 的调用会收到）。
+const STATUS_IN_PROGRESS : Int32 = 2
 
 ///| ABI 版本
 pub const ABI_VERSION : Int32 = 1
@@ -46,6 +48,7 @@ fn decode_batch(bytes : Bytes) -> Result[@v3.ImportBatch, Unit] {
 
 ///|
 fn error_response(status : Int32, message : String) -> @abiv1.Response {
+  @progress.abort_run(message)
   {
     ..@abiv1.Response::default(),
     status,
@@ -64,6 +67,81 @@ fn decode_be_u64(b : Bytes, at : Int) -> UInt64 {
 ///| 组件调用器：由宿主注入的 map（id -> (Bytes) -> Bytes?）
 let component_registry : Ref[Map[String, (Bytes) -> Bytes?]] = Ref(Map([]))
 
+///| 可分片组件：id -> (begin, step, abort)。begin 返回 u32_be(总单位数)，0 表示不可分片。
+let component_jobs : Ref[
+  Map[String, ((Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)],
+] = Ref(Map([]))
+
+///| 活动作业：句柄 -> (component_id, step, abort)。
+let active_jobs : Ref[Map[UInt, (String, (Int32) -> Bytes, () -> Unit)]] = Ref(Map([]))
+
+///| 作业句柄分配（0 保留为「无作业」）。
+let job_next_handle : Ref[UInt] = Ref(1U)
+
+///| 注册可分片组件（full 组合包与 JS 宿主包装层使用）。
+pub fn register_component_job(
+  id : String,
+  begin : (Bytes) -> Bytes,
+  step : (Int32) -> Bytes,
+  abort : () -> Unit,
+) -> Unit {
+  component_jobs.val[id] = (begin, step, abort)
+}
+
+///| 组件帧 u32_be(id_len) + id + payload → payload；id 与 component_id 不一致时按裸 payload 处理
+///| （插件调用直接传 PluginRequest 字节，不带帧）。
+fn unframe_payload(component_id : String, payload : Bytes) -> Bytes {
+  if payload.length() < 4 {
+    return payload
+  }
+  let id_len = decode_be_u32(payload, 0)
+  if id_len <= 0 || 4 + id_len > payload.length() {
+    return payload
+  }
+  let id = @utf8.decode_lossy(Bytes::from_iter(payload[4:4 + id_len].to_array().iter()))
+  if id != component_id {
+    return payload
+  }
+  Bytes::from_iter(payload[4 + id_len:].to_array().iter())
+}
+
+fn decode_be_u32(b : Bytes, at : Int) -> Int {
+  let mut v = 0
+  for i in 0..<4 {
+    v = (v << 8) | b[at + i].to_int()
+  }
+  v
+}
+
+///| 推进一个作业：Running（空帧）→ IN_PROGRESS；Done（首字节 1 + 结果）→ 最终结果。
+fn run_job_step(handle : UInt, budget : UInt) -> @abiv1.Response {
+  match active_jobs.val.get(handle) {
+    None => error_response(STATUS_INTERNAL, "未知 job_handle")
+    Some((id, step, abort)) => {
+      let frame = step(budget.reinterpret_as_int())
+      if frame.length() == 0 {
+        active_jobs.val.remove(handle)
+        abort()
+        return error_response(STATUS_INTERNAL, "job step failed: \{id}")
+      }
+      if frame[0] == b'\x00' {
+        {
+          ..@abiv1.Response::default(),
+          status: STATUS_IN_PROGRESS,
+          job_handle: Some(handle),
+        }
+      } else {
+        active_jobs.val.remove(handle)
+        {
+          ..@abiv1.Response::default(),
+          status: STATUS_OK,
+          component_result: Some(Bytes::from_iter(frame[1:].to_array().iter())),
+        }
+      }
+    }
+  }
+}
+
 ///| 注册组件调用器（宿主 JS/WASM loader 初始化时调用）
 pub fn register_component(id : String, handler : (Bytes) -> Bytes?) -> Unit {
   component_registry.val[id] = handler
@@ -71,7 +149,6 @@ pub fn register_component(id : String, handler : (Bytes) -> Bytes?) -> Unit {
 
 ///| 流式会话表（模块级；每次 handle_request 独立调用也能跨请求保持状态）。
 let stream_sessions : Ref[Map[UInt, @stream.StreamSession]] = Ref(Map([]))
-let stream_next_handle : Ref[UInt] = Ref(1U)
 
 ///| 流式处理器（可选）：按会话 handle 保存插件调用参数。
 priv struct ProcessorSpec {
@@ -85,22 +162,39 @@ priv struct ProcessorSpec {
 
 let stream_processors : Ref[Map[UInt, ProcessorSpec]] = Ref(Map([]))
 
+///| 统一导入会话表（OP_IMPORT_*）。
+let import_sessions : Ref[Map[UInt, @import_session.ImportSession]] = Ref(Map([]))
+let import_next_handle : Ref[UInt] = Ref(1U)
+
+///| 内置 streaming 能力（JS/WASM 包装层注册；按 adapter id 注入导入 Registry）。
+let builtin_streaming : Ref[
+  Map[String, @import_contract.StreamingAdapter],
+] = Ref(Map([]))
+
+///| 注册适配器的逐 item 单遍解析能力（宿主包装层初始化时调用）。
+pub fn register_streaming(
+  id : String,
+  streaming : @import_contract.StreamingAdapter,
+) -> Unit {
+  builtin_streaming.val[id] = streaming
+}
+
 ///| detaolu 插件 id（非严格模式的跨批去重作用域由插件配置决定）。
 const DETEOLU_PLUGIN_ID : String = "dan_any.plugin.detaolu"
 
 ///| 从处理器配置解出 detaolu 的 non_strict；其它插件/解码失败一律 false。
-fn detaolu_non_strict(c : @abiv1.StreamConfig) -> Bool {
-  if c.processor_plugin_id != DETEOLU_PLUGIN_ID || c.processor_config.length() == 0 {
+fn detaolu_non_strict(plugin_id : String, config : Bytes) -> Bool {
+  if plugin_id != DETEOLU_PLUGIN_ID || config.length() == 0 {
     return false
   }
-  let cfg = try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(c.processor_config)) catch {
+  let cfg = try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(config)) catch {
     _ => return false
   }
   cfg.non_strict
 }
 
-///| 把生成的 StreamConfig（abi proto）转成 core 的 StreamConfig。
-fn to_stream_config(c : @abiv1.StreamConfig) -> @stream.StreamConfig {
+///| FRAMES 模式使用旧流式解析内核：把 ImportConfig 转成它的 StreamConfig。
+fn to_frame_stream_config(c : @abiv1.ImportConfig) -> @stream.StreamConfig {
   let cfg = @stream.StreamConfig::default(c.adapter_id)
   {
     ..cfg,
@@ -109,14 +203,61 @@ fn to_stream_config(c : @abiv1.StreamConfig) -> @stream.StreamConfig {
       Some(v) => Some(codec_from_number(v.reinterpret_as_int()))
       None => None
     },
+    job_index: c.job_index.reinterpret_as_int(),
+    total_bytes: c.total_bytes.reinterpret_as_int64(),
     chunk_size: c.chunk_size.reinterpret_as_int(),
     seen_strict: c.seen_strict,
     seen_content: c.seen_content,
-    job_index: c.job_index.reinterpret_as_int(),
     disable_record_stream: c.disable_record_stream,
-    disable_stream_dedupe: c.disable_stream_dedupe,
-    total_bytes: c.total_bytes.reinterpret_as_int64(),
+    disable_stream_dedupe: detaolu_non_strict(
+      c.processor_plugin_id,
+      c.processor_config,
+    ) ||
+      c.disable_stream_dedupe,
   }
+}
+
+///| OPEN 时构造 FRAMES 会话所需的 registry（显式注册优先，否则组件表自动推断）。
+fn frame_registry_for_open(req : @abiv1.Request) -> @adapter_api.Registry {
+  if req.adapter_registrations.length() > 0 {
+    return registry_for_request(req)
+  }
+  let auto : Array[@abiv1.AdapterRegistration] = []
+  for id, _ in component_registry.val {
+    auto.push({
+      ..@abiv1.AdapterRegistration::default(),
+      id,
+      component_id: id,
+      can_import: true,
+      can_detect: true,
+      detect_component_id: id,
+    })
+  }
+  registry_from_registrations(auto, component_caller)
+}
+
+///| 处理器配置 → ProcessorSpec（空 plugin id = 不启用）。
+fn processor_spec_of(
+  c : @abiv1.ImportConfig,
+  created_at_ms : UInt64?,
+) -> ProcessorSpec? {
+  if c.processor_plugin_id.length() == 0 {
+    return None
+  }
+  Some({
+    plugin_id: c.processor_plugin_id,
+    method_name: if c.processor_method.length() > 0 {
+      c.processor_method
+    } else {
+      "run"
+    },
+    config: c.processor_config,
+    created_at_ms: match created_at_ms {
+      Some(v) => v
+      None => 0UL
+    },
+    seq: Ref(0),
+  })
 }
 
 fn codec_from_number(v : Int) -> @parserproto.Codec {
@@ -128,6 +269,47 @@ fn codec_from_number(v : Int) -> @parserproto.Codec {
     4 => @parserproto.CODEC_DEFLATE
     5 => @parserproto.CODEC_BROTLI
     _ => @parserproto.CODEC_UNKNOWN
+  }
+}
+
+///| 把生成的 ImportConfig（abi proto）转成 core 的 ImportOptions。
+fn to_import_options(
+  c : @abiv1.ImportConfig,
+  created_at_ms : UInt64?,
+) -> @import_session.ImportOptions {
+  let base = @import_session.ImportOptions::new(c.adapter_id)
+  {
+    ..base,
+    output_mode: match c.output {
+      @abiv1.IMPORT_OUTPUT_FRAMES => @import_session.ImportOutputMode::Frames
+      _ => @import_session.ImportOutputMode::Batch
+    },
+    source_hint: match c.source_filename {
+      Some(f) =>
+        Some({
+          filename: Some(f),
+          url: None,
+          content_type: None,
+          content_encoding: None,
+        })
+      None => None
+    },
+    codec_hint: match c.codec {
+      Some(v) => Some(codec_from_number(v.reinterpret_as_int()))
+      None => None
+    },
+    job_index: c.job_index.reinterpret_as_int(),
+    total_bytes: c.total_bytes.reinterpret_as_int64(),
+    attachment: match c.attachment {
+      @abiv1.IMPORT_ATTACHMENT_ORIGINAL => @import_session.ImportAttachmentPolicy::Original
+      @abiv1.IMPORT_ATTACHMENT_NORMALIZED => @import_session.ImportAttachmentPolicy::Normalized
+      _ => @import_session.ImportAttachmentPolicy::NoAttachment
+    },
+    dedupe: c.dedupe,
+    created_at_ms: match created_at_ms {
+      Some(v) => v.reinterpret_as_int64()
+      None => 0L
+    },
   }
 }
 
@@ -277,6 +459,33 @@ fn registry_for_request(req : @abiv1.Request) -> @adapter_api.Registry {
   registry_from_registrations(req.adapter_registrations, component_caller)
 }
 
+///| 导入会话 finish 用的注册表：显式注册优先；否则从全局组件表自动推断。
+fn registry_for_import(req : @abiv1.Request) -> @adapter_api.Registry {
+  let registry = if req.adapter_registrations.length() > 0 {
+    registry_for_request(req)
+  } else {
+    let auto : Array[@abiv1.AdapterRegistration] = []
+    for id, _ in component_registry.val {
+      auto.push({
+        ..@abiv1.AdapterRegistration::default(),
+        id,
+        component_id: id,
+        can_import: true,
+        can_detect: true,
+        detect_component_id: id,
+      })
+    }
+    registry_from_registrations(auto, component_caller)
+  }
+  // 包装层注册的内置 streaming 能力只对已注册的 adapter 生效。
+  for id, streaming in builtin_streaming.val {
+    if registry.get(id) is Some(_) {
+      registry.register_streaming(id, streaming)
+    }
+  }
+  registry
+}
+
 ///|
 fn convert_response_error(message : String) -> @abiv1.Response {
   error_response(STATUS_CONVERT_ERROR, message)
@@ -328,6 +537,23 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         Some(id) => id
         None => return error_response(STATUS_INTERNAL, "OP_COMPONENT_CALL 需要 component_id")
       }
+      if req.job_budget_units > 0U {
+        match component_jobs.val.get(component_id) {
+          Some((begin, step, abort)) => {
+            let head = begin(unframe_payload(component_id, req.component_payload))
+            if head.length() == 4 {
+              let total = decode_be_u32(head, 0)
+              if total > 0 {
+                let handle = job_next_handle.val
+                job_next_handle.val = handle + 1U
+                active_jobs.val[handle] = (component_id, step, abort)
+                return run_job_step(handle, req.job_budget_units)
+              }
+            }
+          }
+          None => ()
+        }
+      }
       match component_call(component_id, req.component_payload) {
         Some(result) => {
           ..@abiv1.Response::default(),
@@ -337,176 +563,153 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         None => error_response(STATUS_UNSUPPORTED_OP, "unknown component: \{component_id}")
       }
     }
-    @abiv1.OP_STREAM_OPEN => {
-      let cfg = match req.stream_config {
-        Some(c) => to_stream_config(c)
-        None => return error_response(STATUS_INTERNAL, "OP_STREAM_OPEN 需要 stream_config")
-      }
-      // 可选处理器：仅在显式配置时启用；detaolu 非严格模式额外关闭跨批严格去重。
-      let proc = match req.stream_config {
-        Some(c) if c.processor_plugin_id.length() > 0 =>
-          Some({
-            plugin_id: c.processor_plugin_id,
-            method_name: if c.processor_method.length() > 0 { c.processor_method } else { "run" },
-            config: c.processor_config,
-            created_at_ms: match req.created_at_ms {
-              Some(v) => v
-              None => 0UL
-            },
-            seq: Ref(0),
-          })
-        _ => None
-      }
-      let non_strict_proc = match req.stream_config {
-        Some(c) => detaolu_non_strict(c)
-        None => false
-      }
-      let cfg = if non_strict_proc {
-        { ..cfg, disable_stream_dedupe: true }
-      } else {
-        cfg
-      }
-      let handle = stream_next_handle.val
-      stream_next_handle.val = handle + 1U
-      // OPEN 时用请求携带的注册信息构造 registry/idp，注入会话，
-      // 让 push 阶段即可走逐条流式路径（四目标统一）。
-      let open_registry = if req.adapter_registrations.length() > 0 {
-        registry_for_request(req)
-      } else {
-        let auto : Array[@abiv1.AdapterRegistration] = []
-        for id, _ in component_registry.val {
-          auto.push({
-            ..@abiv1.AdapterRegistration::default(),
-            id,
-            component_id: id,
-            can_import: true,
-            can_detect: true,
-            detect_component_id: id,
-          })
-        }
-        registry_from_registrations(auto, component_caller)
-      }
-      let open_ts = match req.created_at_ms {
-        Some(v) => v.reinterpret_as_int64()
-        None => 0L
-      }
-      let open_idp = @identity.DeterministicRecordIdProvider::new(open_ts)
-      let session = @stream.StreamSession::new_with_context(cfg, open_registry, open_idp)
-      session.handle = handle
-      stream_sessions.val[handle] = session
-      match proc {
-        Some(spec) => stream_processors.val[handle] = spec
-        None => ()
-      }
-      {
-        ..@abiv1.Response::default(),
-        status: STATUS_OK,
-        stream_handle: Some(handle),
-      }
-    }
-    @abiv1.OP_STREAM_PUSH => {
-      let session = match stream_sessions.val.get(req.stream_handle) {
-        Some(s) => s
-        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
-      }
-      // 会话已因处理器/解析错误中毒：push 内部会直接返回，不能谎报 STATUS_OK。
-      match session.peek_error() {
-        Some(e) => return error_response(STATUS_INTERNAL, e)
-        None => ()
-      }
-      let marker = session.output_chunk_count()
-      session.push(req.stream_chunk)
-      match stream_processors.val.get(req.stream_handle) {
-        Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
-          Ok(_) => ()
-          Err(e) => {
-            session.set_error(e)
-            return error_response(STATUS_INTERNAL, e)
+    @abiv1.OP_IMPORT_PUSH => {
+      match stream_sessions.val.get(req.import_handle) {
+        Some(session) => {
+          // FRAMES：逐条流式解析（保留 processor）。
+          match session.peek_error() {
+            Some(e) => return error_response(STATUS_INTERNAL, e)
+            None => ()
+          }
+          let marker = session.output_chunk_count()
+          @progress.enter_phase(@abiv1.PROGRESS_PHASE_PARSE, "")
+          let chunk_len = req.import_chunk.length()
+          session.push(req.import_chunk)
+          @progress.advance(chunk_len.to_int64().reinterpret_as_uint64())
+          match stream_processors.val.get(req.import_handle) {
+            Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
+              Ok(_) => ()
+              Err(e) => {
+                session.set_error(e)
+                return error_response(STATUS_INTERNAL, e)
+              }
+            }
+            None => ()
+          }
+          let (read, total) = session.progress()
+          if total > 0L {
+            @progress.set_total(@abiv1.PROGRESS_UNIT_BYTES, total.to_int())
+          }
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            progress_read: Some(read.reinterpret_as_uint64()),
+            progress_total: Some(total.reinterpret_as_uint64()),
           }
         }
-        None => ()
-      }
-      let (read, total) = session.progress()
-      {
-        ..@abiv1.Response::default(),
-        status: STATUS_OK,
-        progress_read: Some(read.reinterpret_as_uint64()),
-        progress_total: Some(total.reinterpret_as_uint64()),
-      }
-    }
-    @abiv1.OP_STREAM_FINISH => {
-      let session = match stream_sessions.val.get(req.stream_handle) {
-        Some(s) => s
-        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
-      }
-      let registry = if req.adapter_registrations.length() == 0 {
-        // 无显式注册时，用全局组件表构造（client.createStream 未传 adapters 的场景）。
-        let auto : Array[@abiv1.AdapterRegistration] = []
-        for id, _ in component_registry.val {
-          auto.push({
-            ..@abiv1.AdapterRegistration::default(),
-            id,
-            component_id: id,
-            can_import: true,
-            can_detect: true,
-            can_export: true,
-            detect_component_id: id,
-            export_component_id: if id.has_prefix("dan_any.adapter.") {
-              "dan_any.transformer." + id[16:].to_owned()
-            } else {
-              id
-            },
-          })
-        }
-        registry_from_registrations(auto, component_caller)
-      } else {
-        registry_for_request(req)
-      }
-      let ts = match req.created_at_ms {
-        Some(v) => v.reinterpret_as_int64()
-        None => 0L
-      }
-      let idp = @identity.DeterministicRecordIdProvider::new(ts)
-      let marker = session.output_chunk_count()
-      session.finish(registry, idp)
-      match session.take_error() {
-        Some(e) => return convert_response_error(e)
-        None => ()
-      }
-      match stream_processors.val.get(req.stream_handle) {
-        Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
-          Ok(_) => ()
-          Err(e) => {
-            session.set_error(e)
-            return convert_response_error(e)
+        None => {
+          // BATCH：Whole 兜底，先收字节。
+          let session = match import_sessions.val.get(req.import_handle) {
+            Some(s) => s
+            None => return error_response(STATUS_INTERNAL, "未知 import_handle")
+          }
+          match session.peek_error() {
+            Some(e) => return error_response(STATUS_INTERNAL, e)
+            None => ()
+          }
+          session.push(req.import_chunk)
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
           }
         }
-        None => ()
-      }
-      {
-        ..@abiv1.Response::default(),
-        status: STATUS_OK,
-        stream_record_count: Some(session.record_count().reinterpret_as_uint()),
       }
     }
-    @abiv1.OP_STREAM_PULL => {
-      let session = match stream_sessions.val.get(req.stream_handle) {
-        Some(s) => s
-        None => return error_response(STATUS_INTERNAL, "未知 stream_handle")
-      }
-      let bytes = session.pull(req.stream_max_bytes.reinterpret_as_int())
-      {
-        ..@abiv1.Response::default(),
-        status: STATUS_OK,
-        exported_bytes: Some(bytes),
+    @abiv1.OP_IMPORT_FINISH => {
+      match stream_sessions.val.get(req.import_handle) {
+        Some(session) => {
+          // FRAMES：结束输入并执行解析/去重/处理器。
+          let registry = registry_for_import(req)
+          let ts = match req.created_at_ms {
+            Some(v) => v.reinterpret_as_int64()
+            None => 0L
+          }
+          let idp = @identity.DeterministicRecordIdProvider::new(ts)
+          let marker = session.output_chunk_count()
+          @progress.enter_phase(@abiv1.PROGRESS_PHASE_DEDUPE, "")
+          session.finish(registry, idp)
+          match session.take_error() {
+            Some(e) => return convert_response_error(e)
+            None => ()
+          }
+          match stream_processors.val.get(req.import_handle) {
+            Some(spec) => match run_processor_on_new_frames(session, marker, spec) {
+              Ok(_) => ()
+              Err(e) => {
+                session.set_error(e)
+                return convert_response_error(e)
+              }
+            }
+            None => ()
+          }
+          let records = session.record_count()
+          @progress.set_total(@abiv1.PROGRESS_UNIT_RECORDS, records.to_int())
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            import_record_count: Some(records.reinterpret_as_uint()),
+            import_done: Some(false),
+          }
+        }
+        None => {
+          // BATCH：Whole 兜底一次性解析。
+          let session = match import_sessions.val.get(req.import_handle) {
+            Some(s) => s
+            None => return error_response(STATUS_INTERNAL, "未知 import_handle")
+          }
+          let registry = registry_for_import(req)
+          session.finish(registry)
+          match session.peek_error() {
+            Some(e) => return error_response(STATUS_INTERNAL, e)
+            None => ()
+          }
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            import_record_count: Some(session.record_count().reinterpret_as_uint()),
+            // 结果还在会话里，等 PULL 取完才算 done。
+            import_done: Some(false),
+            import_output_length: Some(session.output_length().reinterpret_as_uint()),
+          }
+        }
       }
     }
-    @abiv1.OP_STREAM_SET_STORE => {
+    @abiv1.OP_IMPORT_PULL => {
+      match stream_sessions.val.get(req.import_handle) {
+        Some(session) => {
+          @progress.enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "")
+          let bytes = session.pull(req.import_max_bytes.reinterpret_as_int())
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            import_output: Some(bytes),
+            import_done: Some(!session.has_output()),
+          }
+        }
+        None => {
+          let session = match import_sessions.val.get(req.import_handle) {
+            Some(s) => s
+            None => return error_response(STATUS_INTERNAL, "未知 import_handle")
+          }
+          let bytes = session.pull(req.import_max_bytes.reinterpret_as_int())
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            import_output: Some(bytes),
+            import_done: Some(session.is_done() && !session.has_output()),
+          }
+        }
+      }
+    }
+    @abiv1.OP_IMPORT_SET_STORE => {
       let cid = match req.stream_store_component_id {
         Some(c) => c
-        None => return error_response(STATUS_INTERNAL, "OP_STREAM_SET_STORE 需要 component id")
+        None => return error_response(STATUS_INTERNAL, "OP_IMPORT_SET_STORE 需要 component id")
       }
-      let handle = req.stream_handle
+      let handle = req.import_handle
+      if stream_sessions.val.get(handle) is None {
+        return error_response(STATUS_INTERNAL, "OP_IMPORT_SET_STORE 只支持 FRAMES 会话")
+      }
       // 宿主组件协议：payload = u64_be(offset) + u32_be(len) → 返回恰好 len 字节。
       let store = @stream.HostByteStore::new(
         () => {
@@ -526,6 +729,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       )
       @stream.register_host_byte_store(handle, store)
       @stream.set_current_stream_handle(handle)
+      @progress.enter_phase(@abiv1.PROGRESS_PHASE_IO, "")
       {
         ..@abiv1.Response::default(),
         status: STATUS_OK,
@@ -545,10 +749,10 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         let buf : Buffer = Buffer()
         for v in [processed, total] {
           let x = v.reinterpret_as_uint()
-          buf.write_byte(((x >> 24) & 0xFFU).to_int().to_byte())
-          buf.write_byte(((x >> 16) & 0xFFU).to_int().to_byte())
-          buf.write_byte(((x >> 8) & 0xFFU).to_int().to_byte())
-          buf.write_byte((x & 0xFFU).to_int().to_byte())
+          buf.write_byte(((x >> 24) & 0xFFU).reinterpret_as_int().to_byte())
+          buf.write_byte(((x >> 16) & 0xFFU).reinterpret_as_int().to_byte())
+          buf.write_byte(((x >> 8) & 0xFFU).reinterpret_as_int().to_byte())
+          buf.write_byte((x & 0xFFU).reinterpret_as_int().to_byte())
         }
         ignore(component_call(cid, buf.to_bytes()))
       })
@@ -557,18 +761,40 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         status: STATUS_OK,
       }
     }
-    @abiv1.OP_STREAM_CLOSE => {
-      match stream_sessions.val.get(req.stream_handle) {
+    @abiv1.OP_IMPORT_CLOSE => {
+      match stream_sessions.val.get(req.import_handle) {
         Some(_) => {
-          @stream.unregister_host_byte_store(req.stream_handle)
-          stream_sessions.val.remove(req.stream_handle)
+          @stream.unregister_host_byte_store(req.import_handle)
+          stream_sessions.val.remove(req.import_handle)
         }
         None => ()
       }
-      stream_processors.val.remove(req.stream_handle)
+      stream_processors.val.remove(req.import_handle)
+      import_sessions.val.remove(req.import_handle)
+      @progress.finish_run()
       {
         ..@abiv1.Response::default(),
         status: STATUS_OK,
+      }
+    }
+    @abiv1.OP_JOB_STEP => {
+      run_job_step(req.job_handle, req.job_budget_units)
+    }
+    @abiv1.OP_JOB_ABORT => {
+      match active_jobs.val.get(req.job_handle) {
+        Some((_, _, abort)) => {
+          abort()
+          active_jobs.val.remove(req.job_handle)
+          { ..@abiv1.Response::default(), status: STATUS_OK }
+        }
+        None => { ..@abiv1.Response::default(), status: STATUS_OK }
+      }
+    }
+    @abiv1.OP_PROGRESS_QUERY => {
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+        progress_state: Some(@progress.snapshot()),
       }
     }
     @abiv1.OP_ENV_SET => {
@@ -577,6 +803,75 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       }
       { ..@abiv1.Response::default(), status: STATUS_OK }
     }
+    @abiv1.OP_IMPORT_OPEN => {
+      let cfg = match req.import_config {
+        Some(c) => c
+        None => return error_response(STATUS_INTERNAL, "OP_IMPORT_OPEN 需要 import_config")
+      }
+      let handle = import_next_handle.val
+      import_next_handle.val = handle + 1U
+      if cfg.output == @abiv1.IMPORT_OUTPUT_FRAMES {
+        // FRAMES：沿用逐条流式内核（含 processor / SQLite byteStore）。
+        let stream_cfg = to_frame_stream_config(cfg)
+        let open_registry = frame_registry_for_open(req)
+        let open_ts = match req.created_at_ms {
+          Some(v) => v.reinterpret_as_int64()
+          None => 0L
+        }
+        let open_idp = @identity.DeterministicRecordIdProvider::new(open_ts)
+        let session = @stream.StreamSession::new_with_context(
+          stream_cfg,
+          open_registry,
+          open_idp,
+        )
+        session.handle = handle
+        stream_sessions.val[handle] = session
+        @progress.begin_stream(cfg.adapter_id, cfg.job_index)
+        @progress.enter_phase(@abiv1.PROGRESS_PHASE_DETECT, "")
+        match processor_spec_of(cfg, req.created_at_ms) {
+          Some(spec) => stream_processors.val[handle] = spec
+          None => ()
+        }
+      } else {
+        // BATCH：优先逐 item 单遍解析；未注册流式能力时 Whole 兜底。
+        let registry = registry_for_import(req)
+        let streaming = registry.streaming(cfg.adapter_id)
+        let session = @import_session.ImportSession::new(
+          to_import_options(cfg, req.created_at_ms),
+          streaming,
+        )
+        import_sessions.val[handle] = session
+      }
+      {
+        ..@abiv1.Response::default(),
+        status: STATUS_OK,
+        import_handle: Some(handle),
+      }
+    }
+    @abiv1.OP_IMPORT_STEP => {
+      // Whole 兜底没有剩余计算；FRAMES 的解析已在 PUSH/FINISH 内完成。
+      match stream_sessions.val.get(req.import_handle) {
+        Some(session) =>
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            import_done: Some(!session.has_output()),
+            import_record_count: Some(session.record_count().reinterpret_as_uint()),
+          }
+        None =>
+          match import_sessions.val.get(req.import_handle) {
+            Some(session) =>
+              {
+                ..@abiv1.Response::default(),
+                status: STATUS_OK,
+                import_done: Some(session.is_done()),
+                import_record_count: Some(session.record_count().reinterpret_as_uint()),
+                import_output_length: Some(session.output_length().reinterpret_as_uint()),
+              }
+            None => error_response(STATUS_INTERNAL, "未知 import_handle")
+          }
+      }
+    }
     _ => error_response(STATUS_UNSUPPORTED_OP, "unsupported op")
   }
 }
@@ -584,10 +879,24 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
 ///| ABI 入口：Request 二进制 → Response 二进制。
 ///| 任何情况下都返回可解码的 Response；仅极端编码失败时返回空字节（宿主按传输失败处理）。
 pub fn handle_request(input : Bytes) -> Bytes {
-  let response = try {
-    process_request(@abiv1.Request::read(@lib.BytesReader::from_bytes(input)))
+  let decoded : Result[@abiv1.Request, Error] = try {
+    Ok(@abiv1.Request::read(@lib.BytesReader::from_bytes(input)))
   } catch {
-    _ => error_response(STATUS_REQUEST_DECODE, "request decode failed")
+    e => Err(e)
+  }
+  let (response, want_progress) = match decoded {
+    Ok(req) => (process_request(req), req.want_progress)
+    Err(_) => (error_response(STATUS_REQUEST_DECODE, "request decode failed"), false)
+  }
+  // 裸 ABI 调用方不设 want_progress，响应字节与加进度前完全一致（逐字节比较的测试与宿主不受影响）。
+  let response = match response.progress_state {
+    Some(_) => response
+    None =>
+      if want_progress {
+        { ..response, progress_state: Some(@progress.snapshot()) }
+      } else {
+        response
+      }
   }
   let r : Result[Bytes, Error] = try Ok(encode_response(response)) catch {
     e => Err(e)
@@ -612,47 +921,35 @@ pub fn process_stream_once(
   adapter_id : String,
   registrations : Array[@abiv1.AdapterRegistration],
 ) -> @abiv1.Response {
-  let cfg : @abiv1.StreamConfig = {
-    ..@abiv1.StreamConfig::default(),
+  let cfg : @abiv1.ImportConfig = {
+    ..@abiv1.ImportConfig::default(),
     adapter_id,
+    output: @abiv1.IMPORT_OUTPUT_FRAMES,
   }
   let opened = process_request({
     ..@abiv1.Request::default(),
-    op: @abiv1.OP_STREAM_OPEN,
-    stream_config: Some(cfg),
+    op: @abiv1.OP_IMPORT_OPEN,
+    import_config: Some(cfg),
+    adapter_registrations: registrations,
   })
-  let h = match opened.stream_handle {
+  let h = match opened.import_handle {
     Some(v) => v
     None => return opened
   }
   let pushed = process_request({
     ..@abiv1.Request::default(),
-    op: @abiv1.OP_STREAM_PUSH,
-    stream_handle: h,
-    stream_chunk: input,
+    op: @abiv1.OP_IMPORT_PUSH,
+    import_handle: h,
+    import_chunk: input,
   })
   if pushed.status < 0 {
     return pushed
   }
-  // 若调用方未显式给注册列表，用当前组件注册表自动构造（语义入口兼容）。
-  let regs = if registrations.length() > 0 {
-    registrations
-  } else {
-    let out : Array[@abiv1.AdapterRegistration] = []
-    for id, _ in component_registry.val {
-      out.push({
-        ..@abiv1.AdapterRegistration::default(),
-        id,
-        component_id: id,
-      })
-    }
-    out
-  }
   let finished = process_request({
     ..@abiv1.Request::default(),
-    op: @abiv1.OP_STREAM_FINISH,
-    stream_handle: h,
-    adapter_registrations: regs,
+    op: @abiv1.OP_IMPORT_FINISH,
+    import_handle: h,
+    adapter_registrations: registrations,
   })
   let frames : Buffer = Buffer()
   if finished.status >= 0 {
@@ -660,11 +957,11 @@ pub fn process_stream_once(
     while keep {
       let pulled = process_request({
         ..@abiv1.Request::default(),
-        op: @abiv1.OP_STREAM_PULL,
-        stream_handle: h,
-        stream_max_bytes: 65536U,
+        op: @abiv1.OP_IMPORT_PULL,
+        import_handle: h,
+        import_max_bytes: 65536U,
       })
-      match pulled.exported_bytes {
+      match pulled.import_output {
         Some(b) if b.length() > 0 => frames.write_bytesview(b[:])
         _ => keep = false
       }
@@ -672,8 +969,8 @@ pub fn process_stream_once(
   }
   ignore(process_request({
     ..@abiv1.Request::default(),
-    op: @abiv1.OP_STREAM_CLOSE,
-    stream_handle: h,
+    op: @abiv1.OP_IMPORT_CLOSE,
+    import_handle: h,
   }))
   {
     ..finished,

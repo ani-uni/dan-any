@@ -32,10 +32,11 @@ test("真实组件 + 主包：detect → import（原始字节附件）→ expor
   );
   expect(detectResp.status).toBe(0);
 
-  // 旧 OP_PARSE_IMPORT 已删除：验证会话 op 的 import 返回状态码。
-  const importResp = fromBinary(
-    ResponseSchema,
-    (main as any).dan_any_import(xmlBytes, "dan_any.adapter.bili-xml", 1),
-  );
-  expect(importResp.status).toBe(0);
+  // 旧 OP_PARSE_IMPORT 已删除：语义 import 返回 record 帧流。
+  const frames = (main as any).dan_any_import(
+    xmlBytes,
+    "dan_any.adapter.bili-xml",
+    1,
+  ) as Uint8Array;
+  expect(frames.length).toBeGreaterThan(0);
 });

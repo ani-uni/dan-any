@@ -168,58 +168,12 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
-  let notes : Array[String] = []
-  notes.push(
-    "XML p[0] 为秒（6 位小数），毫秒按最近毫秒半值远离零精确舍入",
-  )
-  notes.push("XML 发送时间 p[4] 为秒级源：send_time 归一 nanos=0")
-  // ---- 词法归一化修复（非严格 XML 的输入）：不静默，逐项上报 ----
-  if doc.repair_note != "" {
-    notes.push(
-      "XML 词法归一化：\{doc.repair_note}（原始字节仍由 EXACT_BYTE 附件完整保留）",
-    )
-  }
-  let media_id = doc.chatid
-  // ---- v1/v2 升级标记（danuni tip）→ 每条 origin 挂升级扩展 ----
-  // v3 产物客户端信息用独立元素 <dan_any>（键名分开后无需 version 前缀猜测）
-  if doc.client_tag is Some(tag) {
-    notes.push(
-      "检测到 dan_any 产物标记（<dan_any>）：client=\{tag.client} impl=\{tag.impl_} version=\{tag.version} transformer=\{tag.transformer} \{tag.transformer_version}",
-    )
-  }
-  let upgrade_tip_ext : @v3.ExtensionPayload? = match doc.danuni_tip {
-    Some(tip) => {
-      notes.push(
-        "检测到 dan-any v1/v2 版本标记（danuni tip）：version=\{tip.version} data=\{tip.data}；运行时检出有损的记录反向导出将带显式有损标记",
-      )
-      Some(
-        ext(
-          "danuni",
-          @sem.DAN_ANY_UPGRADE_TIP_TYPE,
-          @json_ext.jobj([
-            ("meassage", @json.Json::string(tip.meassage)),
-            ("version", @json.Json::string(tip.version)),
-            ("data", @json.Json::string(tip.data)),
-          ]).stringify(),
-        ),
-      )
-    }
-    None => None
-  }
-  let source_media : @v3.MediaIdentifier? = if media_id == "" {
-    None
-  } else {
-    Some({ platform: @sem.BILI_PLATFORM, media_id, })
-  }
-  // 头部扩展（批内各记录共享同一份内容）
-  let header_ext_data = @json_ext.jobj([
-    ("chatserver", @json.Json::string(doc.chatserver)),
-    ("mission", @json.Json::string(doc.mission)),
-    ("maxlimit", @json.Json::string(doc.maxlimit)),
-    ("state", @json.Json::string(doc.state)),
-    ("real_name", @json.Json::string(doc.real_name)),
-    ("source", @json.Json::string(doc.source)),
-  ]).stringify()
+  let header = stream_header_of(doc)
+  let notes = stream_header_notes(doc)
+  let media_id = header.media_id
+  let source_media = header.source_media
+  let header_ext_data = header.header_ext_data
+  let upgrade_tip_ext = header.upgrade_tip_ext
   let mut index = 0
   for d in doc.danmakus {
     let pp = parse_p_attr(d.p)
@@ -537,4 +491,216 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for BiliXmlAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+// ---------------------------------------------------------------------------
+// P1：逐 item 单遍解析（import_session 的 StreamingAdapter）。
+//
+// 每个 item 复用 import_bytes（真实 header + 单条 item + </i>）得到单条映射，
+// 再把 locator 从 mini-doc 相对偏移 rebase 到归一化输入绝对偏移、把损失路径
+// 的 [0] 改成全局序号。这样映射语义与 Whole 兜底共享同一份实现。
+
+priv struct BiliStreamHeader {
+  media_id : String
+  source_media : @v3.MediaIdentifier?
+  header_ext_data : String
+  upgrade_tip_ext : @v3.ExtensionPayload?
+}
+
+fn stream_header_of(doc : BiliXmlDoc) -> BiliStreamHeader {
+  let media_id = doc.chatid
+  let source_media : @v3.MediaIdentifier? = if media_id == "" {
+    None
+  } else {
+    Some({ platform: @sem.BILI_PLATFORM, media_id, })
+  }
+  let header_ext_data = @json_ext.jobj([
+    ("chatserver", @json.Json::string(doc.chatserver)),
+    ("mission", @json.Json::string(doc.mission)),
+    ("maxlimit", @json.Json::string(doc.maxlimit)),
+    ("state", @json.Json::string(doc.state)),
+    ("real_name", @json.Json::string(doc.real_name)),
+    ("source", @json.Json::string(doc.source)),
+  ]).stringify()
+  let upgrade_tip_ext : @v3.ExtensionPayload? = match doc.danuni_tip {
+    Some(tip) =>
+      Some(
+        ext(
+          "danuni",
+          @sem.DAN_ANY_UPGRADE_TIP_TYPE,
+          @json_ext.jobj([
+            ("meassage", @json.Json::string(tip.meassage)),
+            ("version", @json.Json::string(tip.version)),
+            ("data", @json.Json::string(tip.data)),
+          ]).stringify(),
+        ),
+      )
+    None => None
+  }
+  { media_id, source_media, header_ext_data, upgrade_tip_ext }
+}
+
+fn stream_header_notes(doc : BiliXmlDoc) -> Array[String] {
+  let notes : Array[String] = []
+  notes.push("XML p[0] 为秒（6 位小数），毫秒按最近毫秒半值远离零精确舍入")
+  notes.push("XML 发送时间 p[4] 为秒级源：send_time 归一 nanos=0")
+  if doc.repair_note != "" {
+    notes.push(
+      "XML 词法归一化：\{doc.repair_note}（原始字节仍由 EXACT_BYTE 附件完整保留）",
+    )
+  }
+  if doc.client_tag is Some(tag) {
+    notes.push(
+      "检测到 dan_any 产物标记（<dan_any>）：client=\{tag.client} impl=\{tag.impl_} version=\{tag.version} transformer=\{tag.transformer} \{tag.transformer_version}",
+    )
+  }
+  if doc.danuni_tip is Some(tip) {
+    notes.push(
+      "检测到 dan-any v1/v2 版本标记（danuni tip）：version=\{tip.version} data=\{tip.data}；运行时检出有损的记录反向导出将带显式有损标记",
+    )
+  }
+  notes
+}
+
+fn rebased_link_for(
+  links : Array[@v3.OriginLink],
+  origin_id : String,
+  item_offset : Int,
+  header_len : Int,
+) -> @v3.OriginLink? {
+  for l in links {
+    let mut found = false
+    for a in l.origins {
+      if a.origin_id == origin_id {
+        found = true
+      }
+    }
+    if found {
+      let atts : Array[@v3.OriginAttachment] = []
+      for a in l.origins {
+        let rebased = match a.locator {
+          Some(loc) =>
+            match loc.locator {
+              @v3.RecordLocator_Locator::ByteRange(br) => {
+                let rel = br.offset.to_int() - header_len
+                let abs = if rel >= 0 { item_offset + rel } else { item_offset }
+                {
+                  ..a,
+                  locator: Some({
+                    locator: @v3.RecordLocator_Locator::ByteRange({
+                      offset: abs.to_uint64(),
+                      length: br.length,
+                    }),
+                  }),
+                }
+              }
+              _ => a
+            }
+          None => a
+        }
+        atts.push(rebased)
+      }
+      return Some({ record_id: l.record_id, origins: atts })
+    }
+  }
+  None
+}
+
+///| 逐 item 单遍解析能力（bili XML）。
+pub fn BiliXmlAdapter::streaming(self : BiliXmlAdapter) -> @import_contract.StreamingAdapter {
+  ignore(self)
+  {
+    carrier: fn() {
+      @import_contract.CarrierSpec::XmlItems({
+        open_marker: "<d ",
+        close_marker: "</d>",
+      })
+    },
+    parse_context: fn(header_bytes : Bytes) -> @import_contract.ImportContext? {
+      let r : Result[@import_contract.ImportContext, String] = try {
+        let header_text = @utf8.decode(header_bytes.clamped_view())
+        let trimmed = header_text.trim_end()
+        let closed = if trimmed.has_suffix("</i>") {
+          header_text
+        } else {
+          header_text + "</i>"
+        }
+        let doc = parse_bili_xml_str(closed)
+        let notes = stream_header_notes(doc)
+        let header_len = header_bytes.length()
+        Ok({
+          notes,
+          map_item: fn(
+            item : @import_contract.ItemView,
+            idp : &@identity.RecordIdProvider,
+            sink : &@import_contract.BatchSink,
+          ) -> String? {
+            let adapter : &@adapter_api.DanmakuAdapter = BiliXmlAdapter::new()
+            let batch = try {
+              let item_text = @utf8.decode(item.bytes.clamped_view())
+              let mini = header_text + item_text + "</i>"
+              adapter.import_bytes(@utf8.encode(mini), idp)
+            } catch {
+              e => return Some(e.to_string())
+            }
+            match batch.preservation {
+              Some(p) => {
+                for loss in p.field_losses {
+                  let path = if loss.field_path.has_prefix("[0]") {
+                    "[\{item.ordinal}]" + loss.field_path[3:].to_owned()
+                  } else {
+                    loss.field_path
+                  }
+                  sink.push_loss({ field_path: path, reason: loss.reason })
+                }
+              }
+              None => ()
+            }
+            for rec in batch.records {
+              sink.push_record(rec)
+            }
+            for sig in batch.weight_signals {
+              sink.push_signal(sig)
+            }
+            let tag = "[\{item.ordinal}]"
+            let has_loss = sink.has_loss(tag)
+            for o in batch.origins {
+              let o2 = match o.fidelity {
+                Some(f) =>
+                  match f.note {
+                    Some(_) => o
+                    None => {
+                      let sem = if has_loss {
+                        @v3.FIDELITY_PARTIAL
+                      } else {
+                        @v3.FIDELITY_EXACT_SEMANTIC
+                      }
+                      { ..o, fidelity: Some({ ..f, semantic_fidelity: sem, }) }
+                    }
+                  }
+                None => o
+              }
+              match rebased_link_for(
+                batch.origin_links,
+                o.id,
+                item.offset,
+                header_len,
+              ) {
+                Some(link) => sink.push_origin(o2, link)
+                None => ()
+              }
+            }
+            None
+          },
+          finalize: None,
+        })
+      } catch {
+        e => Err(e.to_string())
+      }
+      match r {
+        Ok(c) => Some(c)
+        Err(_) => None
+      }
+    },
+  }
 }

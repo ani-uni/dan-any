@@ -1,4 +1,4 @@
-// 导入期无重复约束测试：platform_id 严格去重 + 内容主键 upsert（namespace = adapter_id）。
+// 导入期无重复约束测试：platform_id 严格键优先；content_digest 只对无可靠 platform_id 的记录兜底。
 
 ///| 从 record 读出显示文本（断言最后一条胜出）。
 fn d_text(r : @v3.DanmakuRecord) -> String {
@@ -46,6 +46,12 @@ fn d_mk_origin_with_pid(id : String, adapter : String, platform : String, pid : 
     imported_at_ms: None,
     extensions: [@json_ext.make_platform_id_ext(platform, pid)],
   }
+}
+
+fn d_mk_origin_no_pid(id : String, adapter : String, platform : String) -> @v3.OriginRecord {
+  let o = d_mk_origin_with_pid(id, adapter, platform, "placeholder")
+  o.extensions = []
+  o
 }
 
 fn d_mk_batch(
@@ -106,7 +112,7 @@ test "platform_id 严格去重：跨 adapter 同 ID 不去重（保留各自 raw
 }
 
 ///|
-test "内容主键 upsert：同 adapter 同 digest 不同来源合成一条 multi-origin" {
+test "严格键优先：不同 platform_id 同 digest 不折叠" {
   let batch = d_mk_batch(
     [d_mk_rec("r1", "same"), d_mk_rec("r2", "same")],
     [
@@ -115,21 +121,41 @@ test "内容主键 upsert：同 adapter 同 digest 不同来源合成一条 mult
     ],
   )
   let (out, stats) = import_dedupe(batch)
+  assert_eq(out.records.length(), 2)
+  assert_eq(stats.platform_id_removed, 0)
+  assert_eq(stats.content_key_removed, 0)
+  assert_eq(out.origin_links.length(), 2)
+}
+
+///|
+test "内容兜底：仅无 platform_id 的记录按 digest 合并" {
+  let batch = d_mk_batch(
+    [d_mk_rec("r1", "same"), d_mk_rec("r2", "same")],
+    [
+      d_mk_origin_no_pid("o1", "dan_any.adapter.test", "bili"),
+      d_mk_origin_no_pid("o2", "dan_any.adapter.test", "bili"),
+    ],
+  )
+  let (out, stats) = import_dedupe(batch)
   assert_eq(out.records.length(), 1)
+  assert_eq(stats.platform_id_removed, 0)
   assert_eq(stats.content_key_removed, 1)
   assert_eq(out.origin_links[0].origins.length(), 2)
   assert_eq(out.origins.length(), 2)
 }
 
 ///|
-test "无可可靠 ID 的来源跳过 platform_id 去重；内容主键按 digest 仍生效" {
-  let o1 = d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1")
-  let o2 = d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d1")
-  o2.extensions = []
-  let batch = d_mk_batch([d_mk_rec("r1", "x"), d_mk_rec("r2", "x")], [o1, o2])
+test "内容兜底不跨层：有 ID 与无 ID 同 digest 都保留" {
+  let batch = d_mk_batch(
+    [d_mk_rec("r1", "same"), d_mk_rec("r2", "same")],
+    [
+      d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
+      d_mk_origin_no_pid("o2", "dan_any.adapter.test", "bili"),
+    ],
+  )
   let (out, stats) = import_dedupe(batch)
-  assert_eq(stats.platform_id_removed, 0)
-  assert_eq(out.records.length(), 1) // 内容主键仍合并
+  assert_eq(out.records.length(), 2)
+  assert_eq(stats.content_key_removed, 0)
 }
 
 ///|
@@ -149,61 +175,100 @@ test "严格去重：组内最后一条整条记录胜出" {
 }
 
 ///|
-test "内容主键 upsert：同键最后一条整条记录胜出（不同 platform_id）" {
-  // 文本不同 → digest 不同，不应被内容主键合并；同文本不同 ID → 严格键不命中，内容键合并
+test "同 dmid 的重复记录（record id 相同）折叠为一条" {
   let batch = d_mk_batch(
-    [d_mk_rec("r1", "same"), d_mk_rec("r2", "same")],
+    [d_mk_rec("same-id", "x"), d_mk_rec("same-id", "x")],
     [
       d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
-      d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d2"),
+      d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d1"),
     ],
   )
   let (out, stats) = import_dedupe(batch)
   assert_eq(out.records.length(), 1)
-  assert_eq(stats.content_key_removed, 1)
+  assert_eq(out.dedupe_report.unwrap().output_count, 1U)
+  assert_eq(stats.platform_id_removed, 1)
 }
 
 ///|
-test "extract_dedupe_keys：严格键 + 内容键按记录顺序抽取，重复键只出现一次" {
+test "严格键组内最后一条胜出，异 dmid 记录保留" {
   let batch = d_mk_batch(
-    [d_mk_rec("r1", "x"), d_mk_rec("r2", "x"), d_mk_rec("r3", "y")],
+    [d_mk_rec("r1", "old"), d_mk_rec("r2", "new"), d_mk_rec("r3", "new")],
     [
       d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
       d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d1"),
       d_mk_origin_with_pid("o3", "dan_any.adapter.test", "bili", "d2"),
     ],
   )
-  let keys = extract_dedupe_keys(batch)
-  assert_eq(keys.strict.length(), 2)
-  assert_eq(keys.content.length(), 2)
-  assert_eq(keys.strict[0] != keys.strict[1], true)
-  assert_eq(keys.content[0] != keys.content[1], true)
+  let (out, _) = import_dedupe(batch)
+  assert_eq(out.records.length(), 2)
+  assert_eq(d_text(out.records[0]), "new")
 }
 
 ///|
-test "filter_by_keys：跨批次——外部已存键的记录全部过滤，新键返回" {
+test "extract_dedupe_keys：有严格键的记录不吐内容键，只有兜底记录吐" {
+  let batch = d_mk_batch(
+    [d_mk_rec("r1", "x"), d_mk_rec("r2", "x"), d_mk_rec("r3", "y"), d_mk_rec("r4", "z"), d_mk_rec("r5", "z")],
+    [
+      d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
+      d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d1"),
+      d_mk_origin_with_pid("o3", "dan_any.adapter.test", "bili", "d2"),
+      d_mk_origin_no_pid("o4", "dan_any.adapter.test", "bili"),
+      d_mk_origin_no_pid("o5", "dan_any.adapter.test", "bili"),
+    ],
+  )
+  let keys = extract_dedupe_keys(batch)
+  assert_eq(keys.strict.length(), 2)
+  assert_eq(keys.content.length(), 1)
+  assert_eq(keys.strict[0] != keys.strict[1], true)
+}
+
+///|
+test "filter_by_keys：严格键过滤有 ID 记录，内容兜底只作用于无 ID 记录" {
   let first = d_mk_batch(
     [d_mk_rec("r1", "x")],
     [d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1")],
   )
   let keys = extract_dedupe_keys(first)
+  assert_eq(keys.strict.length(), 1)
+  assert_eq(keys.content.length(), 0)
   let seen_strict : Map[String, Bool] = Map([])
   let seen_content : Map[String, Bool] = Map([])
   for k in keys.strict { seen_strict[k] = true }
   for k in keys.content { seen_content[k] = true }
   let second = d_mk_batch(
-    [d_mk_rec("r1", "x"), d_mk_rec("r2", "y")],
+    [d_mk_rec("r1", "x"), d_mk_rec("r2", "y"), d_mk_rec("r3", "x")],
     [
       d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
       d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d2"),
+      d_mk_origin_no_pid("o3", "dan_any.adapter.test", "bili"),
     ],
   )
   let (out, new_keys, stats) = filter_by_keys(second, seen_strict, seen_content)
-  assert_eq(out.records.length(), 1)
+  assert_eq(out.records.length(), 2)
   assert_eq(d_text(out.records[0]), "y")
+  assert_eq(d_text(out.records[1]), "x")
   assert_eq(new_keys.strict.length(), 1)
   assert_eq(new_keys.content.length(), 1)
   assert_eq(stats.platform_id_removed, 1)
+}
+
+///|
+test "filter_by_keys：seen_content 不作用于有 platform_id 的记录" {
+  let no_id = d_mk_batch(
+    [d_mk_rec("r0", "x")],
+    [d_mk_origin_no_pid("o0", "dan_any.adapter.test", "bili")],
+  )
+  let no_id_keys = extract_dedupe_keys(no_id)
+  assert_eq(no_id_keys.content.length(), 1)
+  let seen_content : Map[String, Bool] = Map([])
+  for k in no_id_keys.content { seen_content[k] = true }
+  let with_id = d_mk_batch(
+    [d_mk_rec("r1", "x")],
+    [d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1")],
+  )
+  let (out, _, stats) = filter_by_keys(with_id, Map([]), seen_content)
+  assert_eq(out.records.length(), 1)
+  assert_eq(stats.content_key_removed, 0)
 }
 
 ///|
@@ -221,24 +286,9 @@ test "dedupe_report 写入 ImportBatch：计数与 stats 一致" {
       assert_eq(report.input_count, 2U)
       assert_eq(report.output_count, 1U)
       assert_eq(report.platform_id_removed, 1U)
+      assert_eq(report.content_key_removed, 0U)
       assert_eq(report.algorithm_id, "dan_any.processing.import_dedupe")
     }
     None => assert_eq(1, 0)
   }
-}
-
-///|
-test "严格键胜出优先于内容键：同 dmid 的最后提交不被异内容键覆盖" {
-  // r1/r2 同 dmid d1（严格键组），r2 胜出；r3 与 r2 同文本（内容键），
-  // 但 r3 走的是另一 dmid d2 → 内容键尝试覆盖时应保留 r2
-  let batch = d_mk_batch(
-    [d_mk_rec("r1", "old"), d_mk_rec("r2", "new"), d_mk_rec("r3", "new")],
-    [
-      d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
-      d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d1"),
-      d_mk_origin_with_pid("o3", "dan_any.adapter.test", "bili", "d2"),
-    ],
-  )
-  let (out, _) = import_dedupe(batch)
-  assert_eq(d_text(out.records[0]), "new")
 }

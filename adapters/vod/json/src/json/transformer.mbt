@@ -130,10 +130,20 @@ fn line_of(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct VodJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn VodJsonExportSession::new(t : VodJsonTransformer, batch : @v3.ImportBatch) -> VodJsonExportSession raise {
+  VodJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.ImportBatch) -> VodJsonExportSession raise {
+
   // ---- 文档级元数据（首个 origin 的 vod.doc）----
   let mut media_id = ""
   let mut name = ""
@@ -161,7 +171,47 @@ pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_b
   for line in skipped {
     rows.push(line)
   }
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  let info = @common.client_info(
+    VOD_JSON_TRANSFORMER_ID,
+    "0.1.0",
+    if name != "" {
+      name
+    } else {
+      media_id
+    },
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+    ("code", @jsonlib.Json::number(@common.VOD_SUCCESS_CODE.to_double())),
+    ("name", @jsonlib.Json::string(if name != "" { name } else { media_id })),
+    (
+      "danum",
+      @jsonlib.Json::number((rows.length() - skipped.length()).to_double()),
+    ),
+    ("danmuku", @jsonlib.Json::array(rows)),
+  ])
+  @utf8.encode(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -260,7 +310,7 @@ pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_b
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @common.VodEmbedMode::Embed => Some(@common.encode_dan_any(r))
         @common.VodEmbedMode::Lossy => Some(@common.VOD_LOSSY_FLAG)
       }
@@ -270,29 +320,29 @@ pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_b
       None => ()
     }
     rows.push(@jsonlib.Json::array(row))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  let info = @common.client_info(
-    VOD_JSON_TRANSFORMER_ID,
-    "0.1.0",
-    if name != "" {
-      name
-    } else {
-      media_id
-    },
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("code", @jsonlib.Json::number(@common.VOD_SUCCESS_CODE.to_double())),
-    ("name", @jsonlib.Json::string(if name != "" { name } else { media_id })),
-    (
-      "danum",
-      @jsonlib.Json::number((rows.length() - skipped.length()).to_double()),
-    ),
-    ("danmuku", @jsonlib.Json::array(rows)),
-  ])
-  @utf8.encode(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn VodJsonExportSession::step(
+  self : VodJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = VodJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

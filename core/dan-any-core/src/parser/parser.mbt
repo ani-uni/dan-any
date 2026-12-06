@@ -267,7 +267,9 @@ fn detect_candidates(
   let codec = resolve_codec(bytes, options.codec_hint, options.source_hint)
   let normalized = match decompress(bytes, codec) {
     Ok(b) => b
-    Err(e) =>
+    Err(e) => {
+      @progress.begin_detect(0)
+      @progress.abort_run(e)
       return {
         candidates: [],
         codec,
@@ -275,6 +277,7 @@ fn detect_candidates(
         normalized_size: 0,
         error: Some(e),
       }
+    }
   }
   let has_hint = match options.source_hint {
     Some(h) => {
@@ -304,23 +307,34 @@ fn detect_candidates(
     adapter_ids
   }
   let ids = narrow_by_magic(ids, normalized, registry)
-  let candidates : Array[@parserproto.FormatCandidate] = []
-  for id in ids {
-    match options.adapter_id {
-      Some(only) if only != id => continue
-      _ => ()
+  // 预过滤 adapter_id / 平台不符的，total 才是「实际会尝试」的数量。
+  let testable = ids.filter(fn(id) {
+    let passes_adapter = match options.adapter_id {
+      Some(only) => only == id
+      None => true
     }
+    if !passes_adapter {
+      return false
+    }
+    match registry.get(id) {
+      Some(adapter) =>
+        match options.platform_hint {
+          Some(p) => adapter.info().platform == p
+          None => true
+        }
+      None => false
+    }
+  })
+  let total = testable.length()
+  @progress.begin_detect(total)
+  let mut tested = 0
+  let candidates : Array[@parserproto.FormatCandidate] = []
+  for id in testable {
     match registry.get(id) {
       Some(adapter) => {
         let info = adapter.info()
-        // 平台收窄（模式②）：仅在 platform_hint 存在时过滤
-        match options.platform_hint {
-          Some(p) =>
-            if info.platform != p {
-              continue
-            }
-          None => ()
-        }
+        @progress.detect_adapter(info.id)
+        @progress.report_progress("detect", tested, total)
         if adapter.detect(normalized) {
           candidates.push({
             adapter_id: info.id,
@@ -334,7 +348,11 @@ fn detect_candidates(
       }
       None => ()
     }
+    tested = tested + 1
+    @progress.advance(1UL)
   }
+  @progress.finish_run_exact()
+  @progress.report_progress("detect", tested, total)
   if sorted {
     sort_candidates(candidates)
   }
@@ -417,13 +435,14 @@ pub fn parse_for(
   })
 }
 
-///| 模式③ 完整导入：parse_for → adapter.import_bytes → 导入期无重复约束 + 原始字节入附件。
-///| 返回去重的 batch 与统计（统计同时写入 batch.dedupe_report）。
-pub fn import_parsed_with_stats(
+///| 模式③ 完整导入：parse_for → adapter.import_bytes + 原始字节入附件。
+///| 默认不做任何去重（文件里有什么就返回什么）；需要入库唯一性约束时显式调用
+///| import_parsed_with_stats / import_dedupe。
+pub fn import_parsed(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[(@v3.ImportBatch, @processing.ImportDedupeStats), String] raise {
+) -> Result[@v3.ImportBatch, String] raise {
   let id = match parsed.chosen {
     Some(c) => c.adapter_id
     None => return Err("ParsedInput 缺少 chosen")
@@ -433,24 +452,26 @@ pub fn import_parsed_with_stats(
     None => return Err("未注册的 adapter: \{id}")
   }
   let batch = adapter.import_bytes(parsed.normalized_bytes, idp)
-  let (deduped, stats) = @processing.import_dedupe(batch)
   // 原始字节内嵌附件（EXACT_BYTE）；若 batch 已有附件则追加（去重由调用方负责）
-  let attachments = deduped.attachments
+  let attachments = batch.attachments
   attachments.push({
     sha256: Bytes::from_array(@crypto.sha256(parsed.original_bytes)),
     data: parsed.original_bytes,
   })
-  Ok(({ ..deduped, attachments }, stats))
+  Ok({ ..batch, attachments })
 }
 
-///| 模式③ 完整导入（兼容入口，不返回统计）。
-pub fn import_parsed(
+///| 显式导入去重：在默认 faithful 导入上执行 import_dedupe。
+///| 返回去重的 batch 与统计（统计同时写入 batch.dedupe_report）。
+pub fn import_parsed_with_stats(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[@v3.ImportBatch, String] raise {
-  match import_parsed_with_stats(parsed, registry, idp) {
-    Ok((batch, _)) => Ok(batch)
-    Err(e) => Err(e)
+) -> Result[(@v3.ImportBatch, @processing.ImportDedupeStats), String] raise {
+  let batch = match import_parsed(parsed, registry, idp) {
+    Ok(b) => b
+    Err(e) => return Err(e)
   }
+  let (deduped, stats) = @processing.import_dedupe(batch)
+  Ok((deduped, stats))
 }

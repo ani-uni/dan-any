@@ -108,10 +108,20 @@ fn extra_field(o : @v3.OriginRecord, key : String) -> String? {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct IqiyiXmlExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn IqiyiXmlExportSession::new(t : IqiyiXmlTransformer, batch : @v3.ImportBatch) -> IqiyiXmlExportSession raise {
+  IqiyiXmlExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v3.ImportBatch) -> IqiyiXmlExportSession raise {
+
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
@@ -127,7 +137,118 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
   let rows : Array[BulletRow] = []
   let mut count = 0
   let mut seq = 0
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // 文档级头部
+  let mut head_extra_code = "A00000"
+  let mut head_sum = count.to_string()
+  let mut head_valid = count.to_string()
+  let mut head_duration = "0"
+  let mut head_ts = ""
+  let mut head_make_version = "106"
+  // 优先采用来源文档元数据（round-trip 保真）
+  for o in batch.origins {
+    match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
+      Some(m) => {
+        match jstr(m, "code") {
+          Some(v) if v != "" => head_extra_code = v
+          _ => ()
+        }
+        match jstr(m, "sum") {
+          Some(v) if v != "" => head_sum = v
+          _ => ()
+        }
+        match jstr(m, "valid_sum") {
+          Some(v) if v != "" => head_valid = v
+          _ => ()
+        }
+        match jstr(m, "duration") {
+          Some(v) if v != "" => head_duration = v
+          _ => ()
+        }
+        match jstr(m, "ts") {
+          Some(v) => head_ts = v
+          None => ()
+        }
+        match jstr(m, "make_version") {
+          Some(v) if v != "" => head_make_version = v
+          _ => ()
+        }
+      }
+      None => ()
+    }
+    break
+  }
+  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
+  let info = @sem.client_info(
+    IQIYI_XML_TRANSFORMER_ID,
+    IQIYI_XML_ADAPTER_VERSION,
+    media_id,
+  )
+  // ---- 写出（@x.Writer 负责转义与结构校验）----
+  let writer = @x.Writer::new()
+  writer.start_element("danmu", [])
+  el(writer, "code", head_extra_code)
+  writer.empty_element("dan_any", info.fields())
+  writer.start_element("data", [])
+  writer.start_element("entry", [])
+  el(writer, "int", "0")
+  writer.start_element("list", [])
+  for row in rows {
+    build_bullet(
+      writer,
+      row.content_id,
+      row.content,
+      row.raw,
+      row.user,
+      row.min_version,
+      row.show_time,
+      row.font,
+      row.color,
+      row.opacity,
+      row.position,
+      row.content_type,
+      row.uid,
+      row.add_time,
+      row.dan_any,
+    )
+  }
+  writer.end_element("list")
+  writer.end_element("entry")
+  writer.end_element("data")
+  el(writer, "sum", head_sum)
+  el(writer, "validSum", head_valid)
+  el(writer, "duration", head_duration)
+  el(writer, "ts", head_ts)
+  el(writer, "makeVersion", head_make_version)
+  writer.end_element("danmu")
+  let body = writer.to_string() catch {
+    @x.WriterError::InvalidName(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidContent(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidStructure(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    @x.WriterError::InvalidDeclaration(m) =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(m)
+  }
+  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
+  @utf8.encode(xml)
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -259,7 +380,7 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
         _ => ""
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.IqiyiEmbedMode::Embed => @sem.encode_dan_any(r)
         @sem.IqiyiEmbedMode::Lossy => "lossy"
       }
@@ -299,103 +420,32 @@ pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_
     })
     count += 1
     seq += 1
-  }
-  // 文档级头部
-  let mut head_extra_code = "A00000"
-  let mut head_sum = count.to_string()
-  let mut head_valid = count.to_string()
-  let mut head_duration = "0"
-  let mut head_ts = ""
-  let mut head_make_version = "106"
-  // 优先采用来源文档元数据（round-trip 保真）
-  for o in batch.origins {
-    match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
-      Some(m) => {
-        match jstr(m, "code") {
-          Some(v) if v != "" => head_extra_code = v
-          _ => ()
-        }
-        match jstr(m, "sum") {
-          Some(v) if v != "" => head_sum = v
-          _ => ()
-        }
-        match jstr(m, "valid_sum") {
-          Some(v) if v != "" => head_valid = v
-          _ => ()
-        }
-        match jstr(m, "duration") {
-          Some(v) if v != "" => head_duration = v
-          _ => ()
-        }
-        match jstr(m, "ts") {
-          Some(v) => head_ts = v
-          None => ()
-        }
-        match jstr(m, "make_version") {
-          Some(v) if v != "" => head_make_version = v
-          _ => ()
-        }
-      }
-      None => ()
     }
-    break
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
-  let info = @sem.client_info(
-    IQIYI_XML_TRANSFORMER_ID,
-    IQIYI_XML_ADAPTER_VERSION,
-    media_id,
-  )
-  // ---- 写出（@x.Writer 负责转义与结构校验）----
-  let writer = @x.Writer::new()
-  writer.start_element("danmu", [])
-  el(writer, "code", head_extra_code)
-  writer.empty_element("dan_any", info.fields())
-  writer.start_element("data", [])
-  writer.start_element("entry", [])
-  el(writer, "int", "0")
-  writer.start_element("list", [])
-  for row in rows {
-    build_bullet(
-      writer,
-      row.content_id,
-      row.content,
-      row.raw,
-      row.user,
-      row.min_version,
-      row.show_time,
-      row.font,
-      row.color,
-      row.opacity,
-      row.position,
-      row.content_type,
-      row.uid,
-      row.add_time,
-      row.dan_any,
-    )
-  }
-  writer.end_element("list")
-  writer.end_element("entry")
-  writer.end_element("data")
-  el(writer, "sum", head_sum)
-  el(writer, "validSum", head_valid)
-  el(writer, "duration", head_duration)
-  el(writer, "ts", head_ts)
-  el(writer, "makeVersion", head_make_version)
-  writer.end_element("danmu")
-  let body = writer.to_string() catch {
-    @x.WriterError::InvalidName(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidContent(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidStructure(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-    @x.WriterError::InvalidDeclaration(m) =>
-      raise @adapter_api.AdapterError::UnsupportedFeature(m)
-  }
-  let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
-  @utf8.encode(xml)
+  { step_fn, }
 }
+
+///|
+pub fn IqiyiXmlExportSession::step(
+  self : IqiyiXmlExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = IqiyiXmlExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 构造 19 位雪花式 contentId（前 13 位毫秒时间戳 + 9 位序列）。

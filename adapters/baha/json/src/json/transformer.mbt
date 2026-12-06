@@ -86,10 +86,20 @@ fn ext_int(m : Map[String, @jsonlib.Json], key : String) -> Int? {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct BahaJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn BahaJsonExportSession::new(t : BahaJsonTransformer, batch : @v3.ImportBatch) -> BahaJsonExportSession raise {
+  BahaJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v3.ImportBatch) -> BahaJsonExportSession raise {
+
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -103,7 +113,39 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
   }
   let mut media_id = ""
   let danmu : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    BAHA_JSON_TRANSFORMER_ID,
+    BAHA_ADAPTER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let data = @json_ext.jobj([
+    ("danmu", @jsonlib.Json::array(danmu)),
+    ("totalCount", @jsonlib.Json::number(danmu.length().to_double())),
+  ])
+  let root = @json_ext.jobj([(@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)), ("data", data)])
+  utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -244,7 +286,7 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @common.BahaEmbedMode::Embed => Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
         @common.BahaEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
       }
@@ -263,24 +305,32 @@ pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_
       None => ()
     }
     danmu.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    BAHA_JSON_TRANSFORMER_ID,
-    BAHA_ADAPTER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let data = @json_ext.jobj([
-    ("danmu", @jsonlib.Json::array(danmu)),
-    ("totalCount", @jsonlib.Json::number(danmu.length().to_double())),
-  ])
-  let root = @json_ext.jobj([(@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)), ("data", data)])
-  utf8(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn BahaJsonExportSession::step(
+  self : BahaJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = BahaJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 fn is_all_digits(s : String) -> Bool {

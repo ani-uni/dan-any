@@ -10,9 +10,132 @@ pub fn dan_any_js_abi_version() -> Int32 {
   @abi.ABI_VERSION
 }
 
+///| 内置 streaming 能力（P1b）：bili XML 单遍解析随主包提供，宿主注册子路径组件后即可用。
+let builtin_streaming_ready : Ref[Bool] = Ref(false)
+
+fn ensure_builtin_streaming() -> Unit {
+  if builtin_streaming_ready.val {
+    return
+  }
+  builtin_streaming_ready.val = true
+  @abi.register_streaming(
+    "dan_any.adapter.bili-xml",
+    @builtin_bili_xml.BiliXmlAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.xigua-json",
+    @builtin_xigua_json.XiguaJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.vod-json",
+    @builtin_vod_json.VodJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.tencent-json",
+    @builtin_tencent_json.TencentJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.sohu-json",
+    @builtin_sohu_json.SohuJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.renren-json",
+    @builtin_renren_json.RenrenJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.migu-json",
+    @builtin_migu_json.MiguJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.mgtv-json",
+    @builtin_mgtv_json.MgtvJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.maiduidui-json",
+    @builtin_maiduidui_json.MaiduiduiJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.leshi-json",
+    @builtin_leshi_json.LeshiJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.hongguo-json",
+    @builtin_hongguo_json.HongguoJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.hanjutv-json",
+    @builtin_hanjutv_json.HanjutvJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.bili-json-up",
+    @builtin_bili_json-up.BiliJsonUpAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.baha-json",
+    @builtin_baha_json.BahaJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.artplayer-json",
+    @builtin_artplayer_json.ArtplayerJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.animeko-json",
+    @builtin_animeko_json.AnimekoJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.aiyifan-json",
+    @builtin_aiyifan_json.AiyifanJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.danuni-v2-json",
+    @builtin_danuni_v2_json.DanuniV2JsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.ddplay-json",
+    @builtin_ddplay_json.DdplayJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.dplayer-json",
+    @builtin_dplayer_json.DplayerJsonAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.generic-ass",
+    @builtin_ass.AssAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.bili-pb",
+    @builtin_bili_pb.BiliPbAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.bili-pb-bstar",
+    @builtin_bili_pb_bstar.BiliPbBstarAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.bili-pb-command",
+    @builtin_bili_pb_command.BiliPbCommandAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.iqiyi-pb",
+    @builtin_iqiyi_pb.IqiyiPbAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.tencent-pb",
+    @builtin_tencent_pb.TencentPbAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.danuni-v2-pb",
+    @builtin_danuni_v2_pb.DanuniV2PbAdapter::new().streaming(),
+  )
+  @abi.register_streaming(
+    "dan_any.adapter.xigua-pb",
+    @builtin_xigua_pb.XiguaPbAdapter::new().streaming(),
+  )
+}
+
 ///| 底层 Request → Response
 #export_name("dan_any_js_process")
 pub fn dan_any_js_process(request : Bytes) -> Bytes {
+  ensure_builtin_streaming()
   @abi.handle_request(request)
 }
 
@@ -31,7 +154,7 @@ fn encode_request_raise(req : @abiv1.Request) -> Bytes raise {
   buf.to_bytes()
 }
 
-///| 语义 detect：已移除独立 OP_DETECT；detect 能力由调用方用 OP_STREAM_OPEN 指定 adapter 完成。
+///| 语义 detect：已移除独立 OP_DETECT；detect 能力由调用方用 OP_IMPORT_OPEN（FRAMES）指定 adapter 完成。
 ///| 兼容保留导出，返回空 DetectResult 编码（无候选）。
 #export_name("dan_any_detect")
 pub fn dan_any_detect(

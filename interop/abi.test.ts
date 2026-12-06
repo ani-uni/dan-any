@@ -237,10 +237,24 @@ test("会话式 ABI：语义 dan_any_import 返回帧流", () => {
   const xml = new TextEncoder().encode(
     '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">hello</d></i>',
   );
-  // 旧 OP_DETECT / OP_PARSE_IMPORT 已删除；验证语义 import 走会话 op 并返回帧流。
-  const response = fromBinary(ResponseSchema, jsSem.dan_any_import(xml, "dan_any.adapter.bili-xml", Codec.NONE));
-  expect(response.status).toBe(0);
-  expect(typeof jsSem.dan_any_import).toBe("function");
+  // 旧 OP_DETECT / OP_PARSE_IMPORT 已删除；语义 import 走会话 op 并返回帧流。
+  const frames = jsSem.dan_any_import(
+    xml,
+    "dan_any.adapter.bili-xml",
+    Codec.NONE,
+  ) as Uint8Array;
+  expect(frames.length).toBeGreaterThan(0);
+  let len = 0;
+  let shift = 0;
+  let p = 0;
+  while (p < frames.length) {
+    const b = frames[p++]!;
+    len |= (b & 0x7f) << shift;
+    if (b < 0x80) break;
+    shift += 7;
+  }
+  const rec = fromBinary(DanmakuRecordSchema, frames.subarray(p, p + len));
+  expect(rec.id).toBe("component-record");
 });
 
 test("OP_COMPONENT_CALL：未注册组件返回 UNSUPPORTED_OP", () => {

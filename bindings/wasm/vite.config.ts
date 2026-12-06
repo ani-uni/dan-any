@@ -2,7 +2,12 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   pack: {
-    entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts", "src/ts/gen/**/*.ts"],
+    entry: [
+      "src/ts/index.ts",
+      "src/ts/full-loader.ts",
+      "src/ts/exports/**/index.ts",
+      "src/ts/gen/**/*.ts",
+    ],
     platform: "neutral",
     dts: true,
     // exports map is hand-written in package.json

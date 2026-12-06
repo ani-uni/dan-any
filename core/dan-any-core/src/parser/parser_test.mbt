@@ -60,6 +60,99 @@ impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(self, byte
   }
 }
 
+///| 测试用重复 adapter：一次 import 产出两条同 digest、无 platform_id 的记录。
+struct DupAdapter {
+  prefix : String
+}
+
+///|
+fn DupAdapter::new(prefix : String) -> Self {
+  { prefix, }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for DupAdapter with fn info(self) {
+  ignore(self)
+  {
+    id: "dan_any.adapter.dup-test",
+    version: "1",
+    platform: "test",
+    carrier: "text",
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for DupAdapter with fn detect(self, bytes) {
+  let s : Result[String, Error] = try Ok(@utf8.decode(bytes.clamped_view())) catch {
+    e => Err(e)
+  }
+  match s {
+    Ok(v) => v.has_prefix(self.prefix)
+    Err(_) => false
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(self, bytes, idp) raise {
+  let s = @utf8.decode(bytes.clamped_view())
+  let text = s[self.prefix.length():].to_owned()
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 1000U, duration_ms: None }),
+    author: None,
+    classification: None,
+    appearance: None,
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: None,
+  }
+  let digest = @digest.semantic_digest(data)
+  let r1 : @v3.DanmakuRecord = {
+    id: idp.new_record_id(),
+    data: Some(data),
+    content_digest: Some(digest),
+  }
+  let r2 : @v3.DanmakuRecord = {
+    id: idp.new_record_id(),
+    data: Some(data),
+    content_digest: Some(digest),
+  }
+  let o1 : @v3.OriginRecord = {
+    id: "o1",
+    platform: "test",
+    format: "text",
+    source_media: None,
+    source_danmaku: None,
+    source_author: None,
+    adapter_id: "dan_any.adapter.dup-test",
+    adapter_version: "1",
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [],
+  }
+  let o2 : @v3.OriginRecord = { ..o1, id: "o2" }
+  let links : Array[@v3.OriginLink] = [
+    { record_id: r1.id, origins: [{ origin_id: o1.id, locator: None, raw: None }] },
+    { record_id: r2.id, origins: [{ origin_id: o2.id, locator: None, raw: None }] },
+  ]
+  {
+    records: [r1, r2],
+    origins: [o1, o2],
+    origin_links: links,
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None
+  }
+}
+
+///|
+impl @adapter_api.StreamParsable for DupAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
 ///|
 fn make_registry() -> @adapter_api.Registry {
   let reg = @adapter_api.Registry::new()
@@ -72,6 +165,7 @@ fn make_registry() -> @adapter_api.Registry {
   reg.register(
     TestAdapter::new("dan_any.adapter.iqiyi-pb", "iqiyi", "pb", "MAGIC:IQIPB"),
   )
+  reg.register(DupAdapter::new("MAGIC:DUP"))
   reg
 }
 
@@ -357,4 +451,42 @@ test "文件头 magic：[Script Info] 不按 JSON 收窄" {
 
 impl @adapter_api.StreamParsable for TestAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///|
+test "detect_all 写统一进度：DETECT→DONE，total=尝试数、processed=实际测试数" {
+  @progress.clear_run()
+  let n = make_registry().list().length()
+  let bytes = @utf8.encode("MAGIC:BILI hello")
+  let result = detect_all(bytes, make_registry(), @parserproto.DetectOptions::default())
+  assert_true(result.candidates.length() > 0)
+  let s = @progress.snapshot()
+  assert_eq(s.operation.to_enum().0, 7U)
+  assert_eq(s.phase.to_enum().0, 9U)
+  assert_eq(s.unit.to_enum().0, 3U)
+  assert_eq(s.total, n.to_uint64())
+  // 没有命中即停的适配器列表：全部尝试。
+  assert_eq(s.processed, n.to_uint64())
+}
+
+///|
+test "模式③ 默认不导入去重：重复记录原样保留；显式 dedupe 才折叠" {
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let parsed = parse_for(
+    bytes_of("MAGIC:DUP dup"),
+    "dan_any.adapter.dup-test",
+    make_registry(),
+    options,
+  ).unwrap()
+  let batch = import_parsed(parsed, make_registry(), idp()).unwrap()
+  assert_eq(batch.records.length(), 2)
+  let (deduped, stats) = import_parsed_with_stats(parsed, make_registry(), idp()).unwrap()
+  assert_eq(deduped.records.length(), 1)
+  assert_eq(stats.content_key_removed, 1)
 }

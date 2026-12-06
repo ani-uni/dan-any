@@ -1,4 +1,5 @@
 import {
   "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3",
   "ani-uni/dan-any/core/dan-any-core/src/identity",
+  "ani-uni/dan-any/core/dan-any-core/src/import_contract" @import_contract,
 }

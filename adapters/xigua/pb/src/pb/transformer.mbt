@@ -164,6 +164,96 @@ pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn info(
   }
 }
 
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct XiguaPbExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn XiguaPbExportSession::new_with_state(
+  of : XiguaPbAdapter,
+  batch : @v3.ImportBatch,
+  policy : XiguaPbExportPolicy,
+) -> XiguaPbExportSession raise {
+
+  ignore(of)
+  let link_map : Map[String, String] = Map([])
+  for l in batch.origin_links {
+    match l.origins {
+      [] => ()
+      first =>
+        if !link_map.contains(l.record_id) {
+          link_map[l.record_id] = first[0].origin_id
+        }
+    }
+  }
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
+  for o in batch.origins {
+    origin_by_id[o.id] = o
+  }
+  let page : @xpb.DanmakuPageListResponse = Default::default()
+  let items : Array[@xpb.Danmaku] = []
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  page.data = items
+  page.has_more = false
+  page.next_offset_time = 0L
+  let base : @xpb.BaseResponse = Default::default()
+  base.status_code = 0
+  base.status_message = "success"
+  page.base_resp = Some(base)
+  let buf : @buffer.Buffer = Buffer()
+  page.write(buf)
+  let bytes = buf.to_bytes()
+  if has_lossy_flag(bytes) {
+    // 自身导出若含 lossy 标记，重导入必须拒绝——这里仅做防御检查（正常策略不会触发）
+    ()
+  }
+  bytes
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let rec = batch.records[cursor]
+      cursor = cursor + 1
+
+    @progress.report_advance()
+    let origin = match link_map.get(rec.id) {
+      Some(id) => origin_by_id.get(id)
+      None => None
+    }
+    items.push(danmaku_of(rec, origin, policy))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
+}
+
+///|
+pub fn XiguaPbExportSession::step(
+  self : XiguaPbExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub fn XiguaPbExportSession::new(t : XiguaPbAdapter, batch : @v3.ImportBatch) -> XiguaPbExportSession raise {
+  XiguaPbExportSession::new_with_state(t, batch, XiguaPbExportPolicy::Default)
+}
+
 pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn export_bytes(
   self,
   batch : @v3.ImportBatch,
@@ -186,44 +276,8 @@ fn export_with_policy(
   batch : @v3.ImportBatch,
   policy : XiguaPbExportPolicy,
 ) -> Bytes raise {
-  ignore(of)
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first =>
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-  }
-  let page : @xpb.DanmakuPageListResponse = Default::default()
-  let items : Array[@xpb.Danmaku] = []
-  for rec in batch.records {
-    @progress.report_advance()
-    let origin = match link_map.get(rec.id) {
-      Some(id) => origin_by_id.get(id)
-      None => None
-    }
-    items.push(danmaku_of(rec, origin, policy))
-  }
-  page.data = items
-  page.has_more = false
-  page.next_offset_time = 0L
-  let base : @xpb.BaseResponse = Default::default()
-  base.status_code = 0
-  base.status_message = "success"
-  page.base_resp = Some(base)
-  let buf : @buffer.Buffer = Buffer()
-  page.write(buf)
-  let bytes = buf.to_bytes()
-  if has_lossy_flag(bytes) {
-    // 自身导出若含 lossy 标记，重导入必须拒绝——这里仅做防御检查（正常策略不会触发）
-    ()
-  }
-  bytes
-}
+  let session = XiguaPbExportSession::new_with_state(of, batch, policy)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

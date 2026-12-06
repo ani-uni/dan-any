@@ -67,10 +67,20 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn in
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct ArtplayerJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn ArtplayerJsonExportSession::new(t : ArtplayerJsonTransformer, batch : @v3.ImportBatch) -> ArtplayerJsonExportSession raise {
+  ArtplayerJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, batch : @v3.ImportBatch) -> ArtplayerJsonExportSession raise {
+
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -84,7 +94,38 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
   }
   let mut player_id = ""
   let danmuku : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @common.client_info(
+    ARTPLAYER_JSON_TRANSFORMER_ID,
+    ARTPLAYER_ADAPTER_VERSION,
+    player_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root = @json_ext.jobj([
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+    ("danmuku", @jsonlib.Json::array(danmuku)),
+  ])
+  utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -198,7 +239,7 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @common.ArtplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
         @common.ArtplayerEmbedMode::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
       }
@@ -217,20 +258,29 @@ pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn ex
       None => ()
     }
     danmuku.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    ARTPLAYER_JSON_TRANSFORMER_ID,
-    ARTPLAYER_ADAPTER_VERSION,
-    player_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("danmuku", @jsonlib.Json::array(danmuku)),
-  ])
-  utf8(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn ArtplayerJsonExportSession::step(
+  self : ArtplayerJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = ArtplayerJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

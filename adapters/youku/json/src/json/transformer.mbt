@@ -212,10 +212,20 @@ fn raw_has_propertis(origin : @v3.OriginRecord?) -> Bool {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct YoukuJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn YoukuJsonExportSession::new(t : YoukuJsonTransformer, batch : @v3.ImportBatch) -> YoukuJsonExportSession raise {
+  YoukuJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : @v3.ImportBatch) -> YoukuJsonExportSession raise {
+
   // record_id → youku origin（只认 youku，且保留首个——多条来源时不能绑到别平台）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -233,7 +243,87 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
     }
   }
   let result : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- envelope 级文档元数据回放（youku.doc）----
+  // mtop 的 api/ret/traceId/v、CDN 的 message/extendData/success/msgCode/msgInfo/
+  // httpStatusCode 都是官方 envelope 的一等字段，不能因为导出就丢。
+  // code/cost/count/scm 由本次内容重算（它们是游标/条数，不是可搬运常量）。
+  // 按固定键序收集（不用 Map 迭代，保证两次导出字节一致）
+  let replay_keys = [
+    "message", "extendData", "success", "msgCode", "msgInfo", "httpStatusCode", "interval",
+    "total", "next", "api", "ret", "traceId", "v",
+  ]
+  let extra_doc : Array[(String, @jsonlib.Json)] = []
+  let mut doc_scanned = false
+  for o in batch.origins {
+    if doc_scanned {
+      break
+    }
+    let m = ext_obj(o, @sem.YOUKU_EXT_DOC)
+    if m.keys().to_array().length() > 0 {
+      doc_scanned = true
+      for key in replay_keys {
+        match m.get(key) {
+          Some(v) => extra_doc.push((key, v))
+          None => ()
+        }
+      }
+    }
+  }
+  // ---- 媒体编号（客户端信息用）----
+  let mut media_id = ""
+  for o in batch.origins {
+    match o.source_media {
+      Some(m) =>
+        if media_id == "" && m.media_id != "" {
+          media_id = m.media_id
+        }
+      None => ()
+    }
+  }
+  let client = @sem.client_info(
+    YOUKU_JSON_TRANSFORMER_ID,
+    YOUKU_TRANSFORMER_VERSION,
+    media_id,
+  )
+  let doc = @json_ext.jobj([
+    ("result", @jsonlib.Json::array(result)),
+    ("count", @jsonlib.Json::number(result.length().to_double())),
+    ("scm", @jsonlib.Json::string("0")),
+  ])
+  // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent 一致；字符串形态会让
+  // 面向对象的消费方解析失败）
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in client.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  let root_pairs : Array[(String, @jsonlib.Json)] = [
+    ("code", @jsonlib.Json::number(1.0)),
+    ("cost", @jsonlib.Json::string("0")),
+  ]
+  for pair in extra_doc {
+    root_pairs.push(pair)
+  }
+  root_pairs.push(("data", doc))
+  root_pairs.push((@sem.YOUKU_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  let root = @json_ext.jobj(root_pairs)
+  @utf8.encode(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -416,75 +506,35 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
       None => false
     }
     let needs_carrier = !native_youku
-    if upgrade_lossy || (needs_carrier && self.embed == @sem.YoukuEmbedMode::Lossy) {
+    if upgrade_lossy || (needs_carrier && t.embed == @sem.YoukuEmbedMode::Lossy) {
       add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.YOUKU_LOSSY_FLAG))
     } else if needs_carrier {
       add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(r)))
     }
     result.push(@json_ext.jobj(item))
-  }
-  // ---- envelope 级文档元数据回放（youku.doc）----
-  // mtop 的 api/ret/traceId/v、CDN 的 message/extendData/success/msgCode/msgInfo/
-  // httpStatusCode 都是官方 envelope 的一等字段，不能因为导出就丢。
-  // code/cost/count/scm 由本次内容重算（它们是游标/条数，不是可搬运常量）。
-  // 按固定键序收集（不用 Map 迭代，保证两次导出字节一致）
-  let replay_keys = [
-    "message", "extendData", "success", "msgCode", "msgInfo", "httpStatusCode", "interval",
-    "total", "next", "api", "ret", "traceId", "v",
-  ]
-  let extra_doc : Array[(String, @jsonlib.Json)] = []
-  let mut doc_scanned = false
-  for o in batch.origins {
-    if doc_scanned {
-      break
     }
-    let m = ext_obj(o, @sem.YOUKU_EXT_DOC)
-    if m.keys().to_array().length() > 0 {
-      doc_scanned = true
-      for key in replay_keys {
-        match m.get(key) {
-          Some(v) => extra_doc.push((key, v))
-          None => ()
-        }
-      }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
     }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 媒体编号（客户端信息用）----
-  let mut media_id = ""
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) =>
-        if media_id == "" && m.media_id != "" {
-          media_id = m.media_id
-        }
-      None => ()
-    }
-  }
-  let client = @sem.client_info(
-    YOUKU_JSON_TRANSFORMER_ID,
-    YOUKU_TRANSFORMER_VERSION,
-    media_id,
-  )
-  let doc = @json_ext.jobj([
-    ("result", @jsonlib.Json::array(result)),
-    ("count", @jsonlib.Json::number(result.length().to_double())),
-    ("scm", @jsonlib.Json::string("0")),
-  ])
-  // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent 一致；字符串形态会让
-  // 面向对象的消费方解析失败）
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in client.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root_pairs : Array[(String, @jsonlib.Json)] = [
-    ("code", @jsonlib.Json::number(1.0)),
-    ("cost", @jsonlib.Json::string("0")),
-  ]
-  for pair in extra_doc {
-    root_pairs.push(pair)
-  }
-  root_pairs.push(("data", doc))
-  root_pairs.push((@sem.YOUKU_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
-  let root = @json_ext.jobj(root_pairs)
-  @utf8.encode(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn YoukuJsonExportSession::step(
+  self : YoukuJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = YoukuJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}

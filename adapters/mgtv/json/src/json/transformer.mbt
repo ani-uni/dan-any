@@ -178,10 +178,20 @@ fn argb_rgb(argb : UInt32) -> (Int, Int, Int) {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct MgtvJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn MgtvJsonExportSession::new(t : MgtvJsonTransformer, batch : @v3.ImportBatch) -> MgtvJsonExportSession raise {
+  MgtvJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v3.ImportBatch) -> MgtvJsonExportSession raise {
+
   // record_id → origin（一条记录可能有多来源，取第一条 mgtv 来源）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -204,7 +214,57 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
   // >2^31-1 ms（约 24.8 天）读成负数，导致 next 计算错误。
   let mut max_time_ms : UInt32 = 0U
   let items : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+  let info = @sem.client_info(
+    MGTV_JSON_TRANSFORMER_ID,
+    MGTV_ADAPTER_VERSION,
+    media_id,
+  )
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in info.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  // ---- 信封（与服务端 cdn/opbarrage 同构）----
+  let next_ms = max_time_ms.to_int64() + (MGTV_SEGMENT_SECONDS * 1000).to_int64()
+  let interval = match doc_interval {
+    Some(v) => v
+    // 来源无 mgtv.doc（如纯内嵌记录）时的官方缺省：getctlbarrage.data.interval 实测恒 60
+    None => MGTV_SEGMENT_SECONDS.to_int64()
+  }
+  let data = @json_ext.jobj([
+    ("next", @jsonlib.Json::number(next_ms.to_double())),
+    ("interval", @jsonlib.Json::number(interval.to_double())),
+    ("total", @jsonlib.Json::number(items.length().to_double())),
+    ("items", @jsonlib.Json::array(items)),
+  ])
+  let root = @json_ext.jobj([
+    ("status", @jsonlib.Json::number(0.0)),
+    ("msg", @jsonlib.Json::string("")),
+    ("seq", @jsonlib.Json::string(match doc_seq {
+      Some(v) => v
+      None => ""
+    })),
+    ("data", data),
+    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+  ])
+  utf8(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -565,7 +625,7 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
         _ => None
       }
     } else {
-      match self.embed {
+      match t.embed {
         @sem.MgtvEmbedMode::Embed =>
           Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
         @sem.MgtvEmbedMode::Lossy => Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
@@ -576,42 +636,32 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_
       None => ()
     }
     items.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @sem.client_info(
-    MGTV_JSON_TRANSFORMER_ID,
-    MGTV_ADAPTER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  // ---- 信封（与服务端 cdn/opbarrage 同构）----
-  let next_ms = max_time_ms.to_int64() + (MGTV_SEGMENT_SECONDS * 1000).to_int64()
-  let interval = match doc_interval {
-    Some(v) => v
-    // 来源无 mgtv.doc（如纯内嵌记录）时的官方缺省：getctlbarrage.data.interval 实测恒 60
-    None => MGTV_SEGMENT_SECONDS.to_int64()
-  }
-  let data = @json_ext.jobj([
-    ("next", @jsonlib.Json::number(next_ms.to_double())),
-    ("interval", @jsonlib.Json::number(interval.to_double())),
-    ("total", @jsonlib.Json::number(items.length().to_double())),
-    ("items", @jsonlib.Json::array(items)),
-  ])
-  let root = @json_ext.jobj([
-    ("status", @jsonlib.Json::number(0.0)),
-    ("msg", @jsonlib.Json::string("")),
-    ("seq", @jsonlib.Json::string(match doc_seq {
-      Some(v) => v
-      None => ""
-    })),
-    ("data", data),
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-  ])
-  utf8(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn MgtvJsonExportSession::step(
+  self : MgtvJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = MgtvJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
 
 ///|
 /// 官方"颜色端点不存在"哨兵对象 `{"r":-1,"g":-1,"b":-1}`

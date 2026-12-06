@@ -24,6 +24,9 @@ export function createClient(options?: EnvOptionsInit): DanAnyClient {
 /** 默认 client（JS 版无异步初始化，直接可用）。 */
 export const danAny: DanAnyClient = createClient();
 
+/** 已完成的 Promise：与 WASM 包的 ready 用法一致（await ready 在两边都能跑）。 */
+export { ready } from "../../../npm-shared/src/ready.js";
+
 export { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
 export type {
   BinaryInput,

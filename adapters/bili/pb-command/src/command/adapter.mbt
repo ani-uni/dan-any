@@ -308,3 +308,10 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
 pub impl @adapter_api.StreamParsable for BiliPbCommandAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+
+///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
+pub fn BiliPbCommandAdapter::streaming(self : BiliPbCommandAdapter) -> @import_contract.StreamingAdapter {
+  ignore(self)
+  @import_contract.pb_streaming([9U])
+}

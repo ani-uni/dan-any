@@ -1,13 +1,13 @@
 // npm 包友好 API 互验：JS 包与 WASM 包除初始化外 API 等效。
 import { test, expect } from "vite-plus/test";
-import { readFile } from "node:fs/promises";
+import { ProgressOperation, ProgressPhase } from "../bindings/js/dist/gen/dan_any/abi/v1/progress_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
 const wasmPkg = await import("../bindings/wasm/dist/index.js");
 const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
 
-const wasmBytes = await readFile(new URL("../bindings/wasm/moonbit-dist/dan-any.wasm", import.meta.url));
-const wasmClient = await wasmPkg.initDanAny(wasmBytes);
+// WASM 包：createClient() 不传来源，加载包内 full（组件已内置）。
+const wasmClient = await wasmPkg.createClient();
 const jsClient = jsPkg.createClient();
 
 const A = "dan_any.adapter.bili-xml";
@@ -24,6 +24,7 @@ function registerComponents(client: any) {
   });
 }
 registerComponents(jsClient);
+// WASM 包已内置全部组件：注册是空操作，保留调用以确认不报错。
 registerComponents(wasmClient);
 
 const xml = '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">client test</d></i>';
@@ -50,6 +51,32 @@ test("JS 与 WASM client：convert 逐字节一致", async () => {
   const opts = { from: "auto" as const, to: T, adapters: registrations, detectOptions: { codecHint: "none" as const } };
   const j = await jsClient.convert(xml, opts);
   expect(typeof j.bytes.length).toBe("number");
+});
+
+test("convert 把统一进度传给导入与导出两个阶段", async () => {
+  // 用子路径 ComponentModule 注册（带 progress_snapshot 与 job 函数），
+  // 这样导出阶段的状态能从组件模块读到；registerAdapterComponent 的裸 handler 没有该通道。
+  const client = jsPkg.createClient();
+  const sub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+  const reg = client.registerComponentModule(A, sub.component);
+  const ops: number[] = [];
+  const phases: number[] = [];
+  const result = await client.convert(xml, {
+    from: "auto",
+    to: T,
+    adapters: [reg],
+    detectOptions: { codecHint: "none" },
+    onProgress: (p: any) => {
+      if (!p.state) return;
+      ops.push(p.state.operation);
+      phases.push(p.state.phase);
+    },
+  });
+  expect(result.bytes.length).toBeGreaterThan(0);
+  expect(ops).toContain(ProgressOperation.IMPORT);
+  expect(ops).toContain(ProgressOperation.EXPORT);
+  // 最后一段是导出收尾。
+  expect(phases[phases.length - 1]).toBe(ProgressPhase.DONE);
 });
 
 test("JS 与 WASM client：process 底层 ECHO 逐字节一致", () => {

@@ -136,10 +136,20 @@ fn web_item_key_order() -> Array[String] {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn export_bytes(
-  self,
-  batch : @v3.ImportBatch,
-) -> Bytes raise {
+///|
+/// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
+pub struct AiyifanJsonExportSession {
+  step_fn : (Int) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn AiyifanJsonExportSession::new(t : AiyifanJsonTransformer, batch : @v3.ImportBatch) -> AiyifanJsonExportSession raise {
+  AiyifanJsonExportSession::new_with_state(t, batch)
+}
+
+///|
+pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batch : @v3.ImportBatch) -> AiyifanJsonExportSession raise {
+
   // record_id → aiyifan origin（只认 aiyifan，且保留首个——多条来源时不能绑到别平台）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -157,7 +167,114 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
     }
   }
   let result : Array[@jsonlib.Json] = []
-  for r in batch.records {
+  let total = batch.records.length()
+  let mut cursor = 0
+  let finish = fn() -> Bytes raise {
+
+  // ---- envelope 级文档元数据回放（aiyifan.doc）----
+  // ret/msg（顶层）与 data.code/data.msg（内层）是四个不同字段，统一存在 doc 里，
+  // 用 data_code/data_msg 前缀避免同名覆盖。按固定键序收集（不用 Map 迭代，
+  // 保证两次导出字节一致）。
+  let extra_doc : Array[(String, @jsonlib.Json)] = []
+  let mut doc_scanned = false
+  for o in batch.origins {
+    if doc_scanned {
+      break
+    }
+    let m = ext_obj(o, @sem.AIYIFAN_EXT_DOC)
+    if m.keys().to_array().length() > 0 {
+      doc_scanned = true
+      for key in ["ret", "msg", "data_code", "data_msg"] {
+        match m.get(key) {
+          Some(v) => extra_doc.push((key, v))
+          None => ()
+        }
+      }
+    }
+  }
+  // ---- 媒体编号（客户端信息用）----
+  let mut media_id = ""
+  for o in batch.origins {
+    match o.source_media {
+      Some(m) =>
+        if media_id == "" && m.media_id != "" {
+          media_id = m.media_id
+        }
+      None => ()
+    }
+  }
+  let client = @sem.client_info(
+    AIYIFAN_JSON_TRANSFORMER_ID,
+    AIYIFAN_TRANSFORMER_VERSION,
+    media_id,
+  )
+  // ---- 根级：ret / msg / data / dan_any ----
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  let mut wrote_ret = false
+  for pair in extra_doc {
+    if pair.0 == "ret" {
+      root_pairs.push(pair)
+      wrote_ret = true
+    }
+  }
+  if !wrote_ret {
+    root_pairs.push(("ret", @jsonlib.Json::number(200.0)))
+  }
+  let mut wrote_root_msg = false
+  for pair in extra_doc {
+    if pair.0 == "msg" {
+      root_pairs.push(pair)
+      wrote_root_msg = true
+    }
+  }
+  if !wrote_root_msg {
+    root_pairs.push(("msg", @jsonlib.Json::null()))
+  }
+  // ---- data 内层：code / msg / info ----
+  let data_pairs : Array[(String, @jsonlib.Json)] = []
+  let mut wrote_code = false
+  for pair in extra_doc {
+    if pair.0 == "data_code" {
+      data_pairs.push(("code", pair.1))
+      wrote_code = true
+    }
+  }
+  if !wrote_code {
+    data_pairs.push(("code", @jsonlib.Json::number(0.0)))
+  }
+  let mut wrote_data_msg = false
+  for pair in extra_doc {
+    if pair.0 == "data_msg" {
+      data_pairs.push(("msg", pair.1))
+      wrote_data_msg = true
+    }
+  }
+  if !wrote_data_msg {
+    data_pairs.push(("msg", @jsonlib.Json::null()))
+  }
+  data_pairs.push(("info", @jsonlib.Json::array(result)))
+  root_pairs.push(("data", @json_ext.jobj(data_pairs)))
+  // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent/youku 一致）
+  let info_fields : Array[(String, @jsonlib.Json)] = []
+  for pair in client.fields() {
+    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  }
+  root_pairs.push((@sem.AIYIFAN_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  let root = @json_ext.jobj(root_pairs)
+  @utf8.encode(root.stringify())
+  }
+  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 {
+      total
+    } else if cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor = cursor + 1
+
     @progress.report_advance()
     let d = match r.data {
       Some(d) => d
@@ -407,7 +524,7 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
       None => false
     }
     let needs_carrier = !native_aiyifan
-    if upgrade_lossy || (needs_carrier && self.embed == @sem.AiyifanEmbedMode::Lossy) {
+    if upgrade_lossy || (needs_carrier && t.embed == @sem.AiyifanEmbedMode::Lossy) {
       item.push(
         (@sem.AIYIFAN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.AIYIFAN_LOSSY_FLAG)),
       )
@@ -420,96 +537,29 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
       )
     }
     result.push(@json_ext.jobj(item))
-  }
-  // ---- envelope 级文档元数据回放（aiyifan.doc）----
-  // ret/msg（顶层）与 data.code/data.msg（内层）是四个不同字段，统一存在 doc 里，
-  // 用 data_code/data_msg 前缀避免同名覆盖。按固定键序收集（不用 Map 迭代，
-  // 保证两次导出字节一致）。
-  let extra_doc : Array[(String, @jsonlib.Json)] = []
-  let mut doc_scanned = false
-  for o in batch.origins {
-    if doc_scanned {
-      break
     }
-    let m = ext_obj(o, @sem.AIYIFAN_EXT_DOC)
-    if m.keys().to_array().length() > 0 {
-      doc_scanned = true
-      for key in ["ret", "msg", "data_code", "data_msg"] {
-        match m.get(key) {
-          Some(v) => extra_doc.push((key, v))
-          None => ()
-        }
-      }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
     }
+    @adapter_api.ExportStep::Done(finish())
   }
-  // ---- 媒体编号（客户端信息用）----
-  let mut media_id = ""
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) =>
-        if media_id == "" && m.media_id != "" {
-          media_id = m.media_id
-        }
-      None => ()
-    }
-  }
-  let client = @sem.client_info(
-    AIYIFAN_JSON_TRANSFORMER_ID,
-    AIYIFAN_TRANSFORMER_VERSION,
-    media_id,
-  )
-  // ---- 根级：ret / msg / data / dan_any ----
-  let root_pairs : Array[(String, @jsonlib.Json)] = []
-  let mut wrote_ret = false
-  for pair in extra_doc {
-    if pair.0 == "ret" {
-      root_pairs.push(pair)
-      wrote_ret = true
-    }
-  }
-  if !wrote_ret {
-    root_pairs.push(("ret", @jsonlib.Json::number(200.0)))
-  }
-  let mut wrote_root_msg = false
-  for pair in extra_doc {
-    if pair.0 == "msg" {
-      root_pairs.push(pair)
-      wrote_root_msg = true
-    }
-  }
-  if !wrote_root_msg {
-    root_pairs.push(("msg", @jsonlib.Json::null()))
-  }
-  // ---- data 内层：code / msg / info ----
-  let data_pairs : Array[(String, @jsonlib.Json)] = []
-  let mut wrote_code = false
-  for pair in extra_doc {
-    if pair.0 == "data_code" {
-      data_pairs.push(("code", pair.1))
-      wrote_code = true
-    }
-  }
-  if !wrote_code {
-    data_pairs.push(("code", @jsonlib.Json::number(0.0)))
-  }
-  let mut wrote_data_msg = false
-  for pair in extra_doc {
-    if pair.0 == "data_msg" {
-      data_pairs.push(("msg", pair.1))
-      wrote_data_msg = true
-    }
-  }
-  if !wrote_data_msg {
-    data_pairs.push(("msg", @jsonlib.Json::null()))
-  }
-  data_pairs.push(("info", @jsonlib.Json::array(result)))
-  root_pairs.push(("data", @json_ext.jobj(data_pairs)))
-  // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent/youku 一致）
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in client.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  root_pairs.push((@sem.AIYIFAN_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
-  let root = @json_ext.jobj(root_pairs)
-  @utf8.encode(root.stringify())
+  { step_fn, }
 }
+
+///|
+pub fn AiyifanJsonExportSession::step(
+  self : AiyifanJsonExportSession,
+  budget : Int,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  let session = AiyifanJsonExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }}
