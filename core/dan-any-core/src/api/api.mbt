@@ -18,6 +18,8 @@ pub(all) struct ImportOptions {
   attachment : @import_session.ImportAttachmentPolicy
   dedupe : Bool
   created_at_ms : Int64
+  ///| 确定性 record ID 种子（通常由输入文件哈希派生）。与 created_at_ms 相互独立。
+  seed : Int64
 }
 
 pub fn ImportOptions::new(adapter_id : String) -> Self {
@@ -29,6 +31,7 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     attachment: @import_session.ImportAttachmentPolicy::NoAttachment,
     dedupe: false,
     created_at_ms: @env.now().reinterpret_as_int64(),
+    seed: 0L,
   }
 }
 
@@ -57,6 +60,7 @@ pub fn import_bytes(
     attachment: options.attachment,
     dedupe: options.dedupe,
     created_at_ms: options.created_at_ms,
+    seed: options.seed,
   })
   session.push(bytes)
   session.finish(registry)

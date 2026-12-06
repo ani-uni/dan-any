@@ -98,3 +98,12 @@ test "OriginID：身份材料变化产生不同 ID" {
     origin_id_v1("danuni", danmaku_id="abc", media_id="", author_id=""),
   )
 }
+
+///|
+test "seed_from_bytes：同字节同种子，异字节异种子" {
+  let s1 = seed_from_bytes(b"abc")
+  let s2 = seed_from_bytes(b"abc")
+  let s3 = seed_from_bytes(b"abd")
+  assert_eq(s1, s2)
+  assert_not_eq(s1, s3)
+}

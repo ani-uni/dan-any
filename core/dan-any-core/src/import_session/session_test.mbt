@@ -263,3 +263,51 @@ test "导入 PARSE 进度：逐条递增且 100% 紧邻解析完成" {
   assert_eq(events[events.length() - 1].0, 3)
   assert_eq(events[events.length() - 1].1, 3)
 }
+
+///|
+test "seed 决定 record id：同 seed 同 id，异 seed 异 id，与 created_at_ms 无关" {
+  let options_a : ImportOptions = {
+    ..ImportOptions::new("test.import"),
+    seed: 42L,
+    created_at_ms: 1000L,
+  }
+  let session_a = ImportSession::new(options_a)
+  session_a.push(@utf8.encode("a\nb\n"))
+  session_a.finish(import_mock_registry())
+  assert_true(session_a.peek_error() is None)
+  let batch_a = decode_batch(session_a.pull(0))
+  let ids_a : Array[String] = []
+  for r in batch_a.records {
+    ids_a.push(r.id)
+  }
+  let options_b : ImportOptions = {
+    ..ImportOptions::new("test.import"),
+    seed: 42L,
+    created_at_ms: 999999L,
+  }
+  let session_b = ImportSession::new(options_b)
+  session_b.push(@utf8.encode("a\nb\n"))
+  session_b.finish(import_mock_registry())
+  assert_true(session_b.peek_error() is None)
+  let batch_b = decode_batch(session_b.pull(0))
+  let ids_b : Array[String] = []
+  for r in batch_b.records {
+    ids_b.push(r.id)
+  }
+  let options_c : ImportOptions = {
+    ..ImportOptions::new("test.import"),
+    seed: 43L,
+    created_at_ms: 1000L,
+  }
+  let session_c = ImportSession::new(options_c)
+  session_c.push(@utf8.encode("a\nb\n"))
+  session_c.finish(import_mock_registry())
+  assert_true(session_c.peek_error() is None)
+  let batch_c = decode_batch(session_c.pull(0))
+  let ids_c : Array[String] = []
+  for r in batch_c.records {
+    ids_c.push(r.id)
+  }
+  assert_true(ids_a == ids_b) // 同 seed，不同 created_at_ms → 同 id
+  assert_true(ids_a != ids_c) // 异 seed，同 created_at_ms → 异 id
+}

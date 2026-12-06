@@ -30,8 +30,10 @@ pub(all) struct ImportOptions {
   total_bytes : Int64
   attachment : ImportAttachmentPolicy
   dedupe : Bool
-  ///| 确定性记录 ID 的时间种子（与宿主 created_at_ms 一致）。
+  ///| 宿主提供的真实创建时间（毫秒）。仅供业务记录/时间语义使用，不参与 record ID。
   created_at_ms : Int64
+  ///| 确定性 record ID 种子（通常由输入文件哈希派生）。仅此决定 record ID。
+  seed : Int64
 }
 
 pub fn ImportOptions::new(adapter_id : String) -> Self {
@@ -45,6 +47,7 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     attachment: ImportAttachmentPolicy::NoAttachment,
     dedupe: false,
     created_at_ms: 0L,
+    seed: 0L,
   }
 }
 
@@ -70,7 +73,7 @@ pub fn ImportSession::new(options : ImportOptions) -> Self {
   {
     options,
     input: Buffer(),
-    idp: @identity.DeterministicRecordIdProvider::new(options.created_at_ms),
+    idp: @identity.DeterministicRecordIdProvider::new(options.seed),
     output: Bytes::make(0, b'\x00'),
     output_pos: 0,
     finished: false,

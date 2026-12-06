@@ -149,3 +149,14 @@ fn write_u32_be(buf : Buffer, v : UInt32) -> Unit {
 fn sha256_hex(bytes : Bytes) -> String {
   @crypto.bytes_to_hex_string(@crypto.sha256(bytes))
 }
+
+///| 从输入字节派生 record ID 种子：SHA-256 前 8 字节大端转 Int64。
+///| 同一文件恒定；不同文件几乎不可能碰撞。与 created_at_ms 无关。
+pub fn seed_from_bytes(bytes : Bytes) -> Int64 {
+  let d = @crypto.sha256(bytes)
+  let mut v : UInt64 = 0UL
+  for i in 0..<8 {
+    v = (v << 8) | d[i].to_uint64()
+  }
+  v.reinterpret_as_int64()
+}
