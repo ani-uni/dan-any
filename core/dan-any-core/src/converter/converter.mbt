@@ -174,7 +174,11 @@ pub fn convert(
     codec_hint: options.codec_hint,
     total_bytes: bytes.length().to_int64(),
     attachment: @import_session.ImportAttachmentPolicy::Original,
+    // 真实创建时间仅用于业务时间语义，不参与 record ID。
     created_at_ms: @env.now().reinterpret_as_int64(),
+    // record ID 种子必须由输入字节派生：同一输入跨多次 convert 稳定，
+    // 不同输入不碰撞；否则默认 0L 会让所有 convert 产生相同 id。
+    seed: @identity.seed_from_bytes(bytes),
   }
   let session = @import_session.ImportSession::new(import_options)
   session.push(bytes)

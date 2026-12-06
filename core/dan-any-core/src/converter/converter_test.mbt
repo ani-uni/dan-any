@@ -52,8 +52,11 @@ impl @adapter_api.DanmakuAdapter for FakeAdapter with fn import_bytes(
 ) -> @v3.ImportBatch raise {
   ignore(self)
   ignore(bytes)
-  ignore(idp)
-  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
+  // 用会话注入的 idp 生成一条记录，record ID 由 ImportOptions.seed 决定。
+  let records : Array[@v3.DanmakuRecord] = [
+    { id: idp.new_record_id(), data: None, content_digest: None },
+  ]
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
 }
 
 ///|
@@ -184,4 +187,89 @@ test "无候选 / 未注册输入 / 未注册输出 → 错误" {
 
 impl @adapter_api.StreamParsable for FakeAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///| 把 batch 内全部 record id 用逗号拼接输出，用于观测 seed → record id 的派生。
+struct IdEchoTransformer {
+  id : String
+}
+
+///|
+fn IdEchoTransformer::new(id : String) -> Self {
+  { id, }
+}
+
+///|
+impl @adapter_api.DanmakuTransformer for IdEchoTransformer with fn info(self) {
+  {
+    id: self.id,
+    version: "1",
+    platform: "fake",
+    carrier: "json",
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuTransformer for IdEchoTransformer with fn export_bytes(
+  self,
+  batch : @v3.ImportBatch,
+) -> Bytes raise {
+  ignore(self)
+  let sb = StringBuilder()
+  let mut first = true
+  for r in batch.records {
+    if !first {
+      sb.write_char(',')
+    }
+    first = false
+    sb.write_string(r.id)
+  }
+  @utf8.encode(sb.to_string())
+}
+
+///|
+fn id_echo_registry() -> @adapter_api.Registry {
+  let reg = @adapter_api.Registry::new()
+  reg.register(FakeAdapter::new("test.id.aaa", "aaa", "A"))
+  reg.register_transformer(IdEchoTransformer::new("test.id.out"))
+  reg
+}
+
+///|
+test "convert：record id 种子由输入字节派生——同输入同 id，异输入异 id" {
+  let reg = id_echo_registry()
+  let same1 = convert(
+    @utf8.encode("A-one"),
+    Explicit("test.id.aaa"),
+    "test.id.out",
+    reg,
+    idp(),
+    make_options(),
+  )
+  let same2 = convert(
+    @utf8.encode("A-one"),
+    Explicit("test.id.aaa"),
+    "test.id.out",
+    reg,
+    idp(),
+    make_options(),
+  )
+  let diff = convert(
+    @utf8.encode("A-two"),
+    Explicit("test.id.aaa"),
+    "test.id.out",
+    reg,
+    idp(),
+    make_options(),
+  )
+  let ids_same1 = @utf8.decode(same1.bytes.clamped_view())
+  let ids_same2 = @utf8.decode(same2.bytes.clamped_view())
+  let ids_diff = @utf8.decode(diff.bytes.clamped_view())
+  // 同输入字节 → 同 seed → 同 record id
+  assert_eq(ids_same1, ids_same2)
+  // 异输入字节 → 异 seed → 异 record id。若 convert 未给 seed 赋值（默认 0L），
+  // 两次 convert 都会得到 uuid7(0, 0)，此处相等而失败——正可捕获该回归。
+  assert_true(ids_same1 != ids_diff)
 }
