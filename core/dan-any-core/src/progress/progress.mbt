@@ -28,6 +28,8 @@ priv struct RunState {
   mut revision : UInt64
   mut message : String
   resumable : Bool
+  ///| 导入 PARSE 阶段的批次嵌套深度（raw 还原等会二次调用 import_bytes）。
+  mut import_batch_depth : Int
 }
 
 ///| 当前运行（最近一次 begin 的运行）；None = 没有在跑的操作。
@@ -160,6 +162,7 @@ pub fn begin_run(
     revision: next_revision(),
     message: "",
     resumable,
+    import_batch_depth: 0,
   })
 }
 
@@ -532,6 +535,40 @@ pub fn report_advance() -> Unit {
         report_progress(current_name.val, u64_to_int(next), u64_to_int(run.total))
       }
     }
+    None => ()
+  }
+}
+
+///| 开始导入 PARSE 阶段的批次计数。只在 IMPORT 运行里生效；嵌套调用（如 ASS raw
+///| 还原内部再调别的 adapter.import_bytes）只增加深度，不重置外层进度。
+pub fn begin_import_batch(total : Int) -> Unit {
+  match current_run.val {
+    Some(run) =>
+      if run.operation == @abiv1.PROGRESS_OPERATION_IMPORT {
+        run.import_batch_depth = run.import_batch_depth + 1
+        if run.import_batch_depth == 1 {
+          set_total(@abiv1.PROGRESS_UNIT_RECORDS, total)
+          run.processed = 0UL
+          run.revision = next_revision()
+          report_current(0, total)
+        }
+      }
+    None => ()
+  }
+}
+
+///| 结束导入 PARSE 阶段的批次计数；嵌套调用只减深度。
+pub fn finish_import_batch() -> Unit {
+  match current_run.val {
+    Some(run) =>
+      if run.operation == @abiv1.PROGRESS_OPERATION_IMPORT && run.import_batch_depth > 0 {
+        run.import_batch_depth = run.import_batch_depth - 1
+        if run.import_batch_depth == 0 && run.processed < run.total {
+          run.processed = run.total
+          run.revision = next_revision()
+          report_progress(current_name.val, u64_to_int(run.total), u64_to_int(run.total))
+        }
+      }
     None => ()
   }
 }

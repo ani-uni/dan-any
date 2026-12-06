@@ -28,7 +28,7 @@ function makeClient() {
 test("daily_heatmap：注入时区后输出密集 days[]，setEnv 覆盖生效", async () => {
   const client = makeClient();
   const reg = client.registerComponentModule(A, biliSub.component);
-  const batch = await client.importBatch(xml, A, { adapters: [reg], codecHint: "none" });
+  const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
   const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
 
   const configBytes = (start: string, end: string) => jsPkg.toBinary(

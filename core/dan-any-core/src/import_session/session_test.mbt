@@ -29,8 +29,14 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
-  for raw_line in text.split("\n") {
-    let line = raw_line.to_owned()
+  let lines : Array[String] = []
+  for raw in text.split("\n") {
+    let line = raw.to_owned()
+    if !line.is_empty() { lines.push(line) }
+  }
+  @progress.begin_import_batch(lines.length())
+  for line in lines {
+    @progress.report_advance()
     if line.is_empty() {
       continue
     }
@@ -67,6 +73,7 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
       origins: [{ origin_id: oid, locator: None, raw: None }],
     })
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -133,7 +140,7 @@ test "Batch：分块 push + finish 得到完整 batch，源附件默认剥离" {
     ..ImportOptions::new("test.import"),
     total_bytes: 4L,
   }
-  let session = ImportSession::new(options, None)
+  let session = ImportSession::new(options)
   session.push(@utf8.encode("a\nb"))
   session.push(@utf8.encode("\n"))
   session.finish(import_mock_registry())
@@ -153,7 +160,7 @@ test "Batch：attachment=Original 只补一份原始输入附件" {
     ..ImportOptions::new("test.import"),
     attachment: ImportAttachmentPolicy::Original,
   }
-  let session = ImportSession::new(options, None)
+  let session = ImportSession::new(options)
   let raw = @utf8.encode("a\n")
   session.push(raw)
   session.finish(import_mock_registry())
@@ -166,7 +173,7 @@ test "Batch：attachment=Original 只补一份原始输入附件" {
 test "Batch：gzip 输入先解压再解析" {
   let raw = @utf8.encode("a\nb\n")
   let gz = @gzip.gzip(raw)
-  let session = ImportSession::new(ImportOptions::new("test.import"), None)
+  let session = ImportSession::new(ImportOptions::new("test.import"))
   session.push(gz)
   session.finish(import_mock_registry())
   assert_true(session.peek_error() is None)
@@ -181,7 +188,7 @@ test "Frames：输出 record 帧流" {
     ..ImportOptions::new("test.import"),
     output_mode: ImportOutputMode::Frames,
   }
-  let session = ImportSession::new(options, None)
+  let session = ImportSession::new(options)
   session.push(@utf8.encode("a\nb\n"))
   session.finish(import_mock_registry())
   assert_eq(session.record_count(), 2)
@@ -194,7 +201,7 @@ test "dedupe=true：同 platform_id 重复记录折叠" {
     ..ImportOptions::new("test.import"),
     dedupe: true,
   }
-  let session = ImportSession::new(options, None)
+  let session = ImportSession::new(options)
   session.push(@utf8.encode("a\na\n"))
   session.finish(import_mock_registry())
   assert_eq(session.record_count(), 1)
@@ -205,7 +212,7 @@ test "dedupe=true：同 platform_id 重复记录折叠" {
 
 ///|
 test "未注册 adapter：finish 返回错误且不产出结果" {
-  let session = ImportSession::new(ImportOptions::new("missing.adapter"), None)
+  let session = ImportSession::new(ImportOptions::new("missing.adapter"))
   session.push(@utf8.encode("a\n"))
   session.finish(@adapter_api.Registry::new())
   assert_true(session.peek_error() is Some(_))
@@ -214,13 +221,13 @@ test "未注册 adapter：finish 返回错误且不产出结果" {
 }
 
 ///|
-test "进度：IMPORT 操作、BYTES 口径、resumable=false、processed 随 push 前进" {
+test "进度：IMPORT 操作、BYTES 口径、resumable=false；push 只进 DECODE 阶段不推进主进度" {
   @progress.clear_run()
   let options : ImportOptions = {
     ..ImportOptions::new("test.import"),
     total_bytes: 10L,
   }
-  let session = ImportSession::new(options, None)
+  let session = ImportSession::new(options)
   let snap = @progress.snapshot()
   assert_eq(snap.operation.to_enum().0, 1U) // PROGRESS_OPERATION_IMPORT
   assert_eq(snap.unit.to_enum().0, 1U) // PROGRESS_UNIT_BYTES
@@ -228,5 +235,31 @@ test "进度：IMPORT 操作、BYTES 口径、resumable=false、processed 随 pu
   assert_eq(snap.resumable, false)
   session.push(@utf8.encode("abcd"))
   let snap2 = @progress.snapshot()
-  assert_eq(snap2.processed, 4UL)
+  // 主进度留给 PARSE 阶段的 import 批次；push 不应让进度提前跑满。
+  assert_eq(snap2.processed, 0UL)
+  assert_eq(snap2.total, 10UL)
+}
+
+///|
+test "导入 PARSE 进度：逐条递增且 100% 紧邻解析完成" {
+  @progress.clear_run()
+  let events : Array[(Int, Int)] = []
+  @progress.register_progress_sink("import", fn(p, t) { events.push((p, t)) })
+  @progress.set_current_name("import")
+  let options : ImportOptions = {
+    ..ImportOptions::new("test.import"),
+    total_bytes: 6L,
+  }
+  let session = ImportSession::new(options)
+  session.push(@utf8.encode("a\nb\nc\n"))
+  session.finish(import_mock_registry())
+  @progress.unregister_progress_sink("import")
+  assert_true(session.peek_error() is None)
+  assert_eq(session.record_count(), 3)
+  // push 不再上报主进度；PARSE 阶段 0/3 → 3/3（小样本每 100 条节流只在末条上报）。
+  assert_true(events.length() >= 2)
+  assert_eq(events[0].0, 0)
+  assert_eq(events[0].1, 3)
+  assert_eq(events[events.length() - 1].0, 3)
+  assert_eq(events[events.length() - 1].1, 3)
 }

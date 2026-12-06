@@ -82,7 +82,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
     None => ()
   }
   if self.validate {
+    @progress.begin_import_batch(bundle.records.length())
     for r in bundle.records {
+      @progress.report_advance()
       let issues = @validation.validate_record(r)
       if issues.length() > 0 {
         raise @adapter_api.AdapterError::MalformedInput(
@@ -90,6 +92,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
         )
       }
     }
+    @progress.finish_import_batch()
   }
   // v3 bundle 直通：仅对已有可靠来源 ID 的 origin 补标准扩展（幂等）。
   for o in bundle.origins {

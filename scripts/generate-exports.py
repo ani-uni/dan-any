@@ -34,38 +34,6 @@ PROCESSING_IDS = {
     "extract_dedupe_keys_wrap": "dan_any.core.processing.extract_dedupe_keys",
     "filter_by_keys_wrap": "dan_any.core.processing.filter_by_keys",
 }
-# 具备逐 item 单遍解析能力的适配器（npm 路径）。full 包会直接链接其源码并注册 streaming。
-STREAMING_NPM_PATHS = {
-    "adapters/bili/xml",
-    "adapters/danuni/v2-json",
-    "adapters/ddplay/json",
-    "adapters/dplayer/json",
-    "adapters/aiyifan/json",
-    "adapters/animeko/json",
-    "adapters/artplayer/json",
-    "adapters/baha/json",
-    "adapters/bili/json-up",
-    "adapters/hanjutv/json",
-    "adapters/hongguo/json",
-    "adapters/leshi/json",
-    "adapters/maiduidui/json",
-    "adapters/mgtv/json",
-    "adapters/migu/json",
-    "adapters/renren/json",
-    "adapters/sohu/json",
-    "adapters/tencent/json",
-    "adapters/vod/json",
-    "adapters/xigua/json",
-    "adapters/generic/ass",
-    "adapters/bili/pb",
-    "adapters/bili/pb-bstar",
-    "adapters/bili/pb-command",
-    "adapters/iqiyi/pb",
-    "adapters/tencent/pb",
-    "adapters/danuni/v2-pb",
-    "adapters/xigua/pb",
-}
-
 FULL_API = r'''// dan-any full 组合包（自动生成）：ABI 分发 + 全部内置适配器、插件与 processing 工具。
 // 对外是与纯核心 wasm 相同的标量 ABI，不改 ABI 协议；输入输出是 Request / Response 二进制。
 
@@ -738,12 +706,6 @@ def write_full(target_pkgs):
             processing = npm_path
     if processing is None:
         raise ValueError("full 组合包需要 core/processing 包装")
-    # 具备 streaming 能力的适配器：直接链接源码并注册（包装层无法跨 JS/WASM 边界传闭包）。
-    streaming = [
-        (npm_path, pkg_path, adapter)
-        for npm_path, pkg_path, adapter, _ in target_pkgs
-        if npm_path in STREAMING_NPM_PATHS and adapter
-    ]
     imports = [
         '  "ani-uni/dan-any/bindings/abi/src/dispatch" @abidispatch,',
         '  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,',
@@ -755,9 +717,6 @@ def write_full(target_pkgs):
     linked = adapters + [(p, False) for p in plugins] + [(processing, False)]
     imports += [
         f'  "ani-uni/dan-any/bindings/exports/{p}/src/api" @{alias(p)},' for p, _ in linked
-    ]
-    imports += [
-        f'  "{pkg_path}" @raw_{alias(npm_path)},' for npm_path, pkg_path, _ in streaming
     ]
     regs = []
     for npm_path, has_export in adapters:
@@ -772,12 +731,6 @@ def write_full(target_pkgs):
         regs.append(
             f'  register_adapter("{NPM_KEY_PREFIX}{npm_path}", {a}.component_info, '
             f"{a}.component_import, {det}, {exp}, {job})"
-        )
-    for npm_path, _, adapter in streaming:
-        aid = "dan_any.adapter." + npm_path.removeprefix("adapters/").replace("/", "-")
-        regs.append(
-            f'  @abidispatch.register_streaming("{aid}", '
-            f"@raw_{alias(npm_path)}.{adapter}::new().streaming())"
         )
     for npm_path in plugins:
         a = f"@{alias(npm_path)}"

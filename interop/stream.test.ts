@@ -319,7 +319,7 @@ test("analytics plugin reports incremental progress during computation", async (
 
 
 for (const backend of ["js", "wasm"] as const) {
-  test(`${backend} importBatch 进度阶段：DETECT → DONE（Whole 兜底无细粒度解析阶段）`, async () => {
+  test(`${backend} import 进度阶段：DETECT → DONE（Whole 兜底无细粒度解析阶段）`, async () => {
     const jsPkg = await import("../bindings/js/dist/index.js");
     const client = backend === "js"
       ? jsPkg.createClient()
@@ -334,7 +334,7 @@ for (const backend of ["js", "wasm"] as const) {
     });
     const xml =
       '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">phase test</d></i>';
-    await client.importBatch(xml, "dan_any.adapter.bili-xml", { codecHint: "none" });
+    await client.import(xml, "dan_any.adapter.bili-xml", { codecHint: "none" });
     const detect = phases.indexOf(ProgressPhase.DETECT);
     const done = phases.lastIndexOf(ProgressPhase.DONE);
     expect(detect).toBeGreaterThanOrEqual(0);

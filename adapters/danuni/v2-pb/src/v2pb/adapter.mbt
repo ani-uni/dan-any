@@ -85,7 +85,9 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     )
   }
   let mut index = 0
+  @progress.begin_import_batch(resp.danmakus.length())
   for d in resp.danmakus {
+    @progress.report_advance()
     // ---- 枚举数值（PB Mode/Pool 与 JSON 数字编码同映射）----
     let mode = d.mode.to_enum().0.reinterpret_as_int()
     let pool = d.pool.to_enum().0.reinterpret_as_int()
@@ -282,6 +284,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -313,11 +316,4 @@ fn json_identifier(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for DanuniV2PbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn DanuniV2PbAdapter::streaming(self : DanuniV2PbAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([1U])
 }

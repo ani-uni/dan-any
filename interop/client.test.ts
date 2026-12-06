@@ -39,15 +39,15 @@ test("JS 与 WASM client：abiVersion 一致", () => {
   expect(wasmClient.abiVersion()).toBe(1);
 });
 
-test("JS 与 WASM client：importBatch 逐字节一致", async () => {
+test("JS 与 WASM client：import 逐字节一致", async () => {
   // 旧整块 OP_PARSE_IMPORT 已删除；新 API 经会话 op 返回帧流。
   // 组件注册按绑定实例隔离，这里验证 JS client 的会话链路可用。
-  const j = await jsClient.importBatch(xml, A, { codecHint: "none" });
+  const j = await jsClient.import(xml, A, { codecHint: "none" });
   expect(j.records.length).toBeGreaterThan(0);
 });
 
 test("JS 与 WASM client：convert 逐字节一致", async () => {
-  // 新 convert：importBatch → exportBatch → ConvertResult.bytes。
+  // 新 convert：import → export → ConvertResult.bytes。
   const opts = { from: "auto" as const, to: T, adapters: registrations, detectOptions: { codecHint: "none" as const } };
   const j = await jsClient.convert(xml, opts);
   expect(typeof j.bytes.length).toBe("number");
@@ -87,18 +87,18 @@ test("JS 与 WASM client：process 底层 ECHO 逐字节一致", () => {
   expect(Buffer.from(jsClient.process(req)).equals(Buffer.from(wasmClient.process(req)))).toBe(true);
 });
 
-test("子路径适配器 detect/importBatch 接受 File 原生输入", async () => {
+test("子路径适配器 detect/import 接受 File 原生输入", async () => {
   const biliSub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
   const file = new File([xml], "sample.xml", { type: "application/xml" });
   expect(await biliSub.detect(file)).toBe(true);
-  const bytes = await biliSub.importBatch(file);
+  const bytes = await biliSub.importBytes(file);
   const batch = jsPkg.fromBinary(jsPkg.v3.ImportBatchSchema, bytes);
   expect(batch.records.length).toBe(1);
 });
 
 test("子路径 import smoke：adapters/bili/xml、plugins/curation、core/parser", async () => {
   const biliSub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
-  expect(typeof biliSub.importBatch).toBe("function");
+  expect(typeof biliSub.importBytes).toBe("function");
   const cur = await import("../bindings/js/dist/exports/plugins/curation/index.js");
   expect(typeof cur.available).toBe("function");
   const parser = await import("../bindings/js/dist/exports/core/parser/index.js");

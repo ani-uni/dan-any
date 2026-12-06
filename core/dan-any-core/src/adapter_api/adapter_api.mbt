@@ -75,31 +75,11 @@ pub(all) enum ExportStep {
 pub struct Registry {
   adapters : Map[String, &DanmakuAdapter]
   transformers : Map[String, &DanmakuTransformer]
-  ///| 可选流式能力（P1+）：逐 item 单遍解析。
-  streaming : Map[String, @import_contract.StreamingAdapter]
 }
 
 ///|
 pub fn Registry::new() -> Self {
-  { adapters: Map([]), transformers: Map([]), streaming: Map([]) }
-}
-
-///|
-/// 注册适配器的逐 item 流式能力（与 register 分开：未提供时回退 Whole 兜底）。
-pub fn Registry::register_streaming(
-  self : Registry,
-  id : String,
-  streaming : @import_contract.StreamingAdapter,
-) -> Unit {
-  self.streaming[id] = streaming
-}
-
-///| 取适配器的流式能力。
-pub fn Registry::streaming(
-  self : Registry,
-  id : String,
-) -> @import_contract.StreamingAdapter? {
-  self.streaming.get(id)
+  { adapters: Map([]), transformers: Map([]) }
 }
 
 ///|

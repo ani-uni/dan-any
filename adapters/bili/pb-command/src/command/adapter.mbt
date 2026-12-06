@@ -147,7 +147,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
     .stringify(),
   )
   let mut index = 0
+  @progress.begin_import_batch(view.command_dms.length())
   for c in view.command_dms {
+    @progress.report_advance()
     let tag = "[\{index}]"
     // ---- 身份 ----
     let dmid_str = if c.id_str != "" {
@@ -288,6 +290,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
     })
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -307,11 +310,4 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for BiliPbCommandAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn BiliPbCommandAdapter::streaming(self : BiliPbCommandAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([9U])
 }

@@ -166,19 +166,6 @@ let stream_processors : Ref[Map[UInt, ProcessorSpec]] = Ref(Map([]))
 let import_sessions : Ref[Map[UInt, @import_session.ImportSession]] = Ref(Map([]))
 let import_next_handle : Ref[UInt] = Ref(1U)
 
-///| 内置 streaming 能力（JS/WASM 包装层注册；按 adapter id 注入导入 Registry）。
-let builtin_streaming : Ref[
-  Map[String, @import_contract.StreamingAdapter],
-] = Ref(Map([]))
-
-///| 注册适配器的逐 item 单遍解析能力（宿主包装层初始化时调用）。
-pub fn register_streaming(
-  id : String,
-  streaming : @import_contract.StreamingAdapter,
-) -> Unit {
-  builtin_streaming.val[id] = streaming
-}
-
 ///| detaolu 插件 id（非严格模式的跨批去重作用域由插件配置决定）。
 const DETEOLU_PLUGIN_ID : String = "dan_any.plugin.detaolu"
 
@@ -476,12 +463,6 @@ fn registry_for_import(req : @abiv1.Request) -> @adapter_api.Registry {
       })
     }
     registry_from_registrations(auto, component_caller)
-  }
-  // 包装层注册的内置 streaming 能力只对已注册的 adapter 生效。
-  for id, streaming in builtin_streaming.val {
-    if registry.get(id) is Some(_) {
-      registry.register_streaming(id, streaming)
-    }
   }
   registry
 }
@@ -833,12 +814,9 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           None => ()
         }
       } else {
-        // BATCH：优先逐 item 单遍解析；未注册流式能力时 Whole 兜底。
-        let registry = registry_for_import(req)
-        let streaming = registry.streaming(cfg.adapter_id)
+        // BATCH：整份解析（Whole），进度按输入字节上报。
         let session = @import_session.ImportSession::new(
           to_import_options(cfg, req.created_at_ms),
-          streaming,
         )
         import_sessions.val[handle] = session
       }

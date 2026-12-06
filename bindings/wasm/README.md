@@ -35,8 +35,8 @@ await ready; // 或者只等初始化完成
 `Promise<void>`，根入口与每个子路径都导出。惰性：第一次被 `await`（或 `.then` / `Promise.all`）
 时才开始加载，之后总是返回同一个结果；只导入模块不会产生网络请求。
 
-子路径里的同步函数（`info` / `exportBatch` / `runPlugin` / `pluginCall` / `callPlugin` /
-`extractDedupeKeys` / `filterByKeys`）须先 `await ready`，未就绪时抛错。`detect` / `importBatch`
+子路径里的同步函数（`info` / `exportBytes` / `runPlugin` / `pluginCall` / `callPlugin` /
+`extractDedupeKeys` / `filterByKeys`）须先 `await ready`，未就绪时抛错。`detect` / `import`
 本来就是异步的，内部自动等待。
 
 ### Vite 6 / 7 的开发模式
@@ -62,7 +62,7 @@ WASM 在执行中不能回调宿主，与 JS 包相比：
 - **detect 进度**：`client.detect(input, { onProgress })` 的事件里 `processed/total` 是「已测试/待尝试」
   的适配器数，`state.componentId` 是当前正在测试的适配器 id；命中即停，`processed` 可能小于 `total`。
   命中判定用适配器自己的 `<id>:detect`（与 CLI/core 的 `detect_all` 同一口径），命中后交给调用方
-  `importBatch` 解析一次。只有 detect 组件缺失时才由上层调用方回退到试导入；适配器自身不做试导入式 detect。
+  `import` 解析一次。只有 detect 组件缺失时才由上层调用方回退到试导入；适配器自身不做试导入式 detect。
 - **协同让出**：全部适配器导出（含反向转换器）在传 `onProgress` 时按 `progressStepUnits`
   （默认 100 条）分片执行，单次调用内能拿到真实百分比；插件 `analytics` 的
   heatmap / find_peak / content_stats / field_stats / daily_heatmap 与 `detaolu` 的 run / similar

@@ -1,4 +1,4 @@
-// 原生输入归一化回归：client.detect/importBatch/convert 必须接受
+// 原生输入归一化回归：client.detect/import/convert 必须接受
 // string / JSON / Uint8Array / ArrayBuffer / BufferLike / File，且 File.name 进入 sourceHint。
 // 用 mock transport 捕获 Request，验证归一化与 filename 透传，不依赖 MoonBit 产物。
 import { test, expect, vi } from "vite-plus/test";
@@ -113,12 +113,12 @@ test("client.detect(File) 接受 File（旧 OP_DETECT 已删除）", async () =>
   expect(process.mock.calls.length).toBeGreaterThanOrEqual(0);
 });
 
-test("client.importBatch(File) 经 Import Session 透传 filename", async () => {
+test("client.import(File) 经 Import Session 透传 filename", async () => {
   const { transport, process } = makeImportTransport();
   const client = createDanAnyClient(transport, { autoEnv: false });
   const file = new File([xml], "sample.xml");
 
-  const result = await client.importBatch(file, "dan_any.adapter.bili-xml");
+  const result = await client.import(file, "dan_any.adapter.bili-xml");
   expect(result).toBeDefined();
   const req = fromBinary(RequestSchema, process.mock.calls[0][0]);
   expect(req.op).toBe(Op.IMPORT_OPEN);

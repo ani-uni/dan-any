@@ -201,10 +201,13 @@ export function createDanAnyClient(
   const pluginModules = new Map<string, ComponentModule>();
   // exportComponentId → 注册它的 ComponentModule（含 set_progress_callback）。
   const exportModules = new Map<string, ComponentModule>();
+  const importModules = new Map<string, ComponentModule>();
   let envSnapshot: EnvEntryInit[] = [];
   // 统一进度：最近一次快照 + 监听器。各 op 解码响应时都会喂这里；
   // WASM 上这是宿主能看到的唯一进度视图（执行中无法回调）。
   let lastProgress: ProgressState | undefined;
+  /** JS 子路径组件独立实例的导入进度快照；优先于主实例字节快照。 */
+  let bridgedProgress: ProgressState | undefined;
   const progressListeners = new Set<(state: ProgressState) => void>();
   // revision 是「每个 MoonBit 模块实例」内的计数器：JS 包里各子路径是独立实例，
   // 跨来源比较 revision 没有意义，所以按来源去重、按观测顺序取最新。
@@ -224,6 +227,46 @@ export function createDanAnyClient(
     lastProgress = state;
     for (const listener of progressListeners) listener(state);
   };
+  /** ABI 作业循环（export/plugin 共用）：COMPONENT_CALL+jobBudgetUnits → IN_PROGRESS → JOB_STEP，异常时 ABORT。 */
+  const runAbiJob = (
+    componentId: string,
+    abiPayload: Uint8Array,
+    budget: number,
+    emit: () => void,
+  ): Uint8Array => {
+    let resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+      wantProgress: true,
+      op: Op.COMPONENT_CALL,
+      componentId,
+      componentPayload: abiPayload,
+      jobBudgetUnits: budget,
+    }))), observe);
+    try {
+      while (resp.status === 2) {
+        emit();
+        resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+          wantProgress: true,
+          op: Op.JOB_STEP,
+          jobHandle: resp.jobHandle ?? 0,
+          jobBudgetUnits: budget,
+        }))), observe);
+      }
+    } catch (error) {
+      if (resp.jobHandle) {
+        try {
+          transport.process(toBinary(RequestSchema, create(RequestSchema, {
+            op: Op.JOB_ABORT,
+            jobHandle: resp.jobHandle,
+          })));
+        } catch {
+          // 忽略清理失败。
+        }
+      }
+      throw error;
+    }
+    return resp.componentResult ?? new Uint8Array(0);
+  };
+
   const client: DanAnyClient = {
     abiVersion() {
       return transport.abiVersion();
@@ -238,6 +281,7 @@ export function createDanAnyClient(
       return bytes;
     },
     progress() {
+      if (bridgedProgress) return bridgedProgress;
       if (!lastProgress) {
         const request = toBinary(RequestSchema, create(RequestSchema, { wantProgress: true, op: Op.PROGRESS_QUERY }));
         statusOf(transport.process(request), observe);
@@ -250,7 +294,7 @@ export function createDanAnyClient(
     },
     async detect(input: BinaryInput, options?: DetectOptionsInit) {
       // 逐个适配器调用它的 <id>:detect 组件（与 core detect_all / CLI 同一判定），
-      // 命中后由调用方的 importBatch 解析一次。只有 detect 组件缺失时才由本层
+      // 命中后由调用方的 import 解析一次。只有 detect 组件缺失时才由本层
       // （适配器的上层调用方）回退到流式试导入；适配器自身不做这种伪装。
       const { bytes, filename } = await normalizeInput(input);
       const regs = (options?.adapters ?? []).map(buildRegistration);
@@ -355,7 +399,8 @@ export function createDanAnyClient(
       }
       return { candidates, codec: options?.codecHint ?? "none", originalSize: bytes.length, normalizedSize: bytes.length, error: undefined } as DetectResult;
     },
-    async importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
+    async import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
+      bridgedProgress = undefined;
       // 统一 Import Session（BATCH）：分块 push → finish → 分块 pull → 完整 ImportBatch。
       // 与旧帧流路径不同：origins/权重/preservation 等元数据全部保留，且不默认去重。
       const { bytes, filename } = await normalizeInput(input);
@@ -414,6 +459,13 @@ export function createDanAnyClient(
           op: Op.IMPORT_FINISH,
           importHandle: handle,
         }))), observe);
+        const importMod = importModules.get(adapterId);
+        const importSnapshot = importMod?.progress_snapshot?.();
+        if (importSnapshot && importSnapshot.length > 0) {
+          const snap = fromBinary(ProgressStateSchema, importSnapshot);
+          bridgedProgress = snap;
+          observe({ progressState: snap }, adapterId);
+        }
         const parts: Uint8Array[] = [];
         let done = finished.importDone ?? false;
         while (!done) {
@@ -441,7 +493,8 @@ export function createDanAnyClient(
         }
       }
     },
-    exportBatch(batch, adapterId, adapters, options) {
+    export(batch, adapterId, adapters, options) {
+      bridgedProgress = undefined;
       // 通过 component_call 调用已注册的 transformer 组件；未注册时给出明确错误。
       const reg = (adapters ?? []).find(r =>
         r.id === adapterId || r.exportComponentId === adapterId ||
@@ -519,43 +572,12 @@ export function createDanAnyClient(
           }
         }
         if (transport.jobs) {
-          const start = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-            wantProgress: true,
-            op: Op.COMPONENT_CALL,
-            componentId: cid,
-            componentPayload: frameOf(cid, body),
-            jobBudgetUnits: budget,
-          }))), observe);
-          let resp = start;
-          try {
-            while (resp.status === 2) {
-              emit();
-              const handle = resp.jobHandle ?? 0;
-              resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-                wantProgress: true,
-                op: Op.JOB_STEP,
-                jobHandle: handle,
-                jobBudgetUnits: budget,
-              }))), observe);
-            }
-          } catch (error) {
-            if (resp.jobHandle) {
-              try {
-                transport.process(toBinary(RequestSchema, create(RequestSchema, {
-                  op: Op.JOB_ABORT,
-                  jobHandle: resp.jobHandle,
-                })));
-              } catch {
-                // 忽略清理失败。
-              }
-            }
-            throw error;
-          }
-          if (!resp.componentResult || resp.componentResult.length === 0) {
+          const result = runAbiJob(cid, frameOf(cid, body), budget, emit);
+          if (result.length === 0) {
             throw new Error(`dan-any: 导出分片未返回结果: ${cid}`);
           }
           emit();
-          return resp.componentResult;
+          return result;
         }
       }
       const idBytes = new TextEncoder().encode(cid);
@@ -598,14 +620,14 @@ export function createDanAnyClient(
       }
     },
     async convert(input: BinaryInput, options: ConvertOptionsInit) {
-      // 旧 OP_CONVERT 已删除：先 importBatch 再按目标 transformer 子路径导出。
+      // 旧 OP_CONVERT 已删除：先 import 再按目标 transformer 子路径导出。
       // 从注册信息推导输入 adapter：transformer id 对应 adapter id（dan_any.transformer.X → dan_any.adapter.X）。
       const adapterId = options.adapters?.find(r =>
         r.id === options.to ||
         r.exportComponentId === options.to ||
         r.id.replace("dan_any.adapter.", "dan_any.transformer.") === options.to
       )?.id ?? options.to.replace("dan_any.transformer.", "dan_any.adapter.");
-      const batch = await this.importBatch(input, adapterId, {
+      const batch = await this.import(input, adapterId, {
         adapters: options.adapters,
         codecHint: options.detectOptions?.codecHint,
         filename: options.detectOptions?.filename,
@@ -613,11 +635,11 @@ export function createDanAnyClient(
         onProgress: options.onProgress,
         disableRecordStream: true,
       } as ImportOptionsInit);
-      // 真正导出：调用目标 transformer 组件（与 exportBatch 同一路径）。
+      // 真正导出：调用目标 transformer 组件（与 export 同一路径）。
       // transformer 未注册时保留 batch 并返回空 bytes（兼容只关注 import 结果的调用方）。
       let bytes = new Uint8Array(0);
       try {
-        bytes = this.exportBatch(batch, options.to, options.adapters, {
+        bytes = this.export(batch, options.to, options.adapters, {
           onProgress: options.onProgress
             ? (p) => options.onProgress!({ ...p })
             : undefined,
@@ -642,6 +664,7 @@ export function createDanAnyClient(
       return statusOf(transport.process(request), observe).errors;
     },
     plugin(pluginId, method, config, batch, options) {
+      bridgedProgress = undefined;
       // 真实增量进度：直接向插件模块注入回调（与计算同一模块实例）。
       let lastPluginEmitted = -1;
       const pluginJobCapable = !!((pluginModules.get(pluginId) as ComponentModule & { component_call_job?: unknown })?.component_call_job) || transport.jobs === true;
@@ -727,38 +750,8 @@ export function createDanAnyClient(
           }
         }
         if (transport.jobs) {
-          let resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-            wantProgress: true,
-            op: Op.COMPONENT_CALL,
-            componentId: pluginId,
-            componentPayload: pluginRequest,
-            jobBudgetUnits: budget,
-          }))), observe);
-          try {
-            while (resp.status === 2) {
-              emit();
-              resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-                wantProgress: true,
-                op: Op.JOB_STEP,
-                jobHandle: resp.jobHandle ?? 0,
-                jobBudgetUnits: budget,
-              }))), observe);
-            }
-          } catch (error) {
-            if (resp.jobHandle) {
-              try {
-                transport.process(toBinary(RequestSchema, create(RequestSchema, {
-                  op: Op.JOB_ABORT,
-                  jobHandle: resp.jobHandle,
-                })));
-              } catch {
-                // 忽略清理失败。
-              }
-            }
-            throw error;
-          }
-          const result = resp.componentResult;
-          if (!result) throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
+          const result = runAbiJob(pluginId, pluginRequest, budget, emit);
+          if (result.length === 0) throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
           const pluginResponse = fromBinary(PluginResponseSchema, result) as PluginResponse;
           if (pluginResponse.status !== PluginStatus.OK) {
             throw new Error(
@@ -943,6 +936,7 @@ export function createDanAnyClient(
         : `dan_any.transformer.${id}`;
 
       if (component.component_import) {
+        importModules.set(id, component);
         transport.registerComponent(importId, (payload) => component.component_import!(unframe(payload)));
       }
       if (component.component_detect) {

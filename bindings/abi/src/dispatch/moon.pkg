@@ -10,7 +10,6 @@ import {
   "ani-uni/dan-any/core/dan-any-core/src/parser" @parser,
   "ani-uni/dan-any/core/dan-any-core/src/stream" @stream,
   "ani-uni/dan-any/core/dan-any-core/src/import_session" @import_session,
-  "ani-uni/dan-any/core/dan-any-core/src/import_contract" @import_contract,
   "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,
   "ani-uni/dan-any/core/dan-any-core/src/env" @hostenv,
   "moonbitlang/protobuf" @lib,

@@ -152,7 +152,9 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
   notes.push("up 源发送时间 ctime 为秒级：send_time 归一 nanos=0")
   notes.push("like_count/user_like 无 v2 换算公式——不发明权重；原始值整行保留在 bili.up 扩展")
   let mut index = 0
+  @progress.begin_import_batch(result.length())
   for item in result {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let m = match item {
       @json.Json::Object(m) => m
@@ -367,6 +369,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -386,35 +389,4 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for BiliJsonUpAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力。
-pub fn BiliJsonUpAdapter::streaming(self : BiliJsonUpAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["result"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

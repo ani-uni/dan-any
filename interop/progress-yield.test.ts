@@ -46,10 +46,10 @@ async function makeClient(kind: "js" | "gc" | "linear") {
 for (const kind of ["js", "gc", "linear"] as const) {
   test(`${kind}：可分片导出按预算让出，中间进度单调且产物逐字节不变`, async () => {
     const client = await makeClient(kind);
-    const batch = await client.importBatch(sample(1000), A, { adapters: REGS, codecHint: "none" });
-    const plain = client.exportBatch(batch, T, REGS);
+    const batch = await client.import(sample(1000), A, { adapters: REGS, codecHint: "none" });
+    const plain = client.export(batch, T, REGS);
     const events: Array<{ processed: number; total: number; phase?: number }> = [];
-    const out = client.exportBatch(batch, T, REGS, {
+    const out = client.export(batch, T, REGS, {
       progressStepUnits: 100,
       onProgress: (p: any) =>
         events.push({ processed: p.processed, total: p.total, phase: p.state?.phase }),
@@ -67,12 +67,12 @@ for (const kind of ["js", "gc", "linear"] as const) {
 
 test("不传 onProgress 时不分片：没有进度事件，产物与分片路径一致", async () => {
   const client = await wasmPkg.createClient({ target: "wasm-gc" });
-  const batch = await client.importBatch(sample(300), A, { adapters: REGS, codecHint: "none" });
+  const batch = await client.import(sample(300), A, { adapters: REGS, codecHint: "none" });
   const events: unknown[] = [];
-  const out = client.exportBatch(batch, T, REGS);
+  const out = client.export(batch, T, REGS);
   expect(out.length).toBeGreaterThan(0);
   expect(events.length).toBe(0);
-  const job = client.exportBatch(batch, T, REGS, {
+  const job = client.export(batch, T, REGS, {
     progressStepUnits: 50,
     onProgress: (p: any) => events.push(p),
   });
@@ -81,7 +81,7 @@ test("不传 onProgress 时不分片：没有进度事件，产物与分片路�
 
 test("OP_JOB_ABORT 之后同一句柄不可再用", async () => {
   const client = await wasmPkg.createClient({ target: "wasm-gc" });
-  const batch = await client.importBatch(sample(500), A, { adapters: REGS, codecHint: "none" });
+  const batch = await client.import(sample(500), A, { adapters: REGS, codecHint: "none" });
   const body = toBinary(jsPkg.v3.ImportBatchSchema, batch);
   const idBytes = new TextEncoder().encode(T);
   const frame = new Uint8Array(4 + idBytes.length + body.length);
@@ -137,7 +137,7 @@ test("插件分片：analytics heatmap 与 detaolu run 在 JS / wasm-gc 上都�
   const json = new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));
   for (const kind of ["js", "gc"] as const) {
     const client = await makeClient(kind);
-    const batch = await client.importBatch(json, A, { adapters: REGS, codecHint: "none" });
+    const batch = await client.import(json, A, { adapters: REGS, codecHint: "none" });
     const batchBytes = toBinary(jsPkg.v3.ImportBatchSchema, batch);
     for (const [pluginId, method, configSchema] of [
       ["dan_any.plugin.analytics", "heatmap", HeatmapConfigSchema],

@@ -497,7 +497,9 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let mut index = 0
+  @progress.begin_import_batch(items.length())
   for item in items {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -563,6 +565,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
     }
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -934,35 +937,4 @@ fn import_native(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for TencentJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力。
-pub fn TencentJsonAdapter::streaming(self : TencentJsonAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["barrage_list"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

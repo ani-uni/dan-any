@@ -247,7 +247,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
   let s1 : Array[Int32] = []
   let s2 : Array[Int32] = []
   let s3 : Array[Int32] = []
+  @progress.begin_import_batch(doc.bullets.length())
   for b in doc.bullets {
+    @progress.report_advance()
     let score = @sem.like_diss_score(
       int_or(f(b, "likeCount"), 0),
       int_or(f(b, "plusCount"), 0),
@@ -260,6 +262,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       _ => ()
     }
   }
+  @progress.finish_import_batch()
   let p1 = @sem.percentile_950(sort_ints(s1))
   let p2 = @sem.percentile_950(sort_ints(s2))
   let p3 = @sem.percentile_950(sort_ints(s3))

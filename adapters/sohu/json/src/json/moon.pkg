@@ -3,7 +3,6 @@ import {
   "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,
   "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,
-  "ani-uni/dan-any/core/dan-any-core/src/import_contract" @import_contract,
   "ani-uni/dan-any/core/dan-any-core/src/import_session" @import_session,
   "ani-uni/dan-any/core/dan-any-core/src/digest" @digest,
   "ani-uni/dan-any/adapters/sohu/common/src/sem" @sem,

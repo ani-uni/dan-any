@@ -267,7 +267,9 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let mut index = 0
+  @progress.begin_import_batch(seg.comment_list.length())
   for c in seg.comment_list {
+    @progress.report_advance()
     let tag = "[\{index}]"
     // ---- 反向转换器载体 ----
     if c.dan_any_ext == @sem.TENCENT_LOSSY_FLAG {
@@ -349,6 +351,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     }
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -551,11 +554,4 @@ fn pb_import_native(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for TencentPbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn TencentPbAdapter::streaming(self : TencentPbAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([1U])
 }

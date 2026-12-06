@@ -234,7 +234,9 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
   let mut index = 0
   // 官方发送端 60 字节文本上限的**纯提示**计数：只统计，绝不截断/拆分/拒绝
   let mut over_text_limit = 0
+  @progress.begin_import_batch(danmu.length())
   for item in danmu {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -573,6 +575,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   // ---- 官方源限制提示（纯提示，不影响任何转换行为）----
   // 详见 common.BAHA_SERVER_DANMU_CAP / BAHA_SERVER_TEXT_MAX_BYTES 注释。
   if over_text_limit > 0 {
@@ -599,35 +602,4 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for BahaJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力。
-pub fn BahaJsonAdapter::streaming(self : BahaJsonAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["danmu"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

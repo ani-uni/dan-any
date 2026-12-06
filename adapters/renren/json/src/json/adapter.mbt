@@ -122,7 +122,9 @@ pub impl @adapter_api.DanmakuAdapter for RenrenJsonAdapter with fn import_bytes(
     "被跳过的空文本/非对象条目按原始序位存 renren.skipped，导出时合并回原位置",
   )
   let mut index = 0
+  @progress.begin_import_batch(items.length())
   for item in items {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let original = item
     let map = match item {
@@ -372,6 +374,7 @@ pub impl @adapter_api.DanmakuAdapter for RenrenJsonAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   // 文件级元数据与被跳过条目只挂第一条 origin（避免 N 份重复）。
   if origins.length() > 0 {
     match doc_ext {
@@ -402,35 +405,4 @@ pub impl @adapter_api.DanmakuAdapter for RenrenJsonAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for RenrenJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力。
-pub fn RenrenJsonAdapter::streaming(self : RenrenJsonAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["danmuList", "data"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

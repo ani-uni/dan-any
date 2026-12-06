@@ -65,11 +65,11 @@ test("OP_DETECT 走注册表：带 adapters 时按 hint 收窄且识别正确", 
   expect(result.candidates[0].adapterId).toBe(A);
 });
 
-test("importBatch 带 adapters 时走统一解析器，File.name 生效", async () => {
+test("import 带 adapters 时走统一解析器，File.name 生效", async () => {
   const client = jsPkg.createClient();
   const reg = client.registerComponentModule(A, biliSub.component);
   const file = new File([xml], "sample.xml", { type: "application/xml" });
-  const batch = await client.importBatch(file, A, { adapters: [reg], codecHint: "none" });
+  const batch = await client.import(file, A, { adapters: [reg], codecHint: "none" });
   expect(batch.records.length).toBe(1);
 });
 
@@ -111,7 +111,7 @@ test("client 插件通道：allPluginComponents + client.plugin 端到端可用"
 
   // 用 bili-xml 导入一个真实 batch，再调用 analytics.heatmap。
   const reg = client.registerComponentModule(A, biliSub.component);
-  const batch = await client.importBatch(xml, A, { adapters: [reg], codecHint: "none" });
+  const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
   const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
   const configBytes = jsPkg.toBinary(HeatmapConfigSchema, jsPkg.create(HeatmapConfigSchema, {}));
   const resp = client.plugin("dan_any.plugin.analytics", "heatmap", configBytes, batchBytes);

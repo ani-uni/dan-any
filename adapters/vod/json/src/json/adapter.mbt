@@ -218,7 +218,9 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
   // 首条真实行非法（非数组/短行/空文本）时后续合法行仍须携带文档级元数据。
   let mut doc_attached = false
   let mut index = 0
+  @progress.begin_import_batch(danmuku.length())
   for item in danmuku {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let arr = match item {
       @jsonlib.Json::Array(a) => a
@@ -488,6 +490,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   // 审查 I1 / I2：danum=0（全跳过）或所有真实行非法时没有 origin 承载 doc/skipped，
   // 导出便无法恢复系统提示。补一个不挂 record 的 synthetic origin 仅携带文档级载荷。
   if !doc_attached {
@@ -546,35 +549,4 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for VodJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力。
-pub fn VodJsonAdapter::streaming(self : VodJsonAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["danmuku"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

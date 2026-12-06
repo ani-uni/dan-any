@@ -165,21 +165,27 @@ pub fn convert(
   idp : &@identity.RecordIdProvider,
   options : @parserproto.DetectOptions,
 ) -> ConvertResult raise ConvertError {
+  ignore(idp)
   let chosen = select_input_adapter(bytes, selection, registry, options)
-  let parsed = match @parser.parse_for(bytes, chosen.adapter_id, registry, options) {
-    Ok(p) => p
-    Err(e) => raise ConvertError::InputDecodeFailed(e)
+  // 唯一导入路径：ImportSession（Whole），与 importBatch/CLI import 共享。
+  let import_options : @import_session.ImportOptions = {
+    ..@import_session.ImportOptions::new(chosen.adapter_id),
+    source_hint: options.source_hint,
+    codec_hint: options.codec_hint,
+    total_bytes: bytes.length().to_int64(),
+    attachment: @import_session.ImportAttachmentPolicy::Original,
+    created_at_ms: @env.now().reinterpret_as_int64(),
   }
-  let imported : Result[@v3.ImportBatch, String] = try @parser.import_parsed(
-    parsed,
-    registry,
-    idp,
-  ) catch {
-    e => Err(e.to_string())
+  let session = @import_session.ImportSession::new(import_options)
+  session.push(bytes)
+  session.finish(registry)
+  match session.peek_error() {
+    Some(e) => raise ConvertError::InputDecodeFailed(e)
+    None => ()
   }
-  let batch = match imported {
-    Ok(b) => b
-    Err(e) => raise ConvertError::InputDecodeFailed(e)
+  let encoded = session.pull(0)
+  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(encoded)) catch {
+    e => raise ConvertError::InputDecodeFailed(e.to_string())
   }
   let transformer = resolve_transformer(output_adapter_id, registry)
   let output = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {

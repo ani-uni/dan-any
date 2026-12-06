@@ -186,8 +186,8 @@ export interface DanAnyClient {
   /** 监听统一进度（WASM 下按 ABI 响应/分片触发，不是执行中回调）。返回取消函数。 */
   onProgress(cb: (state: ProgressState) => void): () => void;
   detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
-  importBatch(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
-  exportBatch(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: { onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void }): Uint8Array;
+  import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
+  export(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: { onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void }): Uint8Array;
   convert(input: BinaryInput, options: ConvertOptionsInit): Promise<ConvertResult>;
   validate(batch: ImportBatch | Uint8Array): string[];
   /** 调用插件：经 OP_COMPONENT_CALL 转发到已注册的插件组件；返回解出的 PluginResponse。 */

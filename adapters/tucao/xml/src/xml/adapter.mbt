@@ -169,7 +169,9 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
   let doc_ext = doc_ext_data(media_id, doc.danmakus.length())
   let mode_counts : Map[Int32, Int32] = Map([])
   let mut index = 0
+  @progress.begin_import_batch(doc.danmakus.length())
   for d in doc.danmakus {
+    @progress.report_advance()
     let tag = "[\{index}]"
     match @sem.decode_dan_any(d.dan_any) {
       @sem.DanAnyDecodeResult::Lossy =>
@@ -414,6 +416,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   let cross = cross_mode_summary(mode_counts)
   if cross != "" {
     notes.push("跨生态 mode 解释：\{cross}")

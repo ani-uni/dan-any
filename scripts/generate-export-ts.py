@@ -100,13 +100,13 @@ def adapter_ts(npm_path, has_export_cap):
     up = pkg_up(npm_path)
     export_fn = (
         '/** 导出：ImportBatch protobuf 二进制 → 目标格式字节。 */\n'
-        'export function exportBatch(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
+        'export function exportBytes(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
         '  const bytes = batch instanceof ArrayBuffer ? new Uint8Array(batch) : batch;\n'
         '  return mb.component_export(bytes) as Uint8Array;\n'
         '}\n\n'
     ) if has_export_cap else ""
     # 真实增量进度：transformer 包装层导出 set_progress_callback，
-    # exportBatch 经此注入回调（与计算在同一 MoonBit 模块实例）。
+    # exportBytes 经此注入回调（与计算在同一 MoonBit 模块实例）。
     progress_fn = (
         '/** 设置导出进度回调（计算过程中同步调用）。 */\n'
         'export function setProgressCallback(cb: (p: { processed: number; total: number }) => void): void {\n'
@@ -139,7 +139,7 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 }}
 
 /** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。 */
-export async function importBatch(input: BinaryInput): Promise<Uint8Array> {{
+export async function importBytes(input: BinaryInput): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
   return mb.component_import(bytes) as Uint8Array;
 }}
@@ -163,7 +163,7 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     key = NPM_KEY_PREFIX + npm_path
     export_fn = (
         '/** 导出：ImportBatch protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
-        'export function exportBatch(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
+        'export function exportBytes(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
         '  const bytes = batch instanceof ArrayBuffer ? new Uint8Array(batch) : batch;\n'
         '  return callComponentSync(`${KEY}:export`, componentFrame(KEY, bytes));\n'
         '}\n\n'
@@ -204,7 +204,7 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 }}
 
 /** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。 */
-export async function importBatch(input: BinaryInput): Promise<Uint8Array> {{
+export async function importBytes(input: BinaryInput): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
   return callComponent(KEY, componentFrame(KEY, bytes));
 }}

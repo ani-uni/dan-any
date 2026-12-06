@@ -331,18 +331,18 @@ for (const [path, bytes, extension] of [
   ["adapters/bili/xml", XML, "xml"],
   ["adapters/dplayer/json", DPLAYER_JSON, "json"],
 ] as const) {
-  test(`子路径 ${path}：info / detect / importBatch / exportBatch 与 JS 包一致`, async () => {
+  test(`子路径 ${path}：info / detect / import / export 与 JS 包一致`, async () => {
     const j = await sub("js", path);
     const w = await sub("wasm", path);
     await w.ready;
     expect(typeof w.ready.then).toBe("function");
     expect(w.info()).toBe(j.info());
     expect(await w.detect(bytes)).toBe(await j.detect(bytes));
-    const jb = await j.importBatch(bytes);
-    same(await w.importBatch(bytes), jb);
-    same(w.exportBatch(jb), j.exportBatch(jb));
+    const jb = await j.importBytes(bytes);
+    same(await w.importBytes(bytes), jb);
+    same(w.exportBytes(jb), j.exportBytes(jb));
     const file = new File([bytes as BlobPart], `sample.${extension}`);
-    same(await w.importBatch(file), await j.importBatch(file));
+    same(await w.importBytes(file), await j.importBytes(file));
     same(w.component.component_import!(bytes), jb);
     expect(w.component.component_detect!(bytes)).toBe(1);
     expect(typeof w.setProgressCallback).toBe("function");
@@ -357,7 +357,7 @@ test("子路径 plugins/analytics：runPlugin / pluginCall / callPlugin 与 JS �
   expect(w.PLUGIN_ID).toBe(j.PLUGIN_ID);
   expect(w.PLUGIN_METHODS).toEqual(j.PLUGIN_METHODS);
   expect(w.available()).toBe(true);
-  const batch = await (await sub("js", "adapters/bili/xml")).importBatch(XML);
+  const batch = await (await sub("js", "adapters/bili/xml")).importBytes(XML);
   const config = toBinary(HeatmapConfigSchema, create(HeatmapConfigSchema, {}));
   const request = toBinary(
     PluginRequestSchema,
@@ -383,7 +383,7 @@ test("子路径 core/processing：extractDedupeKeys / filterByKeys 与 JS 包一
   const w = await sub("wasm", "core/processing");
   await w.ready;
   expect(w.available()).toBe(true);
-  const batch = await (await sub("js", "adapters/bili/xml")).importBatch(XML);
+  const batch = await (await sub("js", "adapters/bili/xml")).importBytes(XML);
   const jk = j.extractDedupeKeys(batch);
   const wk = w.extractDedupeKeys(batch);
   same(toBinary(DedupeKeysSchema, wk), toBinary(DedupeKeysSchema, jk));
@@ -435,19 +435,19 @@ async function runFlow(client: any) {
   );
   const out: Record<string, Uint8Array | number> = {};
 
-  const xmlBatch = await client.importBatch(XML, A_XML, { adapters: REGS_XML });
+  const xmlBatch = await client.import(XML, A_XML, { adapters: REGS_XML });
   const xmlBytes = toBinary(jsPkg.v3.ImportBatchSchema, xmlBatch);
   out.importXml = xmlBytes;
-  out.exportXml = client.exportBatch(xmlBatch, T_XML);
+  out.exportXml = client.export(xmlBatch, T_XML);
   out.convertXml = (await client.convert(XML, { from: "auto", to: T_XML, adapters: REGS_XML }))
     .bytes;
   out.importJson = toBinary(
     jsPkg.v3.ImportBatchSchema,
-    await client.importBatch(DPLAYER_JSON, A_JSON, { codecHint: "none" }),
+    await client.import(DPLAYER_JSON, A_JSON, { codecHint: "none" }),
   );
-  const pbBatch = await client.importBatch(BILI_PB, A_PB, { codecHint: "none" });
+  const pbBatch = await client.import(BILI_PB, A_PB, { codecHint: "none" });
   out.importPb = toBinary(jsPkg.v3.ImportBatchSchema, pbBatch);
-  out.exportPb = client.exportBatch(pbBatch, T_PB);
+  out.exportPb = client.export(pbBatch, T_PB);
   out.heatmap = client.plugin(
     "dan_any.plugin.analytics",
     "heatmap",
@@ -489,7 +489,7 @@ async function runFlow(client: any) {
   return out;
 }
 
-test("三方一致：importBatch / exportBatch / convert / plugin / 流式（含处理器插件）逐字节相同", async () => {
+test("三方一致：import / export / convert / plugin / 流式（含处理器插件）逐字节相同", async () => {
   const js = await runFlow(await jsClientWithAll());
   const gc = await runFlow(await wasmPkg.createClient({ target: "wasm-gc" }));
   const linear = await runFlow(await wasmPkg.createClient({ target: "wasm" }));

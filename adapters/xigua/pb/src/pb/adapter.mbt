@@ -194,11 +194,14 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
     raise @adapter_api.AdapterError::MalformedInput("PB base_resp.status_code != 0")
   }
   // 有损产物重导入拒绝（私有字段 1001 或 dan_any="lossy"）
+  @progress.begin_import_batch(page.data.length())
   for d in page.data {
+    @progress.report_advance()
     if d.dan_any_lossy != "" || d.dan_any == @sem.XIGUA_LOSSY_FLAG {
       raise @adapter_api.AdapterError::LossyReimportRejected("xigua.pb 有损转换产物不允许反向还原")
     }
   }
+  @progress.finish_import_batch()
   // 空字节/全 0xff 垃圾：生成 reader 会静默返回默认消息，显式拒绝
   if bytes.length() == 0 || (page.data.length() == 0 && page.base_resp == None && page.next_offset_time == 0 && !page.has_more) {
     raise @adapter_api.AdapterError::MalformedInput("PB 解码结果为空信封")
@@ -423,11 +426,4 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for XiguaPbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn XiguaPbAdapter::streaming(self : XiguaPbAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([1U])
 }

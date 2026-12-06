@@ -4,35 +4,15 @@
 pub fn make_registry() -> @adapter_api.Registry {
   let reg = @adapter_api.Registry::new()
   reg.register(@dan_any_adapter_aiyifan_json.AiyifanJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.aiyifan-json",
-    @dan_any_adapter_aiyifan_json.AiyifanJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_aiyifan_json.AiyifanJsonTransformer::new())
   reg.register(@dan_any_adapter_animeko_json.AnimekoJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.animeko-json",
-    @dan_any_adapter_animeko_json.AnimekoJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_animeko_json.AnimekoJsonTransformer::new())
   reg.register(@dan_any_adapter_animeko_sqlite.AnimekoSqliteAdapter::new())
   reg.register(@dan_any_adapter_artplayer_json.ArtplayerJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.artplayer-json",
-    @dan_any_adapter_artplayer_json.ArtplayerJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_artplayer_json.ArtplayerJsonTransformer::new())
   reg.register(@dan_any_adapter_baha_json.BahaJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.baha-json",
-    @dan_any_adapter_baha_json.BahaJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_baha_json.BahaJsonTransformer::new())
   reg.register(@dan_any_adapter_bili_json_up.BiliJsonUpAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.bili-json-up",
-    @dan_any_adapter_bili_json_up.BiliJsonUpAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_bili_pb_bstar.BiliPbBstarAdapter::new())
   reg.register_transformer(@dan_any_adapter_bili_pb_bstar.BiliPbBstarTransformer::new())
   reg.register(@dan_any_adapter_bili_pb_command.BiliPbCommandAdapter::new())
@@ -40,139 +20,47 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_bili_pb.BiliPbTransformer::new())
   reg.register(@dan_any_adapter_bili_xml.BiliXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_bili_xml.BiliXmlTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.bili-xml",
-    @dan_any_adapter_bili_xml.BiliXmlAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_danuni_v2_json.DanuniV2JsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_danuni_v2_json.DanuniV2JsonTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.danuni-v2-json",
-    @dan_any_adapter_danuni_v2_json.DanuniV2JsonAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_danuni_v2_pb.DanuniV2PbAdapter::new())
   reg.register_transformer(@dan_any_adapter_danuni_v2_pb.DanuniV2PbTransformer::new())
   reg.register(@dan_any_adapter_danuni_v3_bundle.DanuniV3BundleAdapter::new())
   reg.register_transformer(@dan_any_adapter_danuni_v3_bundle.DanuniV3BundleTransformer::new())
   reg.register(@dan_any_adapter_ddplay_json.DdplayJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_ddplay_json.DdplayJsonTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.ddplay-json",
-    @dan_any_adapter_ddplay_json.DdplayJsonAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_dplayer_json.DplayerJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_dplayer_json.DplayerJsonTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.dplayer-json",
-    @dan_any_adapter_dplayer_json.DplayerJsonAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_hanjutv_json.HanjutvJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.hanjutv-json",
-    @dan_any_adapter_hanjutv_json.HanjutvJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_hanjutv_json.HanjutvJsonAdapter::new())
   reg.register(@dan_any_adapter_hongguo_json.HongguoJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.hongguo-json",
-    @dan_any_adapter_hongguo_json.HongguoJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_hongguo_json.HongguoJsonAdapter::new())
   reg.register(@dan_any_adapter_iqiyi_pb.IqiyiPbAdapter::new())
   reg.register_transformer(@dan_any_adapter_iqiyi_pb.IqiyiPbTransformer::new())
   reg.register(@dan_any_adapter_iqiyi_xml.IqiyiXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_iqiyi_xml.IqiyiXmlTransformer::new())
   reg.register(@dan_any_adapter_leshi_json.LeshiJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.leshi-json",
-    @dan_any_adapter_leshi_json.LeshiJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_leshi_json.LeshiJsonAdapter::new())
   reg.register(@dan_any_adapter_maiduidui_json.MaiduiduiJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.maiduidui-json",
-    @dan_any_adapter_maiduidui_json.MaiduiduiJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_maiduidui_json.MaiduiduiJsonAdapter::new())
   reg.register(@dan_any_adapter_mgtv_json.MgtvJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.mgtv-json",
-    @dan_any_adapter_mgtv_json.MgtvJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_mgtv_json.MgtvJsonTransformer::new())
   reg.register(@dan_any_adapter_migu_json.MiguJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.migu-json",
-    @dan_any_adapter_migu_json.MiguJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_migu_json.MiguJsonAdapter::new())
   reg.register(@dan_any_adapter_renren_json.RenrenJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.renren-json",
-    @dan_any_adapter_renren_json.RenrenJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_renren_json.RenrenJsonAdapter::new())
   reg.register(@dan_any_adapter_sohu_json.SohuJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.sohu-json",
-    @dan_any_adapter_sohu_json.SohuJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_sohu_json.SohuJsonAdapter::new())
   reg.register(@dan_any_adapter_tencent_json.TencentJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.tencent-json",
-    @dan_any_adapter_tencent_json.TencentJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_tencent_json.TencentJsonTransformer::new())
   reg.register(@dan_any_adapter_tencent_pb.TencentPbAdapter::new())
   reg.register_transformer(@dan_any_adapter_tencent_pb.TencentPbTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.bili-pb",
-    @dan_any_adapter_bili_pb.BiliPbAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.bili-pb-bstar",
-    @dan_any_adapter_bili_pb_bstar.BiliPbBstarAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.iqiyi-pb",
-    @dan_any_adapter_iqiyi_pb.IqiyiPbAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.tencent-pb",
-    @dan_any_adapter_tencent_pb.TencentPbAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.danuni-v2-pb",
-    @dan_any_adapter_danuni_v2_pb.DanuniV2PbAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.xigua-pb",
-    @dan_any_adapter_xigua_pb.XiguaPbAdapter::new().streaming(),
-  )
-  reg.register_streaming(
-    "dan_any.adapter.bili-pb-command",
-    @dan_any_adapter_bili_pb_command.BiliPbCommandAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_generic_ass.AssAdapter::new())
   reg.register_transformer(@dan_any_adapter_generic_ass.AssTransformer::new())
-  reg.register_streaming(
-    "dan_any.adapter.generic-ass",
-    @dan_any_adapter_generic_ass.AssAdapter::new().streaming(),
-  )
   reg.register(@dan_any_adapter_tucao_xml.TucaoXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_tucao_xml.TucaoXmlTransformer::new())
   reg.register(@dan_any_adapter_vod_json.VodJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.vod-json",
-    @dan_any_adapter_vod_json.VodJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_vod_json.VodJsonTransformer::new())
   reg.register(@dan_any_adapter_xigua_json.XiguaJsonAdapter::new())
-  reg.register_streaming(
-    "dan_any.adapter.xigua-json",
-    @dan_any_adapter_xigua_json.XiguaJsonAdapter::new().streaming(),
-  )
   reg.register_transformer(@dan_any_adapter_xigua_json.XiguaJsonAdapter::new())
   reg.register(@dan_any_adapter_xigua_pb.XiguaPbAdapter::new())
   reg.register_transformer(@dan_any_adapter_xigua_pb.XiguaPbAdapter::new())

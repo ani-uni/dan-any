@@ -232,7 +232,9 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
   let s1 : Array[Int] = []
   let s2 : Array[Int] = []
   let s3 : Array[Int] = []
+  @progress.begin_import_batch(seg.bullets.length())
   for b in seg.bullets {
+    @progress.report_advance()
     let score = @sem.like_diss_score(
       int_or(pbf(b, 14), 0),
       int_or(pbf(b, 15), 0),
@@ -245,6 +247,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
       _ => ()
     }
   }
+  @progress.finish_import_batch()
   let p1 = @sem.percentile_950(sort_ints(s1))
   let p2 = @sem.percentile_950(sort_ints(s2))
   let p3 = @sem.percentile_950(sort_ints(s3))
@@ -723,11 +726,4 @@ fn is_lossy_carrier(carrier : Bytes) -> Bool {
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for IqiyiPbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn IqiyiPbAdapter::streaming(self : IqiyiPbAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([6U, 2U])
 }

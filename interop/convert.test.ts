@@ -52,7 +52,7 @@ test("会话式 ABI 替代 OP_CONVERT：import 返回帧流", () => {
   const xml = new TextEncoder().encode(
     '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">convert test</d></i>',
   );
-  // 旧 OP_CONVERT 已删除：convert 由调用方用 importBatch（会话 op）+ transformer 子路径完成。
+  // 旧 OP_CONVERT 已删除：convert 由调用方用 import（会话 op）+ transformer 子路径完成。
   const frames = (main as any).dan_any_import(xml, ADAPTER_ID, Codec.NONE) as Uint8Array;
   expect(frames.length).toBeGreaterThan(0);
 });

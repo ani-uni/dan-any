@@ -192,7 +192,9 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
     @json_ext.jobj(doc_fields).stringify(),
   )
   let mut index = 0
+  @progress.begin_import_batch(items.length())
   for item in items {
+    @progress.report_advance()
     let tag = "[\{index}]"
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -470,6 +472,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
     })
     index += 1
   }
+  @progress.finish_import_batch()
   {
     records,
     origins,
@@ -488,35 +491,4 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for YoukuJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| 逐 item 单遍解析能力（优酷 CDN / mtop-inner；mtop 原始字符串形态回退 Whole）。
-pub fn YoukuJsonAdapter::streaming(self : YoukuJsonAdapter) -> @import_contract.StreamingAdapter {
-  {
-    carrier: fn() {
-      @import_contract.CarrierSpec::JsonItems({
-        array_keys: ["list", "result"],
-      })
-    },
-    parse_context: fn(prefix : Bytes) -> @import_contract.ImportContext? {
-      @import_contract.json_context(
-        prefix,
-        fn(mini : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch? {
-          let adapter : &@adapter_api.DanmakuAdapter = self
-          let r : Result[@v3.ImportBatch, Error] = try Ok(
-            adapter.import_bytes(mini, idp),
-          ) catch {
-            e => Err(e)
-          }
-          match r {
-            Ok(b) => Some(b)
-            Err(_) => None
-          }
-        },
-        fn(_n) { false },
-        fn(o, _ordinal) { o },
-      )
-    },
-  }
 }

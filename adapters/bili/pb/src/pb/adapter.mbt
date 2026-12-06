@@ -125,11 +125,14 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
   let source_media : @v3.MediaIdentifier? = {
     // oid 以首个 elem 为准（分片内同 oid；跨片导入应分批）
     let mut oid = 0L
+    @progress.begin_import_batch(reply.elems.length())
     for e in reply.elems {
+      @progress.report_advance()
       if oid == 0L && e.oid != 0L {
         oid = e.oid
       }
     }
+    @progress.finish_import_batch()
     if oid != 0L {
       Some({ platform: @sem.BILI_PLATFORM, media_id: oid.to_string(), })
     } else {
@@ -440,11 +443,4 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
 ///| 统一流式接口：所有 adapter 都以 parse_stream(self) 创建有状态会话。
 pub impl @adapter_api.StreamParsable for BiliPbAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
-}
-
-
-///| PB 进度载体：按字段号链扫记录边界报进度，finish 走整份权威解析。
-pub fn BiliPbAdapter::streaming(self : BiliPbAdapter) -> @import_contract.StreamingAdapter {
-  ignore(self)
-  @import_contract.pb_streaming([1U])
 }

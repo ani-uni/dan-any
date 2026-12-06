@@ -88,22 +88,6 @@ fn write_output(path : String?, bytes : Bytes) -> Unit raise CliError {
   println(@crypto.bytes_to_hex_string(bytes))
 }
 
-///| 解析十进制正整数；失败返回 None
-fn parse_positive_int(s : String) -> Int? {
-  let len = s.length()
-  if len == 0 {
-    return None
-  }
-  let mut v = 0
-  for i = 0; i < len; i = i + 1 {
-    match s.get_char(i) {
-      Some(c) if c >= '0' && c <= '9' => v = v * 10 + (c.to_int() - 48)
-      _ => return None
-    }
-  }
-  if v > 0 { Some(v) } else { None }
-}
-
 ///| 内置命令定义（clap 子命令：detect/import/export/convert）
 fn parser() -> @clap.Parser {
   @clap.Parser::new(subcmds={
@@ -125,8 +109,6 @@ fn parser() -> @clap.Parser {
         "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
         "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
         "dedupe": @clap.Arg::flag(help="入库前显式去重（platform_id 严格键；content 仅无 ID 记录兜底；默认关）"),
-        "frames": @clap.Arg::flag(help="输出逐条 record 帧流（默认输出完整 ImportBatch）"),
-        "chunk": @clap.Arg::named(help="分块大小（字节，缺省 65536）"),
         "progress": @clap.Arg::flag(help="显示导入进度"),
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
       },
@@ -151,15 +133,6 @@ fn parser() -> @clap.Parser {
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
       },
       help="文件直接转换为目标格式",
-    ),
-    "parallel-import": @clap.SubCommand::new(
-      args={
-        "adapter": @clap.Arg::named(short='a', help="输入 adapter id（必填）"),
-        "chunk": @clap.Arg::named(help="分块大小（缺省 65536）"),
-        "progress": @clap.Arg::flag(short='r', help="显示输入字节进度条"),
-        "spec": @clap.Arg::positional(nargs=@clap.Nargs::Any, help="成对的 <输出文件> <输入文件>"),
-      },
-      help="native 多进程并行导入多个文件",
     ),
   })
 }
@@ -254,70 +227,34 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       let adapter_id = match opts.get("adapter") {
         Some(a) => a
         None => {
-          let detected = @core_parser.detect_all(bytes, make_registry(), options)
+          let detected = @api.detect(bytes, make_registry(), options)
           if detected.candidates.length() == 0 {
             raise CliError::Format("无法识别格式，请指定 --adapter")
           }
           detected.candidates[0].adapter_id
         }
       }
-      let frames = opts.get("frames") == Some("1")
-      // SQLite 载体特化：文件直读 RangeSource（DB 不进入内存），逐行吐帧。
-      if frames && adapter_id == "dan_any.adapter.animeko-sqlite" {
-        match try_sqlite_direct(opts.get("o"), path) {
-          Some(_) => return EXIT_USAGE - 2
-          None => ()
-        }
-      }
-      let chunk_size = match opts.get("chunk") {
-        Some(s) =>
-          match parse_positive_int(s) {
-            Some(n) => n
-            None => raise CliError::Usage("分块大小必须为正整数")
-          }
-        None => 65536
-      }
-      let import_options : @import_session.ImportOptions = {
-        ..@import_session.ImportOptions::new(adapter_id),
-        output_mode: if frames {
-          @import_session.ImportOutputMode::Frames
-        } else {
-          @import_session.ImportOutputMode::Batch
-        },
+      let import_options : @api.ImportOptions = {
+        ..@api.ImportOptions::new(adapter_id),
         source_hint: options.source_hint,
         codec_hint: options.codec_hint,
         total_bytes: bytes.length().to_int64(),
         attachment: @import_session.ImportAttachmentPolicy::Original,
         dedupe: opts.get("dedupe") == Some("1"),
-        created_at_ms: @env.now().reinterpret_as_int64(),
       }
-      let registry = make_registry()
-      let session = @import_session.ImportSession::new(
-        import_options,
-        registry.streaming(adapter_id),
-      )
-      // 分块喂入：已注册流式能力的载体在 push 阶段逐 item 解析。
-      let mut off = 0
-      while off < bytes.length() {
-        let end = if off + chunk_size < bytes.length() {
-          off + chunk_size
-        } else {
-          bytes.length()
+      if opts.get("progress") == Some("1") {
+        install_import_progress()
+      }
+      let out = try @api.import_bytes(bytes, import_options, make_registry()) catch {
+        e => {
+          if opts.get("progress") == Some("1") { uninstall_import_progress() }
+          raise CliError::Import(e.message())
         }
-        session.push(Bytes::from_iter(bytes[off:end].to_array().iter()))
-        off = end
       }
-      session.finish(registry)
-      match session.peek_error() {
-        Some(e) => raise CliError::Import(e)
-        None => ()
+      if opts.get("progress") == Some("1") {
+        uninstall_import_progress()
       }
-      let buf : @buffer.Buffer = Buffer()
-      while session.has_output() {
-        let part = session.pull(0)
-        buf.write_bytesview(part[:])
-      }
-      write_output(opts.get("o"), buf.to_bytes())
+      write_output(opts.get("o"), out)
       EXIT_USAGE - 2
     }
     "convert" => {
@@ -405,10 +342,6 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         }
         write_output(opts.get("o"), out)
       }
-      EXIT_USAGE - 2
-    }
-    "parallel-import" => {
-      parallel_import_dispatch(opts)
       EXIT_USAGE - 2
     }
     _ => {
