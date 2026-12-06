@@ -479,7 +479,12 @@ export function filterByKeys(
   seen: DedupeKeys,
 ): FilterByKeysResult {{
   const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
-  const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{ batch: bytes, seen }}));
+  // FilterByKeysInput.batch 是 message 字段：塞入 Uint8Array 会被 protobuf-es 当作空消息，
+  // 导致 core 收到零条记录、结果为空批次。须先解码成真正的 ImportBatch。
+  const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{
+    batch: fromBinary(ImportBatchSchema, bytes),
+    seen,
+  }}));
   return fromBinary(FilterByKeysResultSchema, mb.filter_by_keys(input) as Uint8Array) as FilterByKeysResult;
 }}
 '''
@@ -524,7 +529,12 @@ export function filterByKeys(
   seen: DedupeKeys,
 ): FilterByKeysResult {{
   const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
-  const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{ batch: bytes, seen }}));
+  // FilterByKeysInput.batch 是 message 字段：塞入 Uint8Array 会被 protobuf-es 当作空消息，
+  // 导致 core 收到零条记录、结果为空批次。须先解码成真正的 ImportBatch。
+  const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{
+    batch: fromBinary(ImportBatchSchema, bytes),
+    seen,
+  }}));
   return fromBinary(
     FilterByKeysResultSchema,
     callComponentSync("{filter_id}", input),

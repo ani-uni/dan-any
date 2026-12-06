@@ -393,6 +393,19 @@ test("子路径 core/processing：extractDedupeKeys / filterByKeys 与 JS 包一
   );
 });
 
+test("子路径 core/processing：filterByKeys(Uint8Array batch) 不丢记录", async () => {
+  const j = await sub("js", "core/processing");
+  const w = await sub("wasm", "core/processing");
+  await w.ready;
+  const batch = await (await sub("js", "adapters/bili/xml")).importBytes(XML);
+  const empty = create(DedupeKeysSchema, { strict: [], content: [] });
+  for (const pkg of [j, w]) {
+    const result = pkg.filterByKeys(batch, empty);
+    const decoded = fromBinary(jsPkg.v3.ImportBatchSchema, toBinary(jsPkg.v3.ImportBatchSchema, result.batch!));
+    expect(decoded.records.length).toBeGreaterThan(0);
+  }
+});
+
 test("子路径 plugins/all 与只有 available() 的子路径", async () => {
   const j = await sub("js", "plugins/all");
   const w = await sub("wasm", "plugins/all");
