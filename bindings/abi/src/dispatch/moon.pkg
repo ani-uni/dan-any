@@ -3,6 +3,7 @@ import {
   "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/parser/v1" @parserproto,
   "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "ani-uni/dan-any/core/dan-any-core/src/processing" @processing,
+  "ani-uni/dan-any/core/dan-any-core/src/api" @api,
   "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,
   "ani-uni/dan-any/core/dan-any-core/src/validation" @validation,
   "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,

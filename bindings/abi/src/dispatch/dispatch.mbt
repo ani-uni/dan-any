@@ -500,6 +500,34 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         }
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
+    @abiv1.OP_MERGE_BATCHES => {
+      // 复用 core 唯一合并实现（api.merge_batches 内部解码各 batch 后调用 processing）。
+      let merged : Result[Bytes, @api.CoreError] = try Ok(
+        @api.merge_batches(req.merge_batch_bytes, dedupe=req.merge_dedupe),
+      ) catch {
+        e => Err(e)
+      }
+      match merged {
+        Ok(bytes) =>
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            batch: Some(bytes),
+          }
+        Err(e) =>
+          match e {
+            @api.CoreError::MergeError(msg) =>
+              error_response(STATUS_CONVERT_ERROR, msg)
+            @api.CoreError::Format(msg) =>
+              error_response(STATUS_BATCH_DECODE, msg)
+            @api.CoreError::Usage(msg) => error_response(STATUS_INTERNAL, msg)
+            @api.CoreError::ImportError(msg) =>
+              error_response(STATUS_INTERNAL, msg)
+            @api.CoreError::ExportError(msg) =>
+              error_response(STATUS_INTERNAL, msg)
+          }
+      }
+    }
     @abiv1.OP_VALIDATE => {
       let errors = []
       for r in batch.records {
