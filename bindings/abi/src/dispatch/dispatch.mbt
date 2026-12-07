@@ -300,6 +300,9 @@ fn to_import_options(
       None => 0L
     },
     seed: c.import_seed.reinterpret_as_int64(),
+    // import_seed==0 视为「未指定」：由 core 在 finish 时按输入字节哈希自动派生。
+    // 显式 seed 0 与未指定不可区分（现有仅测试使用显式 0），故不新增 proto 字段。
+    auto_seed: c.import_seed == 0UL,
   }
 }
 
@@ -678,10 +681,10 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
             Some(s) => s
             None => return error_response(STATUS_INTERNAL, "未知 import_handle")
           }
-          let seed = match import_seeds.val.get(req.import_handle) {
-            Some(v) => v
-            None => 0UL
-          }
+          // 先解析最终 seed（auto_seed 时按输入字节哈希派生），再构造组件 Registry，
+          // 保证组件帧 seed 与会话 idp 一致。
+          let seed = session.resolve_seed().reinterpret_as_uint64()
+          import_seeds.val[req.import_handle] = seed
           let registry = registry_for_import(req, seed)
           session.finish(registry)
           match session.peek_error() {

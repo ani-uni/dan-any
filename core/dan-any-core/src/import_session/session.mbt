@@ -34,6 +34,9 @@ pub(all) struct ImportOptions {
   created_at_ms : Int64
   ///| 确定性 record ID 种子（通常由输入文件哈希派生）。仅此决定 record ID。
   seed : Int64
+  ///| true 且 seed==0 时，finish 按原始输入字节哈希（@identity.seed_from_bytes）自动派生种子。
+  ///| 显式 seed（含由 CLI/client 传入的哈希值）应关闭此项。
+  auto_seed : Bool
 }
 
 pub fn ImportOptions::new(adapter_id : String) -> Self {
@@ -48,14 +51,15 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     dedupe: false,
     created_at_ms: 0L,
     seed: 0L,
+    auto_seed: false,
   }
 }
 
 ///| 导入会话状态。
 pub(all) struct ImportSession {
-  options : ImportOptions
+  mut options : ImportOptions
   input : Buffer
-  idp : @identity.DeterministicRecordIdProvider
+  mut idp : @identity.DeterministicRecordIdProvider
   mut output : Bytes
   mut output_pos : Int
   mut finished : Bool
@@ -94,6 +98,22 @@ pub fn ImportSession::push(self : ImportSession, chunk : Bytes) -> Unit {
   // 的 import 批次计数成为唯一主进度，避免“字节跑满后卡住等解析”。
 }
 
+///| 解析本次会话的最终 record ID 种子：auto_seed 且显式 seed 为 0 时按输入字节哈希派生。
+///| 幂等（派生后 seed 非 0）；ABI 宿主需在 finish 前取得它以构造组件 Registry。
+pub fn ImportSession::resolve_seed(self : ImportSession) -> Int64 {
+  self.derive_auto_seed(self.input.to_bytes())
+  self.options.seed
+}
+
+///|
+fn ImportSession::derive_auto_seed(self : ImportSession, raw : Bytes) -> Unit {
+  if self.options.auto_seed && self.options.seed == 0L {
+    let derived = @identity.seed_from_bytes(raw)
+    self.options = { ..self.options, seed: derived }
+    self.idp = @identity.DeterministicRecordIdProvider::new(derived)
+  }
+}
+
 ///| 输入结束：解压 + 解析 + 输出。完成后用 pull 取结果。
 pub fn ImportSession::finish(
   self : ImportSession,
@@ -104,6 +124,7 @@ pub fn ImportSession::finish(
   }
   self.finished = true
   let raw = self.input.to_bytes()
+  self.derive_auto_seed(raw)
   let codec = @parser.resolve_codec(raw, self.options.codec_hint, self.options.source_hint)
   @progress.enter_phase(@abiv1.PROGRESS_PHASE_DECODE, "")
   let normalized = match @parser.decompress(raw, codec) {

@@ -59,6 +59,15 @@ fn hex_digit(digits : String, i : Int32) -> Char {
 /// 记录 ID Provider：由 Host 注入（计划 §5.3）。实现必须保证创建后 ID 稳定且不重复。
 pub trait RecordIdProvider {
   fn new_record_id(self : Self) -> String
+  ///| record ID 种子：转换器用它派生 ImportOptions.seed。
+  ///| 默认返回 0（不参与文件哈希种子的宿主仍可工作）；确定性 Provider 覆盖为注入值。
+  fn seed(self : Self) -> Int64 = _
+}
+
+///| 默认 seed：对未覆盖该方法的 Provider 返回 0，保持与旧行为一致。
+impl RecordIdProvider with fn seed(self) {
+  ignore(self)
+  0L
 }
 
 ///| 测试/离线用确定性 Provider：由调用方注入时间，内部计数器模拟随机源，保证可复现。
@@ -78,7 +87,7 @@ pub fn DeterministicRecordIdProvider::new(ts_ms : Int64) -> Self {
 ///|
 /// 暴露构造时注入的确定性种子（也用作 UUID7 时间戳区），
 /// 供转换器从调用方注入的 provider 派生 ImportOptions.seed。
-pub fn DeterministicRecordIdProvider::seed(self : Self) -> Int64 {
+pub impl RecordIdProvider for DeterministicRecordIdProvider with fn seed(self) {
   self.ts_ms
 }
 

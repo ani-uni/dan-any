@@ -264,6 +264,8 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         attachment: @import_session.ImportAttachmentPolicy::Original,
         dedupe: opts.get("dedupe") == Some("1"),
         seed,
+        // CLI 已在 seed_of 中按 --seed 或文件哈希得到显式种子（含显式 0）。
+        auto_seed: false,
       }
       if opts.get("progress") == Some("1") {
         install_import_progress()

@@ -162,7 +162,7 @@ pub fn convert(
   selection : InputAdapterSelection,
   output_adapter_id : String,
   registry : @adapter_api.Registry,
-  idp : @identity.DeterministicRecordIdProvider,
+  idp : &@identity.RecordIdProvider,
   options : @parserproto.DetectOptions,
 ) -> ConvertResult raise ConvertError {
   let chosen = select_input_adapter(bytes, selection, registry, options)

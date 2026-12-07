@@ -311,3 +311,34 @@ test "seed 决定 record id：同 seed 同 id，异 seed 异 id，与 created_at
   assert_true(ids_a == ids_b) // 同 seed，不同 created_at_ms → 同 id
   assert_true(ids_a != ids_c) // 异 seed，同 created_at_ms → 异 id
 }
+
+///|
+test "Batch：auto_seed 在 finish 时按原始输入派生 seed" {
+  let raw = @utf8.encode("a\nb\n")
+  let expected_seed = @identity.seed_from_bytes(raw)
+  let auto_session = ImportSession::new({
+    ..ImportOptions::new("test.import"),
+    auto_seed: true,
+  })
+  auto_session.push(raw)
+  // ABI 宿主在 finish 前解析 seed 以构造组件 Registry；此处验证与 finish 内派生一致。
+  assert_eq(auto_session.resolve_seed(), expected_seed)
+  auto_session.finish(import_mock_registry())
+  assert_true(auto_session.peek_error() is None)
+  let auto_ids : Array[String] = []
+  for r in decode_batch(auto_session.pull(0)).records {
+    auto_ids.push(r.id)
+  }
+  let explicit_session = ImportSession::new({
+    ..ImportOptions::new("test.import"),
+    seed: expected_seed,
+  })
+  explicit_session.push(raw)
+  explicit_session.finish(import_mock_registry())
+  let explicit_ids : Array[String] = []
+  for r in decode_batch(explicit_session.pull(0)).records {
+    explicit_ids.push(r.id)
+  }
+  assert_true(auto_ids.length() > 0)
+  assert_true(auto_ids == explicit_ids)
+}

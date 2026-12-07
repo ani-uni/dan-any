@@ -21,6 +21,9 @@ pub(all) struct ImportOptions {
   created_at_ms : Int64
   ///| 确定性 record ID 种子（通常由输入文件哈希派生）。与 created_at_ms 相互独立。
   seed : Int64
+  ///| true 且 seed==0 时由 core 按输入字节哈希自动派生种子（默认 true）。
+  ///| 已显式提供 seed 的宿主（CLI）应设为 false，以保留显式 0 的语义。
+  auto_seed : Bool
 }
 
 pub fn ImportOptions::new(adapter_id : String) -> Self {
@@ -33,6 +36,7 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     dedupe: false,
     created_at_ms: @env.now().reinterpret_as_int64(),
     seed: 0L,
+    auto_seed: true,
   }
 }
 
@@ -62,6 +66,7 @@ pub fn import_bytes(
     dedupe: options.dedupe,
     created_at_ms: options.created_at_ms,
     seed: options.seed,
+    auto_seed: options.auto_seed,
   })
   session.push(bytes)
   session.finish(registry)
@@ -112,7 +117,7 @@ pub fn convert_bytes(
   output_id : String,
   registry : @adapter_api.Registry,
   options : @parserproto.DetectOptions,
-  idp : @identity.DeterministicRecordIdProvider,
+  idp : &@identity.RecordIdProvider,
 ) -> Bytes raise CoreError {
   let result = try @converter.convert(bytes, selection, output_id, registry, idp, options) catch {
     e => raise CoreError::ImportError(@converter.ConvertError::message(e))
