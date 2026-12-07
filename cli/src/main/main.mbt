@@ -109,6 +109,7 @@ fn parser() -> @clap.Parser {
         "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
         "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
         "dedupe": @clap.Arg::flag(help="入库前显式去重（platform_id 严格键；content 仅无 ID 记录兜底；默认关）"),
+        "seed": @clap.Arg::named(help="record ID 种子（u64；缺省由输入文件哈希派生）"),
         "progress": @clap.Arg::flag(help="显示导入进度"),
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
       },
@@ -130,9 +131,18 @@ fn parser() -> @clap.Parser {
         "platform": @clap.Arg::named(short='p', help="平台提示"),
         "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
         "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "seed": @clap.Arg::named(help="record ID 种子（u64；缺省由输入文件哈希派生）"),
         "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
       },
       help="文件直接转换为目标格式",
+    ),
+    "merge": @clap.SubCommand::new(
+      args={
+        "dedupe": @clap.Arg::flag(help="合并后运行 import_dedupe（合并结果去重）"),
+        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtLeast(2), help="两个或更多 ImportBatch 文件"),
+      },
+      help="合并多个 ImportBatch",
     ),
   })
 }
@@ -140,7 +150,7 @@ fn parser() -> @clap.Parser {
 ///| 从 clap 子命令取值构造旧的 opts（供现有命令实现复用）
 fn opts_of(value : @clap.SimpleValue, slow : Bool) -> Map[String, String] raise @clap.ParserError {
   let opts : Map[String, String] = Map([])
-  for key in ["adapter", "to", "from", "platform", "codec", "output", "chunk"] {
+  for key in ["adapter", "to", "from", "platform", "codec", "output", "chunk", "seed"] {
     match value.get_option(key) {
       Some(v) => opts[key] = v
       None => ()
@@ -154,6 +164,15 @@ fn opts_of(value : @clap.SimpleValue, slow : Bool) -> Map[String, String] raise 
     None => ()
   }
   opts
+}
+
+///| --seed <u64> → Int64；缺省由输入字节哈希派生。解析失败由 clap 报 ParserError。
+fn seed_of(sub : @clap.SimpleValue, bytes : Bytes) -> Int64 raise @clap.ParserError {
+  let seed : UInt64? = sub.get_option("seed")
+  match seed {
+    Some(s) => s.reinterpret_as_int64()
+    None => @identity.seed_from_bytes(bytes)
+  }
 }
 
 ///| 运行命令（返回退出码）
@@ -172,7 +191,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
   }
   let sub = match value.subcmd {
     Some(s) => s
-    None => raise CliError::Usage("缺少子命令: detect|import|export|convert")
+    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|merge；import/convert 支持 --seed <u64>")
   }
   let cmd = sub.name
   let slow = match sub.get_flag("slow") {
@@ -224,6 +243,9 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         _ => raise CliError::Format("无法读取文件: \{path}")
       }
       let options = options_of(opts, path)
+      let seed = try seed_of(sub, bytes) catch {
+        e => raise CliError::Usage(@clap.ParserError::to_string(e))
+      }
       let adapter_id = match opts.get("adapter") {
         Some(a) => a
         None => {
@@ -241,6 +263,7 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         total_bytes: bytes.length().to_int64(),
         attachment: @import_session.ImportAttachmentPolicy::Original,
         dedupe: opts.get("dedupe") == Some("1"),
+        seed,
       }
       if opts.get("progress") == Some("1") {
         install_import_progress()
@@ -289,7 +312,10 @@ fn run(args : Array[String]) -> Int32 raise CliError {
           }
       }
       let options = options_of(opts, path)
-      let idp = @identity.DeterministicRecordIdProvider::new(@env.now().reinterpret_as_int64())
+      let seed = try seed_of(sub, bytes) catch {
+        e => raise CliError::Usage(@clap.ParserError::to_string(e))
+      }
+      let idp = @identity.DeterministicRecordIdProvider::new(seed)
       let result : @converter.ConvertResult = try @converter.convert(
         bytes,
         selection,
@@ -342,6 +368,27 @@ fn run(args : Array[String]) -> Int32 raise CliError {
         }
         write_output(opts.get("o"), out)
       }
+      EXIT_USAGE - 2
+    }
+    "merge" => {
+      if file_values.length() < 2 {
+        raise CliError::Usage("merge 需要两个或更多 ImportBatch 文件")
+      }
+      let all_bytes : Array[Bytes] = []
+      for p in file_values {
+        let bytes = try @fs.read_file_to_bytes(p) catch {
+          _ => raise CliError::Format("无法读取文件: \{p}")
+        }
+        all_bytes.push(bytes)
+      }
+      let merged = try @api.merge_batches(all_bytes, dedupe=opts.get("dedupe") == Some("1")) catch {
+        e =>
+          match e {
+            @api.CoreError::MergeError(msg) => raise CliError::Import(msg)
+            _ => raise CliError::Format(e.message())
+          }
+      }
+      write_output(opts.get("o"), merged)
       EXIT_USAGE - 2
     }
     _ => {
