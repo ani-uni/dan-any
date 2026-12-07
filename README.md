@@ -9,7 +9,8 @@
 - **Transformer**：将标准记录导出为目标格式。
 - **统一解析器**：自动解压（gzip/zlib/deflate/brotli）与格式识别；adapter 只处理已解压字节。
 - **ASS 转换**：ASS ↔ ImportBatch，含碰撞布局、可见行解析。
-- **处理**：校验、过滤、权重信号（`core/dan-any-core/processing`）。去重/合并/相似度由 detaolu 插件提供。
+- **处理**：校验、过滤、权重信号（`core/dan-any-core/processing`）。批内去重/合并/相似度由 detaolu 插件提供。
+- **跨批合并**：多个 `ImportBatch` 在 core 直接合并（保留全部记录与来源，可选去重；同 `record.id` 不同 digest 报错）。CLI `merge` 与 client `merge()` 走同一实现。
 - **导入期无重复约束**：parser 导入后按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重（namespace = adapter_id，跨接口/跨格式互不合并，不记 loss）。
 - **直接转换**：输入文件 → 自动/指定 adapter → ImportBatch → 指定输出 adapter。
 - **插件统一 API**：所有插件共用 `PluginRequest/PluginResponse` envelope；函数式（子路径直接调用 `pluginCall`）与 client 式（`registerPluginModule` 后 `client.plugin`）双通道。`plugins/all` 一次汇总全部内置插件组件。
@@ -32,6 +33,8 @@ moon run cli/src/main -- import <file> -o batch.binpb
 moon run cli/src/main -- export batch.binpb -o out.xml
 moon run cli/src/main -- export batch.binpb --adapter dan_any.adapter.bili-xml -o out.xml
 moon run cli/src/main -- convert in.xml --from auto --to dan_any.adapter.danuni-v2-json -o out.json
+moon run cli/src/main -- merge batch1.binpb batch2.binpb -o merged.binpb
+moon run cli/src/main -- merge batch1.binpb batch2.binpb --dedupe -o merged.binpb
 ```
 
 也可直接通过 moonx 运行：
@@ -48,6 +51,10 @@ moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
 `--from` 选择输入 adapter：`auto`（全量检测）、`platform:<平台>`（平台内检测）、
 `group:id1,id2`（给定组内检测，按顺序优先）或直接写 adapter id；缺省按 `auto`
 （提供 `--platform` 时按 `platform:<平台>`）。
+
+`merge` 接收两个或更多 ImportBatch 文件，默认保留全部记录与来源；同 `record.id` 但 digest 不同则报错。
+`--dedupe` 在合并后再执行一次去重。`import`/`convert` 接受 `--seed <u64>` 指定 record ID 生成种子，
+缺省由输入字节派生（不同文件不会撞 ID）；`created_at_ms` 是真实时间，不受种子影响。
 
 ## JavaScript（`@dan-uni/dan-any`）
 
@@ -77,7 +84,13 @@ const biliReg = client.registerComponentModule("dan_any.adapter.bili-xml", bili.
 const batch = await client.import(file, "dan_any.adapter.bili-xml", {
   adapters: [biliReg], // 提供 registrations 后走统一解析器，contentType/codecHint 才会生效
 });
+
+const merged = client.merge([batchA, batchB]); // 同步；保留全部记录
+const deduped = client.merge([batchA, batchB], { dedupe: true });
 ```
+
+`client.import()` 默认用输入字节 SHA-256 派生 record ID 种子，可用 `{ seed: 123n }` 覆盖；
+`createdAtMs` 仍是真实时间，不被种子覆盖。
 
 `registerComponentModule` 按 role 分出独立组件 key（import=`id`、detect=`id:detect`、export=transformer id），
 返回的 `AdapterRegistrationInit` 含正确 `platform`/`carrier`/能力标志，可直接用于 `convert`/`export`/`import`。
