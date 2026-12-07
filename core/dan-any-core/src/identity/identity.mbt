@@ -76,6 +76,13 @@ pub fn DeterministicRecordIdProvider::new(ts_ms : Int64) -> Self {
 }
 
 ///|
+/// 暴露构造时注入的确定性种子（也用作 UUID7 时间戳区），
+/// 供转换器从调用方注入的 provider 派生 ImportOptions.seed。
+pub fn DeterministicRecordIdProvider::seed(self : Self) -> Int64 {
+  self.ts_ms
+}
+
+///|
 pub impl RecordIdProvider for DeterministicRecordIdProvider with fn new_record_id(
   self,
 ) {

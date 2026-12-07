@@ -162,10 +162,9 @@ pub fn convert(
   selection : InputAdapterSelection,
   output_adapter_id : String,
   registry : @adapter_api.Registry,
-  idp : &@identity.RecordIdProvider,
+  idp : @identity.DeterministicRecordIdProvider,
   options : @parserproto.DetectOptions,
 ) -> ConvertResult raise ConvertError {
-  ignore(idp)
   let chosen = select_input_adapter(bytes, selection, registry, options)
   // 唯一导入路径：ImportSession（Whole），与 importBatch/CLI import 共享。
   let import_options : @import_session.ImportOptions = {
@@ -176,9 +175,9 @@ pub fn convert(
     attachment: @import_session.ImportAttachmentPolicy::Original,
     // 真实创建时间仅用于业务时间语义，不参与 record ID。
     created_at_ms: @env.now().reinterpret_as_int64(),
-    // record ID 种子必须由输入字节派生：同一输入跨多次 convert 稳定，
-    // 不同输入不碰撞；否则默认 0L 会让所有 convert 产生相同 id。
-    seed: @identity.seed_from_bytes(bytes),
+    // record ID 种子来自调用方注入的 provider：CLI 有 --seed 时用显式值，
+    // 否则由输入文件哈希派生后经 provider 注入。同一 seed 跨多次 convert 稳定。
+    seed: idp.seed(),
   }
   let session = @import_session.ImportSession::new(import_options)
   session.push(bytes)

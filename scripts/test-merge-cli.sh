@@ -81,11 +81,13 @@ echo "== 不同文件 import：record ID 不同 =="
 if cmp -s "$TMP/a1.hex" "$TMP/a2-import.hex"; then echo "FAIL: 不同文件导入 ID 相同"; exit 1; fi
 echo "PASS: 不同文件导入 ID 不同"
 
-# 从 import 输出的 hex 编码 ImportBatch 中提取 record.id（field 1 的子字段 1）。
+# 从 hex 编码的 protobuf（ImportBatch 或 DanmakuBundle）中提取 record.id。
+# 第二参数为 records 字段号：ImportBatch=1，DanmakuBundle=2。
 record_ids() {
-  python3 - "$1" <<'PY'
+  python3 - "$1" "${2:-1}" <<'PY'
 import sys
 d = bytes.fromhex(open(sys.argv[1]).read().strip())
+want = int(sys.argv[2])
 i = 0
 def rv(buf, pos):
     r = s = 0
@@ -103,7 +105,7 @@ while p[0] < len(d):
     elif wire == 2:
         n = rv(d, p)
         v = d[p[0]:p[0] + n]; p[0] += n
-        if field == 1:
+        if field == want:
             q = [0]
             rv(v, q)
             ln = rv(v, q)
@@ -125,6 +127,34 @@ ida=$(record_ids "$TMP/a-seed42.hex")
 idb=$(record_ids "$TMP/b-seed42.hex")
 [ "$ida" = "$idb" ] || { echo "FAIL: 相同 seed 应产生相同 record ID ($ida != $idb)"; exit 1; }
 echo "PASS: 相同显式 seed 产生相同 record ID ($ida)"
+
+V3_T="dan_any.transformer.danuni-v3-bundle"
+# convert 输出 DanmakuBundle（records 字段号为 2），直接提取其中 record.id。
+
+echo "== convert --seed 覆盖：同输入不同 seed → 不同 record ID =="
+"$CLI" convert "$TMP/a.json" -f "$ADAPTER" -t "$V3_T" --seed 7 > "$TMP/conv-s7.hex" || exit 1
+"$CLI" convert "$TMP/a.json" -f "$ADAPTER" -t "$V3_T" --seed 8 > "$TMP/conv-s8.hex" || exit 1
+c7=$(record_ids "$TMP/conv-s7.hex" 2)
+c8=$(record_ids "$TMP/conv-s8.hex" 2)
+[ "$c7" != "$c8" ] || { echo "FAIL: 同输入不同 seed 应产生不同 record ID ($c7 == $c8)"; exit 1; }
+echo "PASS: --seed 7 与 --seed 8 record ID 不同 ($c7 != $c8)"
+
+echo "== convert --seed 覆盖：同输入同 seed → 相同 record ID =="
+"$CLI" convert "$TMP/a.json" -f "$ADAPTER" -t "$V3_T" --seed 7 > "$TMP/conv-s7b.hex" || exit 1
+c7b=$(record_ids "$TMP/conv-s7b.hex" 2)
+[ "$c7" = "$c7b" ] || { echo "FAIL: 同输入同 seed 应产生相同 record ID ($c7 != $c7b)"; exit 1; }
+echo "PASS: 同输入同显式 seed record ID 相同 ($c7)"
+
+echo "== convert 无 --seed：同文件 record ID 确定、异文件不同 =="
+"$CLI" convert "$TMP/a.json" -f "$ADAPTER" -t "$V3_T" > "$TMP/conv-ns1.hex" || exit 1
+"$CLI" convert "$TMP/a.json" -f "$ADAPTER" -t "$V3_T" > "$TMP/conv-ns2.hex" || exit 1
+"$CLI" convert "$TMP/a2.json" -f "$ADAPTER" -t "$V3_T" > "$TMP/conv-ns3.hex" || exit 1
+cn1=$(record_ids "$TMP/conv-ns1.hex" 2)
+cn2=$(record_ids "$TMP/conv-ns2.hex" 2)
+cn3=$(record_ids "$TMP/conv-ns3.hex" 2)
+[ "$cn1" = "$cn2" ] || { echo "FAIL: 同文件无 --seed record ID 不同 ($cn1 != $cn2)"; exit 1; }
+[ "$cn1" != "$cn3" ] || { echo "FAIL: 不同文件无 --seed record ID 相同 ($cn1 == $cn3)"; exit 1; }
+echo "PASS: 无 --seed 同文件 ID 确定、异文件 ID 不同"
 
 echo "== --seed 非法值应 usage 失败 =="
 if "$CLI" import "$TMP/a.json" -a "$ADAPTER" --seed not-a-number > "$TMP/badseed.out" 2>&1; then

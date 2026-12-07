@@ -238,14 +238,14 @@ fn id_echo_registry() -> @adapter_api.Registry {
 }
 
 ///|
-test "convert：record id 种子由输入字节派生——同输入同 id，异输入异 id" {
+test "convert：record id 由注入 provider 的 seed 决定——同 seed 同 id，异 seed 异 id" {
   let reg = id_echo_registry()
   let same1 = convert(
     @utf8.encode("A-one"),
     Explicit("test.id.aaa"),
     "test.id.out",
     reg,
-    idp(),
+    @identity.DeterministicRecordIdProvider::new(11L),
     make_options(),
   )
   let same2 = convert(
@@ -253,23 +253,23 @@ test "convert：record id 种子由输入字节派生——同输入同 id，异
     Explicit("test.id.aaa"),
     "test.id.out",
     reg,
-    idp(),
+    @identity.DeterministicRecordIdProvider::new(11L),
     make_options(),
   )
   let diff = convert(
-    @utf8.encode("A-two"),
+    @utf8.encode("A-one"),
     Explicit("test.id.aaa"),
     "test.id.out",
     reg,
-    idp(),
+    @identity.DeterministicRecordIdProvider::new(22L),
     make_options(),
   )
   let ids_same1 = @utf8.decode(same1.bytes.clamped_view())
   let ids_same2 = @utf8.decode(same2.bytes.clamped_view())
   let ids_diff = @utf8.decode(diff.bytes.clamped_view())
-  // 同输入字节 → 同 seed → 同 record id
+  // 同 seed → 同 record id
   assert_eq(ids_same1, ids_same2)
-  // 异输入字节 → 异 seed → 异 record id。若 convert 未给 seed 赋值（默认 0L），
-  // 两次 convert 都会得到 uuid7(0, 0)，此处相等而失败——正可捕获该回归。
+  // 异 seed → 异 record id。若 convert 忽略注入 provider（回归为固定种子），
+  // 此处相等而失败——正可捕获该回归。
   assert_true(ids_same1 != ids_diff)
 }

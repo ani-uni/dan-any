@@ -112,7 +112,7 @@ pub fn convert_bytes(
   output_id : String,
   registry : @adapter_api.Registry,
   options : @parserproto.DetectOptions,
-  idp : &@identity.RecordIdProvider,
+  idp : @identity.DeterministicRecordIdProvider,
 ) -> Bytes raise CoreError {
   let result = try @converter.convert(bytes, selection, output_id, registry, idp, options) catch {
     e => raise CoreError::ImportError(@converter.ConvertError::message(e))
