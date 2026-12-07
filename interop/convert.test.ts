@@ -17,19 +17,20 @@ const ADAPTER_ID = "dan_any.adapter.bili-xml";
 const TRANSFORMER_ID = "dan_any.transformer.bili-xml";
 
 function registerBili() {
-  (main as any).dan_any_register_component(ADAPTER_ID, (payload: Uint8Array) => {
+  const parse = (payload: Uint8Array) => {
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const idLen = view.getUint32(0, false);
-    const input = payload.subarray(4 + idLen);
+    return { seed: view.getBigUint64(4 + idLen, false), body: payload.subarray(4 + idLen + 8) };
+  };
+  (main as any).dan_any_register_component(ADAPTER_ID, (payload: Uint8Array) => {
+    const f = parse(payload);
     // 同一回调承担 detect/import/export：按载荷是否为 ImportBatch 判定。
     // convert 链路中 detect/import 收到的是源文件字节；export 收到 ImportBatch。
-    return bili.component_import(input);
+    return bili.component_import(f.body, f.seed as never);
   });
-  (main as any).dan_any_register_component(TRANSFORMER_ID, (payload: Uint8Array) => {
-    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-    const idLen = view.getUint32(0, false);
-    return bili.component_export(payload.subarray(4 + idLen));
-  });
+  (main as any).dan_any_register_component(TRANSFORMER_ID, (payload: Uint8Array) =>
+    bili.component_export(parse(payload).body),
+  );
 }
 
 function registration() {

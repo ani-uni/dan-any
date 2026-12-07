@@ -97,13 +97,13 @@ export interface AdapterRegistrationInit {
   canExport?: boolean;
 }
 
-/** 组件：帧解包后的回调（payload 为 u32_be(id_len)+id+input）。 */
+/** 组件：帧解包后的回调（payload 为 u32_be(id_len)+id+u64_be(seed)+input）。 */
 export type ComponentHandler = (payload: Uint8Array) => Uint8Array | undefined;
 
 export interface ComponentModule {
   component_info?: () => Uint8Array;
   component_detect?: (bytes: Uint8Array) => number;
-  component_import?: (bytes: Uint8Array) => Uint8Array;
+  component_import?: (bytes: Uint8Array, seed?: bigint) => Uint8Array;
   component_export?: (bytes: Uint8Array) => Uint8Array;
   /** 插件统一入口：接收 PluginRequest 二进制，返回 PluginResponse 二进制。 */
   component_call?: (bytes: Uint8Array) => Uint8Array;

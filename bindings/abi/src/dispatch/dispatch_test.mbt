@@ -87,11 +87,11 @@ test "OP_ENV_SET：写 env 后可读出" {
 
 ///| 导入组件：返回一条记录 + 一份与（去帧后的）输入相同的源附件（会话应剥离）。
 fn import_test_component(payload : Bytes) -> Bytes? {
-  // component_caller 的帧：u32_be(id_len) + id + input；真实适配器组件同样先 unframe。
+  // component_caller 的帧：u32_be(id_len) + id + u64_be(seed) + input；真实适配器组件同样先 unframe。
   let id_len = (payload[0].to_int() << 24) | (payload[1].to_int() << 16) |
     (payload[2].to_int() << 8) |
     payload[3].to_int()
-  let input = Bytes::from_iter(payload[4 + id_len:].to_array().iter())
+  let input = Bytes::from_iter(payload[4 + id_len + 8:].to_array().iter())
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 1000U, duration_ms: None }),
     author: None,

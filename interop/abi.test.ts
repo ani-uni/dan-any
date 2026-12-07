@@ -212,7 +212,7 @@ function registerTestComponent() {
     (payload: Uint8Array) => {
       const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
       const idLen = view.getUint32(0, false);
-      const input = payload.subarray(4 + idLen);
+      const input = payload.subarray(4 + idLen + 8);
       const record = create(DanmakuRecordSchema, {
         id: "component-record",
         data: create(DanmakuSchema, {

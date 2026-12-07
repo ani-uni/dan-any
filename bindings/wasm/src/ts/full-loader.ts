@@ -130,13 +130,19 @@ export function transportOf(abi: ScalarAbi): Transport {
   };
 }
 
-/** ABI 组件帧：u32_be(id_len) + id + payload。 */
-export function componentFrame(componentId: string, payload: Uint8Array): Uint8Array {
+/** ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload。 */
+export function componentFrame(
+  componentId: string,
+  payload: Uint8Array,
+  seed: bigint = 0n,
+): Uint8Array {
   const idBytes = new TextEncoder().encode(componentId);
-  const frame = new Uint8Array(4 + idBytes.length + payload.length);
-  new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+  const frame = new Uint8Array(4 + idBytes.length + 8 + payload.length);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, idBytes.length, false);
   frame.set(idBytes, 4);
-  frame.set(payload, 4 + idBytes.length);
+  view.setBigUint64(4 + idBytes.length, seed, false);
+  frame.set(payload, 4 + idBytes.length + 8);
   return frame;
 }
 

@@ -5,7 +5,8 @@
 // detect → import → convert → export 链路。主包与 converter 都不内置任何 adapter。
 
 ///| 组件回调表（与 dispatch 共享同一注册表）
-type ComponentCaller = (String, Bytes) -> Bytes?
+///| (component_id, seed, input) -> 结果；seed 用于导入时的确定性 ID 生成。
+type ComponentCaller = (String, UInt64, Bytes) -> Bytes?
 
 ///| detect 回调存在时可检测；否则一律不命中
 pub struct ComponentAdapter {
@@ -13,6 +14,8 @@ pub struct ComponentAdapter {
   detect_component_id : String?
   import_component_id : String?
   caller : ComponentCaller
+  ///| 导入用的确定性 ID 种子（非导入场景为 0）。
+  seed : UInt64
 }
 
 pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn info(self) -> @adapter_api.AdapterInfo {
@@ -26,7 +29,7 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn detect(
   match self.detect_component_id {
     None => false
     Some(id) =>
-      match (self.caller)(id, bytes) {
+      match (self.caller)(id, 0UL, bytes) {
         Some(result) => result.length() > 0 && result[0] != b'\x00'
         None => false
       }
@@ -42,7 +45,7 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes(
     Some(id) => id
     None => raise @adapter_api.AdapterError::UnsupportedFormat
   }
-  match (self.caller)(id, bytes) {
+  match (self.caller)(id, self.seed, bytes) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{id}")
     Some(result) =>
       try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(result)) catch {
@@ -68,7 +71,7 @@ pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn export
 ) -> Bytes raise {
   let buf : @buffer.Buffer = Buffer()
   batch.write(buf)
-  match (self.caller)(self.export_component_id, buf.to_bytes()) {
+  match (self.caller)(self.export_component_id, 0UL, buf.to_bytes()) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{self.export_component_id}")
     Some(result) => result
   }
@@ -79,6 +82,7 @@ pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn export
 pub fn registry_from_registrations(
   registrations : Array[@abiv1.AdapterRegistration],
   caller : ComponentCaller,
+  seed : UInt64,
 ) -> @adapter_api.Registry {
   let registry = @adapter_api.Registry::new()
   for reg in registrations {
@@ -109,6 +113,7 @@ pub fn registry_from_registrations(
         detect_component_id: detect_id,
         import_component_id: import_id,
         caller,
+        seed,
       }
       registry.register(adapter)
     }

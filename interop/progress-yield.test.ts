@@ -84,10 +84,12 @@ test("OP_JOB_ABORT 之后同一句柄不可再用", async () => {
   const batch = await client.import(sample(500), A, { adapters: REGS, codecHint: "none" });
   const body = toBinary(jsPkg.v3.ImportBatchSchema, batch);
   const idBytes = new TextEncoder().encode(T);
-  const frame = new Uint8Array(4 + idBytes.length + body.length);
-  new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+  const frame = new Uint8Array(4 + idBytes.length + 8 + body.length);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, idBytes.length, false);
   frame.set(idBytes, 4);
-  frame.set(body, 4 + idBytes.length);
+  view.setBigUint64(4 + idBytes.length, 0n, false);
+  frame.set(body, 4 + idBytes.length + 8);
   const start = fromBinary(
     ResponseSchema,
     client.process(

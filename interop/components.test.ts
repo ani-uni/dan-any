@@ -23,7 +23,8 @@ test("真实组件 + 主包：detect → import（原始字节附件）→ expor
   (main as any).dan_any_register_component("dan_any.adapter.bili-xml", (payload: Uint8Array) => {
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const idLen = view.getUint32(0, false);
-    return bili.component_import(payload.subarray(4 + idLen));
+    const seed = view.getBigUint64(4 + idLen, false);
+    return bili.component_import(payload.subarray(4 + idLen + 8), seed as never);
   });
 
   const detectResp = fromBinary(

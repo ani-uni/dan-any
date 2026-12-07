@@ -88,21 +88,21 @@ pub fn register_component_job(
   component_jobs.val[id] = (begin, step, abort)
 }
 
-///| 组件帧 u32_be(id_len) + id + payload → payload；id 与 component_id 不一致时按裸 payload 处理
-///| （插件调用直接传 PluginRequest 字节，不带帧）。
+///| 组件帧 u32_be(id_len) + id + u64_be(seed) + payload → payload；
+///| id 与 component_id 不一致时按裸 payload 处理（插件调用直接传 PluginRequest 字节，不带帧）。
 fn unframe_payload(component_id : String, payload : Bytes) -> Bytes {
-  if payload.length() < 4 {
+  if payload.length() < 12 {
     return payload
   }
   let id_len = decode_be_u32(payload, 0)
-  if id_len <= 0 || 4 + id_len > payload.length() {
+  if id_len <= 0 || 4 + id_len + 8 > payload.length() {
     return payload
   }
   let id = @utf8.decode_lossy(Bytes::from_iter(payload[4:4 + id_len].to_array().iter()))
   if id != component_id {
     return payload
   }
-  Bytes::from_iter(payload[4 + id_len:].to_array().iter())
+  Bytes::from_iter(payload[4 + id_len + 8:].to_array().iter())
 }
 
 fn decode_be_u32(b : Bytes, at : Int) -> Int {
@@ -164,6 +164,8 @@ let stream_processors : Ref[Map[UInt, ProcessorSpec]] = Ref(Map([]))
 
 ///| 统一导入会话表（OP_IMPORT_*）。
 let import_sessions : Ref[Map[UInt, @import_session.ImportSession]] = Ref(Map([]))
+///| 每个导入会话的 import_seed（用于组件帧与确定性 ID）。
+let import_seeds : Ref[Map[UInt, UInt64]] = Ref(Map([]))
 let import_next_handle : Ref[UInt] = Ref(1U)
 
 ///| detaolu 插件 id（非严格模式的跨批去重作用域由插件配置决定）。
@@ -205,9 +207,9 @@ fn to_frame_stream_config(c : @abiv1.ImportConfig) -> @stream.StreamConfig {
 }
 
 ///| OPEN 时构造 FRAMES 会话所需的 registry（显式注册优先，否则组件表自动推断）。
-fn frame_registry_for_open(req : @abiv1.Request) -> @adapter_api.Registry {
+fn frame_registry_for_open(req : @abiv1.Request, seed : UInt64) -> @adapter_api.Registry {
   if req.adapter_registrations.length() > 0 {
-    return registry_for_request(req)
+    return registry_for_request(req, seed)
   }
   let auto : Array[@abiv1.AdapterRegistration] = []
   for id, _ in component_registry.val {
@@ -220,7 +222,7 @@ fn frame_registry_for_open(req : @abiv1.Request) -> @adapter_api.Registry {
       detect_component_id: id,
     })
   }
-  registry_from_registrations(auto, component_caller)
+  registry_from_registrations(auto, component_caller, seed)
 }
 
 ///| 处理器配置 → ProcessorSpec（空 plugin id = 不启用）。
@@ -297,6 +299,7 @@ fn to_import_options(
       Some(v) => v.reinterpret_as_int64()
       None => 0L
     },
+    seed: c.import_seed.reinterpret_as_int64(),
   }
 }
 
@@ -419,13 +422,22 @@ fn write_u32_be(buf : @buffer.Buffer, v : Int) -> Unit {
   buf.write_byte((x & 0xFF).reinterpret_as_int().to_byte())
 }
 
-///| 组件协议：调用器 payload = adapter_id 长度前缀 + UTF-8 + input_bytes（简单布局）
-fn encode_component_request(input : Bytes, adapter_id : String, options : @parserproto.DetectOptions?) -> Bytes {
+///|
+fn write_u64_be(buf : @buffer.Buffer, v : UInt64) -> Unit {
+  for i in 0..<8 {
+    let shift = (7 - i) * 8
+    buf.write_byte(((v >> shift) & 0xFFUL).to_int().to_byte())
+  }
+}
+
+///| 组件协议：调用器 payload = adapter_id 长度前缀 + UTF-8 + u64_be(seed) + input_bytes
+fn encode_component_request(input : Bytes, adapter_id : String, options : @parserproto.DetectOptions?, seed : UInt64) -> Bytes {
   ignore(options)
   let buf : @buffer.Buffer = Buffer()
   let id_bytes = @utf8.encode(adapter_id)
   write_u32_be(buf, id_bytes.length())
   buf.write_bytesview(id_bytes)
+  write_u64_be(buf, seed)
   buf.write_bytesview(input)
   buf.to_bytes()
 }
@@ -435,21 +447,21 @@ fn encode_component_request(input : Bytes, adapter_id : String, options : @parse
 
 ///| import_parsed 错误归一
 
-///| 组件调用器适配为 (component_id, input) -> result，供组件桥接 Registry 使用
-fn component_caller(id : String, input : Bytes) -> Bytes? {
-  component_call(id, encode_component_request(input, id, None))
+///| 组件调用器适配为 (component_id, seed, input) -> result，供组件桥接 Registry 使用
+fn component_caller(id : String, seed : UInt64, input : Bytes) -> Bytes? {
+  component_call(id, encode_component_request(input, id, None, seed))
 }
 
 
 ///| 从 Request.adapter_registrations 构造组件桥接 Registry
-fn registry_for_request(req : @abiv1.Request) -> @adapter_api.Registry {
-  registry_from_registrations(req.adapter_registrations, component_caller)
+fn registry_for_request(req : @abiv1.Request, seed : UInt64) -> @adapter_api.Registry {
+  registry_from_registrations(req.adapter_registrations, component_caller, seed)
 }
 
 ///| 导入会话 finish 用的注册表：显式注册优先；否则从全局组件表自动推断。
-fn registry_for_import(req : @abiv1.Request) -> @adapter_api.Registry {
+fn registry_for_import(req : @abiv1.Request, seed : UInt64) -> @adapter_api.Registry {
   let registry = if req.adapter_registrations.length() > 0 {
-    registry_for_request(req)
+    registry_for_request(req, seed)
   } else {
     let auto : Array[@abiv1.AdapterRegistration] = []
     for id, _ in component_registry.val {
@@ -462,7 +474,7 @@ fn registry_for_import(req : @abiv1.Request) -> @adapter_api.Registry {
         detect_component_id: id,
       })
     }
-    registry_from_registrations(auto, component_caller)
+    registry_from_registrations(auto, component_caller, seed)
   }
   registry
 }
@@ -600,12 +612,12 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       match stream_sessions.val.get(req.import_handle) {
         Some(session) => {
           // FRAMES：结束输入并执行解析/去重/处理器。
-          let registry = registry_for_import(req)
-          let ts = match req.created_at_ms {
-            Some(v) => v.reinterpret_as_int64()
-            None => 0L
+          let seed = match import_seeds.val.get(req.import_handle) {
+            Some(v) => v
+            None => 0UL
           }
-          let idp = @identity.DeterministicRecordIdProvider::new(ts)
+          let registry = registry_for_import(req, seed)
+          let idp = @identity.DeterministicRecordIdProvider::new(seed.reinterpret_as_int64())
           let marker = session.output_chunk_count()
           @progress.enter_phase(@abiv1.PROGRESS_PHASE_DEDUPE, "")
           session.finish(registry, idp)
@@ -638,7 +650,11 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
             Some(s) => s
             None => return error_response(STATUS_INTERNAL, "未知 import_handle")
           }
-          let registry = registry_for_import(req)
+          let seed = match import_seeds.val.get(req.import_handle) {
+            Some(v) => v
+            None => 0UL
+          }
+          let registry = registry_for_import(req, seed)
           session.finish(registry)
           match session.peek_error() {
             Some(e) => return error_response(STATUS_INTERNAL, e)
@@ -752,6 +768,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       }
       stream_processors.val.remove(req.import_handle)
       import_sessions.val.remove(req.import_handle)
+      import_seeds.val.remove(req.import_handle)
       @progress.finish_run()
       {
         ..@abiv1.Response::default(),
@@ -791,15 +808,14 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
       }
       let handle = import_next_handle.val
       import_next_handle.val = handle + 1U
+      // per-handle import_seed：组件帧与确定性 ID 都使用它。
+      let seed = cfg.import_seed
+      import_seeds.val[handle] = seed
       if cfg.output == @abiv1.IMPORT_OUTPUT_FRAMES {
         // FRAMES：沿用逐条流式内核（含 processor / SQLite byteStore）。
         let stream_cfg = to_frame_stream_config(cfg)
-        let open_registry = frame_registry_for_open(req)
-        let open_ts = match req.created_at_ms {
-          Some(v) => v.reinterpret_as_int64()
-          None => 0L
-        }
-        let open_idp = @identity.DeterministicRecordIdProvider::new(open_ts)
+        let open_registry = frame_registry_for_open(req, seed)
+        let open_idp = @identity.DeterministicRecordIdProvider::new(seed.reinterpret_as_int64())
         let session = @stream.StreamSession::new_with_context(
           stream_cfg,
           open_registry,

@@ -154,20 +154,30 @@ fn handle(input : Bytes) -> Bytes {
   }
 }
 
-///| ABI 组件帧：u32_be(id_len) + id + payload；取出 payload。
-fn unframe(payload : Bytes) -> Bytes {
-  if payload.length() < 4 {
-    return Bytes::make(0, b'\x00')
+///| ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload；取出 (seed, payload)。
+fn unframe_seed(payload : Bytes) -> (UInt64, Bytes) {
+  if payload.length() < 12 {
+    return (0UL, Bytes::make(0, b'\x00'))
   }
   let id_len =
     (payload[0].to_int() << 24) |
     (payload[1].to_int() << 16) |
     (payload[2].to_int() << 8) |
     payload[3].to_int()
-  if id_len < 0 || 4 + id_len > payload.length() {
-    return Bytes::make(0, b'\x00')
+  if id_len < 0 || 12 + id_len > payload.length() {
+    return (0UL, Bytes::make(0, b'\x00'))
   }
-  Bytes::from_iter(payload[4 + id_len:].to_array().iter())
+  let mut seed = 0UL
+  for i in 0..<8 {
+    seed = (seed << 8) | payload[4 + id_len + i].to_uint64()
+  }
+  (seed, Bytes::from_iter(payload[12 + id_len:].to_array().iter()))
+}
+
+///| 取出 payload（忽略 seed；detect/export 用）。
+fn unframe(payload : Bytes) -> Bytes {
+  let (_seed, body) = unframe_seed(payload)
+  body
 }
 
 ///| 注册一个适配器。分发表用适配器 id 与 transformer id（同 JS 宿主注册子路径 component）；
@@ -175,7 +185,7 @@ fn unframe(payload : Bytes) -> Bytes {
 fn register_adapter(
   npm_key : String,
   info : () -> Bytes,
-  imp : (Bytes) -> Bytes,
+  imp : (Bytes, UInt64) -> Bytes,
   det : ((Bytes) -> Int32)?,
   exp : ((Bytes) -> Bytes)?,
   job : ((Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)?,
@@ -194,7 +204,10 @@ fn register_adapter(
   } else {
     id
   }
-  let import_handler : (Bytes) -> Bytes? = fn(payload) { Some(imp(unframe(payload))) }
+  let import_handler : (Bytes) -> Bytes? = fn(payload) {
+    let (seed, body) = unframe_seed(payload)
+    Some(imp(body, seed))
+  }
   let info_handler : (Bytes) -> Bytes? = fn(_payload) { Some(info()) }
   @abidispatch.register_component(id, import_handler)
   aux_components.val[npm_key] = import_handler
@@ -434,10 +447,10 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                 "}",
                 "",
                 '#export_name("component_import")',
-                "pub fn component_import(bytes : Bytes) -> Bytes {",
+                "pub fn component_import(bytes : Bytes, seed_ms : UInt64) -> Bytes {",
                 f"  let a : &@adapter_api.DanmakuAdapter = @target.{adapter}::new()",
                 "  let nested = @progress.begin_import(a.info().id, 0U)",
-                "  let idp = @identity.DeterministicRecordIdProvider::new(0L)",
+                "  let idp = @identity.DeterministicRecordIdProvider::new(seed_ms.reinterpret_as_int64())",
                 "  let r : Result[@v3.ImportBatch, Error] = try Ok(a.import_bytes(bytes, idp)) catch { e => Err(e) }",
                 "  match r {",
                 "    Ok(b) => {",
@@ -763,7 +776,7 @@ ALL_PKG_DIR = WRAPPERS / "all" / "src" / "api"
 COMPONENT_FNS = [
     ("component_info", "component_info", "Bytes", "()", ""),
     ("component_detect", "component_detect", "Int32", "(bytes : Bytes)", "bytes"),
-    ("component_import", "component_import", "Bytes", "(bytes : Bytes)", "bytes"),
+    ("component_import", "component_import", "Bytes", "(bytes : Bytes, seed : UInt64)", "bytes, seed"),
     ("component_export", "component_export", "Bytes", "(bytes : Bytes)", "bytes"),
     ("component_call", "component_call", "Bytes", "(bytes : Bytes)", "bytes"),
     ("set_progress_callback", "set_progress_callback", "Unit", "(cb : (Int, Int) -> Unit)", "cb"),

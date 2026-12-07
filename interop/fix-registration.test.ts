@@ -27,10 +27,12 @@ test("registerComponentModule 返回元数据，detect/import/export 各自独�
   // 直接调 detect key：返回 1 字节 [1]（命中）；旧实现会误调 component_import 返回 ImportBatch。
   const idBytes = new TextEncoder().encode(`${A}:detect`);
   const inputBytes = new TextEncoder().encode(xml);
-  const frame = new Uint8Array(4 + idBytes.length + inputBytes.length);
-  new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+  const frame = new Uint8Array(4 + idBytes.length + 8 + inputBytes.length);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, idBytes.length, false);
   frame.set(idBytes, 4);
-  frame.set(inputBytes, 4 + idBytes.length);
+  view.setBigUint64(4 + idBytes.length, 0n, false);
+  frame.set(inputBytes, 4 + idBytes.length + 8);
   const req = jsPkg.toBinary(jsPkg.RequestSchema, jsPkg.create(jsPkg.RequestSchema, {
     op: jsPkg.Op.COMPONENT_CALL,
     componentId: `${A}:detect`,

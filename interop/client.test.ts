@@ -14,14 +14,16 @@ const A = "dan_any.adapter.bili-xml";
 const T = "dan_any.transformer.bili-xml";
 
 function registerComponents(client: any) {
+  const parse = (p: Uint8Array) => {
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    const idLen = v.getUint32(0, false);
+    return { seed: v.getBigUint64(4 + idLen, false), body: p.subarray(4 + idLen + 8) };
+  };
   client.registerAdapterComponent(A, (p: Uint8Array) => {
-    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
-    return bili.component_import(p.subarray(4 + v.getUint32(0, false)));
+    const f = parse(p);
+    return bili.component_import(f.body, f.seed as never);
   });
-  client.registerAdapterComponent(T, (p: Uint8Array) => {
-    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
-    return bili.component_export(p.subarray(4 + v.getUint32(0, false)));
-  });
+  client.registerAdapterComponent(T, (p: Uint8Array) => bili.component_export(parse(p).body));
 }
 registerComponents(jsClient);
 // WASM 包已内置全部组件：注册是空操作，保留调用以确认不报错。

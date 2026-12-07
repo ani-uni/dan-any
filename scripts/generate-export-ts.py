@@ -138,17 +138,17 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
   return (mb.component_detect(bytes) as number) !== 0;
 }}
 
-/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。 */
-export async function importBytes(input: BinaryInput): Promise<Uint8Array> {{
+/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
+export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return mb.component_import(bytes) as Uint8Array;
+  return mb.component_import(bytes, seed as never) as Uint8Array;
 }}
 
 {export_fn}{progress_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,
-  component_import: mb.component_import as (b: Uint8Array) => Uint8Array,
+  component_import: mb.component_import as unknown as (b: Uint8Array, seed?: bigint) => Uint8Array,
 {component_export}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
   component_export_job: (mb as typeof mb & {{ component_export_job?: (b: Uint8Array) => Uint8Array }}).component_export_job,
   component_export_step: (mb as typeof mb & {{ component_export_step?: (n: number) => Uint8Array }}).component_export_step,
@@ -203,10 +203,10 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
   return (await callComponent(`${{KEY}}:detect`, componentFrame(KEY, bytes)))[0] === 1;
 }}
 
-/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。 */
-export async function importBytes(input: BinaryInput): Promise<Uint8Array> {{
+/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
+export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return callComponent(KEY, componentFrame(KEY, bytes));
+  return callComponent(KEY, componentFrame(KEY, bytes, seed));
 }}
 
 {export_fn}{progress_fn}/**
@@ -217,7 +217,7 @@ export async function importBytes(input: BinaryInput): Promise<Uint8Array> {{
 export const component: ComponentModule = {{
   component_info: () => callComponentSync(`${{KEY}}:info`, new Uint8Array(0)),
   component_detect: (b) => callComponentSync(`${{KEY}}:detect`, componentFrame(KEY, b))[0] ?? 0,
-  component_import: (b) => callComponentSync(KEY, componentFrame(KEY, b)),
+  component_import: (b, seed) => callComponentSync(KEY, componentFrame(KEY, b, seed)),
 {component_export}}};
 '''
 

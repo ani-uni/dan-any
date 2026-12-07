@@ -115,13 +115,15 @@ function pumpOf(exports: WebAssembly.Exports): (request: Uint8Array) => Uint8Arr
   };
 }
 
-/** ABI 组件帧：u32_be(id_len) + id + payload。 */
-function frame(id: string, payload: Uint8Array): Uint8Array {
+/** ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload。 */
+function frame(id: string, payload: Uint8Array, seed: bigint = 0n): Uint8Array {
   const idBytes = new TextEncoder().encode(id);
-  const out = new Uint8Array(4 + idBytes.length + payload.length);
-  new DataView(out.buffer).setUint32(0, idBytes.length, false);
+  const out = new Uint8Array(4 + idBytes.length + 8 + payload.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, idBytes.length, false);
   out.set(idBytes, 4);
-  out.set(payload, 4 + idBytes.length);
+  view.setBigUint64(4 + idBytes.length, seed, false);
+  out.set(payload, 4 + idBytes.length + 8);
   return out;
 }
 
@@ -148,13 +150,19 @@ function componentCall(
 async function jsCorePump() {
   const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
   const client = jsPkg.createClient();
-  const unframe = (p: Uint8Array) =>
-    p.subarray(4 + new DataView(p.buffer, p.byteOffset, p.byteLength).getUint32(0, false));
-  client.registerAdapterComponent(A_XML, (p: Uint8Array) => bili.component_import(unframe(p)));
+  const parse = (p: Uint8Array) => {
+    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+    const idLen = v.getUint32(0, false);
+    return { seed: v.getBigUint64(4 + idLen, false), body: p.subarray(4 + idLen + 8) };
+  };
+  client.registerAdapterComponent(A_XML, (p: Uint8Array) => {
+    const f = parse(p);
+    return bili.component_import(f.body, f.seed as never);
+  });
   client.registerAdapterComponent(`${A_XML}:detect`, (p: Uint8Array) =>
-    Uint8Array.from([bili.component_detect(unframe(p))]),
+    Uint8Array.from([bili.component_detect(parse(p).body)]),
   );
-  client.registerAdapterComponent(T_XML, (p: Uint8Array) => bili.component_export(unframe(p)));
+  client.registerAdapterComponent(T_XML, (p: Uint8Array) => bili.component_export(parse(p).body));
   const { process } = client;
   return (request: Uint8Array) => process(request);
 }
@@ -230,7 +238,7 @@ for (const file of FULL_FILES) {
     const pump = pumpOf(await instantiateFull(file));
     const jsBili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
     const batch = componentCall(pump, A_XML, frame(A_XML, XML));
-    same(batch, jsBili.component_import(XML));
+    same(batch, jsBili.component_import(XML, 0n));
     same(componentCall(pump, T_XML, frame(T_XML, batch)), jsBili.component_export(batch));
     expect(componentCall(pump, `${A_XML}:detect`, frame(A_XML, XML))).toEqual(
       Uint8Array.from([1]),
@@ -253,7 +261,7 @@ for (const file of FULL_FILES) {
     const key = "npm:adapters/bili/xml";
     const batch = componentCall(pump, key, frame(key, XML));
     const jsBili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
-    same(batch, jsBili.component_import(XML));
+    same(batch, jsBili.component_import(XML, 0n));
     same(componentCall(pump, `${key}:export`, frame(key, batch)), jsBili.component_export(batch));
 
     const jsProcessing = await import("../bindings/js/moonbit-dist/exports/core/processing/api.js");

@@ -83,13 +83,15 @@ function statusOf(response: Uint8Array, observe?: (resp: ReturnType<typeof fromB
   return resp;
 }
 
-/** ABI 组件帧：u32_be(id_len) + id + payload。 */
-function frameOf(componentId: string, payload: Uint8Array): Uint8Array {
+/** ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload（seed 仅导入使用，其余为 0）。 */
+function frameOf(componentId: string, payload: Uint8Array, seed: bigint = 0n): Uint8Array {
   const idBytes = new TextEncoder().encode(componentId);
-  const frame = new Uint8Array(4 + idBytes.length + payload.length);
-  new DataView(frame.buffer).setUint32(0, idBytes.length, false);
+  const frame = new Uint8Array(4 + idBytes.length + 8 + payload.length);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, idBytes.length, false);
   frame.set(idBytes, 4);
-  frame.set(payload, 4 + idBytes.length);
+  view.setBigUint64(4 + idBytes.length, seed, false);
+  frame.set(payload, 4 + idBytes.length + 8);
   return frame;
 }
 
@@ -580,11 +582,7 @@ export function createDanAnyClient(
           return result;
         }
       }
-      const idBytes = new TextEncoder().encode(cid);
-      const frame = new Uint8Array(4 + idBytes.length + body.length);
-      new DataView(frame.buffer).setUint32(0, idBytes.length, false);
-      frame.set(idBytes, 4);
-      frame.set(body, 4 + idBytes.length);
+      const frame = frameOf(cid, body);
       const req = toBinary(RequestSchema, create(RequestSchema, { wantProgress: true,
         op: Op.COMPONENT_CALL,
         componentId: cid,
@@ -921,13 +919,14 @@ export function createDanAnyClient(
       transport.registerComponent(id, handler);
     },
     registerComponentModule(id, component) {
-      // ABI 帧：u32_be(id_len) + id + input。detect/import/export 共用此帧，
+      // ABI 帧：u32_be(id_len) + id + u64_be(seed) + input。detect/import/export 共用此帧，
       // 但 payload 里没有 op 标记，旧实现"import 优先"会把 detect/export 误分发。
       // 这里按 role 注册到互不冲突的 key，彻底消除误分发。
-      const unframe = (payload: Uint8Array): Uint8Array => {
+      const unframe = (payload: Uint8Array): { seed: bigint; body: Uint8Array } => {
         const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
         const idLen = view.getUint32(0, false);
-        return payload.subarray(4 + idLen);
+        const seed = view.getBigUint64(4 + idLen, false);
+        return { seed, body: payload.subarray(4 + idLen + 8) };
       };
       const importId = id;
       const detectId = `${id}:detect`;
@@ -937,17 +936,20 @@ export function createDanAnyClient(
 
       if (component.component_import) {
         importModules.set(id, component);
-        transport.registerComponent(importId, (payload) => component.component_import!(unframe(payload)));
+        transport.registerComponent(importId, (payload) => {
+          const f = unframe(payload);
+          return component.component_import!(f.body, f.seed);
+        });
       }
       if (component.component_detect) {
         transport.registerComponent(detectId, (payload) => {
-          const hit = component.component_detect!(unframe(payload));
+          const hit = component.component_detect!(unframe(payload).body);
           return new Uint8Array([hit ? 1 : 0]);
         });
       }
       if (component.component_export) {
         exportModules.set(transformerId, component);
-        transport.registerComponent(transformerId, (payload) => component.component_export!(unframe(payload)));
+        transport.registerComponent(transformerId, (payload) => component.component_export!(unframe(payload).body));
       }
 
       // component_info() 返回 "id|platform|carrier"，用于填充必须的注册元数据。
