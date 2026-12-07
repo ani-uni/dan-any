@@ -53,6 +53,8 @@ export interface ImportOptionsInit extends Omit<DetectOptionsInit, "onProgress">
   jobIndex?: number;
   /** 确定性 ID 时间种子。 */
   createdAtMs?: bigint;
+  /** record ID 生成种子（u64）；缺省由输入字节 SHA-256 派生。与 createdAtMs 无关。 */
+  seed?: bigint;
   /** 源输入附件策略：默认 none，不把输入复制进 batch。 */
   attachment?: "none" | "original" | "normalized";
   /** finish 后显式执行 import_dedupe（默认关）。 */
@@ -135,6 +137,11 @@ export interface StreamOptionsInit {
   /** 宿主注册的 adapter 描述；finish 阶段需要。 */
   adapters?: AdapterRegistrationInit[];
   createdAtMs?: bigint;
+  /**
+   * record ID 生成种子（u64），与 createdAtMs 无关。
+   * 流式会话在 OPEN 时就要确定种子，此时还拿不到全部字节，故不自动派生：缺省 0。
+   */
+  seed?: bigint;
   /** 禁用逐条流式路径（非标准组件/测试 mock 使用）。 */
   disableRecordStream?: boolean;
   /** 宿主字节存储：SQLite 有界路径。 */
@@ -187,6 +194,11 @@ export interface DanAnyClient {
   onProgress(cb: (state: ProgressState) => void): () => void;
   detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
   import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
+  /**
+   * 合并多个 ImportBatch（按输入顺序拼接）。record id 冲突（同 id 不同 digest）报错；
+   * `dedupe` 为 true 时合并后再执行一次 import_dedupe。
+   */
+  merge(batches: (ImportBatch | Uint8Array)[], options?: { dedupe?: boolean }): ImportBatch;
   export(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: { onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void }): Uint8Array;
   convert(input: BinaryInput, options: ConvertOptionsInit): Promise<ConvertResult>;
   validate(batch: ImportBatch | Uint8Array): string[];

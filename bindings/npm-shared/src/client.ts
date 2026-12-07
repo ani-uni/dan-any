@@ -99,6 +99,12 @@ function batchBytes(batch: ImportBatch | Uint8Array): Uint8Array {
   return batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
 }
 
+/** 从输入字节派生 record ID 种子：SHA-256 前 8 字节大端转 uint64。与 created_at_ms 无关。 */
+async function seedFromBytes(bytes: Uint8Array): Promise<bigint> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
+  return new DataView(digest).getBigUint64(0, false);
+}
+
 /** 插件 config/batch：必须是按插件 schema 编码的 protobuf 二进制；拒绝普通对象。 */
 function pluginPayloadBytes(value: unknown, label: string): Uint8Array {
   if (!(value instanceof Uint8Array)) {
@@ -407,6 +413,8 @@ export function createDanAnyClient(
       // 与旧帧流路径不同：origins/权重/preservation 等元数据全部保留，且不默认去重。
       const { bytes, filename } = await normalizeInput(input);
       const total = options?.totalBytes ?? bytes.length;
+      // record ID 种子：显式优先；否则由输入字节哈希派生（同一文件恒定，不同文件几乎不碰撞）。
+      const seed = options?.seed ?? (await seedFromBytes(bytes));
       const regs = options?.adapters && options.adapters.length > 0
         ? options.adapters
         : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
@@ -434,6 +442,7 @@ export function createDanAnyClient(
           output: ImportOutput.BATCH,
           attachment,
           dedupe: options?.dedupe ?? false,
+          importSeed: seed,
         }),
       }))), observe);
       const handle = opened.importHandle!;
@@ -494,6 +503,19 @@ export function createDanAnyClient(
           // 清理失败不覆盖原始错误。
         }
       }
+    },
+    merge(batches, options) {
+      const request = toBinary(RequestSchema, create(RequestSchema, {
+        wantProgress: true,
+        op: Op.MERGE_BATCHES,
+        mergeBatchBytes: batches.map(batchBytes),
+        mergeDedupe: options?.dedupe ?? false,
+      }));
+      const resp = statusOf(transport.process(request), observe);
+      if (!resp.batch) {
+        throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
+      }
+      return fromBinary(ImportBatchSchema, resp.batch);
     },
     export(batch, adapterId, adapters, options) {
       bridgedProgress = undefined;
@@ -809,6 +831,7 @@ export function createDanAnyClient(
             output: ImportOutput.FRAMES,
             attachment: ImportAttachment.NONE,
             dedupe: false,
+            importSeed: options?.seed ?? 0n,
             processorPluginId: options?.processor?.pluginId ?? "",
             processorMethod: options?.processor?.method ?? "",
             processorConfig: options?.processor?.config ?? new Uint8Array(0),
