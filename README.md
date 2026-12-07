@@ -81,8 +81,12 @@ const client = createClient();
 // registerComponentModule 返回可直接用的注册元数据（detect/import/export 各自独立 handler）；
 // systemHint 由 File.name 自动进入，无需手工传 filename。
 const biliReg = client.registerComponentModule("dan_any.adapter.bili-xml", bili.component);
-const batch = await client.import(file, "dan_any.adapter.bili-xml", {
+const batchA = await client.import(file, "dan_any.adapter.bili-xml", {
   adapters: [biliReg], // 提供 registrations 后走统一解析器，contentType/codecHint 才会生效
+});
+// 第二批可来自另一个文件；这里复用同一输入以保证片段可复制运行。
+const batchB = await client.import(file, "dan_any.adapter.bili-xml", {
+  adapters: [biliReg],
 });
 
 const merged = client.merge([batchA, batchB]); // 同步；保留全部记录

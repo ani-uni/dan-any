@@ -72,8 +72,10 @@ pub fn merge_import_batches(
       match seen_digest.get(r.id) {
         Some(prev) =>
           if prev != key {
+            // same id 但 digest 不同（含 None vs Some）视为冲突，不在此处静默丢弃。
             raise MergeError::RecordIdCollision(r.id)
           } else {
+            // 仅统计 same id + same digest 的合并；内容去重统计见 dedupe_report。
             duplicate_records_dropped += 1
           }
         None => {
