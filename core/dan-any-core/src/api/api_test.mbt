@@ -97,3 +97,49 @@ test "created_at_ms 不参与 record id 生成" {
   assert_eq(id_a, id_b) // 同 seed，不同 created_at_ms → 同 record id
   assert_true(id_a != id_c) // 异 seed → 异 record id
 }
+
+///|
+fn encode_batch_for_merge(batch : @v3.ImportBatch) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  try batch.write(buf) catch { _ => abort("ImportBatch 编码失败") }
+  buf.to_bytes()
+}
+
+///|
+fn decode_batch_for_merge(bytes : Bytes) -> @v3.ImportBatch raise {
+  @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes))
+}
+
+///|
+fn merge_test_batch(ids : Array[String]) -> @v3.ImportBatch {
+  let records : Array[@v3.DanmakuRecord] = []
+  for id in ids {
+    records.push({ id, data: None, content_digest: None })
+  }
+  {
+    records,
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
+  }
+}
+
+///| 两条 batch 字节经 api.merge_batches 合并后，记录数应为两者之和。
+test "merge_batches 合并两条 batch 字节" {
+  let a = encode_batch_for_merge(merge_test_batch(["r1", "r2"]))
+  let b = encode_batch_for_merge(merge_test_batch(["r3"]))
+  let merged_bytes : Result[Bytes, CoreError] = try Ok(merge_batches([a, b])) catch {
+    e => Err(e)
+  }
+  let decoded : Result[@v3.ImportBatch, Error] = try Ok(
+    decode_batch_for_merge(merged_bytes.unwrap()),
+  ) catch {
+    e => Err(e)
+  }
+  assert_eq(decoded.unwrap().records.length(), 3)
+}

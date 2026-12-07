@@ -7,6 +7,7 @@ pub(all) suberror CoreError {
   Format(String)
   ImportError(String)
   ExportError(String)
+  MergeError(String)
 }
 
 ///| 导入选项：对应 ImportOptions + DetectOptions 的必要字段。
@@ -119,6 +120,32 @@ pub fn convert_bytes(
   result.bytes
 }
 
+///| 合并：多条 ImportBatch 字节 → 合并后 ImportBatch 字节（core 唯一实现）。
+pub fn merge_batches(
+  batches_bytes : Array[Bytes],
+  dedupe~ : Bool = false,
+) -> Bytes raise CoreError {
+  let batches : Array[@v3.ImportBatch] = []
+  for bytes in batches_bytes {
+    let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch {
+      e => raise CoreError::Format("ImportBatch 解码失败: \{e}")
+    }
+    batches.push(batch)
+  }
+  let (merged, _report) = try @processing.merge_import_batches(batches, dedupe=dedupe) catch {
+    e =>
+      match e {
+        @processing.MergeError::RecordIdCollision(id) =>
+          raise CoreError::MergeError("record id 冲突: \{id}")
+      }
+  }
+  let buf : @buffer.Buffer = Buffer()
+  try merged.write(buf) catch {
+    e => raise CoreError::Format("ImportBatch 编码失败: \{e}")
+  }
+  buf.to_bytes()
+}
+
 ///| CoreError → 宿主可显示文本。
 pub fn CoreError::message(self : CoreError) -> String {
   match self {
@@ -126,5 +153,6 @@ pub fn CoreError::message(self : CoreError) -> String {
     Format(m) => "格式错误: \{m}"
     ImportError(m) => "导入失败: \{m}"
     ExportError(m) => "导出失败: \{m}"
+    MergeError(m) => "合并失败: \{m}"
   }
 }
