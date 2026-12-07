@@ -333,13 +333,33 @@ test "heatmap：只有 position=0 时仍产生一个桶" {
 }
 
 ///|
-test "heatmap：显式 granularity=0 报错" {
+test "heatmap：granularity=0 自动按 duration/target_buckets 选粒度" {
+  let batch = batch_of([record_at("a", 800U)])
   let config : @v3.HeatmapConfig = { ..Default::default(),
     granularity_ms: Some(0U),
     video_duration_ms: None,
     max_buckets: None,
+    target_buckets: None,
   }
-  assert_eq(heatmap_error(batch_of([]), config), "INVALID_GRANULARITY")
+  let report = heatmap_of(batch, config)
+  // ceil(800 / 400) = 2ms，桶数 = 800/2 + 1。
+  assert_eq(report.granularity_ms, 2U)
+  assert_eq(report.points.length(), 401)
+}
+
+///|
+test "heatmap：granularity=0 + target_buckets 生效" {
+  let batch = batch_of([record_at("a", 800U)])
+  let config : @v3.HeatmapConfig = { ..Default::default(),
+    granularity_ms: Some(0U),
+    video_duration_ms: None,
+    max_buckets: None,
+    target_buckets: Some(100U),
+  }
+  let report = heatmap_of(batch, config)
+  // ceil(800 / 100) = 8ms。
+  assert_eq(report.granularity_ms, 8U)
+  assert_eq(report.points.length(), 101)
 }
 
 ///|

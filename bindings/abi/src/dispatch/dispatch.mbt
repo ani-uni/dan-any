@@ -113,6 +113,23 @@ fn decode_be_u32(b : Bytes, at : Int) -> Int {
   v
 }
 
+///| 分片合并的一步 → job 帧：0=Running，1=Done+bytes，2=Failed+message。
+fn merge_step_frame(step : @processing.MergeStep) -> Bytes {
+  let buf : Buffer = Buffer()
+  match step {
+    @processing.MergeStep::Running => buf.write_byte(b'\x00')
+    @processing.MergeStep::Done(bytes) => {
+      buf.write_byte(b'\x01')
+      buf.write_bytesview(bytes[:])
+    }
+    @processing.MergeStep::Failed(message) => {
+      buf.write_byte(b'\x02')
+      buf.write_bytesview(@utf8.encode(message)[:])
+    }
+  }
+  buf.to_bytes()
+}
+
 ///| 推进一个作业：Running（空帧）→ IN_PROGRESS；Done（首字节 1 + 结果）→ 最终结果。
 fn run_job_step(handle : UInt, budget : UInt) -> @abiv1.Response {
   match active_jobs.val.get(handle) {
@@ -130,6 +147,12 @@ fn run_job_step(handle : UInt, budget : UInt) -> @abiv1.Response {
           status: STATUS_IN_PROGRESS,
           job_handle: Some(handle),
         }
+      } else if frame[0] == b'\x02' {
+        active_jobs.val.remove(handle)
+        let message = @utf8.decode_lossy(
+          Bytes::from_iter(frame[1:].to_array().iter()),
+        )
+        error_response(STATUS_CONVERT_ERROR, message)
       } else {
         active_jobs.val.remove(handle)
         {
@@ -504,13 +527,106 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
         None => error_response(STATUS_INTERNAL, "batch encode failed")
       }
     @abiv1.OP_MERGE_BATCHES => {
-      // 复用 core 唯一合并实现（api.merge_batches 内部解码各 batch 后调用 processing）。
-      let merged : Result[Bytes, @api.CoreError] = try Ok(
-        @api.merge_batches(req.merge_batch_bytes, dedupe=req.merge_dedupe),
+      if req.job_budget_units > 0U && req.merge_batch_bytes.length() > 1 {
+        // 分片合并：同一 MergeAccumulator，按输入批次让出。
+        let run_ref : Ref[@processing.MergeRun] = Ref(
+          @processing.MergeRun::new(req.merge_batch_bytes, req.merge_dedupe),
+        )
+        let handle = job_next_handle.val
+        job_next_handle.val += 1U
+        active_jobs.val[handle] = (
+          "merge",
+          fn(budget) { merge_step_frame(run_ref.val.step(budget.to_int())) },
+          fn() { run_ref.val.abort() },
+        )
+        run_job_step(handle, req.job_budget_units)
+      } else {
+        // 复用 core 唯一合并实现（api.merge_batches 内部解码各 batch 后调用 processing）。
+        let merged : Result[Bytes, @api.CoreError] = try Ok(
+          @api.merge_batches(req.merge_batch_bytes, dedupe=req.merge_dedupe),
+        ) catch {
+          e => Err(e)
+        }
+        match merged {
+          Ok(bytes) =>
+            {
+              ..@abiv1.Response::default(),
+              status: STATUS_OK,
+              batch: Some(bytes),
+            }
+          Err(e) =>
+            match e {
+              @api.CoreError::MergeError(msg) =>
+                error_response(STATUS_CONVERT_ERROR, msg)
+              @api.CoreError::Format(msg) =>
+                error_response(STATUS_BATCH_DECODE, msg)
+              @api.CoreError::Usage(msg) => error_response(STATUS_INTERNAL, msg)
+              @api.CoreError::ImportError(msg) =>
+                error_response(STATUS_INTERNAL, msg)
+              @api.CoreError::ExportError(msg) =>
+                error_response(STATUS_INTERNAL, msg)
+            }
+        }
+      }
+    }
+    @abiv1.OP_BATCH_SUMMARY => {
+      let result : Result[@batch_wire.BatchStats, @api.CoreError] = try Ok(
+        @api.batch_summary(req.batch),
       ) catch {
         e => Err(e)
       }
-      match merged {
+      match result {
+        Ok(stats) => {
+          let summary : @abiv1.BatchSummary = {
+            total_bytes: stats.total_bytes.to_uint64(),
+            records: stats.records.reinterpret_as_uint(),
+            origins: stats.origins.reinterpret_as_uint(),
+            origin_links: stats.origin_links.reinterpret_as_uint(),
+            attachments: stats.attachments.reinterpret_as_uint(),
+            weight_signals: stats.weight_signals.reinterpret_as_uint(),
+            relations: stats.relations.reinterpret_as_uint(),
+            merge_groups: stats.merge_groups.reinterpret_as_uint(),
+            has_preservation: stats.has_preservation,
+            has_dedupe_report: stats.has_dedupe_report,
+            min_position_ms: stats.min_position_ms,
+            max_position_ms: stats.max_position_ms,
+            records_without_position: stats.records_without_position.reinterpret_as_uint(),
+          }
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            batch_summary: Some(summary),
+          }
+        }
+        Err(e) =>
+          match e {
+            @api.CoreError::Format(msg) => error_response(STATUS_BATCH_DECODE, msg)
+            @api.CoreError::MergeError(msg) =>
+              error_response(STATUS_CONVERT_ERROR, msg)
+            @api.CoreError::Usage(msg) => error_response(STATUS_INTERNAL, msg)
+            @api.CoreError::ImportError(msg) =>
+              error_response(STATUS_INTERNAL, msg)
+            @api.CoreError::ExportError(msg) =>
+              error_response(STATUS_INTERNAL, msg)
+          }
+      }
+    }
+    @abiv1.OP_BATCH_PROJECT => {
+      let projection = match req.projection {
+        Some(p) => p
+        None => @abiv1.BatchProjection::default()
+      }
+      let result : Result[Bytes, @api.CoreError] = try Ok(
+        @api.project_batch(
+          req.batch,
+          projection.top_level_fields,
+          projection.record_fields,
+          projection.origin_fields,
+        ),
+      ) catch {
+        e => Err(e)
+      }
+      match result {
         Ok(bytes) =>
           {
             ..@abiv1.Response::default(),
@@ -519,10 +635,9 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           }
         Err(e) =>
           match e {
+            @api.CoreError::Format(msg) => error_response(STATUS_BATCH_DECODE, msg)
             @api.CoreError::MergeError(msg) =>
               error_response(STATUS_CONVERT_ERROR, msg)
-            @api.CoreError::Format(msg) =>
-              error_response(STATUS_BATCH_DECODE, msg)
             @api.CoreError::Usage(msg) => error_response(STATUS_INTERNAL, msg)
             @api.CoreError::ImportError(msg) =>
               error_response(STATUS_INTERNAL, msg)

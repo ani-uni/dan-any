@@ -27,7 +27,48 @@ fn parity_batch() -> @v3.ImportBatch {
 }
 
 ///|
-/// 分片会话与批量实现必须逐字节一致（任意 budget 边界都不改变报告）。
+/// auto 粒度必须让 batch / 分片 session / 流式累加器得到同一份报告。
+test "heatmap：granularity=0 自动粒度三路径一致" {
+  let batch = parity_batch()
+  let config : @v3.HeatmapConfig = { ..Default::default(), granularity_ms: Some(0U) }
+  let baseline = match compute_heatmap(batch, config) {
+    Ok(v) => v
+    Err(e) => abort("批量 heatmap 失败: \{e}")
+  }
+  // 分片 session：不同 budget 边界。
+  let run = match HeatmapRun::new(batch, config) {
+    Ok(v) => v
+    Err(e) => abort("HeatmapRun 创建失败: \{e}")
+  }
+  let mut session_report : @v3.HeatmapReport? = None
+  let mut steps = 0
+  while steps < 1000 && session_report is None {
+    steps += 1
+    match run.step(7) {
+      Ok(Some(report)) => session_report = Some(report)
+      Ok(None) => ()
+      Err(e) => abort("HeatmapRun 失败: \{e}")
+    }
+  }
+  let session_report = match session_report {
+    Some(v) => v
+    None => abort("HeatmapRun 未完成")
+  }
+  // 流式累加器：流式路径要求调用方给 duration。
+  let stream = match HeatmapStream::new(0U, baseline.video_duration_ms, 1000000U) {
+    Ok(v) => v
+    Err(e) => abort("HeatmapStream 创建失败: \{e}")
+  }
+  for record in batch.records {
+    stream.consume(record)
+  }
+  let stream_report = stream.finish()
+  assert_eq(baseline.granularity_ms, session_report.granularity_ms)
+  assert_eq(baseline.granularity_ms, stream_report.granularity_ms)
+  assert_eq(baseline, session_report)
+  assert_eq(baseline, stream_report)
+}
+
 test "插件会话：heatmap/content_stats/field_stats/daily 与批量实现逐字节一致" {
   let batch = parity_batch()
   let buf : @buffer.Buffer = Buffer()

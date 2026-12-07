@@ -26,15 +26,22 @@ detect/import/export 分别注册在 `id:detect` / `id` / transformer id 三个�
 `client.onProgress(cb)` 监听；`export` / `plugin` / `detect` / `convert` 的 `onProgress` 事件里带 `state`
 （操作、阶段、处理流程与计数）。`detect` 的 `processed/total` 是「已测试/待尝试」适配器数，
 `state.componentId` 是当前适配器；命中用适配器的 `<id>:detect`（与 core `detect_all` 同口径），
-命中后 `import` 只解析一次；detect 组件缺失时由调用方回退到试导入。可分片导出与可分片插件（analytics / detaolu
-的主要方法）传 `progressStepUnits` 时按预算让出，单次调用内也能拿到真实百分比；不传时一次调用完成。
+命中后 `import` 只解析一次；detect 组件缺失时由调用方回退到试导入。可分片导出、合并与可分片插件
+（analytics / detaolu 的主要方法）传 `onProgress` 时按 `progressStepUnits` 让出，单次调用内也能拿到
+真实百分比；`progressStepUnits` 缺省为 `"auto"`（大批次自动放大步长），不传 `onProgress` 时一次调用完成。
 
 根入口与每个子路径都导出 `ready`：JS 包没有异步初始化，它是已完成的 Promise，
 只为与 WASM 包 `@ani-uni/dan-any` 的写法一致（`await ready` 在两边都能跑）。
 
 主入口提供：`abiVersion` / `process`（底层 Request→Response 二进制）、`detect` /
-`import` / `convert`（三者异步，支持原生 `File`/`Blob`）、`export` / `validate` /
-`registerAdapterComponent` / `registerComponentModule`。
+`import` / `importBytes` / `convert`（异步，支持原生 `File`/`Blob`）、`batchSummary` /
+`projectBatch`（字节级摘要/投影，不 Decode）、`merge` / `export` / `validate` /
+`plugin` / `createStream` / `setEnv` / `progress` / `onProgress` /
+`registerAdapterComponent` / `registerComponentModule` / `registerPluginModule`。
+
+`importBytes` 返回 `ImportBatch` 字节，不在客户端解码；`batchSummary` / `projectBatch`
+在 core 里做 wire 级扫描与字节拷贝。`merge` 传 `onProgress` 时按输入批次分片，
+不传时仍是单次调用。
 
 `convert` 由 core 统一编排 `import → export`；adapter 由调用方通过
 `options.adapters` 显式注入（主入口不内置任何 adapter）。`client.detect()` /

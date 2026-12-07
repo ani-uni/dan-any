@@ -7,7 +7,7 @@
 pub struct HeatmapRun {
   batch : @v3.ImportBatch
   config : @v3.HeatmapConfig
-  granularity : UInt
+  mut granularity : UInt
   max_buckets : UInt
   records : Array[@v3.DanmakuRecord]
   filtered_out_count : UInt
@@ -28,14 +28,6 @@ pub fn HeatmapRun::new(
   batch : @v3.ImportBatch,
   config : @v3.HeatmapConfig,
 ) -> Result[HeatmapRun, String] {
-  let granularity = match positive_or_default(
-    config.granularity_ms,
-    DEFAULT_GRANULARITY_MS,
-    "INVALID_GRANULARITY",
-  ) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
   let max_buckets = match config.max_buckets {
     Some(v) => v
     None => DEFAULT_MAX_BUCKETS
@@ -51,7 +43,8 @@ pub fn HeatmapRun::new(
   Ok({
     batch,
     config,
-    granularity,
+    // 0 表示待解析：stage 0 扫完 duration 后按 granularity_ms 决定。
+    granularity: 0U,
     max_buckets,
     records,
     filtered_out_count,
@@ -106,6 +99,11 @@ pub fn HeatmapRun::step(
       None => self.max_position
     }
     self.duration = duration
+    self.granularity = resolve_granularity(
+      self.config.granularity_ms,
+      duration,
+      self.config.target_buckets.unwrap_or(DEFAULT_TARGET_BUCKETS),
+    )
     let input_count = self.batch.records.length().reinterpret_as_uint()
     if input_count == 0U {
       return Ok(Some(empty_heatmap_report(self.granularity, duration, 0U, 0U)))

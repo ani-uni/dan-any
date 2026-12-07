@@ -4,7 +4,7 @@ import { test, expect } from "vite-plus/test";
 const jsPkg = await import("../bindings/js/dist/index.js");
 const biliSub = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
 const { allPluginComponents } = await import("../bindings/js/dist/exports/plugins/all/index.js");
-const { DailyHeatmapConfigSchema, DailyHeatmapReportSchema } = await import(
+const { DailyHeatmapConfigSchema, DailyHeatmapReportSchema, HeatmapConfigSchema, HeatmapReportSchema } = await import(
   "../bindings/js/dist/gen/dan_any/v3/analytics_pb.js"
 );
 
@@ -53,4 +53,22 @@ test("daily_heatmap：注入时区后输出密集 days[]，setEnv 覆盖生效",
   );
   const report2 = jsPkg.fromBinary(DailyHeatmapReportSchema, resp2.report);
   expect(report2.timezoneId).toBe("UTC");
+});
+
+test("heatmap：granularityMs=0 按 position 范围自动选粒度", async () => {
+  const client = makeClient();
+  const reg = client.registerComponentModule(A, biliSub.component);
+  const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
+  const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
+  const configBytes = jsPkg.toBinary(
+    HeatmapConfigSchema,
+    jsPkg.create(HeatmapConfigSchema, { granularityMs: 0 }),
+  );
+  const resp = client.plugin("dan_any.plugin.analytics", "heatmap", configBytes, batchBytes);
+  expect(resp.status).toBe(0);
+  const report = jsPkg.fromBinary(HeatmapReportSchema, resp.report);
+  // position=9021ms，默认 target_buckets=400 → ceil(9021/400)=23ms。
+  expect(report.granularityMs).toBe(23);
+  expect(report.videoDurationMs).toBe(9021);
+  expect(report.points.length).toBe(393);
 });

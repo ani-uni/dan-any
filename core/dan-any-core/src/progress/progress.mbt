@@ -342,6 +342,26 @@ pub fn begin_export(component_id : String, total : Int, resumable : Bool) -> Uni
   enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "")
 }
 
+///| 多批次合并：映射/合并 → 序列化。total = 输入批次数。
+pub fn begin_merge(total : Int, resumable : Bool) -> Unit {
+  begin_run(
+    @abiv1.PROGRESS_OPERATION_MERGE,
+    "",
+    "",
+    "",
+    @abiv1.PROGRESS_UNIT_STEPS,
+    total,
+    [@abiv1.PROGRESS_PHASE_MAP, @abiv1.PROGRESS_PHASE_SERIALIZE],
+    0U,
+    resumable,
+  )
+}
+
+///| 合并进入序列化阶段（全部批次已并入累加器）。
+pub fn merge_serialize() -> Unit {
+  enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "serialize")
+}
+
 ///| 插件方法：通用计算阶段。
 pub fn begin_plugin(plugin_id : String, method_name : String, total : Int) -> Unit {
   begin_run(

@@ -130,25 +130,63 @@ pub fn merge_batches(
   batches_bytes : Array[Bytes],
   dedupe~ : Bool = false,
 ) -> Bytes raise CoreError {
+  @progress.begin_merge(batches_bytes.length(), false)
   let batches : Array[@v3.ImportBatch] = []
   for bytes in batches_bytes {
     let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch {
-      e => raise CoreError::Format("ImportBatch 解码失败: \{e}")
+      e => {
+        @progress.abort_run("merge decode failed")
+        raise CoreError::Format("ImportBatch 解码失败: \{e}")
+      }
     }
     batches.push(batch)
+    @progress.advance(1UL)
   }
+  @progress.merge_serialize()
   let (merged, _report) = try @processing.merge_import_batches(batches, dedupe=dedupe) catch {
-    e =>
+    e => {
+      @progress.abort_run("merge failed")
       match e {
         @processing.MergeError::RecordIdCollision(id) =>
           raise CoreError::MergeError("record id 冲突: \{id}")
       }
+    }
   }
   let buf : @buffer.Buffer = Buffer()
   try merged.write(buf) catch {
-    e => raise CoreError::Format("ImportBatch 编码失败: \{e}")
+    e => {
+      @progress.abort_run("merge encode failed")
+      raise CoreError::Format("ImportBatch 编码失败: \{e}")
+    }
   }
+  @progress.finish_run()
   buf.to_bytes()
+}
+
+///| 字节级 ImportBatch 摘要（不 Decode 成对象）。
+pub fn batch_summary(batch_bytes : Bytes) -> @batch_wire.BatchStats raise CoreError {
+  match @batch_wire.summarize(batch_bytes) {
+    Ok(stats) => stats
+    Err(e) => raise CoreError::Format(e)
+  }
+}
+
+///| 字节级 ImportBatch 投影：只保留指定字段号，值字节原样拷贝。
+pub fn project_batch(
+  batch_bytes : Bytes,
+  top_level_fields : Array[UInt],
+  record_fields : Array[UInt],
+  origin_fields : Array[UInt],
+) -> Bytes raise CoreError {
+  match @batch_wire.project(
+    batch_bytes,
+    top_level_fields,
+    record_fields,
+    origin_fields,
+  ) {
+    Ok(bytes) => bytes
+    Err(e) => raise CoreError::Format(e)
+  }
 }
 
 ///| CoreError → 宿主可显示文本。

@@ -15,10 +15,13 @@ message StatsFilter {
 }
 
 message HeatmapConfig {
+  // 0 = 自动粒度（按 duration / target_buckets 计算）；未设置 = 默认 1000ms。
   optional uint32 granularity_ms = 1;
   optional uint32 video_duration_ms = 2;
   optional uint32 max_buckets = 3;
   StatsFilter filter = 4;
+  // 自动粒度的目标桶数（默认 400）。
+  optional uint32 target_buckets = 5;
 }
 
 message HeatmapPoint {

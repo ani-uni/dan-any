@@ -260,23 +260,6 @@ pub fn stream_json_array(
 ///| 把每个条目重建为「前缀字段 + 单条目 + 后缀字段」的最小文档。
 ///| 适用：bili PB / danuni PB / tencent PB / iqiyi PB / xigua PB 等。
 
-///| 读取 varint，返回 (值, 结束位置)；失败返回 None。
-pub fn read_varint(bytes : Bytes, at : Int) -> (UInt, Int)? {
-  let mut v = 0U
-  let mut shift = 0
-  let mut i = at
-  while i < bytes.length() && shift < 63 {
-    let b = bytes[i]
-    v = v | (((b & 0x7F).to_uint()) << shift)
-    i += 1
-    if b < 0x80 {
-      return Some((v, i))
-    }
-    shift += 7
-  }
-  None
-}
-
 ///| 统计每个 wire-type-2 的 tag（field_number << 3 | 2）出现次数。
 fn count_length_delimited_tags(bytes : Bytes) -> Map[Byte, Int] {
   let counts : Map[Byte, Int] = Map([])
@@ -286,12 +269,12 @@ fn count_length_delimited_tags(bytes : Bytes) -> Map[Byte, Int] {
     if (tag & 0x07) != 0x02 {
       return Map([]) // 非 wire-type-2，放弃
     }
-    match read_varint(bytes, i + 1) {
+    match @wire.read_varint(bytes, i + 1) {
       Some((len, after)) => {
-        let n = len.reinterpret_as_int()
-        if n < 0 || after + n > bytes.length() {
+        if len > (bytes.length() - after).to_uint64() {
           return Map([])
         }
+        let n = len.to_int()
         let c = counts.get(tag).unwrap_or(0)
         counts[tag] = c + 1
         i = after + n
@@ -331,13 +314,13 @@ pub fn stream_pb_records(
   let mut i = 0
   while i < input.length() {
     let tag = input[i]
-    match read_varint(input, i + 1) {
+    match @wire.read_varint(input, i + 1) {
       Some((len, after)) => {
-        let n = len.reinterpret_as_int()
-        let end = after + n
-        if end > input.length() {
+        if len > (input.length() - after).to_uint64() {
           return Err("protobuf 条目越界")
         }
+        let n = len.to_int()
+        let end = after + n
         if tag == best_tag {
           entries.push((i, end))
         }

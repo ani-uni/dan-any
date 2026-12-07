@@ -40,126 +40,162 @@ fn digest_key(d : @v3.Digest?) -> String {
   }
 }
 
-///| 合并任意多个 ImportBatch。见文件头语义说明。
-pub fn merge_import_batches(
-  batches : Array[@v3.ImportBatch],
-  dedupe~ : Bool = false,
-) -> (@v3.ImportBatch, MergeReport) raise MergeError {
-  let records_out : Array[@v3.DanmakuRecord] = []
-  let seen_digest : Map[String, String] = Map([])
-  let origins_all : Array[@v3.OriginRecord] = []
-  let link_map : Map[String, Array[@v3.OriginAttachment]] = Map([])
-  let link_order : Array[String] = []
-  let attachments_out : Array[@v3.BlobAttachment] = []
-  let attach_seen : Map[String, Bool] = Map([])
-  let losses_out : Array[@v3.FieldLoss] = []
-  let loss_seen : Map[String, Bool] = Map([])
-  let notes_out : Array[String] = []
-  let relations_out : Array[@v3.DanmakuRelation] = []
-  let weights_out : Array[@v3.WeightSignal] = []
-  let groups_out : Array[@v3.MergeGroup] = []
-  let mut input_records = 0
-  let mut duplicate_records_dropped = 0
-  let mut attachments_deduped = 0
-  let mut origin_links_merged = 0
-  let mut relations_added = 0
+///| 合并累加器：唯一实现。同步合并与分片 job 都走这里，保证输出一致。
+struct MergeAccumulator {
+  records_out : Array[@v3.DanmakuRecord]
+  seen_digest : Map[String, String]
+  origins_all : Array[@v3.OriginRecord]
+  link_map : Map[String, Array[@v3.OriginAttachment]]
+  link_order : Array[String]
+  attachments_out : Array[@v3.BlobAttachment]
+  attach_seen : Map[String, Bool]
+  losses_out : Array[@v3.FieldLoss]
+  loss_seen : Map[String, Bool]
+  notes_out : Array[String]
+  relations_out : Array[@v3.DanmakuRelation]
+  weights_out : Array[@v3.WeightSignal]
+  groups_out : Array[@v3.MergeGroup]
+  mut input_batches : Int
+  mut input_records : Int
+  mut duplicate_records_dropped : Int
+  mut attachments_deduped : Int
+  mut origin_links_merged : Int
+  mut relations_added : Int
+}
 
-  for batch in batches {
-    // ---- records：顺序拼接 + id→digest 对撞检测 ----
-    for r in batch.records {
-      input_records += 1
-      let key = digest_key(r.content_digest)
-      match seen_digest.get(r.id) {
-        Some(prev) =>
-          if prev != key {
-            // same id 但 digest 不同（含 None vs Some）视为冲突，不在此处静默丢弃。
-            raise MergeError::RecordIdCollision(r.id)
-          } else {
-            // 仅统计 same id + same digest 的合并；内容去重统计见 dedupe_report。
-            duplicate_records_dropped += 1
-          }
-        None => {
-          seen_digest[r.id] = key
-          records_out.push(r)
-        }
-      }
-    }
-    // ---- origins：先全量收集，末尾按 id 分组合并 ----
-    for o in batch.origins {
-      origins_all.push(o)
-    }
-    // ---- origin_links：按 (record_id, origin_id) 去重 ----
-    for l in batch.origin_links {
-      let arr = match link_map.get(l.record_id) {
-        Some(a) => a
-        None => {
-          let a : Array[@v3.OriginAttachment] = []
-          link_map[l.record_id] = a
-          link_order.push(l.record_id)
-          a
-        }
-      }
-      for att in l.origins {
-        let mut found = false
-        for x in arr {
-          if x.origin_id == att.origin_id {
-            found = true
-            break
-          }
-        }
-        if found {
-          origin_links_merged += 1
+///|
+fn MergeAccumulator::new() -> MergeAccumulator {
+  {
+    records_out: [],
+    seen_digest: Map([]),
+    origins_all: [],
+    link_map: Map([]),
+    link_order: [],
+    attachments_out: [],
+    attach_seen: Map([]),
+    losses_out: [],
+    loss_seen: Map([]),
+    notes_out: [],
+    relations_out: [],
+    weights_out: [],
+    groups_out: [],
+    input_batches: 0,
+    input_records: 0,
+    duplicate_records_dropped: 0,
+    attachments_deduped: 0,
+    origin_links_merged: 0,
+    relations_added: 0,
+  }
+}
+
+///| 并入一个批次（顺序敏感：必须在 finish 前按输入顺序调用）。
+fn MergeAccumulator::add_batch(
+  self : MergeAccumulator,
+  batch : @v3.ImportBatch,
+) -> Unit raise MergeError {
+  self.input_batches += 1
+  // ---- records：顺序拼接 + id→digest 对撞检测 ----
+  for r in batch.records {
+    self.input_records += 1
+    let key = digest_key(r.content_digest)
+    match self.seen_digest.get(r.id) {
+      Some(prev) =>
+        if prev != key {
+          // same id 但 digest 不同（含 None vs Some）视为冲突，不在此处静默丢弃。
+          raise MergeError::RecordIdCollision(r.id)
         } else {
-          arr.push(att)
+          // 仅统计 same id + same digest 的合并；内容去重统计见 dedupe_report。
+          self.duplicate_records_dropped += 1
         }
+      None => {
+        self.seen_digest[r.id] = key
+        self.records_out.push(r)
       }
-    }
-    // ---- attachments：按 sha256 去重 ----
-    for a in batch.attachments {
-      let key = @crypto.bytes_to_hex_string(a.sha256)
-      if attach_seen.contains(key) {
-        attachments_deduped += 1
-      } else {
-        attach_seen[key] = true
-        attachments_out.push(a)
-      }
-    }
-    // ---- preservation：field_losses 拼接去重、note 去重合并 ----
-    match batch.preservation {
-      Some(p) => {
-        for fl in p.field_losses {
-          let k = fl.field_path + "||" + fl.reason
-          if !loss_seen.contains(k) {
-            loss_seen[k] = true
-            losses_out.push(fl)
-          }
-        }
-        match p.note {
-          Some(n) => if !n.is_empty() && !notes_out.contains(n) { notes_out.push(n) }
-          None => ()
-        }
-      }
-      None => ()
-    }
-    // ---- relations：add_relation 去重（(source,target,kind)） ----
-    for rel in batch.relations {
-      if add_relation(relations_out, rel) {
-        relations_added += 1
-      }
-    }
-    // ---- weights / merge_groups：拼接 ----
-    for w in batch.weight_signals {
-      weights_out.push(w)
-    }
-    for g in batch.merge_groups {
-      groups_out.push(g)
     }
   }
+  // ---- origins：先全量收集，末尾按 id 分组合并 ----
+  for o in batch.origins {
+    self.origins_all.push(o)
+  }
+  // ---- origin_links：按 (record_id, origin_id) 去重 ----
+  for l in batch.origin_links {
+    let arr = match self.link_map.get(l.record_id) {
+      Some(a) => a
+      None => {
+        let a : Array[@v3.OriginAttachment] = []
+        self.link_map[l.record_id] = a
+        self.link_order.push(l.record_id)
+        a
+      }
+    }
+    for att in l.origins {
+      let mut found = false
+      for x in arr {
+        if x.origin_id == att.origin_id {
+          found = true
+          break
+        }
+      }
+      if found {
+        self.origin_links_merged += 1
+      } else {
+        arr.push(att)
+      }
+    }
+  }
+  // ---- attachments：按 sha256 去重 ----
+  for a in batch.attachments {
+    let key = @crypto.bytes_to_hex_string(a.sha256)
+    if self.attach_seen.contains(key) {
+      self.attachments_deduped += 1
+    } else {
+      self.attach_seen[key] = true
+      self.attachments_out.push(a)
+    }
+  }
+  // ---- preservation：field_losses 拼接去重、note 去重合并 ----
+  match batch.preservation {
+    Some(p) => {
+      for fl in p.field_losses {
+        let k = fl.field_path + "||" + fl.reason
+        if !self.loss_seen.contains(k) {
+          self.loss_seen[k] = true
+          self.losses_out.push(fl)
+        }
+      }
+      match p.note {
+        Some(n) => if !n.is_empty() && !self.notes_out.contains(n) {
+          self.notes_out.push(n)
+        }
+        None => ()
+      }
+    }
+    None => ()
+  }
+  // ---- relations：add_relation 去重（(source,target,kind)） ----
+  for rel in batch.relations {
+    if add_relation(self.relations_out, rel) {
+      self.relations_added += 1
+    }
+  }
+  // ---- weights / merge_groups：拼接 ----
+  for w in batch.weight_signals {
+    self.weights_out.push(w)
+  }
+  for g in batch.merge_groups {
+    self.groups_out.push(g)
+  }
+}
 
+///| 收尾：origins 分组、重建 links、preservation 汇总、可选 dedupe、编码前结构。
+fn MergeAccumulator::finish(
+  self : MergeAccumulator,
+  dedupe : Bool,
+) -> (@v3.ImportBatch, MergeReport) {
   // ---- origins 按 id 分组：单条保留原样，多条调 merge_origin_group ----
   let origin_groups : Map[String, Array[@v3.OriginRecord]] = Map([])
   let origin_order : Array[String] = []
-  for o in origins_all {
+  for o in self.origins_all {
     match origin_groups.get(o.id) {
       Some(arr) => arr.push(o)
       None => {
@@ -182,8 +218,8 @@ pub fn merge_import_batches(
 
   // ---- 重建 origin_links（首次出现顺序） ----
   let origin_links_out : Array[@v3.OriginLink] = []
-  for rid in link_order {
-    match link_map.get(rid) {
+  for rid in self.link_order {
+    match self.link_map.get(rid) {
       Some(arr) => if arr.length() > 0 {
         origin_links_out.push({ record_id: rid, origins: arr })
       }
@@ -192,22 +228,27 @@ pub fn merge_import_batches(
   }
 
   // ---- preservation 汇总 ----
-  let note = if notes_out.length() > 0 { Some(notes_out.join("; ")) } else { None }
-  let preservation : @v3.PreservationReport? = if losses_out.length() > 0 || notes_out.length() > 0 {
-    Some({ field_losses: losses_out, note })
+  let note = if self.notes_out.length() > 0 {
+    Some(self.notes_out.join("; "))
+  } else {
+    None
+  }
+  let preservation : @v3.PreservationReport? = if self.losses_out.length() > 0 ||
+    self.notes_out.length() > 0 {
+    Some({ field_losses: self.losses_out, note })
   } else {
     None
   }
 
   let merged : @v3.ImportBatch = {
-    records: records_out,
+    records: self.records_out,
     origins: origins_out,
     origin_links: origin_links_out,
-    attachments: attachments_out,
+    attachments: self.attachments_out,
     preservation,
-    weight_signals: weights_out,
-    relations: relations_out,
-    merge_groups: groups_out,
+    weight_signals: self.weights_out,
+    relations: self.relations_out,
+    merge_groups: self.groups_out,
     dedupe_report: None,
   }
 
@@ -220,16 +261,28 @@ pub fn merge_import_batches(
   }
 
   let report : MergeReport = {
-    input_batches: batches.length(),
-    input_records,
+    input_batches: self.input_batches,
+    input_records: self.input_records,
     output_records: out.records.length(),
-    duplicate_records_dropped,
+    duplicate_records_dropped: self.duplicate_records_dropped,
     origins_merged,
-    origin_links_merged,
-    attachments_deduped,
-    field_losses: losses_out.length(),
-    relations_added,
+    origin_links_merged: self.origin_links_merged,
+    attachments_deduped: self.attachments_deduped,
+    field_losses: self.losses_out.length(),
+    relations_added: self.relations_added,
     dedupe_applied,
   }
   (out, report)
+}
+
+///| 合并任意多个 ImportBatch。见文件头语义说明。
+pub fn merge_import_batches(
+  batches : Array[@v3.ImportBatch],
+  dedupe~ : Bool = false,
+) -> (@v3.ImportBatch, MergeReport) raise MergeError {
+  let acc = MergeAccumulator::new()
+  for batch in batches {
+    acc.add_batch(batch)
+  }
+  acc.finish(dedupe)
 }

@@ -490,3 +490,27 @@ test "模式③ 默认不导入去重：重复记录原样保留；显式 dedupe
   assert_eq(deduped.records.length(), 1)
   assert_eq(stats.content_key_removed, 1)
 }
+
+///|
+test "detect: 文件名提示把同名候选排前" {
+  let reg = @adapter_api.Registry::new()
+  reg.register(TestAdapter::new("dan_any.adapter.aaa-json", "aaa", "json", "MAGIC:JSON"))
+  reg.register(TestAdapter::new("dan_any.adapter.zzz-json", "zzz", "json", "MAGIC:JSON"))
+  let bytes = @utf8.encode("MAGIC:JSON {}")
+  let options : @parserproto.DetectOptions = {
+    source_hint: Some({
+      filename: Some("zzz.json"),
+      url: None,
+      content_type: None,
+      content_encoding: None,
+    }),
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let result = detect_all(bytes, reg, options)
+  assert_eq(result.candidates.length(), 2)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.zzz-json")
+  assert_eq(result.candidates[1].adapter_id, "dan_any.adapter.aaa-json")
+}

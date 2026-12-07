@@ -91,10 +91,21 @@ pub fn resolve_codec(
   sniff_codec(bytes)
 }
 
-///| 候选排序：置信度降序，同分按 adapter_id 字典序（确定性）
-fn sort_candidates(candidates : Array[@parserproto.FormatCandidate]) -> Unit {
+///| 候选排序：hint 匹配分降序，再置信度降序，同分按 adapter_id 字典序（确定性）。
+fn sort_candidates(
+  candidates : Array[@parserproto.FormatCandidate],
+  ranks : Map[String, Int],
+) -> Unit {
   candidates.sort_by(
     fn(a, b) {
+      let ra = ranks.get(a.adapter_id).unwrap_or(0)
+      let rb = ranks.get(b.adapter_id).unwrap_or(0)
+      if ra > rb {
+        return -1
+      }
+      if ra < rb {
+        return 1
+      }
       if a.confidence > b.confidence {
         return -1
       }
@@ -113,14 +124,9 @@ fn sort_candidates(candidates : Array[@parserproto.FormatCandidate]) -> Unit {
 }
 
 
-///| 文件名/URL/content_type 提示 → 候选 adapter id（按顺序）。
-///| 支持三类提示：adapter id/slug/format 子串、扩展名（.xml/.json/.pb/.sqlite）、
-///| content_type（application/json 等）。只做收窄，不作最终判定。
-pub fn adapters_from_hint(
-  hint : @parserproto.SourceHint?,
-  registry : @adapter_api.Registry,
-) -> Array[String] {
-  let name = match hint {
+///| 文件名/URL/content_type 提示 → 候选排序的依据文本（统一小写）。
+fn hint_text(hint : @parserproto.SourceHint?) -> String {
+  match hint {
     Some(h) => {
       let f = match h.filename {
         Some(f) => f.to_lower()
@@ -138,9 +144,10 @@ pub fn adapters_from_hint(
     }
     None => ""
   }
-  if name.trim() == "" {
-    return []
-  }
+}
+
+///| 文本提示 → 载体集合（扩展名 / MIME 形态）。
+fn hint_carriers(name : String) -> Array[String] {
   let extension_carriers : Array[String] = []
   // 同时识别扩展名（.xml/.json）与 MIME 形态（application/xml、text/json、
   // application/x-sqlite3 等），否则浏览器 File.type 永远无法用于收窄。
@@ -168,18 +175,86 @@ pub fn adapters_from_hint(
       extension_carriers.push(carrier)
     }
   }
-  let out : Array[String] = []
-  for info in registry.list() {
-    let id = info.id.to_lower()
-    let format = info.format_string().to_lower()
-    let slug = if id.has_prefix("dan_any.adapter.") { id[16:].to_owned() } else { id }
-    let by_name = name.contains(id) || name.contains(slug) || name.contains(format)
-    let by_ext = extension_carriers.length() > 0 && extension_carriers.contains(info.carrier)
-    if by_name || by_ext {
-      out.push(info.id)
+  extension_carriers
+}
+
+///| 单个 adapter 的提示匹配分：完整 slug/format > 平台名 > 载体扩展名。
+fn hint_score(name : String, carriers : Array[String], info : @adapter_api.AdapterInfo) -> Int {
+  let id = info.id.to_lower()
+  let slug = if id.has_prefix("dan_any.adapter.") { id[16:].to_owned() } else { id }
+  let format = info.format_string().to_lower()
+  let platform = info.platform.to_lower()
+  let mut score = 0
+  if !name.trim().is_empty() {
+    if !slug.is_empty() && name.contains(slug) {
+      score = 8
+    } else if name.contains(id) {
+      score = 7
+    } else if !format.is_empty() && name.contains(format) {
+      score = 6
+    } else if !platform.is_empty() && name.contains(platform) {
+      score = 4
     }
   }
-  out
+  if carriers.length() > 0 && carriers.contains(info.carrier) {
+    score = if score > 0 { score + 2 } else { 2 }
+  }
+  score
+}
+
+///| 提示 → adapter 排名表（仅包含命中项）。
+fn hint_ranks(
+  hint : @parserproto.SourceHint?,
+  registry : @adapter_api.Registry,
+) -> Map[String, Int] {
+  let name = hint_text(hint)
+  let carriers = hint_carriers(name)
+  let ranks : Map[String, Int] = Map([])
+  for info in registry.list() {
+    let score = hint_score(name, carriers, info)
+    if score > 0 {
+      ranks[info.id] = score
+    }
+  }
+  ranks
+}
+
+///| 文件名/URL/content_type 提示 → 候选 adapter id（按匹配分降序）。
+///| 只做收窄与排序，不作最终判定。
+pub fn adapters_from_hint(
+  hint : @parserproto.SourceHint?,
+  registry : @adapter_api.Registry,
+) -> Array[String] {
+  let name = hint_text(hint)
+  if name.trim() == "" {
+    return []
+  }
+  let carriers = hint_carriers(name)
+  let entries : Array[(String, Int, Int)] = []
+  let mut index = 0
+  for info in registry.list() {
+    let score = hint_score(name, carriers, info)
+    if score > 0 {
+      entries.push((info.id, score, index))
+    }
+    index += 1
+  }
+  entries.sort_by(fn(a, b) {
+    if a.1 > b.1 {
+      return -1
+    }
+    if a.1 < b.1 {
+      return 1
+    }
+    if a.2 < b.2 {
+      return -1
+    }
+    if a.2 > b.2 {
+      return 1
+    }
+    0
+  })
+  entries.map(fn(e) { e.0 })
 }
 
 ///| 文件头魔数/文本签名 → 允许的 carrier 集合（空表示不作收窄）。
@@ -298,6 +373,7 @@ fn detect_candidates(
     None => false
   }
   let hinted = adapters_from_hint(options.source_hint, registry)
+  let ranks = hint_ranks(options.source_hint, registry)
   // 提示未命中任何 adapter（如未知扩展名 data.dat、或仅 content_type 而无文件名）时
   // 不收窄：否则 has_hint=true 且 hinted=[] 会让候选恒空，调用方无从降级。
   // 由 magic_carriers 与 adapter.detect 兜底做真实判定。
@@ -354,7 +430,7 @@ fn detect_candidates(
   @progress.finish_run_exact()
   @progress.report_progress("detect", tested, total)
   if sorted {
-    sort_candidates(candidates)
+    sort_candidates(candidates, ranks)
   }
   {
     candidates,

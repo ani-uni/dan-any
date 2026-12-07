@@ -36,6 +36,8 @@ enum Op {
   OP_IMPORT_PULL = 26;   // 拉取输出：import_handle + import_max_bytes → import_output
   OP_IMPORT_CLOSE = 27;  // 释放会话
   OP_MERGE_BATCHES = 28; // 合并多个 ImportBatch（core/batch_merge 唯一实现）
+  OP_BATCH_SUMMARY = 29; // 字节级 ImportBatch 摘要（不 Decode 成对象）
+  OP_BATCH_PROJECT = 30; // 字节级 ImportBatch 字段投影（按原始 wire 块拷贝）
 }
 
 // 导入输出模式。
@@ -118,6 +120,32 @@ message EnvEntry {
   bytes value = 2;
 }
 
+// 字节级 ImportBatch 摘要（OP_BATCH_SUMMARY）。
+// 只做 wire 扫描，不解码成对象；min/max position 取自 records.data.time.position_ms。
+message BatchSummary {
+  uint64 total_bytes = 1;
+  uint32 records = 2;
+  uint32 origins = 3;
+  uint32 origin_links = 4;
+  uint32 attachments = 5;
+  uint32 weight_signals = 6;
+  uint32 relations = 7;
+  uint32 merge_groups = 8;
+  bool has_preservation = 9;
+  bool has_dedupe_report = 10;
+  optional uint32 min_position_ms = 11;
+  optional uint32 max_position_ms = 12;
+  uint32 records_without_position = 13;
+}
+
+// 字节级投影（OP_BATCH_PROJECT）。
+// 每个 mask 为空 = 该层全部保留（含未知字段）；非空只保留列出的字段号。
+message BatchProjection {
+  repeated uint32 top_level_fields = 1; // ImportBatch 顶层字段号 1..9
+  repeated uint32 record_fields = 2;    // DanmakuRecord 顶层字段号
+  repeated uint32 origin_fields = 3;    // OriginRecord 顶层字段号
+}
+
 // 请求
 message Request {
   Op op = 1;
@@ -148,6 +176,7 @@ message Request {
   uint32 import_max_bytes = 26;
   repeated bytes merge_batch_bytes = 27; // 每个元素是一条编码后的 ImportBatch
   bool merge_dedupe = 28;                // true 时合并后执行 import_dedupe
+  BatchProjection projection = 29;       // OP_BATCH_PROJECT：字段投影
 }
 
 // 响应
@@ -175,4 +204,5 @@ message Response {
   optional uint32 import_record_count = 17;   // OP_IMPORT_FINISH：记录数
   optional bool import_done = 18;             // OP_IMPORT_FINISH/STEP：是否已完成
   optional uint32 import_output_length = 19;  // 结果总字节数（便于宿主预分配）
+  BatchSummary batch_summary = 20;            // OP_BATCH_SUMMARY
 }

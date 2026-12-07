@@ -22,13 +22,20 @@ pub fn HeatmapStream::new(
   duration : UInt,
   max_buckets : UInt,
   filter~ : @v3.StatsFilter = Default::default(),
+  target_buckets~ : UInt = DEFAULT_TARGET_BUCKETS,
 ) -> Result[Self, String] {
-  let n64 = duration.to_uint64() / granularity.to_uint64() + 1UL
+  // 0 = 自动粒度：按调用方提供的 duration 选桶数（流式路径无法预扫描 max_position）。
+  let resolved = if granularity == 0U {
+    resolve_granularity(Some(0U), duration, target_buckets)
+  } else {
+    granularity
+  }
+  let n64 = duration.to_uint64() / resolved.to_uint64() + 1UL
   if n64 > max_buckets.to_uint64() {
     return Err("TOO_MANY_BUCKETS")
   }
   let n = n64.to_int()
-  Ok({ granularity, duration, max_buckets, buckets: Array::make(n, 0U), input_count: 0U, counted: 0U, missing_time: 0U, out_of_range: 0U, max_position: 0U, filter, filtered_out: 0U })
+  Ok({ granularity: resolved, duration, max_buckets, buckets: Array::make(n, 0U), input_count: 0U, counted: 0U, missing_time: 0U, out_of_range: 0U, max_position: 0U, filter, filtered_out: 0U })
 }
 
 pub fn HeatmapStream::consume(self : HeatmapStream, record : @v3.DanmakuRecord) -> Unit {

@@ -24,9 +24,10 @@ API：
 
 | 配置字段 | 缺省 | 含义 |
 |---|---|---|
-| `granularity_ms` | 1000 | 桶宽（毫秒）；显式 0 返回 `INVALID_GRANULARITY` |
+| `granularity_ms` | 1000 | 桶宽（毫秒）；显式 0 = 自动：`ceil(video_duration_ms / target_buckets)` |
 | `video_duration_ms` | 有效 position 的最大值 | 时间轴上界；显式 0 返回 `INVALID_VIDEO_DURATION`；小于某条 position 时该条跳过 |
 | `max_buckets` | 1000000 | 桶数上限；超过返回 `TOO_MANY_BUCKETS` |
+| `target_buckets` | 400 | 自动粒度的目标桶数（仅 `granularity_ms=0` 时生效） |
 
 桶数固定为 `floor(video_duration_ms / granularity_ms) + 1`，因此时长整除粒度时末尾会多一个空桶。空批次返回空 `points`；只有 `position_ms=0` 的记录时返回 1 个桶。`data` 或 `data.time` 缺失的记录跳过并计入 `skipped_missing_time_count`。
 

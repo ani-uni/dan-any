@@ -17,6 +17,7 @@ enum ProgressOperation {
   PROGRESS_OPERATION_VALIDATE = 6;
   PROGRESS_OPERATION_DETECT = 7;
   PROGRESS_OPERATION_PARSE = 8;    // 核心解析器单独使用
+  PROGRESS_OPERATION_MERGE = 9;    // 多 ImportBatch 合并（OP_MERGE_BATCHES）
 }
 
 // 当前处于哪一步。阶段由生产者按操作流程推进，phase_plan 给出这次运行会经过的顺序。

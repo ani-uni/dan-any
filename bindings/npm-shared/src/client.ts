@@ -11,6 +11,7 @@ import {
   ImportConfigSchema,
   ImportOutput,
   ImportAttachment,
+  BatchProjectionSchema,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -53,6 +54,7 @@ import type {
   ComponentModule,
   EnvEntryInit,
   EnvOptionsInit,
+  ProgressStepUnits,
 } from "./types.js";
 import { normalizeInput } from "./io.js";
 
@@ -229,23 +231,35 @@ export function createDanAnyClient(
     lastProgress = state;
     for (const listener of progressListeners) listener(state);
   };
-  /** ABI 作业循环（export/plugin 共用）：COMPONENT_CALL+jobBudgetUnits → IN_PROGRESS → JOB_STEP，异常时 ABORT。 */
-  const runAbiJob = (
-    componentId: string,
-    abiPayload: Uint8Array,
-    budget: number,
+  /** 分片预算：数字固定；auto/缺省按总量放大（records 与 batches 两种口径）。 */
+  const resolveBudget = (
+    requested: ProgressStepUnits | undefined,
+    total: number,
+    kind: "records" | "batches",
+  ): number => {
+    if (typeof requested === "number") return Math.max(1, Math.trunc(requested));
+    if (kind === "batches") return Math.max(1, Math.ceil(total / 200));
+    return total > 20000 ? Math.max(100, Math.ceil(total / 200)) : 100;
+  };
+
+  /** 通用 ABI 作业循环：首请求已带 jobBudgetUnits；IN_PROGRESS → JOB_STEP，异常时 ABORT。 */
+  const runJobLoop = (
+    initialRequest: Uint8Array,
+    requestedBudget: ProgressStepUnits | undefined,
     emit: () => void,
-  ): Uint8Array => {
-    let resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-      wantProgress: true,
-      op: Op.COMPONENT_CALL,
-      componentId,
-      componentPayload: abiPayload,
-      jobBudgetUnits: budget,
-    }))), observe);
+    kind: "records" | "batches" = "records",
+  ) => {
+    let resp = statusOf(transport.process(initialRequest), observe);
+    let budget = typeof requestedBudget === "number"
+      ? Math.max(1, Math.trunc(requestedBudget))
+      : 100;
     try {
       while (resp.status === 2) {
         emit();
+        if (typeof requestedBudget !== "number") {
+          const total = Number(resp.progressState?.total ?? 0n);
+          if (total > 0) budget = resolveBudget("auto", total, kind);
+        }
         resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
           wantProgress: true,
           op: Op.JOB_STEP,
@@ -266,7 +280,129 @@ export function createDanAnyClient(
       }
       throw error;
     }
+    return resp;
+  };
+
+  /** export/plugin 的组件作业：COMPONENT_CALL + jobBudgetUnits → JOB_STEP。 */
+  const runAbiJob = (
+    componentId: string,
+    abiPayload: Uint8Array,
+    budget: ProgressStepUnits | undefined,
+    emit: () => void,
+  ): Uint8Array => {
+    const initialBudget = typeof budget === "number" ? Math.max(1, Math.trunc(budget)) : 100;
+    const resp = runJobLoop(toBinary(RequestSchema, create(RequestSchema, {
+      wantProgress: true,
+      op: Op.COMPONENT_CALL,
+      componentId,
+      componentPayload: abiPayload,
+      jobBudgetUnits: initialBudget,
+    })), budget, emit, "records");
     return resp.componentResult ?? new Uint8Array(0);
+  };
+
+  /** 统一导入会话：OPEN → PUSH* → FINISH → PULL* → CLOSE，返回 ImportBatch 字节（不解码）。 */
+  const runImportSession = async (
+    input: BinaryInput,
+    adapterId: string,
+    options?: ImportOptionsInit,
+  ): Promise<Uint8Array> => {
+    bridgedProgress = undefined;
+    // 统一 Import Session（BATCH）：分块 push → finish → 分块 pull → 完整 ImportBatch。
+    // 与旧帧流路径不同：origins/权重/preservation 等元数据全部保留，且不默认去重。
+    const { bytes, filename } = await normalizeInput(input);
+    const total = options?.totalBytes ?? bytes.length;
+    // record ID 种子：显式 seed 优先；未提供（import_seed==0）则由 core 在 finish 时
+    // 按输入字节 SHA-256 派生。TS 侧不做哈希，避免依赖 WebCrypto。
+    const seed = options?.seed ?? 0n;
+    const regs = options?.adapters && options.adapters.length > 0
+      ? options.adapters
+      : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
+    const registrations = regs.map(buildRegistration);
+    const createdAtMs = options?.createdAtMs ?? 0n;
+    const common = {
+      wantProgress: true,
+      adapterRegistrations: registrations,
+      createdAtMs,
+    };
+    const attachment = options?.attachment === "original"
+      ? ImportAttachment.ORIGINAL
+      : options?.attachment === "normalized"
+        ? ImportAttachment.NORMALIZED
+        : ImportAttachment.NONE;
+    const opened = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+      ...common,
+      op: Op.IMPORT_OPEN,
+      importConfig: create(ImportConfigSchema, {
+        adapterId,
+        sourceFilename: filename,
+        codec: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
+        jobIndex: options?.jobIndex ?? 0,
+        totalBytes: BigInt(Math.trunc(total)),
+        output: ImportOutput.BATCH,
+        attachment,
+        dedupe: options?.dedupe ?? false,
+        importSeed: seed,
+      }),
+    }))), observe);
+    const handle = opened.importHandle!;
+    try {
+      const chunkSize = Math.max(1, options?.chunkSize ?? 64 * 1024);
+      let read = 0;
+      for (let off = 0; off < bytes.length; off += chunkSize) {
+        const chunk = bytes.subarray(off, Math.min(off + chunkSize, bytes.length));
+        statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+          ...common,
+          op: Op.IMPORT_PUSH,
+          importHandle: handle,
+          importChunk: chunk,
+        }))), observe);
+        read = off + chunk.length;
+        options?.onProgress?.({
+          readBytes: read,
+          totalBytes: total,
+          ratio: total > 0 ? read / total : undefined,
+          state: lastProgress,
+        });
+      }
+      const finished = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+        ...common,
+        op: Op.IMPORT_FINISH,
+        importHandle: handle,
+      }))), observe);
+      const importMod = importModules.get(adapterId);
+      const importSnapshot = importMod?.progress_snapshot?.();
+      if (importSnapshot && importSnapshot.length > 0) {
+        const snap = fromBinary(ProgressStateSchema, importSnapshot);
+        bridgedProgress = snap;
+        observe({ progressState: snap }, adapterId);
+      }
+      const parts: Uint8Array[] = [];
+      let done = finished.importDone ?? false;
+      while (!done) {
+        const pulled = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+          wantProgress: true,
+          op: Op.IMPORT_PULL,
+          importHandle: handle,
+          importMaxBytes: 0,
+        }))), observe);
+        if (pulled.importOutput && pulled.importOutput.length > 0) {
+          parts.push(pulled.importOutput);
+        }
+        done = pulled.importDone ?? false;
+        if (!pulled.importOutput || pulled.importOutput.length === 0) break;
+      }
+      return concatBytes(parts);
+    } finally {
+      try {
+        transport.process(toBinary(RequestSchema, create(RequestSchema, {
+          op: Op.IMPORT_CLOSE,
+          importHandle: handle,
+        })));
+      } catch {
+        // 清理失败不覆盖原始错误。
+      }
+    }
   };
 
   const client: DanAnyClient = {
@@ -299,7 +435,39 @@ export function createDanAnyClient(
       // 命中后由调用方的 import 解析一次。只有 detect 组件缺失时才由本层
       // （适配器的上层调用方）回退到流式试导入；适配器自身不做这种伪装。
       const { bytes, filename } = await normalizeInput(input);
-      const regs = (options?.adapters ?? []).map(buildRegistration);
+      let regs = (options?.adapters ?? []).map(buildRegistration);
+      // 用 filename/URL/contentType 给候选排序：更具体的 adapter 先试，减少大文件试错。
+      // 无提示或全部同分时保持宿主传入顺序。
+      const sourceText = `${filename ?? ""} ${options?.filename ?? ""} ${options?.url ?? ""} ${options?.contentType ?? ""}`.toLowerCase();
+      if (sourceText.trim() !== "") {
+        const hintScore = (reg: AdapterRegistrationInit): number => {
+          const id = reg.id.toLowerCase();
+          const slug = id.startsWith("dan_any.adapter.") ? id.slice(16) : id;
+          const platform = (reg.platform ?? "").toLowerCase();
+          const carrier = (reg.carrier ?? "").toLowerCase();
+          let value = 0;
+          if (slug && sourceText.includes(slug)) {
+            value = 8;
+          } else if (sourceText.includes(id)) {
+            value = 7;
+          } else if (platform && sourceText.includes(platform)) {
+            value = 4;
+          }
+          if (
+            carrier &&
+            (sourceText.includes(`.${carrier}`) ||
+              sourceText.includes(`/${carrier}`) ||
+              sourceText.includes(`;${carrier}`))
+          ) {
+            value = value > 0 ? value + 2 : 2;
+          }
+          return value;
+        };
+        regs = regs
+          .map((reg, index) => ({ reg, index, value: hintScore(reg) }))
+          .sort((a, b) => b.value - a.value || a.index - b.index)
+          .map((entry) => entry.reg);
+      }
       const total = regs.length;
       const candidates: DetectResult["candidates"] = [];
       let detectRevision = 0n;
@@ -402,116 +570,94 @@ export function createDanAnyClient(
       return { candidates, codec: options?.codecHint ?? "none", originalSize: bytes.length, normalizedSize: bytes.length, error: undefined } as DetectResult;
     },
     async import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
-      bridgedProgress = undefined;
-      // 统一 Import Session（BATCH）：分块 push → finish → 分块 pull → 完整 ImportBatch。
-      // 与旧帧流路径不同：origins/权重/preservation 等元数据全部保留，且不默认去重。
-      const { bytes, filename } = await normalizeInput(input);
-      const total = options?.totalBytes ?? bytes.length;
-      // record ID 种子：显式 seed 优先；未提供（import_seed==0）则由 core 在 finish 时
-      // 按输入字节 SHA-256 派生。TS 侧不做哈希，避免依赖 WebCrypto。
-      const seed = options?.seed ?? 0n;
-      const regs = options?.adapters && options.adapters.length > 0
-        ? options.adapters
-        : [{ id: adapterId, platform: "unknown", carrier: "unknown", canImport: true }];
-      const registrations = regs.map(buildRegistration);
-      const createdAtMs = options?.createdAtMs ?? 0n;
-      const common = {
+      return fromBinary(ImportBatchSchema, await runImportSession(input, adapterId, options));
+    },
+    async importBytes(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
+      return runImportSession(input, adapterId, options);
+    },
+    batchSummary(batch) {
+      const resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
         wantProgress: true,
-        adapterRegistrations: registrations,
-        createdAtMs,
+        op: Op.BATCH_SUMMARY,
+        batch: batchBytes(batch),
+      }))), observe);
+      const s = resp.batchSummary;
+      if (!s) {
+        throw new Error("dan-any: batchSummary 未返回摘要");
+      }
+      return {
+        bytes: Number(s.totalBytes),
+        records: s.records,
+        origins: s.origins,
+        links: s.originLinks,
+        attachments: s.attachments,
+        weightSignals: s.weightSignals,
+        relations: s.relations,
+        mergeGroups: s.mergeGroups,
+        hasPreservation: s.hasPreservation,
+        hasDedupeReport: s.hasDedupeReport,
+        minPositionMs: s.minPositionMs,
+        maxPositionMs: s.maxPositionMs,
+        recordsWithoutPosition: s.recordsWithoutPosition,
       };
-      const attachment = options?.attachment === "original"
-        ? ImportAttachment.ORIGINAL
-        : options?.attachment === "normalized"
-          ? ImportAttachment.NORMALIZED
-          : ImportAttachment.NONE;
-      const opened = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-        ...common,
-        op: Op.IMPORT_OPEN,
-        importConfig: create(ImportConfigSchema, {
-          adapterId,
-          sourceFilename: filename,
-          codec: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
-          jobIndex: options?.jobIndex ?? 0,
-          totalBytes: BigInt(Math.trunc(total)),
-          output: ImportOutput.BATCH,
-          attachment,
-          dedupe: options?.dedupe ?? false,
-          importSeed: seed,
+    },
+    projectBatch(batch, projection) {
+      const resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+        wantProgress: true,
+        op: Op.BATCH_PROJECT,
+        batch: batchBytes(batch),
+        projection: create(BatchProjectionSchema, {
+          topLevelFields: projection.topLevelFields ?? [],
+          recordFields: projection.recordFields ?? [],
+          originFields: projection.originFields ?? [],
         }),
       }))), observe);
-      const handle = opened.importHandle!;
-      try {
-        const chunkSize = Math.max(1, options?.chunkSize ?? 64 * 1024);
-        let read = 0;
-        for (let off = 0; off < bytes.length; off += chunkSize) {
-          const chunk = bytes.subarray(off, Math.min(off + chunkSize, bytes.length));
-          statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-            ...common,
-            op: Op.IMPORT_PUSH,
-            importHandle: handle,
-            importChunk: chunk,
-          }))), observe);
-          read = off + chunk.length;
-          options?.onProgress?.({
-            readBytes: read,
-            totalBytes: total,
-            ratio: total > 0 ? read / total : undefined,
-            state: lastProgress,
-          });
-        }
-        const finished = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-          ...common,
-          op: Op.IMPORT_FINISH,
-          importHandle: handle,
-        }))), observe);
-        const importMod = importModules.get(adapterId);
-        const importSnapshot = importMod?.progress_snapshot?.();
-        if (importSnapshot && importSnapshot.length > 0) {
-          const snap = fromBinary(ProgressStateSchema, importSnapshot);
-          bridgedProgress = snap;
-          observe({ progressState: snap }, adapterId);
-        }
-        const parts: Uint8Array[] = [];
-        let done = finished.importDone ?? false;
-        while (!done) {
-          const pulled = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
-            wantProgress: true,
-            op: Op.IMPORT_PULL,
-            importHandle: handle,
-            importMaxBytes: 0,
-          }))), observe);
-          if (pulled.importOutput && pulled.importOutput.length > 0) {
-            parts.push(pulled.importOutput);
-          }
-          done = pulled.importDone ?? false;
-          if (!pulled.importOutput || pulled.importOutput.length === 0) break;
-        }
-        return fromBinary(ImportBatchSchema, concatBytes(parts));
-      } finally {
-        try {
-          transport.process(toBinary(RequestSchema, create(RequestSchema, {
-            op: Op.IMPORT_CLOSE,
-            importHandle: handle,
-          })));
-        } catch {
-          // 清理失败不覆盖原始错误。
-        }
+      if (!resp.batch) {
+        throw new Error("dan-any: projectBatch 未返回字节");
       }
+      return resp.batch;
     },
     merge(batches, options) {
       bridgedProgress = undefined;
-      const request = toBinary(RequestSchema, create(RequestSchema, {
+      const input = batches.map(batchBytes);
+      if (!options?.onProgress || input.length <= 1) {
+        const request = toBinary(RequestSchema, create(RequestSchema, {
+          wantProgress: true,
+          op: Op.MERGE_BATCHES,
+          mergeBatchBytes: input,
+          mergeDedupe: options?.dedupe ?? false,
+        }));
+        const resp = statusOf(transport.process(request), observe);
+        if (!resp.batch) {
+          throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
+        }
+        return fromBinary(ImportBatchSchema, resp.batch);
+      }
+      // 分片合并：processed/total 以输入批次为单位；结果从 job 的 componentResult 取。
+      const budget = resolveBudget(options.progressStepUnits, input.length, "batches");
+      let lastRev = -1n;
+      const emit = () => {
+        if (!lastProgress || lastProgress.revision === lastRev) return;
+        lastRev = lastProgress.revision;
+        options.onProgress!({
+          processed: Number(lastProgress.processed),
+          total: Number(lastProgress.total),
+          state: lastProgress,
+        });
+      };
+      const resp = runJobLoop(toBinary(RequestSchema, create(RequestSchema, {
         wantProgress: true,
         op: Op.MERGE_BATCHES,
-        mergeBatchBytes: batches.map(batchBytes),
+        mergeBatchBytes: input,
         mergeDedupe: options?.dedupe ?? false,
-      }));
-      const resp = statusOf(transport.process(request), observe);
-      if (!resp.batch) {
+        jobBudgetUnits: budget,
+      })), budget, emit, "batches");
+      const bytes = resp.componentResult ?? resp.batch;
+      if (!bytes) {
         throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
       }
-      return fromBinary(ImportBatchSchema, resp.batch);
+      emit();
+      return fromBinary(ImportBatchSchema, bytes);
     },
     export(batch, adapterId, adapters, options) {
       bridgedProgress = undefined;
@@ -541,7 +687,6 @@ export function createDanAnyClient(
       const beforeRevision = lastProgress?.revision ?? 0n;
       // registerComponentModule 的 handler 会 unframe(u32_be(id_len)+id+payload)。
       const body = batchBytes(batch);
-      const budget = Math.max(1, (options as { progressStepUnits?: number })?.progressStepUnits ?? 100);
       // 协同让出：可分片组件按预算推进，每片把统一进度交给监听器。
       // 不传 onProgress 时仍走一次调用（零开销）。
       if (options?.onProgress) {
@@ -564,6 +709,7 @@ export function createDanAnyClient(
             ? new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
             : 0;
           if (total > 0) {
+            const budget = resolveBudget(options.progressStepUnits, total, "records");
             let lastRev = -1n;
             const emitOnce = () => {
               if (!lastProgress || lastProgress.revision === lastRev) return;
@@ -592,7 +738,7 @@ export function createDanAnyClient(
           }
         }
         if (transport.jobs) {
-          const result = runAbiJob(cid, frameOf(cid, body), budget, emit);
+          const result = runAbiJob(cid, frameOf(cid, body), options.progressStepUnits, emit);
           if (result.length === 0) {
             throw new Error(`dan-any: 导出分片未返回结果: ${cid}`);
           }
@@ -716,7 +862,6 @@ export function createDanAnyClient(
       );
       const beforeRevision = lastProgress?.revision ?? 0n;
       // 可分片插件：与导出同一套让出循环（JS 直调模块、WASM 走作业协议）。
-      const budget = Math.max(1, (options as { progressStepUnits?: number })?.progressStepUnits ?? 100);
       if (options?.onProgress) {
         const emit = () => {
           if (!lastProgress) return;
@@ -738,6 +883,7 @@ export function createDanAnyClient(
             ? new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
             : 0;
           if (total > 0) {
+            const budget = resolveBudget(options.progressStepUnits, total, "records");
             let lastRev = -1n;
             const emitOnce = () => {
               if (!lastProgress || lastProgress.revision === lastRev) return;
@@ -766,7 +912,7 @@ export function createDanAnyClient(
           }
         }
         if (transport.jobs) {
-          const result = runAbiJob(pluginId, pluginRequest, budget, emit);
+          const result = runAbiJob(pluginId, pluginRequest, options.progressStepUnits, emit);
           if (result.length === 0) throw new Error(`dan-any 插件 ${pluginId} 未返回 component_result`);
           const pluginResponse = fromBinary(PluginResponseSchema, result) as PluginResponse;
           if (pluginResponse.status !== PluginStatus.OK) {

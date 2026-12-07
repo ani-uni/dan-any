@@ -181,6 +181,43 @@ export interface DanAnyStream {
   close(): void;
 }
 
+/** 字节级 ImportBatch 摘要（OP_BATCH_SUMMARY 结果）。 */
+export interface BatchSummary {
+  /** 输入字节数。 */
+  bytes: number;
+  records: number;
+  origins: number;
+  /** origin_links 条数。 */
+  links: number;
+  attachments: number;
+  weightSignals: number;
+  relations: number;
+  mergeGroups: number;
+  hasPreservation: boolean;
+  hasDedupeReport: boolean;
+  minPositionMs?: number;
+  maxPositionMs?: number;
+  /** 没有 position_ms 的记录数。 */
+  recordsWithoutPosition: number;
+}
+
+/**
+ * 字节级字段投影：每个 mask 为空表示该层全部保留（含未知字段）；
+ * 非空时只保留列出的 protobuf 字段号，值字节原样拷贝。
+ */
+export interface BatchProjectionInit {
+  /** ImportBatch 顶层字段号 1..9。 */
+  topLevelFields?: number[];
+  /** DanmakuRecord 顶层字段号。 */
+  recordFields?: number[];
+  /** OriginRecord 顶层字段号。 */
+  originFields?: number[];
+}
+
+
+/** 分片步长：数字 = 固定单位/片；"auto"（缺省）= 按总量自动放大。 */
+export type ProgressStepUnits = number | "auto";
+
 export interface DanAnyClient {
   abiVersion(): number;
   /** 底层 ABI：Request 二进制 → Response 二进制。 */
@@ -194,12 +231,28 @@ export interface DanAnyClient {
   onProgress(cb: (state: ProgressState) => void): () => void;
   detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
   import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<ImportBatch>;
+  /** 导入：返回 ImportBatch protobuf 字节，不在客户端解码成对象。 */
+  importBytes(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<Uint8Array>;
+  /** 字节级摘要：只扫描 wire，不解码成对象。 */
+  batchSummary(batch: ImportBatch | Uint8Array): BatchSummary;
+  /** 字节级投影：按字段号保留，值字节原样拷贝。 */
+  projectBatch(batch: ImportBatch | Uint8Array, projection: BatchProjectionInit): Uint8Array;
   /**
    * 合并多个 ImportBatch（按输入顺序拼接）。record id 冲突（同 id 不同 digest）报错；
    * `dedupe` 为 true 时合并后再执行一次 import_dedupe。
    */
-  merge(batches: (ImportBatch | Uint8Array)[], options?: { dedupe?: boolean }): ImportBatch;
-  export(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: { onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void }): Uint8Array;
+  merge(batches: (ImportBatch | Uint8Array)[], options?: {
+    dedupe?: boolean;
+    /** 每片合并多少个输入批次；缺省/auto 按批次数自动放大。 */
+    progressStepUnits?: ProgressStepUnits;
+    /** 合并进度：processed/total 以输入批次为单位，每片响应后触发。 */
+    onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
+  }): ImportBatch;
+  export(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: {
+    onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
+    /** 每片多少条记录；缺省/auto 按记录数自动放大。 */
+    progressStepUnits?: ProgressStepUnits;
+  }): Uint8Array;
   convert(input: BinaryInput, options: ConvertOptionsInit): Promise<ConvertResult>;
   validate(batch: ImportBatch | Uint8Array): string[];
   /** 调用插件：经 OP_COMPONENT_CALL 转发到已注册的插件组件；返回解出的 PluginResponse。 */
@@ -208,7 +261,12 @@ export interface DanAnyClient {
     method: string,
     config: PluginBytes,
     batch: PluginBytes,
-    options?: { createdAtMs?: bigint; onProgress?: (p: { processed: number; total: number; ratio?: number; state?: ProgressState }) => void },
+    options?: {
+      createdAtMs?: bigint;
+      onProgress?: (p: { processed: number; total: number; ratio?: number; state?: ProgressState }) => void;
+      /** 每片多少条记录；缺省/auto 按记录数自动放大。 */
+      progressStepUnits?: ProgressStepUnits;
+    },
   ): PluginResponse;
   registerAdapterComponent(id: string, handler: ComponentHandler): void;
   /**

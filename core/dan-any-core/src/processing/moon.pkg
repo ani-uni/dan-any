@@ -3,6 +3,7 @@ import {
   "ani-uni/dan-any/core/dan-any-core/src/identity",
   "ani-uni/dan-any/core/dan-any-core/src/digest",
   "ani-uni/dan-any/core/dan-any-core/src/json_ext" @json_ext,
+  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,
   "moonbitlang/x/crypto",
   "moonbitlang/core/buffer",
   "moonbitlang/protobuf" @lib,

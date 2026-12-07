@@ -134,6 +134,20 @@ test("OP_JOB_ABORT 之后同一句柄不可再用", async () => {
   expect(again.status).toBe(-4);
 });
 
+test("progressStepUnits 缺省为 auto：大批次自动放大步长", async () => {
+  const client = await wasmPkg.createClient({ target: "wasm-gc" });
+  const batch = await client.import(sample(24000), A, { adapters: REGS, codecHint: "none" });
+  const auto: number[] = [];
+  const fixed: number[] = [];
+  client.export(batch, T, REGS, { onProgress: (p: any) => auto.push(p.processed) });
+  client.export(batch, T, REGS, {
+    progressStepUnits: 100,
+    onProgress: (p: any) => fixed.push(p.processed),
+  });
+  expect(auto.length).toBeGreaterThan(2);
+  expect(auto.length).toBeLessThan(fixed.length);
+}, 20000);
+
 test("插件分片：analytics heatmap 与 detaolu run 在 JS / wasm-gc 上都有中间进度且结果一致", async () => {
   const rows = Array.from({ length: 600 }, (_, i) => [1 + i / 100, 0, 16777215, "a", `m${i}`]);
   const json = new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));

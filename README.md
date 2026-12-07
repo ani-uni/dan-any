@@ -91,10 +91,32 @@ const batchB = await client.import(file, "dan_any.adapter.bili-xml", {
 
 const merged = client.merge([batchA, batchB]); // 同步；保留全部记录
 const deduped = client.merge([batchA, batchB], { dedupe: true });
+
+// 只要字节：不把大批记录解码成 JS 对象。
+const batchBytes = await client.importBytes(file, "dan_any.adapter.bili-xml", {
+  adapters: [biliReg],
+});
+// 字节级摘要/投影：不 Decode，适合 worker 里做大文件统计。
+const summary = client.batchSummary(batchBytes); // records/origins/links/minPositionMs/maxPositionMs...
+const recordsOnly = client.projectBatch(batchBytes, { topLevelFields: [1] });
+
+// 合并进度：processed/total 以输入批次为单位；不传 progressStepUnits 时按批次数自动放大。
+const mergedWithProgress = client.merge([batchA, batchB], {
+  onProgress: (p) => console.log(p.processed, p.total),
+});
 ```
 
 `client.import()` 默认用输入字节 SHA-256 派生 record ID 种子，可用 `{ seed: 123n }` 覆盖；
 `createdAtMs` 仍是真实时间，不被种子覆盖。
+
+`importBytes()` 与 `import()` 共用同一导入会话，只跳过最后一步 `ImportBatch` 解码；
+`batchSummary()` / `projectBatch()` 在 core 里做 wire 级扫描与字节拷贝，不会在 JS 堆里物化记录。
+`projectBatch` 的 mask 为空表示该层全部保留（含未知字段），非空只保留列出的字段号。
+
+`merge` 传 `onProgress` 时按输入批次分片让出并给出真实百分比；不传时仍是单次
+`OP_MERGE_BATCHES` 调用，没有额外解码/编码或内存开销。三个可分片接口
+（`export` / `plugin` / `merge`）的 `progressStepUnits` 缺省为 `"auto"`：大批次自动放大步长，
+也可传数字固定每片单位数。
 
 `registerComponentModule` 按 role 分出独立组件 key（import=`id`、detect=`id:detect`、export=transformer id），
 返回的 `AdapterRegistrationInit` 含正确 `platform`/`carrier`/能力标志，可直接用于 `convert`/`export`/`import`。
@@ -152,7 +174,8 @@ const client = await createClient(); // 异步：初始化 wasm；Vite 8 零配�
 初始化后 client 的接口与 JS 包相同，子路径导出名也一致。与 JS 包的差别：`createClient()` 是异步的，
 子路径的同步函数前要先 `await ready`，不支持宿主自定义组件与宿主 `byteStore`。
 进度与 JS 包共用一份定义：`client.progress()` / `client.onProgress(cb)` 能读到正在运行的操作、
-阶段与计数；可分片导出在传 `onProgress` 时按 `progressStepUnits` 让出，单次调用内也有真实百分比。
+阶段与计数；可分片导出/合并/插件在传 `onProgress` 时按 `progressStepUnits`（缺省 auto）让出，
+单次调用内也有真实百分比。
 Vite 6/7 的开发模式需要 `optimizeDeps.exclude: ["@ani-uni/dan-any"]`。
 `target`、`ready`、能力边界与底层的 7 个标量 ABI 见 `bindings/wasm/README.md`。
 

@@ -6,6 +6,7 @@ import {
   "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,
   "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,
   "ani-uni/dan-any/core/dan-any-core/src/processing" @processing,
+  "ani-uni/dan-any/core/dan-any-core/src/wire" @wire,
   "moonbitstack/moonzip/gzip" @gzip,
   "moonbitstack/moonzip/zlib" @zlib,
   "moonbitstack/moonzip/deflate" @deflate,

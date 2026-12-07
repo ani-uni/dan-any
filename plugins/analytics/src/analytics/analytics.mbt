@@ -14,6 +14,8 @@ const FIELD_STATS_ALGO_VERSION : String = "1"
 
 const DEFAULT_GRANULARITY_MS : UInt = 1000U
 
+const DEFAULT_TARGET_BUCKETS : UInt = 400U
+
 const DEFAULT_MAX_BUCKETS : UInt = 1000000U
 
 const DEFAULT_TOP_N : UInt = 10U
@@ -90,19 +92,44 @@ fn empty_heatmap_report(
   }
 }
 
+///| 热力图粒度：未设置 = 1000ms；0 = 自动（按 duration / target_buckets）；正数原样。
+fn resolve_granularity(
+  value : UInt?,
+  duration : UInt,
+  target_buckets : UInt,
+) -> UInt {
+  match value {
+    Some(v) =>
+      if v == 0U {
+        let target = if target_buckets == 0U {
+          DEFAULT_TARGET_BUCKETS
+        } else {
+          target_buckets
+        }
+        let target64 = target.to_uint64()
+        let duration64 = duration.to_uint64()
+        let buckets = if duration64 == 0UL {
+          1UL
+        } else {
+          (duration64 + target64 - 1UL) / target64
+        }
+        if buckets > 0xFFFFFFFFUL {
+          0xFFFFFFFFU
+        } else {
+          buckets.to_int().reinterpret_as_uint()
+        }
+      } else {
+        v
+      }
+    None => DEFAULT_GRANULARITY_MS
+  }
+}
+
 ///| 时间轴热力图：按 granularity 分桶计数。
 pub fn compute_heatmap(
   batch : @v3.ImportBatch,
   config : @v3.HeatmapConfig,
 ) -> Result[@v3.HeatmapReport, String] {
-  let granularity = match positive_or_default(
-    config.granularity_ms,
-    DEFAULT_GRANULARITY_MS,
-    "INVALID_GRANULARITY",
-  ) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
   let max_buckets = match config.max_buckets {
     Some(v) => v
     None => DEFAULT_MAX_BUCKETS
@@ -134,6 +161,11 @@ pub fn compute_heatmap(
     Some(v) => if v == 0U { return Err("INVALID_VIDEO_DURATION") } else { v }
     None => max_position
   }
+  let granularity = resolve_granularity(
+    config.granularity_ms,
+    duration,
+    config.target_buckets.unwrap_or(DEFAULT_TARGET_BUCKETS),
+  )
   let input_count = batch.records.length().reinterpret_as_uint()
   if input_count == 0U {
     return Ok(empty_heatmap_report(granularity, duration, 0U, 0U))

@@ -64,10 +64,10 @@ WASM 在执行中不能回调宿主，与 JS 包相比：
   命中判定用适配器自己的 `<id>:detect`（与 CLI/core 的 `detect_all` 同一口径），命中后交给调用方
   `import` 解析一次。只有 detect 组件缺失时才由上层调用方回退到试导入；适配器自身不做试导入式 detect。
 - **协同让出**：全部适配器导出（含反向转换器）在传 `onProgress` 时按 `progressStepUnits`
-  （默认 100 条）分片执行，单次调用内能拿到真实百分比；插件 `analytics` 的
-  heatmap / find_peak / content_stats / field_stats / daily_heatmap 与 `detaolu` 的 run / similar
-  同样可分片。不传 `onProgress` 仍是一次调用，零额外开销；产物不受分片影响（逐字节一致）。
-  其余插件方法为边界快照。
+  （缺省 `"auto"`：大批次自动放大步长）分片执行，单次调用内能拿到真实百分比；`client.merge`
+  传 `onProgress` 时按输入批次分片；插件 `analytics` 的 heatmap / find_peak / content_stats /
+  field_stats / daily_heatmap 与 `detaolu` 的 run / similar 同样可分片。不传 `onProgress`
+  仍是一次调用，零额外开销；产物不受分片影响（逐字节一致）。其余插件方法为边界快照。
 - `createStream({ byteStore })`（宿主提供随机读存储）需要核心回调宿主，创建流时就报错；
   请改用 `stream.push` 逐块推送，或使用 JS 包。
 - Deno 没有全局 `process` 且 `fetch` 不支持 `file://`，需要 `createClient({ wasm: bytes })`。
@@ -120,14 +120,17 @@ op；`OP_COMPONENT_CALL` 的 `component_id` 用内置组件的 id。
 
 ## 操作
 
-`Request.op`：`OP_ECHO` / `OP_VALIDATE` / `OP_COMPONENT_CALL` / `OP_STREAM_OPEN` / `OP_STREAM_PUSH` /
-`OP_STREAM_FINISH` / `OP_STREAM_PULL` / `OP_STREAM_CLOSE` / `OP_STREAM_SET_STORE` /
-`OP_PROGRESS_REGISTER` / `OP_ENV_SET`。全部 op 都在同一个 wasm 里执行。detect / import / convert /
-export 由会话 op 与 `OP_COMPONENT_CALL` 组合完成，所有转换逻辑始终在 MoonBit 内，不在 TS 中编排。
+`Request.op`：`OP_ECHO` / `OP_VALIDATE` / `OP_COMPONENT_CALL` / `OP_IMPORT_OPEN` / `OP_IMPORT_PUSH` /
+`OP_IMPORT_STEP` / `OP_IMPORT_FINISH` / `OP_IMPORT_PULL` / `OP_IMPORT_CLOSE` / `OP_IMPORT_SET_STORE` /
+`OP_MERGE_BATCHES` / `OP_BATCH_SUMMARY` / `OP_BATCH_PROJECT` / `OP_JOB_STEP` / `OP_JOB_ABORT` /
+`OP_PROGRESS_QUERY` / `OP_PROGRESS_REGISTER` / `OP_ENV_SET`。全部 op 都在同一个 wasm 里执行。
+detect / import / convert / export 由导入会话 op 与 `OP_COMPONENT_CALL` 组合完成，
+所有转换逻辑始终在 MoonBit 内，不在 TS 中编排。
 
-`OP_STREAM_SET_STORE`（宿主随机读存储）需要回调宿主，在 `full` 里不可用；`OP_PROGRESS_REGISTER`
+`OP_IMPORT_SET_STORE`（宿主随机读存储）需要回调宿主，在 `full` 里不可用；`OP_PROGRESS_REGISTER`
 依赖宿主注册的回调组件。`OP_JOB_STEP` / `OP_JOB_ABORT` / `OP_PROGRESS_QUERY` 与
 `Request.want_progress` / `job_budget_units`、`Response.progress_state` 承载统一进度与分片让出，
-状态定义见 `proto/dan_any/abi/v1/progress.proto`。
+状态定义见 `proto/dan_any/abi/v1/progress.proto`。`OP_BATCH_SUMMARY` / `OP_BATCH_PROJECT`
+只做 wire 级扫描与字节拷贝，不 Decode `ImportBatch`。
 
 WASM 组件回调需要宿主函数指针 import，当前 MoonBit WASM 后端未提供稳定导出，不在 ABI v1 范围内。
