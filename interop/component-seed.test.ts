@@ -1,4 +1,4 @@
-// Task 5/6：组件帧携带 import_seed，同一输入不同 seed → 不同 record id；相同 seed → 相同 id。
+// 组件帧携带 import_seed：同一输入不同 seed → 不同 record id；相同 seed → 相同 id。
 // 走真实生成的适配器包装层 + ABI 分发（OP_IMPORT_* 会话）。
 import { test, expect } from "vite-plus/test";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";

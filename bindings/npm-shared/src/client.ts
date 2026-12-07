@@ -837,13 +837,13 @@ export function createDanAnyClient(
         const store = options.byteStore;
         const storeId = `dan-any:store:${handle}`;
         transport.registerComponent(storeId, (raw) => {
-          // 兼容两种 ABI 帧：裸 payload，或 u32_be(id_len)+id+payload 包装。
+          // 兼容两种 ABI 帧：裸 payload，或 u32_be(id_len)+id+u64_be(seed)+payload 包装。
           let payload = raw;
           if (raw.length >= 4) {
             const idLen = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, false);
-            if (idLen > 0 && idLen < 256 && 4 + idLen <= raw.length &&
+            if (idLen > 0 && idLen < 256 && 4 + idLen + 8 <= raw.length &&
                 new TextDecoder().decode(raw.subarray(4, 4 + idLen)) === storeId) {
-              payload = raw.subarray(4 + idLen);
+              payload = raw.subarray(4 + idLen + 8);
             }
           }
           if (payload.length === 1 && payload[0] === 0) {

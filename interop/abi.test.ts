@@ -204,7 +204,7 @@ import { create as createMsg } from "@bufbuild/protobuf";
 
 const jsSem = js as Record<string, (...a: any[]) => Uint8Array | number>;
 
-// 注册一个测试组件：payload = u32_be(id_len) + id + input_bytes
+// 注册一个测试组件：payload = u32_be(id_len) + id + u64_be(seed) + input_bytes
 // 返回 ImportBatch（1 条记录）编码。
 function registerTestComponent() {
   jsSem.dan_any_register_component(
