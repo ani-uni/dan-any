@@ -365,11 +365,32 @@ export function createDanAnyClient(
           state: lastProgress,
         });
       }
-      const finished = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
+      let finished = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
         ...common,
         op: Op.IMPORT_FINISH,
         importHandle: handle,
+        jobBudgetUnits: options?.onProgress ? 1 : 0,
       }))), observe);
+      // job 框架：FINISH 若返回 IN_PROGRESS，先跑完作业步再 PULL。
+      // 注意：这只让出去重/序列化阶段；解析本身仍是一次性的（增量解析性能不达标未实现）。
+      if (finished.status === 2 && options?.onProgress) {
+        finished = runJobLoop(
+          toBinary(RequestSchema, create(RequestSchema, {
+            wantProgress: true,
+            op: Op.JOB_STEP,
+            jobHandle: finished.jobHandle ?? 0,
+            jobBudgetUnits: 1,
+          })),
+          1,
+          () => options.onProgress!({
+            readBytes: total,
+            totalBytes: total,
+            ratio: 1,
+            state: lastProgress,
+          }),
+          "records",
+        );
+      }
       const importMod = importModules.get(adapterId);
       const importSnapshot = importMod?.progress_snapshot?.();
       if (importSnapshot && importSnapshot.length > 0) {
@@ -403,6 +424,57 @@ export function createDanAnyClient(
         // 清理失败不覆盖原始错误。
       }
     }
+  };
+
+  /** 合并多个 ImportBatch，返回合并后的字节（不解码）。merge()/mergeBytes() 共用。 */
+  const runMerge = (
+    batches: (ImportBatch | Uint8Array)[],
+    options: {
+      dedupe?: boolean;
+      progressStepUnits?: ProgressStepUnits;
+      onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
+    } | undefined,
+  ): Uint8Array => {
+    bridgedProgress = undefined;
+    const input = batches.map(batchBytes);
+    if (!options?.onProgress || input.length <= 1) {
+      const request = toBinary(RequestSchema, create(RequestSchema, {
+        wantProgress: true,
+        op: Op.MERGE_BATCHES,
+        mergeBatchBytes: input,
+        mergeDedupe: options?.dedupe ?? false,
+      }));
+      const resp = statusOf(transport.process(request), observe);
+      if (!resp.batch) {
+        throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
+      }
+      return resp.batch;
+    }
+    // 分片合并：processed/total 以输入批次为单位；结果从 job 的 componentResult 取。
+    const budget = resolveBudget(options.progressStepUnits, input.length, "batches");
+    let lastRev = -1n;
+    const emit = () => {
+      if (!lastProgress || lastProgress.revision === lastRev) return;
+      lastRev = lastProgress.revision;
+      options.onProgress!({
+        processed: Number(lastProgress.processed),
+        total: Number(lastProgress.total),
+        state: lastProgress,
+      });
+    };
+    const resp = runJobLoop(toBinary(RequestSchema, create(RequestSchema, {
+      wantProgress: true,
+      op: Op.MERGE_BATCHES,
+      mergeBatchBytes: input,
+      mergeDedupe: options?.dedupe ?? false,
+      jobBudgetUnits: budget,
+    })), budget, emit, "batches");
+    const bytes = resp.componentResult ?? resp.batch;
+    if (!bytes) {
+      throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
+    }
+    emit();
+    return bytes;
   };
 
   const client: DanAnyClient = {
@@ -575,11 +647,12 @@ export function createDanAnyClient(
     async importBytes(input: BinaryInput, adapterId: string, options?: ImportOptionsInit) {
       return runImportSession(input, adapterId, options);
     },
-    batchSummary(batch) {
+    batchSummary(batch, options) {
       const resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
         wantProgress: true,
         op: Op.BATCH_SUMMARY,
         batch: batchBytes(batch),
+        batchSummaryInclude: options?.include ?? [],
       }))), observe);
       const s = resp.batchSummary;
       if (!s) {
@@ -599,6 +672,9 @@ export function createDanAnyClient(
         minPositionMs: s.minPositionMs,
         maxPositionMs: s.maxPositionMs,
         recordsWithoutPosition: s.recordsWithoutPosition,
+        advancedRecords: s.advancedRecords,
+        recordsWithAuthor: s.recordsWithAuthor,
+        distinctAuthors: s.distinctAuthors,
       };
     },
     projectBatch(batch, projection) {
@@ -610,6 +686,7 @@ export function createDanAnyClient(
           topLevelFields: projection.topLevelFields ?? [],
           recordFields: projection.recordFields ?? [],
           originFields: projection.originFields ?? [],
+          linkFields: projection.linkFields ?? [],
         }),
       }))), observe);
       if (!resp.batch) {
@@ -617,47 +694,23 @@ export function createDanAnyClient(
       }
       return resp.batch;
     },
-    merge(batches, options) {
-      bridgedProgress = undefined;
-      const input = batches.map(batchBytes);
-      if (!options?.onProgress || input.length <= 1) {
-        const request = toBinary(RequestSchema, create(RequestSchema, {
-          wantProgress: true,
-          op: Op.MERGE_BATCHES,
-          mergeBatchBytes: input,
-          mergeDedupe: options?.dedupe ?? false,
-        }));
-        const resp = statusOf(transport.process(request), observe);
-        if (!resp.batch) {
-          throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
-        }
-        return fromBinary(ImportBatchSchema, resp.batch);
-      }
-      // 分片合并：processed/total 以输入批次为单位；结果从 job 的 componentResult 取。
-      const budget = resolveBudget(options.progressStepUnits, input.length, "batches");
-      let lastRev = -1n;
-      const emit = () => {
-        if (!lastProgress || lastProgress.revision === lastRev) return;
-        lastRev = lastProgress.revision;
-        options.onProgress!({
-          processed: Number(lastProgress.processed),
-          total: Number(lastProgress.total),
-          state: lastProgress,
-        });
-      };
-      const resp = runJobLoop(toBinary(RequestSchema, create(RequestSchema, {
+    splitBatch(batch, options) {
+      const resp = statusOf(transport.process(toBinary(RequestSchema, create(RequestSchema, {
         wantProgress: true,
-        op: Op.MERGE_BATCHES,
-        mergeBatchBytes: input,
-        mergeDedupe: options?.dedupe ?? false,
-        jobBudgetUnits: budget,
-      })), budget, emit, "batches");
-      const bytes = resp.componentResult ?? resp.batch;
-      if (!bytes) {
-        throw new Error(`dan-any: merge 未返回 ImportBatch${resp.error ? `: ${resp.error}` : ""}`);
-      }
-      emit();
-      return fromBinary(ImportBatchSchema, bytes);
+        op: Op.SPLIT_BATCH,
+        batch: batchBytes(batch),
+        splitBatch: {
+          recordsPerChunk: options.recordsPerChunk,
+          mode: options.mode === "fullMetadata" ? 1 : 0,
+        },
+      }))), observe);
+      return resp.splitChunks;
+    },
+    merge(batches, options) {
+      return fromBinary(ImportBatchSchema, runMerge(batches, options));
+    },
+    mergeBytes(batches, options) {
+      return runMerge(batches, options);
     },
     export(batch, adapterId, adapters, options) {
       bridgedProgress = undefined;

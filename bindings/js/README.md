@@ -35,8 +35,8 @@ detect/import/export 分别注册在 `id:detect` / `id` / transformer id 三个�
 
 主入口提供：`abiVersion` / `process`（底层 Request→Response 二进制）、`detect` /
 `import` / `importBytes` / `convert`（异步，支持原生 `File`/`Blob`）、`batchSummary` /
-`projectBatch`（字节级摘要/投影，不 Decode）、`merge` / `export` / `validate` /
-`plugin` / `createStream` / `setEnv` / `progress` / `onProgress` /
+`projectBatch` / `splitBatch`（字节级摘要/投影/分片，不 Decode）、`merge` / `mergeBytes` /
+`export` / `validate` / `plugin` / `createStream` / `setEnv` / `progress` / `onProgress` /
 `registerAdapterComponent` / `registerComponentModule` / `registerPluginModule`。
 
 `importBytes` 返回 `ImportBatch` 字节，不在客户端解码；`batchSummary` / `projectBatch`
@@ -46,7 +46,8 @@ detect/import/export 分别注册在 `id:detect` / `id` / transformer id 三个�
 `convert` 由 core 统一编排 `import → export`；adapter 由调用方通过
 `options.adapters` 显式注入（主入口不内置任何 adapter）。`client.detect()` /
 `client.import()` 传 `options.adapters` 后也走同一统一解析器，否则兼容旧的全局组件路径。
-`./adapters/all` 子路径只是可用性标记，**不导出注册表数组**；注册表由宿主收集
+`./adapters/catalog` 导出 `adapterCatalog`（id / 子路径 / 中文名 / 扩展名 / MIME / canExport，由
+`scripts/adapter-catalog.tsv` 生成）；`./adapters/all` 子路径只是可用性标记，**不导出注册表数组**；注册表由宿主收集
 `registerComponentModule` 的返回值自行构建。
 
 底层仍是 ABI v1（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）；

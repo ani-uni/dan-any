@@ -342,7 +342,7 @@ pub fn begin_export(component_id : String, total : Int, resumable : Bool) -> Uni
   enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "")
 }
 
-///| 多批次合并：映射/合并 → 序列化。total = 输入批次数。
+///| 多批次合并：合并 → 序列化。total = 输入批次数。
 pub fn begin_merge(total : Int, resumable : Bool) -> Unit {
   begin_run(
     @abiv1.PROGRESS_OPERATION_MERGE,
@@ -351,10 +351,11 @@ pub fn begin_merge(total : Int, resumable : Bool) -> Unit {
     "",
     @abiv1.PROGRESS_UNIT_STEPS,
     total,
-    [@abiv1.PROGRESS_PHASE_MAP, @abiv1.PROGRESS_PHASE_SERIALIZE],
+    [@abiv1.PROGRESS_PHASE_MERGE, @abiv1.PROGRESS_PHASE_SERIALIZE],
     0U,
     resumable,
   )
+  enter_phase(@abiv1.PROGRESS_PHASE_MERGE, "merge")
 }
 
 ///| 合并进入序列化阶段（全部批次已并入累加器）。

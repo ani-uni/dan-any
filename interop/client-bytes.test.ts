@@ -1,13 +1,14 @@
 // 字节路径与合并进度：JS / WASM 两个 npm 包同形验证。
 import { test, expect } from "vite-plus/test";
-import { create, toBinary } from "@bufbuild/protobuf";
-import { ImportBatchSchema } from "./gen/dan_any/v3/bundle_pb.js";
+import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
+import { ImportBatchSchema, BlobAttachmentSchema } from "./gen/dan_any/v3/bundle_pb.js";
 import {
   DanmakuRecordSchema,
   DanmakuSchema,
   DanmakuTimeSchema,
 } from "./gen/dan_any/v3/danmaku_pb.js";
 import { DanmakuContentSchema } from "./gen/dan_any/v3/content_pb.js";
+import { OriginRecordSchema, OriginLinkSchema, OriginAttachmentSchema, RawBlobRefSchema } from "./gen/dan_any/v3/provenance_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
 const wasmPkg = await import("../bindings/wasm/dist/index.js");
@@ -70,12 +71,16 @@ test("client.batchSummary：计数与 position 范围与解码对象一致", asy
     expect(summary.origins).toBe(batch.origins.length);
     expect(summary.links).toBe(batch.originLinks.length);
     expect(summary.attachments).toBe(batch.attachments.length);
-    expect(summary.recordsWithoutPosition).toBe(0);
+    // 默认快速路径不扫 position。
+    expect(summary.minPositionMs).toBeUndefined();
+    expect(summary.maxPositionMs).toBeUndefined();
+    const ranged = client.batchSummary(bytes, { include: ["position"] });
+    expect(ranged.recordsWithoutPosition).toBe(0);
     const positions = batch.records.map((r) => r.data?.time?.positionMs ?? 0);
     const min = Math.min(...positions);
     const max = Math.max(...positions);
-    expect(summary.minPositionMs).toBe(min);
-    expect(summary.maxPositionMs).toBe(max);
+    expect(ranged.minPositionMs).toBe(min);
+    expect(ranged.maxPositionMs).toBe(max);
   }
 });
 
@@ -91,7 +96,7 @@ test("client.projectBatch：空 mask 逐字节不变，records-only 去掉来源
     expect(summary.origins).toBe(0);
     expect(summary.attachments).toBe(0);
     const idsOnly = client.projectBatch(bytes, { topLevelFields: [1], recordFields: [1] });
-    const idSummary = client.batchSummary(idsOnly);
+    const idSummary = client.batchSummary(idsOnly, { include: ["position"] });
     expect(idSummary.records).toBe(original.records);
     expect(idSummary.recordsWithoutPosition).toBe(original.records);
   }
@@ -150,5 +155,97 @@ test("client.merge：分片路径的 id 冲突同样抛错并带 id", () => {
     expect(() =>
       client.merge([a, b], { progressStepUnits: 1, onProgress: () => {} }),
     ).toThrow(/clash/);
+  }
+});
+
+test("client.mergeBytes：与 merge 解码再编码逐字节一致", () => {
+  const batches = [
+    mkBatch([mkRecord("m1", "one", 1)]),
+    mkBatch([mkRecord("m2", "two", 2)]),
+  ];
+  for (const client of clients) {
+    const bytes = client.mergeBytes(batches);
+    expect(Array.from(bytes)).toEqual(
+      Array.from(toBinary(ImportBatchSchema, client.merge(batches))),
+    );
+  }
+});
+
+test("client.splitBatch：recordsOnly 只含 records；fullMetadata 按引用保留 links/origins/attachments", () => {
+  const sha0 = new Uint8Array(32).fill(1);
+  const sha1 = new Uint8Array(32).fill(2);
+  const origin = (id: string) => create(OriginRecordSchema, {
+    id, platform: "test", adapterId: "dan_any.adapter.test",
+  });
+  const link = (recordId: string, originId: string, sha: Uint8Array) => create(OriginLinkSchema, {
+    recordId,
+    origins: [create(OriginAttachmentSchema, {
+      originId,
+      raw: create(RawBlobRefSchema, { sha256: sha }),
+    })],
+  });
+  const batch = create(ImportBatchSchema, {
+    records: [mkRecord("r0", "zero", 10), mkRecord("r1", "one", 11)],
+    origins: [origin("o0"), origin("o1")],
+    originLinks: [link("r0", "o0", sha0), link("r1", "o1", sha1)],
+    attachments: [
+      create(BlobAttachmentSchema, { sha256: sha0, data: new Uint8Array([1]) }),
+      create(BlobAttachmentSchema, { sha256: sha1, data: new Uint8Array([2]) }),
+    ],
+  });
+  const bytes = toBinary(ImportBatchSchema, batch);
+  for (const client of clients) {
+    const only = client.splitBatch(bytes, { recordsPerChunk: 1 });
+    expect(only.length).toBe(2);
+    expect(client.batchSummary(only[0]!).records).toBe(1);
+    expect(client.batchSummary(only[0]!).origins).toBe(0);
+    const full = client.splitBatch(bytes, { recordsPerChunk: 1, mode: "fullMetadata" });
+    expect(full.length).toBe(2);
+    const c0 = fromBinary(ImportBatchSchema, full[0]!);
+    const c1 = fromBinary(ImportBatchSchema, full[1]!);
+    for (const [chunk, rid, oid, sha] of [
+      [c0, "r0", "o0", sha0],
+      [c1, "r1", "o1", sha1],
+    ] as const) {
+      expect(chunk.records.map((r) => r.id)).toEqual([rid]);
+      expect(chunk.originLinks.map((l) => l.recordId)).toEqual([rid]);
+      expect(chunk.origins.map((o) => o.id)).toEqual([oid]);
+      expect(chunk.attachments.map((a) => Array.from(a.sha256))).toEqual([Array.from(sha)]);
+    }
+  }
+});
+
+test("client.projectBatch：linkFields 只保留 record_id", async () => {
+  for (const client of clients) {
+    const bytes = await client.importBytes(xml("same content"), A, { codecHint: "none", seed: 5n });
+    const projected = client.projectBatch(bytes, { topLevelFields: [3], linkFields: [1] });
+    const decoded = fromBinary(ImportBatchSchema, projected);
+    for (const link of decoded.originLinks) {
+      expect(link.origins.length).toBe(0);
+    }
+  }
+});
+
+test("client.batchSummary：include advanced/authors 只在请求时填充", async () => {
+  for (const client of clients) {
+    const bytes = await client.importBytes(xml("same content"), A, { codecHint: "none", seed: 5n });
+    const plain = client.batchSummary(bytes);
+    const full = client.batchSummary(bytes, { include: ["advanced", "authors"] });
+    expect(plain.advancedRecords).toBe(0);
+    expect(typeof full.advancedRecords).toBe("number");
+    expect(typeof full.distinctAuthors).toBe("number");
+  }
+});
+
+test("client.import：onProgress 走导入 job 框架，结果与无进度一致", async () => {
+  const rows = Array.from({ length: 400 }, (_, i) => [1 + i / 10, 0, 16777215, "a", `m${i}`]);
+  const input = new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));
+  for (const client of clients) {
+    const plain = await client.import(input, A, { codecHint: "none" });
+    const bytes = await client.importBytes(input, A, {
+      codecHint: "none",
+      onProgress: () => {},
+    });
+    expect(Array.from(bytes)).toEqual(Array.from(toBinary(ImportBatchSchema, plain)));
   }
 });

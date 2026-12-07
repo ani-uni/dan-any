@@ -7,10 +7,12 @@ bundle through OP_COMPONENT_CALL, exporting the same names as the JS subpath.
 Both packages export `ready` from the root and from every subpath.
 """
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "scripts" / "exports-manifest.tsv"
+CATALOG = ROOT / "scripts" / "adapter-catalog.tsv"
 # WASM 子路径按 npm 路径调用 full 的辅助表（与 generate-exports.py 的 NPM_KEY_PREFIX 一致）。
 NPM_KEY_PREFIX = "npm:"
 PROCESSING_IDS = {
@@ -566,6 +568,72 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 '''
 
 
+def parse_catalog():
+    """adapter-catalog.tsv → 行 dict；校验列数与 TSV 存在。"""
+    if not CATALOG.exists():
+        raise ValueError(f"缺少 {CATALOG}")
+    rows = []
+    for line in CATALOG.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 6:
+            raise ValueError(f"adapter-catalog.tsv 列数错误（应为 6）：{line}")
+        npm_path, adapter_id, display_name, extensions, mimes, can_export = parts
+        rows.append({
+            "npm_path": npm_path.strip(),
+            "adapter_id": adapter_id.strip(),
+            "display_name": display_name.strip(),
+            "extensions": extensions.split(),
+            "mimes": mimes.split(),
+            "can_export": can_export.strip() == "true",
+        })
+    return rows
+
+
+def catalog_ts(rows, wasm):
+    """adapters/catalog：结构化 adapter 展示元数据，宿主无需维护手写表。"""
+    up = pkg_up("adapters/catalog")
+    ready_import = (
+        f'import {{ ready }} from "{ts_up("adapters/catalog")}full-loader.js";'
+        if wasm
+        else f'import {{ ready }} from "{up}../npm-shared/src/ready.js";'
+    )
+    entries = "\n".join(
+        "  " + json.dumps({
+            "npmPath": r["npm_path"],
+            "adapterId": r["adapter_id"],
+            "displayName": r["display_name"],
+            "extensions": r["extensions"],
+            "mimes": r["mimes"],
+            "canExport": r["can_export"],
+        }, ensure_ascii=False) + "," for r in rows
+    )
+    pkg = "WASM" if wasm else "JS"
+    return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 展示元数据。
+// 来源：scripts/adapter-catalog.tsv（人工维护）；canExport 需与 wrapper 能力一致。
+{ready_import}
+
+export {{ ready }};
+
+export interface AdapterCatalogEntry {{
+  /** npm 子路径（不含前导 ./），如 "adapters/bili/xml"。 */
+  npmPath: string;
+  /** 适配器 id，如 "dan_any.adapter.bili-xml"。 */
+  adapterId: string;
+  displayName: string;
+  extensions: string[];
+  mimes: string[];
+  canExport: boolean;
+}}
+
+/** 全部 adapter 的展示元数据（与 exports-manifest 中的格式包一一对应）。 */
+export const adapterCatalog: AdapterCatalogEntry[] = [
+{entries}
+];
+'''
+
+
 def plugins_all_ts(plugins, wasm):
     """plugins/all：一次取到全部内置插件的 ComponentModule。"""
     up = pkg_up("plugins/all")
@@ -620,7 +688,10 @@ def main():
         write("wasm", npm_path, wasm)
     write("js", "plugins/all", plugins_all_ts(plugins, False))
     write("wasm", "plugins/all", plugins_all_ts(plugins, True))
-    print(f"generated TS subpath entries for {len(rows)} paths + plugins/all")
+    catalog = parse_catalog()
+    write("js", "adapters/catalog", catalog_ts(catalog, False))
+    write("wasm", "adapters/catalog", catalog_ts(catalog, True))
+    print(f"generated TS subpath entries for {len(rows)} paths + plugins/all + adapters/catalog")
 
 
 if __name__ == "__main__":

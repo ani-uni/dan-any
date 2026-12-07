@@ -164,8 +164,11 @@ pub fn merge_batches(
 }
 
 ///| 字节级 ImportBatch 摘要（不 Decode 成对象）。
-pub fn batch_summary(batch_bytes : Bytes) -> @batch_wire.BatchStats raise CoreError {
-  match @batch_wire.summarize(batch_bytes) {
+pub fn batch_summary(
+  batch_bytes : Bytes,
+  include_items : Array[String],
+) -> @batch_wire.BatchStats raise CoreError {
+  match @batch_wire.summarize(batch_bytes, include_items) {
     Ok(stats) => stats
     Err(e) => raise CoreError::Format(e)
   }
@@ -177,16 +180,32 @@ pub fn project_batch(
   top_level_fields : Array[UInt],
   record_fields : Array[UInt],
   origin_fields : Array[UInt],
+  link_fields : Array[UInt],
 ) -> Bytes raise CoreError {
   match @batch_wire.project(
     batch_bytes,
     top_level_fields,
     record_fields,
     origin_fields,
+    link_fields,
   ) {
     Ok(bytes) => bytes
     Err(e) => raise CoreError::Format(e)
   }
+}
+
+///| 字节级 ImportBatch 分片；mode 0=recordsOnly, 1=fullMetadata。
+pub fn split_batch(
+  batch_bytes : Bytes,
+  records_per_chunk : Int,
+  mode : Int,
+) -> Result[Array[Bytes], String] {
+  let split_mode = if mode == 1 {
+    @batch_wire.SplitMode::FullMetadata
+  } else {
+    @batch_wire.SplitMode::RecordsOnly
+  }
+  @batch_wire.split(batch_bytes, records_per_chunk, split_mode)
 }
 
 ///| CoreError → 宿主可显示文本。

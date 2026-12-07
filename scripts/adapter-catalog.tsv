@@ -1,0 +1,35 @@
+# npm_path<TAB>adapter_id<TAB>display_name<TAB>extensions<TAB>mimes<TAB>can_export
+# 本表为人工维护的展示元数据初稿（draft，待用户确认）；id 与 can_export 分别由源码与生成 wrapper 校核。
+adapters/aiyifan/json	dan_any.adapter.aiyifan-json	爱壹帆 / 酷播	.json	application/json	true
+adapters/animeko/json	dan_any.adapter.animeko-json	Animeko	.json	application/json	true
+adapters/animeko/sqlite	dan_any.adapter.animeko-sqlite	Animeko 本地数据库	.db .sqlite		false
+adapters/artplayer/json	dan_any.adapter.artplayer-json	ArtPlayer	.json	application/json	true
+adapters/baha/json	dan_any.adapter.baha-json	巴哈姆特動畫瘋	.json	application/json	true
+adapters/bili/json-up	dan_any.adapter.bili-json-up	哔哩哔哩(创作中心源)	.json	application/json	false
+adapters/bili/pb	dan_any.adapter.bili-pb	哔哩哔哩 PB	.pb .protobuf .pb.bin .so	application/x-protobuf	true
+adapters/bili/pb-bstar	dan_any.adapter.bili-pb-bstar	bilibili.tv 东南亚	.pb .protobuf .pb.bin .so	application/x-protobuf	true
+adapters/bili/pb-command	dan_any.adapter.bili-pb-command	哔哩哔哩(互动弹幕)	.pb .protobuf .pb.bin .so	application/x-protobuf	false
+adapters/bili/xml	dan_any.adapter.bili-xml	哔哩哔哩 XML	.xml	application/xml text/xml	true
+adapters/danuni/v2-json	dan_any.adapter.danuni-v2-json	DanUni v2 JSON	.json	application/json	true
+adapters/danuni/v2-pb	dan_any.adapter.danuni-v2-pb	DanUni v2 PB	.binpb .pb.bin	application/x-protobuf	true
+adapters/danuni/v3-bundle	dan_any.adapter.danuni-v3-bundle	DanUni v3 Bundle			true
+adapters/ddplay/json	dan_any.adapter.ddplay-json	弹弹Play	.json	application/json	true
+adapters/dplayer/json	dan_any.adapter.dplayer-json	DPlayer	.json	application/json	true
+adapters/generic/ass	dan_any.adapter.generic-ass	ASS 字幕	.ass	text/plain	true
+adapters/hanjutv/json	dan_any.adapter.hanjutv-json	韩剧TV / 韩小圈	.json	application/json	true
+adapters/hongguo/json	dan_any.adapter.hongguo-json	红果短剧	.json	application/json	true
+adapters/iqiyi/pb	dan_any.adapter.iqiyi-pb	爱奇艺 PB	.pb .protobuf .pb.bin	application/x-protobuf	true
+adapters/iqiyi/xml	dan_any.adapter.iqiyi-xml	爱奇艺 XML	.xml	application/xml text/xml	true
+adapters/leshi/json	dan_any.adapter.leshi-json	乐视视频	.json	application/json	true
+adapters/maiduidui/json	dan_any.adapter.maiduidui-json	埋堆堆 / TVB 港剧	.json	application/json	true
+adapters/mgtv/json	dan_any.adapter.mgtv-json	芒果TV	.json	application/json	true
+adapters/migu/json	dan_any.adapter.migu-json	咪咕视频	.json	application/json	true
+adapters/renren/json	dan_any.adapter.renren-json	人人视频	.json	application/json	true
+adapters/sohu/json	dan_any.adapter.sohu-json	搜狐视频	.json	application/json	true
+adapters/tencent/json	dan_any.adapter.tencent-json	腾讯视频 JSON	.json	application/json	true
+adapters/tencent/pb	dan_any.adapter.tencent-pb	腾讯视频 PB	.pb .protobuf .pb.bin	application/x-protobuf	true
+adapters/tucao/xml	dan_any.adapter.tucao-xml	吐槽弹幕网	.xml	application/xml text/xml	true
+adapters/vod/json	dan_any.adapter.vod-json	VOD(海洋CMS/XYPlayer)	.json	application/json	true
+adapters/xigua/json	dan_any.adapter.xigua-json	西瓜视频 JSON	.json	application/json	true
+adapters/xigua/pb	dan_any.adapter.xigua-pb	西瓜视频 PB	.pb .protobuf .pb.bin	application/x-protobuf	true
+adapters/youku/json	dan_any.adapter.youku-json	优酷	.json	application/json	true

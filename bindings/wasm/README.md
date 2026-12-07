@@ -86,7 +86,7 @@ WASM 在执行中不能回调宿主，与 JS 包相比：
 
 ## 子路径
 
-`./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./plugins/all`、
+`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./plugins/<name>`、`./plugins/all`、
 `./adapters/all`、`./gen/*`，导出名与 JS 包的同名子路径一致，全部经 `full` 的
 `OP_COMPONENT_CALL` 实现。`./core/*`（`core/processing` 除外）与 `./adapters/all` 只有
 `available()` 与 `ready`。

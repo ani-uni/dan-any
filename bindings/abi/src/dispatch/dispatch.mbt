@@ -571,7 +571,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
     }
     @abiv1.OP_BATCH_SUMMARY => {
       let result : Result[@batch_wire.BatchStats, @api.CoreError] = try Ok(
-        @api.batch_summary(req.batch),
+        @api.batch_summary(req.batch, req.batch_summary_include),
       ) catch {
         e => Err(e)
       }
@@ -591,6 +591,9 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
             min_position_ms: stats.min_position_ms,
             max_position_ms: stats.max_position_ms,
             records_without_position: stats.records_without_position.reinterpret_as_uint(),
+            advanced_records: stats.advanced_records.reinterpret_as_uint(),
+            records_with_author: stats.records_with_author.reinterpret_as_uint(),
+            distinct_authors: stats.distinct_authors.reinterpret_as_uint(),
           }
           {
             ..@abiv1.Response::default(),
@@ -622,6 +625,7 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           projection.top_level_fields,
           projection.record_fields,
           projection.origin_fields,
+          projection.link_fields,
         ),
       ) catch {
         e => Err(e)
@@ -644,6 +648,25 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
             @api.CoreError::ExportError(msg) =>
               error_response(STATUS_INTERNAL, msg)
           }
+      }
+    }
+    @abiv1.OP_SPLIT_BATCH => {
+      let cfg = match req.split_batch {
+        Some(c) => c
+        None => @abiv1.SplitBatchConfig::default()
+      }
+      match @api.split_batch(
+        req.batch,
+        cfg.records_per_chunk.reinterpret_as_int(),
+        cfg.mode.reinterpret_as_int(),
+      ) {
+        Ok(chunks) =>
+          {
+            ..@abiv1.Response::default(),
+            status: STATUS_OK,
+            split_chunks: chunks,
+          }
+        Err(msg) => error_response(STATUS_BATCH_DECODE, msg)
       }
     }
     @abiv1.OP_VALIDATE => {
@@ -801,10 +824,47 @@ fn process_request(req : @abiv1.Request) -> @abiv1.Response {
           let seed = session.resolve_seed().reinterpret_as_uint64()
           import_seeds.val[req.import_handle] = seed
           let registry = registry_for_import(req, seed)
-          session.finish(registry)
+          if req.job_budget_units > 0U {
+            session.finish_parse(registry)
+          } else {
+            session.finish(registry)
+          }
           match session.peek_error() {
             Some(e) => return error_response(STATUS_INTERNAL, e)
             None => ()
+          }
+          // job 框架：带 job_budget_units 时把去重+序列化注册为可让出作业，
+          // 拆出一个响应边界；解析本身仍是一次性的（增量 adapter 解析性能不达标，未实现）。
+          if req.job_budget_units > 0U {
+            let handle = job_next_handle.val
+            job_next_handle.val += 1U
+            let run_ref : Ref[@import_session.ImportSession] = Ref(session)
+            let post_frame = fn() -> Bytes {
+              run_ref.val.postprocess()
+              match run_ref.val.peek_error() {
+                Some(e) => {
+                  let buf : Buffer = Buffer()
+                  buf.write_byte(b'\x02')
+                  buf.write_bytesview(@utf8.encode(e)[:])
+                  buf.to_bytes()
+                }
+                None => {
+                  let buf : Buffer = Buffer()
+                  buf.write_byte(b'\x01')
+                  buf.to_bytes()
+                }
+              }
+            }
+            active_jobs.val[handle] = (
+              "import",
+              fn(_budget) { post_frame() },
+              fn() { @progress.abort_run("import aborted") },
+            )
+            let step_resp = run_job_step(handle, req.job_budget_units)
+            return {
+              ..step_resp,
+              import_record_count: Some(run_ref.val.record_count().reinterpret_as_uint()),
+            }
           }
           {
             ..@abiv1.Response::default(),

@@ -21,6 +21,10 @@ pub(all) struct BatchStats {
   min_position_ms : UInt?
   max_position_ms : UInt?
   records_without_position : Int
+  /// 以下三项仅当 include 请求时扫描，否则为 0。
+  advanced_records : Int
+  records_with_author : Int
+  distinct_authors : Int
 }
 
 fn contains_field(fields : Array[UInt], number : Int) -> Bool {
@@ -30,6 +34,139 @@ fn contains_field(fields : Array[UInt], number : Int) -> Bool {
     }
   }
   false
+}
+
+///| include 项：字符串匹配；未知项忽略（向前兼容）。
+fn has_include(items : Array[String], name : String) -> Bool {
+  for item in items {
+    if item == name {
+      return true
+    }
+  }
+  false
+}
+
+///| 读 [start,end) 内第一个 wire-type-2 字段的裸值区间；不存在返回 None。
+fn first_bytes_field(source : Bytes, start : Int, end : Int, number : Int) -> (Int, Int)? {
+  match find_message_field(source, start, end, number) {
+    Ok(v) => v
+    Err(_) => None
+  }
+}
+
+///| 作者去重 key：domain 与 id 长度前缀拼接，避免 ("ab","c") 与 ("a","bc") 碰撞。
+fn author_key(source : Bytes, id_start : Int, id_end : Int) -> Bytes {
+  let buf : Buffer = Buffer()
+  match first_bytes_field(source, id_start, id_end, 1) {
+    Some((s, e)) => {
+      @wire.write_varint(buf, (e - s).to_uint64())
+      buf.write_bytesview(source[s:e])
+    }
+    None => @wire.write_varint(buf, 0UL)
+  }
+  match first_bytes_field(source, id_start, id_end, 2) {
+    Some((s, e)) => {
+      @wire.write_varint(buf, (e - s).to_uint64())
+      buf.write_bytesview(source[s:e])
+    }
+    None => @wire.write_varint(buf, 0UL)
+  }
+  buf.to_bytes()
+}
+
+///| 单条 DanmakuRecord 的一次遍历：position / advanced / author。
+///| data(2) 内同时取 time(1)、content(5)、author(2)，避免重复扫描。
+fn scan_record(
+  source : Bytes,
+  start : Int,
+  end : Int,
+  want_position : Bool,
+  want_advanced : Bool,
+  want_authors : Bool,
+  authors : Map[Bytes, Bool],
+) -> Result[(UInt?, Bool, Bool), String] {
+  let data = match find_message_field(source, start, end, 2) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let (data_start, data_end) = match data {
+    Some(v) => v
+    None => return Ok((None, false, false))
+  }
+  let mut position : UInt? = None
+  let mut advanced = false
+  let mut has_author = false
+  let mut i = data_start
+  while i < data_end {
+    let (field, next) = match @wire.next_field(source, i, data_end) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    if field.wire_type == 2 {
+      if field.number == 1 && want_position {
+        match position {
+          Some(_) => ()
+          None => {
+            let mut j = field.value_start
+            while j < field.value_end {
+              let (f2, n2) = match @wire.next_field(source, j, field.value_end) {
+                Ok(v) => v
+                Err(e) => return Err(e)
+              }
+              if f2.number == 1 && f2.wire_type == 0 {
+                let value = match @wire.read_varint(source, f2.value_start) {
+                  Some((v, _)) => v
+                  None => return Err("wire: position_ms varint 损坏")
+                }
+                if value > 0xFFFFFFFFUL {
+                  return Err("wire: position_ms 超出 uint32")
+                }
+                position = Some(value.to_int().reinterpret_as_uint())
+                break
+              }
+              j = n2
+            }
+          }
+        }
+      } else if field.number == 5 && want_advanced && !advanced {
+        let mut j = field.value_start
+        while j < field.value_end {
+          let (f2, n2) = match @wire.next_field(source, j, field.value_end) {
+            Ok(v) => v
+            Err(e) => return Err(e)
+          }
+          if f2.number == 3 && f2.wire_type == 2 {
+            advanced = true
+            break
+          }
+          j = n2
+        }
+      } else if field.number == 2 && want_authors && !has_author {
+        let mut author_id : (Int, Int)? = None
+        let mut j = field.value_start
+        while j < field.value_end {
+          let (f2, n2) = match @wire.next_field(source, j, field.value_end) {
+            Ok(v) => v
+            Err(e) => return Err(e)
+          }
+          if f2.number == 1 && f2.wire_type == 2 {
+            author_id = Some((f2.value_start, f2.value_end))
+            break
+          }
+          j = n2
+        }
+        match author_id {
+          Some((id_start, id_end)) => {
+            has_author = true
+            authors[author_key(source, id_start, id_end)] = true
+          }
+          None => ()
+        }
+      }
+    }
+    i = next
+  }
+  Ok((position, advanced, has_author))
 }
 
 ///| 在 [start, end) 顶层找第一个满足 number + wire type 2 的字段值区间。
@@ -53,51 +190,15 @@ fn find_message_field(
   Ok(None)
 }
 
-///| 从一个 DanmakuRecord（原始字节的 [start,end) 区间）取 data.time.position_ms。
-fn position_of_record(
-  source : Bytes,
-  start : Int,
-  end : Int,
-) -> Result[UInt?, String] {
-  let data = match find_message_field(source, start, end, 2) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let (data_start, data_end) = match data {
-    Some(v) => v
-    None => return Ok(None)
-  }
-  let time = match find_message_field(source, data_start, data_end, 1) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let (time_start, time_end) = match time {
-    Some(v) => v
-    None => return Ok(None)
-  }
-  let mut i = time_start
-  while i < time_end {
-    let (field, next) = match @wire.next_field(source, i, time_end) {
-      Ok(v) => v
-      Err(e) => return Err(e)
-    }
-    if field.number == 1 && field.wire_type == 0 {
-      let value = match @wire.read_varint(source, field.value_start) {
-        Some((v, _)) => v
-        None => return Err("wire: position_ms varint 损坏")
-      }
-      if value > 0xFFFFFFFFUL {
-        return Err("wire: position_ms 超出 uint32")
-      }
-      return Ok(Some(value.to_int().reinterpret_as_uint()))
-    }
-    i = next
-  }
-  Ok(None)
-}
-
-///| 单次 O(n) 扫描 ImportBatch 字节。
-pub fn summarize(bytes : Bytes) -> Result[BatchStats, String] {
+///| 单次 O(n) 扫描 ImportBatch 字节；include 为空时只做顶层计数（不做 record 内扫描）。
+pub fn summarize(bytes : Bytes, include_items : Array[String]) -> Result[BatchStats, String] {
+  let want_position = has_include(include_items, "position")
+  let want_advanced = has_include(include_items, "advanced")
+  let want_authors = has_include(include_items, "authors")
+  let scan_records = want_position || want_advanced || want_authors
+  let authors : Map[Bytes, Bool] = Map([])
+  let mut advanced_records = 0
+  let mut records_with_author = 0
   let mut records = 0
   let mut origins = 0
   let mut origin_links = 0
@@ -120,27 +221,49 @@ pub fn summarize(bytes : Bytes) -> Result[BatchStats, String] {
       1 => {
         if field.wire_type == 2 {
           records += 1
-          match position_of_record(bytes, field.value_start, field.value_end) {
-            Ok(Some(p)) => {
-              match min_position {
-                Some(m) => {
-                  if p < m {
-                    min_position = Some(p)
+          if scan_records {
+            match scan_record(
+              bytes,
+              field.value_start,
+              field.value_end,
+              want_position,
+              want_advanced,
+              want_authors,
+              authors,
+            ) {
+              Ok((position, advanced, has_author)) => {
+                if want_position {
+                  match position {
+                    Some(p) => {
+                      match min_position {
+                        Some(m) => {
+                          if p < m {
+                            min_position = Some(p)
+                          }
+                        }
+                        None => min_position = Some(p)
+                      }
+                      match max_position {
+                        Some(m) => {
+                          if p > m {
+                            max_position = Some(p)
+                          }
+                        }
+                        None => max_position = Some(p)
+                      }
+                    }
+                    None => records_without_position += 1
                   }
                 }
-                None => min_position = Some(p)
-              }
-              match max_position {
-                Some(m) => {
-                  if p > m {
-                    max_position = Some(p)
-                  }
+                if advanced {
+                  advanced_records += 1
                 }
-                None => max_position = Some(p)
+                if has_author {
+                  records_with_author += 1
+                }
               }
+              Err(e) => return Err(e)
             }
-            Ok(None) => records_without_position += 1
-            Err(e) => return Err(e)
           }
         }
       }
@@ -202,6 +325,9 @@ pub fn summarize(bytes : Bytes) -> Result[BatchStats, String] {
     min_position_ms: min_position,
     max_position_ms: max_position,
     records_without_position,
+    advanced_records,
+    records_with_author,
+    distinct_authors: authors.length(),
   })
 }
 
@@ -250,6 +376,7 @@ pub fn project(
   top_level_fields : Array[UInt],
   record_fields : Array[UInt],
   origin_fields : Array[UInt],
+  link_fields : Array[UInt],
 ) -> Result[Bytes, String] {
   let out : Buffer = Buffer()
   let keep_all = top_level_fields.length() == 0
@@ -279,6 +406,20 @@ pub fn project(
           field.value_start,
           field.value_end,
           origin_fields,
+        ) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        copy_field(out, bytes, field, Some(projected))
+      } else if field.wire_type == 2 &&
+        field.number == 3 &&
+        link_fields.length() > 0 {
+        // OriginLink: 1=record_id, 2=origins。只保留 record_id 时把 byte locator 丢掉。
+        let projected = match project_message(
+          bytes,
+          field.value_start,
+          field.value_end,
+          link_fields,
         ) {
           Ok(v) => v
           Err(e) => return Err(e)

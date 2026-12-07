@@ -195,11 +195,24 @@ export interface BatchSummary {
   mergeGroups: number;
   hasPreservation: boolean;
   hasDedupeReport: boolean;
+  /** 仅 include:["position"] 时存在。 */
   minPositionMs?: number;
   maxPositionMs?: number;
-  /** 没有 position_ms 的记录数。 */
+  /** 仅 include:["position"] 时统计；否则为 0。 */
   recordsWithoutPosition: number;
+  /** 仅 include:["advanced"] 时扫描；content.native（神弹幕）记录数。 */
+  advancedRecords: number;
+  /** 仅 include:["authors"] 时扫描；有 author.id 的记录数。 */
+  recordsWithAuthor: number;
+  /** 仅 include:["authors"] 时扫描；不同 (domain,id) 作者数。 */
+  distinctAuthors: number;
 }
+
+/**
+ * batchSummary 可选扫描项；默认不传只做顶层计数。
+ * `"position"` 才计算 minPositionMs/maxPositionMs 与 recordsWithoutPosition。
+ */
+export type BatchSummaryInclude = "position" | "advanced" | "authors";
 
 /**
  * 字节级字段投影：每个 mask 为空表示该层全部保留（含未知字段）；
@@ -212,6 +225,8 @@ export interface BatchProjectionInit {
   recordFields?: number[];
   /** OriginRecord 顶层字段号。 */
   originFields?: number[];
+  /** OriginLink 顶层字段号（1=record_id, 2=origins）。 */
+  linkFields?: number[];
 }
 
 
@@ -234,7 +249,7 @@ export interface DanAnyClient {
   /** 导入：返回 ImportBatch protobuf 字节，不在客户端解码成对象。 */
   importBytes(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<Uint8Array>;
   /** 字节级摘要：只扫描 wire，不解码成对象。 */
-  batchSummary(batch: ImportBatch | Uint8Array): BatchSummary;
+  batchSummary(batch: ImportBatch | Uint8Array, options?: { include?: BatchSummaryInclude[] }): BatchSummary;
   /** 字节级投影：按字段号保留，值字节原样拷贝。 */
   projectBatch(batch: ImportBatch | Uint8Array, projection: BatchProjectionInit): Uint8Array;
   /**
@@ -248,6 +263,17 @@ export interface DanAnyClient {
     /** 合并进度：processed/total 以输入批次为单位，每片响应后触发。 */
     onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
   }): ImportBatch;
+  /** 字节级分片；默认 recordsOnly（每片只含 records），fullMetadata 保留引用元数据。 */
+  splitBatch(batch: ImportBatch | Uint8Array, options: {
+    recordsPerChunk: number;
+    mode?: "recordsOnly" | "fullMetadata";
+  }): Uint8Array[];
+  /** 同 merge，但返回 ImportBatch 字节，不在客户端解码。 */
+  mergeBytes(batches: (ImportBatch | Uint8Array)[], options?: {
+    dedupe?: boolean;
+    progressStepUnits?: ProgressStepUnits;
+    onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
+  }): Uint8Array;
   export(batch: ImportBatch | Uint8Array, adapterId: string, adapters?: AdapterRegistrationInit[], options?: {
     onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
     /** 每片多少条记录；缺省/auto 按记录数自动放大。 */

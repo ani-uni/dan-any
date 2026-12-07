@@ -35,6 +35,7 @@
     "./plugins/federation-dedupe": "./dist/exports/plugins/federation-dedupe/index.js",
     "./plugins/weight-formula": "./dist/exports/plugins/weight-formula/index.js",
     "./adapters/all": "./dist/exports/adapters/all/index.js",
+    "./adapters/catalog": "./dist/exports/adapters/catalog/index.js",
     "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js",
     "./adapters/aiyifan/json": "./dist/exports/adapters/aiyifan/json/index.js",
     "./adapters/animeko/json": "./dist/exports/adapters/animeko/json/index.js",

@@ -38,6 +38,7 @@ enum Op {
   OP_MERGE_BATCHES = 28; // 合并多个 ImportBatch（core/batch_merge 唯一实现）
   OP_BATCH_SUMMARY = 29; // 字节级 ImportBatch 摘要（不 Decode 成对象）
   OP_BATCH_PROJECT = 30; // 字节级 ImportBatch 字段投影（按原始 wire 块拷贝）
+  OP_SPLIT_BATCH = 31;   // 字节级 ImportBatch 分片（recordsOnly / fullMetadata）
 }
 
 // 导入输出模式。
@@ -136,6 +137,10 @@ message BatchSummary {
   optional uint32 min_position_ms = 11;
   optional uint32 max_position_ms = 12;
   uint32 records_without_position = 13;
+  // 以下三项只在 Request.batch_summary_include 请求时扫描，默认 0。
+  uint32 advanced_records = 14;    // content body = native（神弹幕/原生结构）
+  uint32 records_with_author = 15; // 有 author.id 的记录数
+  uint32 distinct_authors = 16;    // 不同 (domain,id) 作者数
 }
 
 // 字节级投影（OP_BATCH_PROJECT）。
@@ -144,6 +149,13 @@ message BatchProjection {
   repeated uint32 top_level_fields = 1; // ImportBatch 顶层字段号 1..9
   repeated uint32 record_fields = 2;    // DanmakuRecord 顶层字段号
   repeated uint32 origin_fields = 3;    // OriginRecord 顶层字段号
+  repeated uint32 link_fields = 4;      // OriginLink 顶层字段号（1=record_id, 2=origins）
+}
+
+// 字节级 ImportBatch 分片（OP_SPLIT_BATCH）。
+message SplitBatchConfig {
+  uint32 records_per_chunk = 1; // 每片最多多少条 records；0 = 非法
+  uint32 mode = 2;              // 0=recordsOnly（默认），1=fullMetadata
 }
 
 // 请求
@@ -177,6 +189,9 @@ message Request {
   repeated bytes merge_batch_bytes = 27; // 每个元素是一条编码后的 ImportBatch
   bool merge_dedupe = 28;                // true 时合并后执行 import_dedupe
   BatchProjection projection = 29;       // OP_BATCH_PROJECT：字段投影
+  // OP_BATCH_SUMMARY：可选扫描项（"advanced" / "authors"），空 = 只做基础计数。
+  repeated string batch_summary_include = 30;
+  SplitBatchConfig split_batch = 31;     // OP_SPLIT_BATCH：records 分片配置
 }
 
 // 响应
@@ -205,4 +220,5 @@ message Response {
   optional bool import_done = 18;             // OP_IMPORT_FINISH/STEP：是否已完成
   optional uint32 import_output_length = 19;  // 结果总字节数（便于宿主预分配）
   BatchSummary batch_summary = 20;            // OP_BATCH_SUMMARY
+  repeated bytes split_chunks = 21;           // OP_SPLIT_BATCH：每片编码后的 ImportBatch
 }

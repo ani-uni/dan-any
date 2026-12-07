@@ -97,8 +97,15 @@ const batchBytes = await client.importBytes(file, "dan_any.adapter.bili-xml", {
   adapters: [biliReg],
 });
 // 字节级摘要/投影：不 Decode，适合 worker 里做大文件统计。
-const summary = client.batchSummary(batchBytes); // records/origins/links/minPositionMs/maxPositionMs...
+const summary = client.batchSummary(batchBytes); // 只做顶层计数，默认不扫 position
+const ranged = client.batchSummary(batchBytes, { include: ["position"] }); // 才计算 min/max
+const advanced = client.batchSummary(batchBytes, { include: ["advanced", "authors"] });
 const recordsOnly = client.projectBatch(batchBytes, { topLevelFields: [1] });
+const leanLinks = client.projectBatch(batchBytes, {
+  topLevelFields: [1, 2, 3], originFields: [1, 2, 3, 7], linkFields: [1],
+});
+const chunks = client.splitBatch(batchBytes, { recordsPerChunk: 3000 }); // 默认 recordsOnly
+const mergedBytes = client.mergeBytes([batchA, batchB]); // 合并只返回字节
 
 // 合并进度：processed/total 以输入批次为单位；不传 progressStepUnits 时按批次数自动放大。
 const mergedWithProgress = client.merge([batchA, batchB], {
@@ -111,7 +118,18 @@ const mergedWithProgress = client.merge([batchA, batchB], {
 
 `importBytes()` 与 `import()` 共用同一导入会话，只跳过最后一步 `ImportBatch` 解码；
 `batchSummary()` / `projectBatch()` 在 core 里做 wire 级扫描与字节拷贝，不会在 JS 堆里物化记录。
-`projectBatch` 的 mask 为空表示该层全部保留（含未知字段），非空只保留列出的字段号。
+`projectBatch` 的 mask 为空表示该层全部保留（含未知字段），非空只保留列出的字段号；
+`linkFields:[1]` 只保留 `OriginLink.record_id`，丢掉 locator 以缩小统计输入。
+`batchSummary(..., { include })` 可选扫描 `position` / `advanced` / `authors`；默认只做顶层计数，
+不进入 record 内部，需要 min/max 时显式传 `include:["position"]`。
+`splitBatch` 默认 `recordsOnly`（每片只含 records），`mode:"fullMetadata"` 会按 record_id
+过滤 links/weights/relations，并只复制被引用到的 origins / attachments（附件没有 raw.sha256
+引用时整体保留，避免破坏 locator-only 的附件）。`mergeBytes` 与 `merge` 共用
+`onProgress` / `progressStepUnits` / dedupe，只是不解码返回值。
+
+`import` 传 `onProgress` 时 FINISH 会走导入 job 框架，把去重/序列化阶段作为可让出的作业；
+**解析本身仍是一次性整批完成**（增量 adapter 解析经基准验证会慢 30–50%，未实现），
+所以出现的是 `DEDUPE` / `SERIALIZE` 阶段，不是逐条解析进度。
 
 `merge` 传 `onProgress` 时按输入批次分片让出并给出真实百分比；不传时仍是单次
 `OP_MERGE_BATCHES` 调用，没有额外解码/编码或内存开销。三个可分片接口
@@ -128,6 +146,8 @@ const mergedWithProgress = client.merge([batchA, batchB], {
 `convert` 走 core 的统一 `import → export` 编排，adapter 由调用方通过
 `options.adapters` 显式注入；`client.detect()` / `client.import()` 传入 `options.adapters`
 后也走统一解析器（服从 detectOptions），否则兼容旧的全局组件广播/直调路径。
+`./adapters/catalog` 子路径导出 `adapterCatalog`（id / 子路径 / 中文名 / 扩展名 / MIME / canExport），
+由 `scripts/adapter-catalog.tsv` 生成，宿主无需维护对照表。
 `./adapters/all` 子路径只是"该包在发行版本中包含全体 adapter"的可用性标记，**不导出注册表数组**；
 注册表需由宿主按子路径 `registerComponentModule` 后收集返回的元数据自行构建。
 

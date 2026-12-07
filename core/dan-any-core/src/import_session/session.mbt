@@ -66,6 +66,11 @@ pub(all) struct ImportSession {
   mut done : Bool
   mut record_count : Int
   mut error : String?
+  /// FINISH 解析后暂存的 batch；job 模式下由 postprocess 分片消费。
+  mut pending_batch : @v3.ImportBatch?
+  /// 附件策略需要的原始/归一化字节。
+  mut pending_raw : Bytes
+  mut pending_normalized : Bytes
 }
 
 pub fn ImportSession::new(options : ImportOptions) -> Self {
@@ -84,6 +89,9 @@ pub fn ImportSession::new(options : ImportOptions) -> Self {
     done: false,
     record_count: 0,
     error: None,
+    pending_batch: None,
+    pending_raw: Bytes::make(0, b'\x00'),
+    pending_normalized: Bytes::make(0, b'\x00'),
   }
 }
 
@@ -115,7 +123,8 @@ fn ImportSession::derive_auto_seed(self : ImportSession, raw : Bytes) -> Unit {
 }
 
 ///| 输入结束：解压 + 解析 + 输出。完成后用 pull 取结果。
-pub fn ImportSession::finish(
+///| 默认一次跑完；job 模式下调用方改用 finish_parse + postprocess。
+pub fn ImportSession::finish_parse(
   self : ImportSession,
   registry : @adapter_api.Registry,
 ) -> Unit {
@@ -148,6 +157,29 @@ pub fn ImportSession::finish(
       return
     }
   }
+  self.pending_batch = Some(batch)
+  self.pending_raw = raw
+  self.pending_normalized = normalized
+}
+
+///| 默认一次跑完：解析 + 后处理。
+pub fn ImportSession::finish(
+  self : ImportSession,
+  registry : @adapter_api.Registry,
+) -> Unit {
+  self.finish_parse(registry)
+  self.postprocess()
+}
+
+///| FINISH 的后处理：去重 + 附件策略 + 编码。job 模式下按片推进（进度口径：去重/序列化）。
+pub fn ImportSession::postprocess(self : ImportSession) -> Unit {
+  let batch = match self.pending_batch {
+    Some(b) => b
+    None => {
+      ImportSession::fail(self, "导入尚未解析")
+      return
+    }
+  }
   @progress.enter_phase(@abiv1.PROGRESS_PHASE_DEDUPE, "")
   let batch = if self.options.dedupe {
     let (deduped, _) = @processing.import_dedupe(batch)
@@ -159,8 +191,8 @@ pub fn ImportSession::finish(
   let attachments = ImportSession::apply_attachment_policy(
     self,
     batch.attachments,
-    raw,
-    normalized,
+    self.pending_raw,
+    self.pending_normalized,
   )
   let batch = { ..batch, attachments }
   self.record_count = batch.records.length()

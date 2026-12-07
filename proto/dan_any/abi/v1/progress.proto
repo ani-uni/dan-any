@@ -34,6 +34,7 @@ enum ProgressPhase {
   PROGRESS_PHASE_DONE = 9;
   PROGRESS_PHASE_ERROR = 10;
   PROGRESS_PHASE_PROCESS = 11;  // 插件/通用计算（无更细阶段）
+  PROGRESS_PHASE_MERGE = 12;    // 多 ImportBatch 合并（OP_MERGE_BATCHES）
 }
 
 // processed / total 的口径。total = 0 表示未知（宿主只显示已处理量）。
