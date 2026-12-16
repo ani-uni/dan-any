@@ -1,0 +1,63 @@
+name: Publish npm packages
+
+on:
+  push:
+    tags:
+      - "dan-any@3.*.*"
+      - "v3.*.*"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version: "26"
+          working-directory: bindings/js
+          cache: true
+          run-install: |
+            - cwd: ../interop
+              args: ["--frozen-lockfile"]
+            - cwd: .
+              args: ["--frozen-lockfile"]
+            - cwd: ../wasm
+              args: ["--frozen-lockfile"]
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "36.1"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build npm packages
+        run: ./scripts/build-npm.sh
+
+      - name: Publish @dan-uni/dan-any
+        run: |
+          cd bindings/js
+          npm publish --provenance --access public
+
+      - name: Publish @ani-uni/dan-any
+        run: |
+          cd bindings/wasm
+          npm publish --provenance --access public
+
+      - name: Generate release notes
+        run: vpx changelogithub
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
