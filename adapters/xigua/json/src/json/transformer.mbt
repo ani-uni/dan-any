@@ -208,7 +208,7 @@ fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaEx
 
 ///|
 /// 从 batch 取文档扩展（根键序 + 非条目字段）
-fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
   for o in batch.origins {
     for e in o.extensions {
       if e.payload_type == @sem.XIGUA_EXT_DOC {
@@ -238,7 +238,18 @@ fn doc_envelope(doc : Map[String, @jsonlib.Json]) -> String {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn info(
+///|
+/// xigua json 弹幕导出转换器。
+#derive(Eq)
+pub struct XiguaJsonTransformer {}
+
+///|
+pub fn XiguaJsonTransformer::new() -> Self {
+  XiguaJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for XiguaJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -257,11 +268,20 @@ pub struct XiguaJsonExportSession {
 
 ///|
 pub fn XiguaJsonExportSession::new_with_state(
-  of : XiguaJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : XiguaJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaExportPolicy,
 ) -> XiguaJsonExportSession raise {
 
+  let _ = t
+  // 媒体标识取来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
+  let mut media_id = ""
+  for o in batch.origins {
+    match o.source_media {
+      Some(m) => if media_id == "" { media_id = m.media_id }
+      None => ()
+    }
+  }
   let doc = doc_from_batch(batch)
   let env_kind = doc_envelope(doc)
   // link/origin/locator 映射
@@ -353,7 +373,7 @@ pub fn XiguaJsonExportSession::new_with_state(
   let client = @sem.client_info(
     "dan_any.transformer.xigua-json",
     XIGUA_ADAPTER_VERSION,
-    of.media_id,
+    media_id,
   )
   root_pairs.push((@sem.XIGUA_DAN_ANY_FIELD, jobj([
     ("client", @jsonlib.Json::string(client.client)),
@@ -415,21 +435,21 @@ pub fn XiguaJsonExportSession::step(
 }
 
 ///|
-pub fn XiguaJsonExportSession::new(t : XiguaJsonAdapter, batch : @v3.ImportBatch) -> XiguaJsonExportSession raise {
+pub fn XiguaJsonExportSession::new(t : XiguaJsonTransformer, batch : @v3.DanmakuBundle) -> XiguaJsonExportSession raise {
   XiguaJsonExportSession::new_with_state(t, batch, XiguaExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for XiguaJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for XiguaJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, XiguaExportPolicy::Default)
+  XiguaJsonTransformer::export_with_policy(self, batch, XiguaExportPolicy::Default)
 }
 
 ///|
-pub fn XiguaJsonAdapter::export_with_policy(
-  self : XiguaJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn XiguaJsonTransformer::export_with_policy(
+  self : XiguaJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -437,11 +457,11 @@ pub fn XiguaJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : XiguaJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : XiguaJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaExportPolicy,
 ) -> Bytes raise {
-  let session = XiguaJsonExportSession::new_with_state(of, batch, policy)
+  let session = XiguaJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

@@ -256,7 +256,7 @@ fn item_of(
 
 ///|
 /// 从 batch 中找 doc 扩展（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
   for o in batch.origins {
     for e in o.extensions {
       if e.payload_type == @sem.RENREN_EXT_DOC {
@@ -377,7 +377,18 @@ fn dynamic_root(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for RenrenJsonAdapter with fn info(
+///|
+/// renren json 弹幕导出转换器。
+#derive(Eq)
+pub struct RenrenJsonTransformer {}
+
+///|
+pub fn RenrenJsonTransformer::new() -> Self {
+  RenrenJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for RenrenJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -397,8 +408,8 @@ pub struct RenrenJsonExportSession {
 
 ///|
 pub fn RenrenJsonExportSession::new_with_state(
-  of : RenrenJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : RenrenJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : RenrenExportPolicy,
 ) -> RenrenJsonExportSession raise {
 
@@ -465,7 +476,7 @@ pub fn RenrenJsonExportSession::new_with_state(
   } else {
     @jsonlib.Json::array(item_json)
   }
-  let _ = of
+  let _ = t
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -519,22 +530,22 @@ pub fn RenrenJsonExportSession::step(
 }
 
 ///|
-pub fn RenrenJsonExportSession::new(t : RenrenJsonAdapter, batch : @v3.ImportBatch) -> RenrenJsonExportSession raise {
+pub fn RenrenJsonExportSession::new(t : RenrenJsonTransformer, batch : @v3.DanmakuBundle) -> RenrenJsonExportSession raise {
   RenrenJsonExportSession::new_with_state(t, batch, RenrenExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for RenrenJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for RenrenJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, RenrenExportPolicy::Default)
+  RenrenJsonTransformer::export_with_policy(self, batch, RenrenExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于“强制有损”路径）
-pub fn RenrenJsonAdapter::export_with_policy(
-  self : RenrenJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn RenrenJsonTransformer::export_with_policy(
+  self : RenrenJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : RenrenExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -542,11 +553,11 @@ pub fn RenrenJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : RenrenJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : RenrenJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : RenrenExportPolicy,
 ) -> Bytes raise {
-  let session = RenrenJsonExportSession::new_with_state(of, batch, policy)
+  let session = RenrenJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

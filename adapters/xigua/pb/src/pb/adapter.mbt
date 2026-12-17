@@ -184,7 +184,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   _idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let page : @xpb.DanmakuPageListResponse = try {
     @xpb.DanmakuPageListResponse::read(@lib.BytesReader::from_bytes(bytes))
   } catch {
@@ -414,6 +414,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
     origins,
     origin_links: links,
     attachments: [{ sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes }],
+    header: None,
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
     relations: [],

@@ -20,7 +20,7 @@ fn sample_bytes() -> Bytes {
 }
 
 ///|
-fn import_pb(bytes : Bytes) -> @v3.ImportBatch raise {
+fn import_pb(bytes : Bytes) -> @v3.DanmakuBundle raise {
   let a : &@adapter_api.DanmakuAdapter = TencentPbAdapter::with_media_id(
     "h4103c43ubu",
   )
@@ -110,11 +110,12 @@ test "回归 I1：PB 缺 time 不伪造 0" {
     data: Some(no_time),
     content_digest: Some(@digest.semantic_digest(no_time)),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
     attachments: src.attachments,
+    header: None,
     preservation: src.preservation,
     weight_signals: [],
     relations: [],
@@ -314,11 +315,12 @@ test "导出：去掉产物标记后与原样本逐字节一致（proto 契约�
 ///|
 test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
   let src = import_pb(sample_bytes())
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: src.records,
     origins: [],
     origin_links: [],
     attachments: src.attachments,
+    header: None,
     preservation: src.preservation,
     weight_signals: [],
     relations: [],
@@ -342,11 +344,12 @@ test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
 ///|
 test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
   let src = import_pb(sample_bytes())
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: src.records,
     origins: [],
     origin_links: [],
     attachments: src.attachments,
+    header: None,
     preservation: src.preservation,
     weight_signals: [],
     relations: [],
@@ -357,7 +360,7 @@ test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
     @sem.TencentEmbedMode::Lossy,
   )
   let out = t.export_bytes(batch)
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(import_pb(out))
   } catch {
     e => Err(e)

@@ -291,7 +291,7 @@ test "导出：无来源 → Embed 内嵌还原（含 send_time / 作者 domain 
     content: Some({ body: @v3.DanmakuContent_Body::Native(@utf8.encode("<bas>x</bas>")), }),
     send_time: Some({ seconds: 1672574400L, nanos: 0, }),
   }
-  let foreign : @v3.ImportBatch = {
+  let foreign : @v3.DanmakuBundle = {
     records: [
       {
         id: "foreign-1",
@@ -306,6 +306,7 @@ test "导出：无来源 → Embed 内嵌还原（含 send_time / 作者 domain 
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer =
@@ -351,7 +352,7 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
     content: Some({ body: @v3.DanmakuContent_Body::Text("x"), }),
     send_time: None,
   }
-  let foreign : @v3.ImportBatch = {
+  let foreign : @v3.DanmakuBundle = {
     records: [
       {
         id: "r1",
@@ -366,6 +367,7 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let lossy : &@adapter_api.DanmakuTransformer =
@@ -381,7 +383,7 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764400000000L,
   )
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = try Ok(
     adapter.import_bytes(out, idp),
   ) catch {
     e => Err(e)

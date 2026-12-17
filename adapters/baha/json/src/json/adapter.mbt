@@ -134,7 +134,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let root = @jsonlib.parse(bytes_to_string(bytes))
   let root_map = match root {
     @jsonlib.Json::Object(m) => m
@@ -594,6 +594,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

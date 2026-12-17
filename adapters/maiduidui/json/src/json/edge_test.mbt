@@ -5,7 +5,7 @@
 // 故所有可能为空的字符串字段都必须在 raw 里有原值兜底。
 
 ///|
-fn edge_import(text : String) -> @v3.ImportBatch raise {
+fn edge_import(text : String) -> @v3.DanmakuBundle raise {
   let a = MaiduiduiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(
     a,
@@ -15,8 +15,8 @@ fn edge_import(text : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn edge_export(batch : @v3.ImportBatch) -> String raise {
-  let a = MaiduiduiJsonAdapter::new()
+fn edge_export(batch : @v3.DanmakuBundle) -> String raise {
+  let a = MaiduiduiJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
 }
 

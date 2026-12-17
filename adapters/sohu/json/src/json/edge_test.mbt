@@ -1,15 +1,14 @@
 // 搜狐视频 JSON 边界测试：颜色 0 / 非字符串 c / uid 数字 / 非数组 comments / 掩码字段。
 
 ///|
-fn edge_import(text : String) -> @v3.ImportBatch raise {
+fn edge_import(text : String) -> @v3.DanmakuBundle raise {
   let a = SohuJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn edge_export(batch : @v3.ImportBatch) -> String raise {
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn edge_export(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch))
 }
 

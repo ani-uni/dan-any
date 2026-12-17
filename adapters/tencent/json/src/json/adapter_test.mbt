@@ -10,7 +10,7 @@ fn idp() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_json(s : String) -> @v3.ImportBatch raise {
+fn import_json(s : String) -> @v3.DanmakuBundle raise {
   let a : &@adapter_api.DanmakuAdapter = TencentJsonAdapter::with_media_id("h4103c43ubu")
   a.import_bytes(@utf8.encode(s), idp())
 }
@@ -318,11 +318,12 @@ test "导出：官方 JSON 类型约定（id/time_offset/create_time/up_count �
 test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
   // 构造一条没有 tencent 来源的记录（模拟来自别的格式）
   let src = import_json(minimal_sample(""))
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: src.records,
     origins: [],
     origin_links: [],
     attachments: src.attachments,
+    header: None,
     preservation: src.preservation,
     weight_signals: [],
     relations: [],
@@ -345,11 +346,12 @@ test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
 ///|
 test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
   let src = import_json(minimal_sample(""))
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: src.records,
     origins: [],
     origin_links: [],
     attachments: src.attachments,
+    header: None,
     preservation: src.preservation,
     weight_signals: [],
     relations: [],
@@ -362,7 +364,7 @@ test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
   let out = t.export_bytes(batch)
   let text = @utf8.decode(out.clamped_view())
   assert_true(text.contains("\"dan_any\":\"lossy\""))
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(import_json(text))
   } catch {
     e => Err(e)

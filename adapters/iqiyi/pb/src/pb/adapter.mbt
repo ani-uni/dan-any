@@ -185,7 +185,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let seg = parse_iqiyi_pb(bytes)
   if seg.code != "" && seg.code != "A00000" {
     raise @adapter_api.AdapterError::MalformedInput(
@@ -517,6 +517,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

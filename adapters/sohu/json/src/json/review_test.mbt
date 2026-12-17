@@ -59,11 +59,12 @@ test "多分片合并：Ordinal 冲突不丢记录" {
   for x in b.attachments {
     attachments.push(x)
   }
-  let combined : @v3.ImportBatch = {
+  let combined : @v3.DanmakuBundle = {
     records,
     origins,
     origin_links: links,
     attachments,
+    header: None,
     preservation: a.preservation,
     weight_signals: [],
     relations: [],
@@ -84,11 +85,12 @@ test "dfopt.c 非白：跨格式白色记录显式写 c，不写 df" {
   let white = import_text(real_response)
   let rec = white.records[0] // 白色记录
   // 只带红色 doc、不建立 origin link → 记录走跨格式重建，doc 仍是红色
-  let naked : @v3.ImportBatch = {
+  let naked : @v3.DanmakuBundle = {
     records: [rec],
     origins: red.origins,
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -129,11 +131,12 @@ test "原生 origin 但 raw 缺失：退回 15 键重建" {
     imported_at_ms: o.imported_at_ms,
     extensions: review_strip_payload(o.extensions, @sem.SOHU_EXT_RAW),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [trimmed],
     origin_links: b.origin_links,
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],

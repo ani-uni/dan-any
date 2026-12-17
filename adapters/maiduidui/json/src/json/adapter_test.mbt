@@ -12,19 +12,19 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = MaiduiduiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
+fn import_text_media(text : String, media : String) -> @v3.DanmakuBundle raise {
   let a = MaiduiduiJsonAdapter::with_media_id(media)
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {
@@ -40,7 +40,7 @@ fn ext(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json
 
 ///|
 /// 按 uuid 找记录
-fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
+fn by_id(batch : @v3.DanmakuBundle, id : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if r.id == id {
       return r
@@ -51,7 +51,7 @@ fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
 
 ///|
 /// 按 uuid 找 origin
-fn origin_of(batch : @v3.ImportBatch, danmaku_id : String) -> @v3.OriginRecord {
+fn origin_of(batch : @v3.DanmakuBundle, danmaku_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) =>
@@ -603,7 +603,7 @@ test "导入边界：非法输入抛 UnsupportedFormat" {
 
 ///|
 test "导出：官方形态（msgType/msg/data[].times/barrageList）" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let out = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   let text = @utf8.decode(out)
@@ -618,7 +618,7 @@ test "导出：官方形态（msgType/msg/data[].times/barrageList）" {
 
 ///|
 test "导出：原生记录不含 dan_any 载体" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_false(text.contains("dan_any"))
@@ -626,7 +626,7 @@ test "导出：原生记录不含 dan_any 载体" {
 
 ///|
 test "导出：三次导出字节完全一致（幂等）" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let b1 = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   let b2 = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
@@ -637,7 +637,7 @@ test "导出：三次导出字节完全一致（幂等）" {
 
 ///|
 test "导出 → 重导入 → 再导出：字节稳定" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let b1 = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   let batch2 = import_text(@utf8.decode(b1))
@@ -647,7 +647,7 @@ test "导出 → 重导入 → 再导出：字节稳定" {
 
 ///|
 test "导出：渐变方案 colorList 双色完整回放" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_true(text.contains("\"colorList\":[\"#49DAFA\",\"#ED58FF\"]"))
@@ -656,7 +656,7 @@ test "导出：渐变方案 colorList 双色完整回放" {
 
 ///|
 test "导出：color 弃用字段原值回放（#FFFFFF 大写不被改写）" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   // barrageUuid=9 的记录官方发的是大写 #FFFFFF 占位
@@ -667,7 +667,7 @@ test "导出：color 弃用字段原值回放（#FFFFFF 大写不被改写）" {
 
 ///|
 test "导出：emojiUuidList 与 isBarrageEmoji 原值回放" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_true(text.contains("\"emojiUuidList\":[16,16]"))
@@ -677,7 +677,7 @@ test "导出：emojiUuidList 与 isBarrageEmoji 原值回放" {
 
 ///|
 test "导出：times 整秒回放（不出现小数）" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_false(text.contains("\"times\":1.0"))
@@ -686,7 +686,7 @@ test "导出：times 整秒回放（不出现小数）" {
 
 ///|
 test "导出：空 batch → 空 data 数组" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(empty_buckets)
   let text = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq("{\"msgType\":0,\"msg\":\"操作成功\",\"data\":[]}", text)
@@ -698,7 +698,7 @@ test "导出：空 batch → 空 data 数组" {
 
 ///|
 test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   // 构造一条没有 maiduidui 来源的记录
   let rec : @v3.DanmakuRecord = {
     id: "foreign-1",
@@ -735,11 +735,12 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
       send_time: None,
     })),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -761,9 +762,9 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
 
 ///|
 test "反向：lossy 标记重导入抛 LossyReimportRejected" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
-  let out = MaiduiduiJsonAdapter::export_with_policy(
+  let out = MaiduiduiJsonTransformer::export_with_policy(
     a,
     batch,
     MaiduiduiExportPolicy::Lossy,

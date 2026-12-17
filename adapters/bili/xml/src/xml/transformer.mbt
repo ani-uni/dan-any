@@ -125,12 +125,12 @@ pub struct BiliXmlExportSession {
 }
 
 ///|
-pub fn BiliXmlExportSession::new(t : BiliXmlTransformer, batch : @v3.ImportBatch) -> BiliXmlExportSession raise {
+pub fn BiliXmlExportSession::new(t : BiliXmlTransformer, batch : @v3.DanmakuBundle) -> BiliXmlExportSession raise {
   BiliXmlExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.ImportBatch) -> BiliXmlExportSession raise {
+pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.DanmakuBundle) -> BiliXmlExportSession raise {
 
   // record → origin / weight 索引
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -387,7 +387,7 @@ pub fn BiliXmlExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = BiliXmlExportSession::new(self, batch)
   match session.step(0) {

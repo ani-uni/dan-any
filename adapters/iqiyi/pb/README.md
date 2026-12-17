@@ -34,7 +34,7 @@
 | 段级 `code`/`sum`/`validSum`/`duration`/`ts`/`makeVersion`/`entry_ints` | `iqiyi.doc` |
 | 全部官方字段（含未建模号） | `iqiyi.raw`（按字段号转可读名，未知号保留数字键；17/20/1000/1001 除外） |
 | `minVersion`(20) 子字段 | `iqiyi.min_version` |
-| 记录字节区间 | `OriginLink.RecordLocator.ByteRange`；整个段进 `ImportBatch.attachments` |
+| 记录字节区间 | `OriginLink.RecordLocator.ByteRange`；整个段进 `DanmakuBundle.attachments` |
 
 不消费字段：`font`→size_px、`opacity`→FontStyle.opacity、`position`→定位均被显式拒绝（平台未提供该语义）；`specialEffectType`/`colorInfo`/`addTime` 等 v2 未映射字段已补齐；原始字节全部保留于附件与扩展。
 

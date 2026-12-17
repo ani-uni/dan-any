@@ -21,7 +21,7 @@ fn idp() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_src() -> @v3.ImportBatch raise {
+fn import_src() -> @v3.DanmakuBundle raise {
   adapter().import_bytes(@utf8.encode(src_json()), idp())
 }
 
@@ -299,11 +299,12 @@ test "往返：来源记录直转（带 mgtv 来源不写 dan_any 载体）" {
 test "反向转换器：无来源记录 → Embed 内嵌，重导入无损还原" {
   // 构造一条没有 mgtv 来源记录的 batch（模拟跨平台迁移）
   let src = import_src()
-  let orphan : @v3.ImportBatch = {
+  let orphan : @v3.DanmakuBundle = {
     records: [src.records[0]],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -335,11 +336,12 @@ test "反向转换器：无来源记录 → Embed 内嵌，重导入无损还原
 ///|
 test "反向转换器：Lossy 模式 → 产物带 lossy 标记，重导入被拒绝" {
   let src = import_src()
-  let orphan : @v3.ImportBatch = {
+  let orphan : @v3.DanmakuBundle = {
     records: [src.records[0]],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -365,11 +367,12 @@ test "反向转换器：Lossy 模式 → 产物带 lossy 标记，重导入被�
 
 ///|
 test "导出：空 batch 产出合法空信封" {
-  let empty : @v3.ImportBatch = {
+  let empty : @v3.DanmakuBundle = {
     records: [],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -543,11 +546,12 @@ test "回归：Embed 记录二次导出仍保留 TAG_ADVANCED（不降级为普�
     native.records[0].data.unwrap().classification.unwrap().tags,
     [@v3.Tag::TAG_ADVANCED],
   )
-  let orphan : @v3.ImportBatch = {
+  let orphan : @v3.DanmakuBundle = {
     records: [native.records[0]],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -662,7 +666,7 @@ test "编辑标准颜色后导出以编辑值为准（不被 raw 覆盖）" {
     ..d0,
     appearance: Some({ placement: d0.appearance.unwrap().placement, font: Some(edited_font) }),
   }
-  let b2 : @v3.ImportBatch = {
+  let b2 : @v3.DanmakuBundle = {
     ..batch,
     records: [{ ..rec0, data: Some(edited) }],
   }
@@ -687,7 +691,7 @@ test "编辑标准渐变后导出双端以编辑值为准" {
     ..d0,
     appearance: Some({ placement: d0.appearance.unwrap().placement, font: Some(edited_font) }),
   }
-  let b2 : @v3.ImportBatch = {
+  let b2 : @v3.DanmakuBundle = {
     ..batch,
     records: [{ ..rec0, data: Some(edited) }],
   }

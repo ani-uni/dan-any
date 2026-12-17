@@ -269,7 +269,7 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
     content: Some({ body: @v3.DanmakuContent_Body::Text("hello"), }),
     send_time: None,
   }
-  let manual : @v3.ImportBatch = {
+  let manual : @v3.DanmakuBundle = {
     records: [
       {
         id: "12345",
@@ -284,6 +284,7 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = transformer.export_bytes(manual)
@@ -341,7 +342,7 @@ test "导出还原 origin_mode：逆向 6 / 高级 7（恢复 v2 折叠）+ 往�
 
 ///|
 /// 无来源外来记录（作者/发送时间为非 ddplay 语义，验证 Embed 内嵌还原保真）
-fn foreign_batch() -> @v3.ImportBatch {
+fn foreign_batch() -> @v3.DanmakuBundle {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 5000U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "bili", id: "midhash-x", }), }),
@@ -373,6 +374,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

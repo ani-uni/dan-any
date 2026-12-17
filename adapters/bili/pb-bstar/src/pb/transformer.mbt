@@ -58,7 +58,7 @@ pub struct BiliPbBstarExportSession {
 ///|
 pub fn BiliPbBstarExportSession::new(
   t : BiliPbBstarTransformer,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> BiliPbBstarExportSession raise {
   { inner: @bili_pb.BiliPbExportSession::new(t.inner, map_batch_export(batch)) }
 }
@@ -78,7 +78,7 @@ pub fn BiliPbBstarExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for BiliPbBstarTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let bytes = @adapter_api.DanmakuTransformer::export_bytes(
     self.inner,

@@ -1,17 +1,16 @@
 // 搜狐视频导出 / 反向转换器测试。
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let bytes = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   @utf8.decode(bytes)
 }
 
 ///|
-fn texport_policy(batch : @v3.ImportBatch, p : SohuExportPolicy) -> String raise {
-  let a = SohuJsonAdapter::new()
-  let bytes = SohuJsonAdapter::export_with_policy(a, batch, p)
+fn texport_policy(batch : @v3.DanmakuBundle, p : SohuExportPolicy) -> String raise {
+  let a = SohuJsonTransformer::new()
+  let bytes = SohuJsonTransformer::export_with_policy(a, batch, p)
   @utf8.decode(bytes)
 }
 
@@ -59,11 +58,12 @@ test "原生记录：不写 dan_any 载体" {
 test "跨格式：无来源记录 Embed 内嵌 hex，重导入无损还原" {
   let b0 = import_text(real_response)
   let rec = b0.records[0]
-  let naked : @v3.ImportBatch = {
+  let naked : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -131,11 +131,12 @@ test "边界样本：导出后重导入 13 条，文本集合不丢" {
 test "跨格式：重建 item 使用官方 15 键与默认 dfopt" {
   let b0 = import_text(real_response)
   let rec = b0.records[0]
-  let naked : @v3.ImportBatch = {
+  let naked : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],

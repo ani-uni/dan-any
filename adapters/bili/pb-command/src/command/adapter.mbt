@@ -119,7 +119,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   ignore(self)
   let view = @bilidm.DmWebViewReply::read(@lib.BytesReader::from_bytes(bytes))
   let records : Array[@v3.DanmakuRecord] = []
@@ -302,6 +302,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

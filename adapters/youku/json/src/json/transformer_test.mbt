@@ -6,7 +6,7 @@
 // "原始 propertis 逐字回放"、"二次导出字节相同"。
 
 ///|
-fn build_batch(text : String) -> @v3.ImportBatch raise {
+fn build_batch(text : String) -> @v3.DanmakuBundle raise {
   let a = YoukuJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(
     a,
@@ -16,7 +16,7 @@ fn build_batch(text : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn import_items() -> @v3.ImportBatch raise {
+fn import_items() -> @v3.DanmakuBundle raise {
   build_batch(
     "{\"code\":1,\"data\":{\"result\":" +
     @json.youku_items_sample() +
@@ -25,7 +25,7 @@ fn import_items() -> @v3.ImportBatch raise {
 }
 
 ///|
-fn export_of(batch : @v3.ImportBatch, mode : @sem.YoukuEmbedMode) -> String raise {
+fn export_of(batch : @v3.DanmakuBundle, mode : @sem.YoukuEmbedMode) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = YoukuJsonTransformer::with_options(mode)
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -121,11 +121,12 @@ test "export：二次导出字节幂等" {
 test "export：无来源记录 Embed → dan_any 内嵌可无损还原" {
   // 构造一条"非优酷来源"的 batch：手工去掉来源，模拟跨格式来源
   let b1 = import_items()
-  let orphan : @v3.ImportBatch = {
+  let orphan : @v3.DanmakuBundle = {
     records: [b1.records[0]],
     origins: [],
     origin_links: [],
     attachments: b1.attachments,
+    header: None,
     preservation: b1.preservation,
     weight_signals: [],
     relations: [],
@@ -149,11 +150,12 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
   // 原生优酷记录导出即原生格式，本来无损，不需要载体；
   // 有损模式针对的是"无来源记录的语义转换"这条路径。
   let b1 = import_items()
-  let orphan : @v3.ImportBatch = {
+  let orphan : @v3.DanmakuBundle = {
     records: [b1.records[0]],
     origins: [],
     origin_links: [],
     attachments: b1.attachments,
+    header: None,
     preservation: b1.preservation,
     weight_signals: [],
     relations: [],
@@ -164,7 +166,7 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
   let arr = items_in(out)
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_eq(@json_ext.jstr(it, "dan_any"), Some("lossy"))
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(build_batch(out))
   } catch {
     e => Err(e)
@@ -216,13 +218,14 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
     content: Some({ body: @v3.DanmakuContent_Body::Text("hi") }),
     send_time: None,
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [
       { id: "r1", data: Some(d), content_digest: Some(@digest.semantic_digest(d)) },
     ],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -270,11 +273,12 @@ test "回归 C1：跨格式 origin 必须写 dan_any 载体（不能当原生 yo
     record_id: b1.records[0].id,
     origins: [{ origin_id: foreign.id, locator: None, raw: None }],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [b1.records[0]],
     origins: [foreign],
     origin_links: [link],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],

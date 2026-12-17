@@ -1,4 +1,4 @@
-// DanUni v3 原生适配器：DanmakuBundle ↔ ImportBatch 直通。
+// DanUni v3 原生适配器：DanmakuBundle ↔ DanmakuBundle 直通。
 // v3 bundle 即 dan_any.v3 交换容器；导入时逐条语义验证（计划 §6.1）。
 
 ///|
@@ -69,7 +69,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
   self,
   bytes : Bytes,
   _idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let bundle = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes))
   // 未发布阶段只接受当前格式版本；不做未来/旧版本的静默兼容。
   match bundle.header {
@@ -128,17 +128,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
       _ => ()
     }
   }
-  {
-    records: bundle.records,
-    origins: bundle.origins,
-    origin_links: bundle.origin_links,
-    attachments: bundle.attachments,
-    preservation: None, // v3 原生数据的保真信息已在 OriginRecord 内
-    weight_signals: bundle.weight_signals,
-    relations: bundle.relations,
-    merge_groups: bundle.merge_groups,
-    dedupe_report: None
-  }
+  bundle
 }
 
 ///|
@@ -168,17 +158,21 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn i
 ///|
 pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
+  let header : @v3.BundleHeader = match batch.header {
+    Some(h) => {
+      let title = match self.title {
+        Some(t) => Some(t)
+        None => h.title
+      }
+      { ..h, format_version: 1U, title, }
+    }
+    None => { format_version: 1U, title: self.title, media: [], }
+  }
   let bundle : @v3.DanmakuBundle = {
-    header: Some({ format_version: 1U, title: self.title, media: [], }),
-    records: batch.records,
-    origins: batch.origins,
-    origin_links: batch.origin_links,
-    attachments: batch.attachments,
-    weight_signals: batch.weight_signals,
-    relations: batch.relations,
-    merge_groups: batch.merge_groups
+    ..batch,
+    header: Some(header),
   }
   let buf : @buffer.Buffer = Buffer()
   bundle.write(buf)

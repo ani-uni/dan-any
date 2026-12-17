@@ -126,12 +126,12 @@ pub struct TencentPbExportSession {
 }
 
 ///|
-pub fn TencentPbExportSession::new(t : TencentPbTransformer, batch : @v3.ImportBatch) -> TencentPbExportSession raise {
+pub fn TencentPbExportSession::new(t : TencentPbTransformer, batch : @v3.DanmakuBundle) -> TencentPbExportSession raise {
   TencentPbExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : @v3.ImportBatch) -> TencentPbExportSession raise {
+pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : @v3.DanmakuBundle) -> TencentPbExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -726,7 +726,7 @@ pub fn TencentPbExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = TencentPbExportSession::new(self, batch)
   match session.step(0) {

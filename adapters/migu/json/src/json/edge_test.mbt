@@ -6,21 +6,21 @@ fn edet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn eimport(text : String) -> @v3.ImportBatch raise {
+fn eimport(text : String) -> @v3.DanmakuBundle raise {
   let a = MiguJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), edet())
 }
 
 ///|
 enum EResult {
-  Ok(@v3.ImportBatch)
+  Ok(@v3.DanmakuBundle)
   Err(Error)
 }
 
 ///|
 fn etry(text : String) -> EResult {
   let a = MiguJsonAdapter::new()
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(@adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), edet()))
   } catch {
     e => Err(e)

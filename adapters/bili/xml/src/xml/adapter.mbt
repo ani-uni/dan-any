@@ -160,7 +160,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   ignore(self)
   let doc = parse_bili_xml(bytes)
   let records : Array[@v3.DanmakuRecord] = []
@@ -486,6 +486,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

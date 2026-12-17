@@ -129,12 +129,12 @@ pub struct TencentJsonExportSession {
 }
 
 ///|
-pub fn TencentJsonExportSession::new(t : TencentJsonTransformer, batch : @v3.ImportBatch) -> TencentJsonExportSession raise {
+pub fn TencentJsonExportSession::new(t : TencentJsonTransformer, batch : @v3.DanmakuBundle) -> TencentJsonExportSession raise {
   TencentJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batch : @v3.ImportBatch) -> TencentJsonExportSession raise {
+pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batch : @v3.DanmakuBundle) -> TencentJsonExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -500,7 +500,7 @@ pub fn TencentJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = TencentJsonExportSession::new(self, batch)
   match session.step(0) {

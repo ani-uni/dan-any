@@ -6,20 +6,19 @@ fn det3() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import3(text : String) -> @v3.ImportBatch raise {
+fn import3(text : String) -> @v3.DanmakuBundle raise {
   let a = LeshiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det3())
 }
 
 ///|
-fn texport3(batch : @v3.ImportBatch) -> String raise {
-  let a = LeshiJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn texport3(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = LeshiJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch))
 }
 
 ///|
-fn record_by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
+fn record_by_id(batch : @v3.DanmakuBundle, id : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if r.id == id {
       return r

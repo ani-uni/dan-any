@@ -185,12 +185,12 @@ pub struct MgtvJsonExportSession {
 }
 
 ///|
-pub fn MgtvJsonExportSession::new(t : MgtvJsonTransformer, batch : @v3.ImportBatch) -> MgtvJsonExportSession raise {
+pub fn MgtvJsonExportSession::new(t : MgtvJsonTransformer, batch : @v3.DanmakuBundle) -> MgtvJsonExportSession raise {
   MgtvJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v3.ImportBatch) -> MgtvJsonExportSession raise {
+pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v3.DanmakuBundle) -> MgtvJsonExportSession raise {
 
   // record_id → origin（一条记录可能有多来源，取第一条 mgtv 来源）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -655,7 +655,7 @@ pub fn MgtvJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = MgtvJsonExportSession::new(self, batch)
   match session.step(0) {

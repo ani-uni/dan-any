@@ -1,13 +1,13 @@
 // 红果短剧 JSON 适配器边界测试：畸形输入、载体、跨载体拒绝。
 
 ///|
-fn import_str(text : String) -> @v3.ImportBatch raise {
+fn import_str(text : String) -> @v3.DanmakuBundle raise {
   let a = HongguoJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import_str(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import_str(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_str(text))
   } catch {

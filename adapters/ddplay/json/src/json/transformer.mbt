@@ -99,12 +99,12 @@ pub struct DdplayJsonExportSession {
 }
 
 ///|
-pub fn DdplayJsonExportSession::new(t : DdplayJsonTransformer, batch : @v3.ImportBatch) -> DdplayJsonExportSession raise {
+pub fn DdplayJsonExportSession::new(t : DdplayJsonTransformer, batch : @v3.DanmakuBundle) -> DdplayJsonExportSession raise {
   DdplayJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch : @v3.ImportBatch) -> DdplayJsonExportSession raise {
+pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch : @v3.DanmakuBundle) -> DdplayJsonExportSession raise {
 
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -324,7 +324,7 @@ pub fn DdplayJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = DdplayJsonExportSession::new(self, batch)
   match session.step(0) {

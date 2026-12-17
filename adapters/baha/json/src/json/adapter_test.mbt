@@ -269,7 +269,7 @@ test "导出：v2 字段序 + color 补零 + time 最近舍入" {
 
 ///|
 /// 无来源外来记录（bili 语义作者/发送时间；验证 Embed 内嵌还原保真）
-fn foreign_batch() -> @v3.ImportBatch {
+fn foreign_batch() -> @v3.DanmakuBundle {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 5000U, duration_ms: None }),
     author: Some({ id: Some({ domain: "bili", id: "midhash-x" }) }),
@@ -292,6 +292,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -513,7 +514,7 @@ test "原始字节可从 bundle 附件逐字节恢复" {
 
 ///|
 /// 编辑过时间/位置/字号的记录（来源扩展原始值与标准语义不一致）导出校验
-fn edited_batch() -> @v3.ImportBatch {
+fn edited_batch() -> @v3.DanmakuBundle {
   let data : @v3.Danmaku = {
     // 12349ms：最近 100ms 舍入 = 123（v2 截断同为 123）；12350ms 才是半值分界
     time: Some({ position_ms: 12350U, duration_ms: None }),
@@ -537,6 +538,7 @@ fn edited_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -734,7 +736,7 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
       content_digest: Some(@digest.semantic_digest(data_base)),
     })
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records,
     origins: [],
     origin_links: [],
@@ -743,6 +745,7 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()

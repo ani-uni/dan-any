@@ -1,15 +1,14 @@
 // xigua JSON transformer 测试。
 
 ///|
-fn import_batch_for_export(text : String) -> @v3.ImportBatch raise {
+fn import_batch_for_export(text : String) -> @v3.DanmakuBundle raise {
   let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), @identity.DeterministicRecordIdProvider::new(1690000000000L))
 }
 
 ///|
-fn export_default(batch : @v3.ImportBatch) -> Bytes raise {
-  let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
-  let t : &@adapter_api.DanmakuTransformer = a
+fn export_default(batch : @v3.DanmakuBundle) -> Bytes raise {
+  let t : &@adapter_api.DanmakuTransformer = XiguaJsonTransformer::new()
   t.export_bytes(batch)
 }
 
@@ -73,11 +72,11 @@ test "跨格式/无来源 → dan_any 内嵌，重导入无损还原" {
 ///|
 test "Lossy 策略 → dan_any=lossy，重导入拒绝" {
   let batch = import_batch_for_export(real_segment)
-  let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
+  let a = XiguaJsonTransformer::new()
   let out = a.export_with_policy(batch, XiguaExportPolicy::Lossy)
   let text = @utf8.decode(out.clamped_view())
   assert_true(text.contains("\"dan_any\":\"lossy\""))
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(import_batch_for_export(text))
   } catch {
     e => Err(e)
@@ -108,8 +107,7 @@ test "Ordinal 冲突：两条相同内容不同 ID 的记录都保留" {
       }
     }
   }
-  let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = XiguaJsonTransformer::new()
   let out = t.export_bytes(batch)
   let text = @utf8.decode(out.clamped_view())
   match @jsonlib.parse(text, preserve_number_repr=true) {
@@ -126,8 +124,7 @@ test "Ordinal 冲突：两条相同内容不同 ID 的记录都保留" {
 test "编辑记录 id 后不回放旧 danmaku_id" {
   let batch = import_batch_for_export(real_segment)
   batch.records[0].id = "edited-id-123"
-  let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = XiguaJsonTransformer::new()
   let out = t.export_bytes(batch)
   let text = @utf8.decode(out.clamped_view())
   assert_true(text.contains("edited-id-123"))

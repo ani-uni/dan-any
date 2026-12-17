@@ -1,5 +1,5 @@
 // DanUni v2 JSON 适配器（映射规范 §1-§7）。
-// 导入：DanUni v2 JSON（UniDMObj 数组；v1 特征自动检测并迁移）→ ImportBatch。
+// 导入：DanUni v2 JSON（UniDMObj 数组；v1 特征自动检测并迁移）→ DanmakuBundle。
 // 导出：records → DanUni v2 JSON 字符串（全量，非 minify）。
 //
 // 保真约定：
@@ -93,7 +93,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let root = @json.parse(bytes_to_string(bytes))
   let items = match root {
     @json.Json::Array(arr) => arr
@@ -434,6 +434,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

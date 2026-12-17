@@ -22,7 +22,7 @@ pub fn read_reply(bytes : Bytes) -> @bilidm.DmSegMobileReply raise {
 }
 
 ///|
-pub fn import_pb(bytes : Bytes) -> @v3.ImportBatch raise {
+pub fn import_pb(bytes : Bytes) -> @v3.DanmakuBundle raise {
   @adapter_api.DanmakuAdapter::import_bytes(
     BiliPbBstarAdapter::new(),
     bytes,

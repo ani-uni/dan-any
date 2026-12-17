@@ -116,7 +116,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let root = @jsonlib.parse(bytes_to_string(bytes), preserve_number_repr=true)
   let root_map = match root {
     @jsonlib.Json::Object(m) => m
@@ -537,6 +537,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
     attachments: [
       { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
+    header: None,
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")), }),
     weight_signals: [],
     relations: [],

@@ -229,7 +229,18 @@ fn item_of(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for MiguJsonAdapter with fn info(
+///|
+/// migu json 弹幕导出转换器。
+#derive(Eq)
+pub struct MiguJsonTransformer {}
+
+///|
+pub fn MiguJsonTransformer::new() -> Self {
+  MiguJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MiguJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -249,8 +260,8 @@ pub struct MiguJsonExportSession {
 
 ///|
 pub fn MiguJsonExportSession::new_with_state(
-  of : MiguJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : MiguJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MiguExportPolicy,
 ) -> MiguJsonExportSession raise {
 
@@ -270,7 +281,7 @@ pub fn MiguJsonExportSession::new_with_state(
   for o in batch.origins {
     origin_by_id[o.id] = o
   }
-  // ---- 扁平条目数组：严格按 ImportBatch.records 顺序回放 ----
+  // ---- 扁平条目数组：严格按 DanmakuBundle.records 顺序回放 ----
   // 咪咕 result 是扁平数组且官方响应本身不保证按 playtime 排序（实测样本 22→54→43→17→36），
   // 排序会破坏逐字节保真。记录顺序即官方顺序（Ordinal），导出不得重排。
   let item_json : Array[@jsonlib.Json] = []
@@ -284,7 +295,7 @@ pub fn MiguJsonExportSession::new_with_state(
     ("message", @jsonlib.Json::null()),
     ("body", @json_ext.jobj([("result", @jsonlib.Json::array(item_json))])),
   ]
-  let _ = of
+  let _ = t
   utf8(obj_of(root_pairs).stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -327,22 +338,22 @@ pub fn MiguJsonExportSession::step(
 }
 
 ///|
-pub fn MiguJsonExportSession::new(t : MiguJsonAdapter, batch : @v3.ImportBatch) -> MiguJsonExportSession raise {
+pub fn MiguJsonExportSession::new(t : MiguJsonTransformer, batch : @v3.DanmakuBundle) -> MiguJsonExportSession raise {
   MiguJsonExportSession::new_with_state(t, batch, MiguExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for MiguJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for MiguJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, MiguExportPolicy::Default)
+  MiguJsonTransformer::export_with_policy(self, batch, MiguExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn MiguJsonAdapter::export_with_policy(
-  self : MiguJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn MiguJsonTransformer::export_with_policy(
+  self : MiguJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MiguExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -350,11 +361,11 @@ pub fn MiguJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : MiguJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : MiguJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MiguExportPolicy,
 ) -> Bytes raise {
-  let session = MiguJsonExportSession::new_with_state(of, batch, policy)
+  let session = MiguJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

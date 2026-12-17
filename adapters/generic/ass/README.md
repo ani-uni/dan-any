@@ -1,6 +1,6 @@
 # ASS adapter / transformer
 
-ASS 字幕与 v3 `ImportBatch` 双向转换。导入优先读取内嵌 raw（v3 `;DanAnyV3`、v2 `;RawPb` / 旧 `;Raw`），没有 raw 时解析可见 `Dialogue` / `Comment`；导出生成带碰撞避让的 ASS，并写入 v3 raw 与 v2 兼容 raw。
+ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v3 `;DanAnyV3`、v2 `;RawPb` / 旧 `;Raw`），没有 raw 时解析可见 `Dialogue` / `Comment`；导出生成带碰撞避让的 ASS，并写入 v3 raw 与 v2 兼容 raw。
 
 ## 元信息
 
@@ -26,7 +26,7 @@ ASS 字幕与 v3 `ImportBatch` 双向转换。导入优先读取内嵌 raw（v3 
 
 有 raw 时按以下优先级恢复：
 
-1. `;DanAnyV3:`：zstd/base64 的 v3 `ImportBatch`，原样恢复记录 ID、Digest、扩展与附件。
+1. `;DanAnyV3:`：zstd/base64 的 v3 `DanmakuBundle`，原样恢复记录 ID、Digest、扩展与附件。
 2. `;RawPb:` + `;RawConf:`：v2 `ListDanResponse`；支持 `zstd`/`gzip`/`brotli` 与 `base64`/`base16384`（兼容 v2 拼写 `base18384`）。v2 RGB 颜色补 `0xFF` alpha。
 3. `;Raw:`：旧 JSON；带 `extra` 时转成 v2 JSON 交给 `danuni-v2-json`，无 `extra`（biliy）时按 `time/type/fontSizeType/color/content` 直接建记录。
 

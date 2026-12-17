@@ -9,13 +9,13 @@ fn tdet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn imp(text : String) -> @v3.ImportBatch raise {
+fn imp(text : String) -> @v3.DanmakuBundle raise {
   let a = TucaoXmlAdapter::with_player_id("11-4037020-1-1")
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), tdet())
 }
 
 ///|
-fn exp(batch : @v3.ImportBatch) -> String raise {
+fn exp(batch : @v3.DanmakuBundle) -> String raise {
   let t = TucaoXmlTransformer::new()
   @utf8.decode(
     @adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view(),
@@ -23,7 +23,7 @@ fn exp(batch : @v3.ImportBatch) -> String raise {
 }
 
 ///|
-fn exp_lossy(batch : @v3.ImportBatch) -> String raise {
+fn exp_lossy(batch : @v3.DanmakuBundle) -> String raise {
   let t = TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
   @utf8.decode(
     @adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view(),
@@ -31,7 +31,7 @@ fn exp_lossy(batch : @v3.ImportBatch) -> String raise {
 }
 
 ///|
-fn raw_p_of(batch : @v3.ImportBatch, record_id : String) -> String? {
+fn raw_p_of(batch : @v3.DanmakuBundle, record_id : String) -> String? {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) =>
@@ -89,12 +89,13 @@ fn mk_record(
 }
 
 ///|
-fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
+fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
   {
     records,
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -295,7 +296,7 @@ test "Lossy 策略：写 lossy 哨兵，重导入被拒绝" {
   ])
   let out = exp_lossy(b)
   assert_true(out.contains("dan_any='lossy'"))
-  let r : Result[@v3.ImportBatch, Error] = Ok(imp(out)) catch { e => Err(e) }
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(imp(out)) catch { e => Err(e) }
   match r {
     Ok(_) => abort("expected LossyReimportRejected")
     Err(e) =>
@@ -419,7 +420,7 @@ test "原生记录被下游改过 placement → 重新生成 p 而不是回放�
     data: Some(data2),
     content_digest: Some(@digest.semantic_digest(data2)),
   }
-  let b2 : @v3.ImportBatch = { ..b1, records: [r2], }
+  let b2 : @v3.DanmakuBundle = { ..b1, records: [r2], }
   let out = exp(b2)
   // mode 1→2（官网顶部口径），其余字段保持
   assert_true(out.contains("<d p='329.9,2,25,16777215,1409441773'>sf</d>"))

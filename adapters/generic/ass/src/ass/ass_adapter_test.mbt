@@ -47,7 +47,7 @@ fn ass_origin(id : String) -> @v3.OriginRecord {
 }
 
 ///|
-fn ass_batch() -> @v3.ImportBatch {
+fn ass_batch() -> @v3.DanmakuBundle {
   let r0 = ass_record("r0", "hello", @v3.Placement::PLACEMENT_SCROLL_RTL, 1000U, 0xFFFF0000U, 25U)
   let r1 = ass_record("r1", "top", @v3.Placement::PLACEMENT_TOP, 2000U, 0xFFFFFFFFU, 30U)
   {
@@ -62,6 +62,7 @@ fn ass_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -96,7 +97,7 @@ test "ass transformer：导出含 v3/v2 raw，导入优先 v3 raw" {
 }
 
 ///|
-fn ass_without_v3_raw(batch : @v3.ImportBatch) -> String {
+fn ass_without_v3_raw(batch : @v3.DanmakuBundle) -> String {
   let lines : Array[String] = []
   for line in build_raw_lines(batch) {
     if !line.has_prefix(";DanAnyV3") {

@@ -29,7 +29,7 @@
 | `data[i][5]`（第 6 段） | dan-any 内嵌载体：`"lossy"` / `hex(DanmakuRecord)`；第 7 段起不作语义解释 |
 | 根 `danuni` tip（`meassage`/`version`/`data`） | `dan_any.upgrade.tip` 扩展 + note |
 | 根 `dan_any` | 仅 note 注记（v3 产物标记） |
-| 文件整体字节 | `ImportBatch.attachments` 的 BlobAttachment（EXACT_BYTE） |
+| 文件整体字节 | `DanmakuBundle.attachments` 的 BlobAttachment（EXACT_BYTE） |
 | 元素序号 | `OriginLink` 的 `RecordLocator.Ordinal`（参与 `origin_id_v1`） |
 
 不消费字段：字号与发送时间（DPlayer 字号由 CSS 决定、格式无发送时间字段——不发 `size_px`、不伪造 `send_time`）、weight（不发 `WeightSignal`）、第 7 段及之后的多余数据。无平台稳定弹幕 ID，记录 id 由 `RecordIdProvider` 生成。

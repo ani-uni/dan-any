@@ -1,5 +1,5 @@
 // DanUni v2 PB 适配器（danuni.danmaku.v1.ListDanResponse，格式契约见 v2 仓库）。
-// 导入：binpb → ImportBatch（extra_v1 自动迁移）；导出：records → binpb。
+// 导入：binpb → DanmakuBundle（extra_v1 自动迁移）；导出：records → binpb。
 // 保真：原始 binpb 字节内嵌附件（EXACT_BYTE）；extra JSON 原样进扩展载荷。
 
 ///|
@@ -67,7 +67,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let resp = @danuniv1.ListDanResponse::read(
     @lib.BytesReader::from_bytes(bytes),
   )
@@ -296,6 +296,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     weight_signals: signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

@@ -82,7 +82,7 @@ test "原生导入 → 导出 → 重导入：身份与字段保持" {
 ///|
 test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
   let rec = synth_record()
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
@@ -91,6 +91,7 @@ test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let t = BiliPbBstarTransformer::new()
@@ -122,7 +123,7 @@ test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
 ///|
 test "Lossy 策略：重导入被拒绝" {
   let rec = synth_record()
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
@@ -131,6 +132,7 @@ test "Lossy 策略：重导入被拒绝" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let t = BiliPbBstarTransformer::with_options(true, BiliPbBstarEmbedMode::Lossy)
@@ -163,7 +165,7 @@ test "导出 → 重导入 → 导出 幂等" {
 ///|
 test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" {
   let rec = synth_rich_record()
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
@@ -172,6 +174,7 @@ test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" 
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let t = BiliPbBstarTransformer::new()

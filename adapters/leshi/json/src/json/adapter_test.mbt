@@ -6,19 +6,19 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = LeshiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
+fn import_text_media(text : String, media : String) -> @v3.DanmakuBundle raise {
   let a = LeshiJsonAdapter::with_media_id(media)
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {
@@ -38,7 +38,7 @@ fn ext(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json
 }
 
 ///|
-fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
+fn by_id(batch : @v3.DanmakuBundle, id : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if r.id == id {
       return r
@@ -48,7 +48,7 @@ fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
 }
 
 ///|
-fn origin_of(batch : @v3.ImportBatch, danmaku_id : String) -> @v3.OriginRecord {
+fn origin_of(batch : @v3.DanmakuBundle, danmaku_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) =>
@@ -158,7 +158,7 @@ fn author_id_of_rec(rec : @v3.DanmakuRecord) -> String {
 }
 
 ///|
-fn loss_paths(batch : @v3.ImportBatch) -> Array[String] {
+fn loss_paths(batch : @v3.DanmakuBundle) -> Array[String] {
   let out : Array[String] = []
   match batch.preservation {
     Some(p) =>

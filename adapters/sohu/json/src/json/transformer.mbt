@@ -374,7 +374,7 @@ fn item_of(
 
 ///|
 /// 从 batch 中找 doc 扩展（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
   for o in batch.origins {
     for e in o.extensions {
       if e.payload_type == @sem.SOHU_EXT_DOC {
@@ -517,7 +517,18 @@ fn build_root(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn info(
+///|
+/// sohu json 弹幕导出转换器。
+#derive(Eq)
+pub struct SohuJsonTransformer {}
+
+///|
+pub fn SohuJsonTransformer::new() -> Self {
+  SohuJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for SohuJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -537,11 +548,20 @@ pub struct SohuJsonExportSession {
 
 ///|
 pub fn SohuJsonExportSession::new_with_state(
-  of : SohuJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : SohuJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : SohuExportPolicy,
 ) -> SohuJsonExportSession raise {
 
+  let _ = t
+  // 媒体标识取来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
+  let mut media_id = ""
+  for o in batch.origins {
+    match o.source_media {
+      Some(m) => if media_id == "" { media_id = m.media_id }
+      None => ()
+    }
+  }
   let doc = doc_from_batch(batch)
   let default_color = match doc_dfopt_color(doc) {
     Some(c) => c
@@ -614,7 +634,7 @@ pub fn SohuJsonExportSession::new_with_state(
   }
   let info_extra = doc_object(doc, "info_extra")
   let info_order = doc_info_order(doc)
-  let info = build_info(info_extra, info_order, item_json, of.media_id)
+  let info = build_info(info_extra, info_order, item_json, media_id)
   let root = if doc_envelope(doc) == "info" {
     info
   } else {
@@ -676,22 +696,22 @@ pub fn SohuJsonExportSession::step(
 }
 
 ///|
-pub fn SohuJsonExportSession::new(t : SohuJsonAdapter, batch : @v3.ImportBatch) -> SohuJsonExportSession raise {
+pub fn SohuJsonExportSession::new(t : SohuJsonTransformer, batch : @v3.DanmakuBundle) -> SohuJsonExportSession raise {
   SohuJsonExportSession::new_with_state(t, batch, SohuExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for SohuJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for SohuJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, SohuExportPolicy::Default)
+  SohuJsonTransformer::export_with_policy(self, batch, SohuExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于“强制有损”路径）
-pub fn SohuJsonAdapter::export_with_policy(
-  self : SohuJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn SohuJsonTransformer::export_with_policy(
+  self : SohuJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : SohuExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -713,11 +733,11 @@ fn doc_dfopt_color(doc : Map[String, @jsonlib.Json]) -> String? {
 
 ///|
 fn export_with_policy(
-  of : SohuJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : SohuJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : SohuExportPolicy,
 ) -> Bytes raise {
-  let session = SohuJsonExportSession::new_with_state(of, batch, policy)
+  let session = SohuJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

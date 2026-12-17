@@ -15,7 +15,7 @@ fn b64_bytes(s : String) -> Bytes raise {
 }
 
 ///|
-fn import_bytes(a : AnimekoSqliteAdapter, b : Bytes) -> @v3.ImportBatch raise {
+fn import_bytes(a : AnimekoSqliteAdapter, b : Bytes) -> @v3.DanmakuBundle raise {
   @adapter_api.DanmakuAdapter::import_bytes(a, b, det())
 }
 

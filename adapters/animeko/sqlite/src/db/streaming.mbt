@@ -5,7 +5,7 @@
 // 2. CachedSource 用 FIFO 固定块缓存包住它，驻留页数有界（默认 64 页 ≈ 256KB）。
 // 3. open_range_source 从源打开只读 DB（初始化只读 100 字节头）。
 // 4. SqliteRowStream 用 BTreeCursor 逐行吐出；每读到 batch_rows 行就调用
-//    row 转换助手生成小 ImportBatch 并交给回调，随即丢弃。
+//    row 转换助手生成小 DanmakuBundle 并交给回调，随即丢弃。
 // 这样峰值内存与数据库文件大小解耦。
 
 ///| 分块字节范围源：持有 Array[Bytes] 块，按绝对偏移读取。

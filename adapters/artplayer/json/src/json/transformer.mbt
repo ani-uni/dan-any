@@ -74,12 +74,12 @@ pub struct ArtplayerJsonExportSession {
 }
 
 ///|
-pub fn ArtplayerJsonExportSession::new(t : ArtplayerJsonTransformer, batch : @v3.ImportBatch) -> ArtplayerJsonExportSession raise {
+pub fn ArtplayerJsonExportSession::new(t : ArtplayerJsonTransformer, batch : @v3.DanmakuBundle) -> ArtplayerJsonExportSession raise {
   ArtplayerJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, batch : @v3.ImportBatch) -> ArtplayerJsonExportSession raise {
+pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, batch : @v3.DanmakuBundle) -> ArtplayerJsonExportSession raise {
 
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -277,7 +277,7 @@ pub fn ArtplayerJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for ArtplayerJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = ArtplayerJsonExportSession::new(self, batch)
   match session.step(0) {

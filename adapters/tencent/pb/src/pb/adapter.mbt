@@ -139,7 +139,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let notes : Array[String] = []
   notes.push(
     "dw_time_point 单位为毫秒（官方 jl0.d.c() 用 ms 分桶）→ position_ms 整数直取",
@@ -251,6 +251,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       attachments: [
         { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
       ],
+      header: None,
       preservation: Some({ field_losses: [], note: Some(notes.join("\n")) }),
       weight_signals: [],
       relations: [],
@@ -359,6 +360,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     attachments: [
       { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
     ],
+    header: None,
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
     relations: [],

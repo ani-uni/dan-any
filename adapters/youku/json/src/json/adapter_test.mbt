@@ -12,13 +12,13 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = YoukuJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_src() -> @v3.ImportBatch raise {
+fn import_src() -> @v3.DanmakuBundle raise {
   let inner = "{\"code\":1,\"data\":{\"result\":" +
     @json.youku_items_sample() +
     ",\"count\":10,\"scm\":\"0\"}}"
@@ -26,7 +26,7 @@ fn import_src() -> @v3.ImportBatch raise {
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {

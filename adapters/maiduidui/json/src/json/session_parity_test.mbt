@@ -1,5 +1,5 @@
 ///|
-fn parity_batch() -> @v3.ImportBatch {
+fn parity_batch() -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<5 {
     let danmaku : @v3.Danmaku = {
@@ -20,6 +20,7 @@ fn parity_batch() -> @v3.ImportBatch {
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -31,9 +32,9 @@ fn parity_batch() -> @v3.ImportBatch {
 ///|
 test "分片会话：budget 1/7/1000 与单次导出逐字节一致" {
   let batch = parity_batch()
-  let one_shot = @adapter_api.DanmakuTransformer::export_bytes(MaiduiduiJsonAdapter::new(), batch)
+  let one_shot = @adapter_api.DanmakuTransformer::export_bytes(MaiduiduiJsonTransformer::new(), batch)
   for budget in [1, 7, 1000] {
-    let session = MaiduiduiJsonExportSession::new(MaiduiduiJsonAdapter::new(), batch)
+    let session = MaiduiduiJsonExportSession::new(MaiduiduiJsonTransformer::new(), batch)
     let mut out : Bytes = Bytes::make(0, b'\x00')
     let mut steps = 0
     while steps < 1000 {

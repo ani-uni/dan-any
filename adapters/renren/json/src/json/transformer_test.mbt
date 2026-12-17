@@ -6,14 +6,14 @@ fn tdet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn timport(text : String) -> @v3.ImportBatch raise {
+fn timport(text : String) -> @v3.DanmakuBundle raise {
   let a = RenrenJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), tdet())
 }
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
-  let a = RenrenJsonAdapter::new()
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
+  let a = RenrenJsonTransformer::new()
   let bytes = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   try {
     @utf8.decode(bytes)
@@ -23,9 +23,9 @@ fn texport(batch : @v3.ImportBatch) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.ImportBatch, p : RenrenExportPolicy) -> String raise {
-  let a = RenrenJsonAdapter::new()
-  let bytes = RenrenJsonAdapter::export_with_policy(a, batch, p)
+fn texport_policy(batch : @v3.DanmakuBundle, p : RenrenExportPolicy) -> String raise {
+  let a = RenrenJsonTransformer::new()
+  let bytes = RenrenJsonTransformer::export_with_policy(a, batch, p)
   try {
     @utf8.decode(bytes)
   } catch {
@@ -34,7 +34,7 @@ fn texport_policy(batch : @v3.ImportBatch, p : RenrenExportPolicy) -> String rai
 }
 
 ///|
-fn ttry_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn ttry_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(timport(text))
   } catch {
@@ -113,11 +113,12 @@ test "混合文件：被跳过的空文本/非对象条目按原序合并回放"
 
 test "删除全部记录后导出空数组，不复活原始附件" {
   let batch = timport(real_static)
-  let filtered : @v3.ImportBatch = {
+  let filtered : @v3.DanmakuBundle = {
     records: [],
     origins: batch.origins,
     origin_links: batch.origin_links,
     attachments: batch.attachments,
+    header: None,
     preservation: batch.preservation,
     weight_signals: [],
     relations: [],
@@ -162,11 +163,12 @@ test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
 
 test "跨格式记录：Embed 内嵌 hex 无损往返" {
   let batch = timport(real_static)
-  let stripped : @v3.ImportBatch = {
+  let stripped : @v3.DanmakuBundle = {
     records: batch.records,
     origins: [],
     origin_links: [],
     attachments: batch.attachments,
+    header: None,
     preservation: batch.preservation,
     weight_signals: [],
     relations: [],
@@ -202,11 +204,12 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
     data: Some(semantic),
     content_digest: Some(@digest.semantic_digest(semantic)),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -233,18 +236,19 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
 test "缺 ID 的两条记录：两次导出字节一致（origin 不坍缩）" {
   let text = "[{\"d\":\"a\",\"p\":\"1.000,1,25,16777215,0,0,1,,0,0,0\",\"a\":\"\",\"e\":\"\"},{\"d\":\"b\",\"p\":\"2.000,1,25,16777215,0,0,1,,0,0,0\",\"a\":\"\",\"e\":\"\"}]"
   let a = RenrenJsonAdapter::new()
+  let t = RenrenJsonTransformer::new()
   let b1 = @adapter_api.DanmakuAdapter::import_bytes(
     a,
     @utf8.encode(text),
     @identity.DeterministicRecordIdProvider::new(1L),
   )
-  let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b1))
+  let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b1))
   let b2 = @adapter_api.DanmakuAdapter::import_bytes(
     a,
     @utf8.encode(o1),
     @identity.DeterministicRecordIdProvider::new(1L),
   )
-  let o2 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b2))
+  let o2 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b2))
   assert_eq(o1, o2)
   assert_true(o1.contains("\"d\":\"a\""))
   assert_true(o1.contains("\"d\":\"b\""))
@@ -263,8 +267,7 @@ test "未知顶层 avatar 不被伪装成 a 字段" {
 }
 
 test "transformer info" {
-  let a = RenrenJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = RenrenJsonTransformer::new()
   let info = @adapter_api.DanmakuTransformer::info(t)
   assert_eq(info.id, "dan_any.transformer.renren-json")
   assert_eq(info.format_string(), "renren.json")
@@ -282,7 +285,7 @@ test "原生 p 在标准语义被编辑后重生成（不覆盖编辑）" {
     content: Some({ body: @v3.DanmakuContent_Body::Text("edited") }),
     time: Some({ position_ms: 5000U, duration_ms: None }),
   }
-  let edited_batch : @v3.ImportBatch = {
+  let edited_batch : @v3.DanmakuBundle = {
     ..batch,
     records: [{ ..rec0, data: Some(edited) }],
   }

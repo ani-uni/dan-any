@@ -28,7 +28,7 @@
 | `count` | 不进语义；与条数不一致仅记 note；原始字节附件兜底 |
 | 根 `danuni` tip（`meassage`/`version`/`data`） | `dan_any.upgrade.tip` 扩展 + note |
 | 根 `dan_any` | 仅 note 注记（v3 产物标记，与升级标记分键） |
-| 文件整体字节 | `ImportBatch.attachments` 的 BlobAttachment（EXACT_BYTE） |
+| 文件整体字节 | `DanmakuBundle.attachments` 的 BlobAttachment（EXACT_BYTE） |
 | 元素序号 | `OriginLink` 的 `RecordLocator.Ordinal` |
 
 不消费字段：`p[4]` 及之后的非官方多余段（不作语义解释，保留原始字节）；`dan_any` 内嵌载体走反向还原；格式本身无字号/发送时间/weight 字段——按 v2 默认语义 `size_px` 取 25、`send_time` 不伪造、不发 `WeightSignal`。空文本弹幕跳过并记 `FieldLoss`。

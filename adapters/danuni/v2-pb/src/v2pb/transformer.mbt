@@ -31,12 +31,12 @@ pub struct DanuniV2PbExportSession {
 }
 
 ///|
-pub fn DanuniV2PbExportSession::new(t : DanuniV2PbTransformer, batch : @v3.ImportBatch) -> DanuniV2PbExportSession raise {
+pub fn DanuniV2PbExportSession::new(t : DanuniV2PbTransformer, batch : @v3.DanmakuBundle) -> DanuniV2PbExportSession raise {
   DanuniV2PbExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch : @v3.ImportBatch) -> DanuniV2PbExportSession raise {
+pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch : @v3.DanmakuBundle) -> DanuniV2PbExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -98,7 +98,7 @@ pub fn DanuniV2PbExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = DanuniV2PbExportSession::new(self, batch)
   match session.step(0) {

@@ -6,15 +6,14 @@ fn tdet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn timport_text(text : String) -> @v3.ImportBatch raise {
+fn timport_text(text : String) -> @v3.DanmakuBundle raise {
   let a = MiguJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), tdet())
 }
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
-  let a = MiguJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = MiguJsonTransformer::new()
   let bytes = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   try {
     @utf8.decode(bytes)
@@ -24,9 +23,9 @@ fn texport(batch : @v3.ImportBatch) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.ImportBatch, p : MiguExportPolicy) -> String raise {
-  let a = MiguJsonAdapter::new()
-  let bytes = MiguJsonAdapter::export_with_policy(a, batch, p)
+fn texport_policy(batch : @v3.DanmakuBundle, p : MiguExportPolicy) -> String raise {
+  let a = MiguJsonTransformer::new()
+  let bytes = MiguJsonTransformer::export_with_policy(a, batch, p)
   try {
     @utf8.decode(bytes)
   } catch {
@@ -115,7 +114,7 @@ test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
   let batch = timport_text(real_envelope)
   let out = texport_policy(batch, MiguExportPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(timport_text(out))
   } catch {
     e => Err(e)
@@ -129,11 +128,12 @@ test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
 test "跨格式记录：Embed 内嵌 hex 无损往返" {
   let batch = timport_text(real_envelope)
   // 去掉来源，使 adapter 走 Embed 路由
-  let stripped : @v3.ImportBatch = {
+  let stripped : @v3.DanmakuBundle = {
     records: batch.records,
     origins: [],
     origin_links: [],
     attachments: batch.attachments,
+    header: None,
     preservation: batch.preservation,
     weight_signals: [],
     relations: [],
@@ -148,8 +148,7 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
 }
 
 test "transformer info" {
-  let a = MiguJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = MiguJsonTransformer::new()
   let info = @adapter_api.DanmakuTransformer::info(t)
   assert_eq(info.id, "dan_any.transformer.migu-json")
   assert_eq(info.format_string(), "migu.json")

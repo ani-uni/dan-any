@@ -299,7 +299,7 @@ test "detect：seg 与 command/view 响应区分" {
 
 ///|
 /// 反向转换器测试辅助：构造无 bili 来源的外来标准记录批次（作者 domain=baha）
-fn foreign_batch() -> @v3.ImportBatch {
+fn foreign_batch() -> @v3.DanmakuBundle {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 1234U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "baha", id: "sn123", }), }),
@@ -331,6 +331,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -423,7 +424,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
       },
     ],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [
       {
         id: "42087546390839299",
@@ -449,6 +450,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   // 默认（skip_command=true）→ elems 为空
@@ -502,7 +504,7 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
       },
     ],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [
       {
         id: "222",
@@ -522,6 +524,7 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   // 导出：升级+有损 → dan_any_lossy=true
@@ -586,7 +589,7 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
       },
     ],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [
       {
         id: "333",
@@ -606,6 +609,7 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()

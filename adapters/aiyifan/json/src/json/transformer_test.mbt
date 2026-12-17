@@ -14,17 +14,17 @@ fn tx_ad() -> AiyifanJsonAdapter {
 }
 
 ///|
-fn tx_import_text(text : String) -> @v3.ImportBatch raise {
+fn tx_import_text(text : String) -> @v3.DanmakuBundle raise {
   @adapter_api.DanmakuAdapter::import_bytes(tx_ad(), @utf8.encode(text), tx_det())
 }
 
 ///|
-fn tx_import_web() -> @v3.ImportBatch raise {
+fn tx_import_web() -> @v3.DanmakuBundle raise {
   tx_import_text(@json.aiyifan_web_sample())
 }
 
 ///|
-fn export_batch(batch : @v3.ImportBatch) -> String raise {
+fn export_batch(batch : @v3.DanmakuBundle) -> String raise {
   let t = AiyifanJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -420,7 +420,7 @@ test "载体：跨格式来源（bili）写内嵌 dan_any" {
     imported_at_ms: None,
     extensions: [],
   }
-  let cross : @v3.ImportBatch = {
+  let cross : @v3.DanmakuBundle = {
     records: [rec],
     origins: [other_origin],
     origin_links: [
@@ -436,6 +436,7 @@ test "载体：跨格式来源（bili）写内嵌 dan_any" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let items = info_of(parse(export_batch(cross)))
@@ -465,7 +466,7 @@ test "载体：跨格式来源重导入后语义完整还原" {
     imported_at_ms: None,
     extensions: [],
   }
-  let cross : @v3.ImportBatch = {
+  let cross : @v3.DanmakuBundle = {
     records: [rec],
     origins: [other_origin],
     origin_links: [
@@ -476,6 +477,7 @@ test "载体：跨格式来源重导入后语义完整还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let s = export_batch(cross)
@@ -510,7 +512,7 @@ test "载体：Lossy 模式写 lossy 标记" {
     imported_at_ms: None,
     extensions: [],
   }
-  let cross : @v3.ImportBatch = {
+  let cross : @v3.DanmakuBundle = {
     records: [b.records[0]],
     origins: [other_origin],
     origin_links: [
@@ -521,6 +523,7 @@ test "载体：Lossy 模式写 lossy 标记" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let t = AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
@@ -597,7 +600,7 @@ test "边界：SCROLL_LTR 折叠为 position=0（爱壹帆无逆向滚动）" {
       new_records.push(r)
     }
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: new_records,
     origins: b.origins,
     origin_links: b.origin_links,
@@ -606,6 +609,7 @@ test "边界：SCROLL_LTR 折叠为 position=0（爱壹帆无逆向滚动）" {
     weight_signals: b.weight_signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let items = info_of(parse(export_batch(batch)))
@@ -644,7 +648,7 @@ test "边界：time 缺失时不写 second（不伪造 0）" {
       new_records.push(r)
     }
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: new_records,
     origins: b.origins,
     origin_links: b.origin_links,
@@ -653,6 +657,7 @@ test "边界：time 缺失时不写 second（不伪造 0）" {
     weight_signals: b.weight_signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let items = info_of(parse(export_batch(batch)))
@@ -757,7 +762,7 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
     imported_at_ms: None,
     extensions: [],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [r2],
     origins: [other],
     origin_links: [
@@ -768,6 +773,7 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = export_batch(batch)

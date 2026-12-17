@@ -12,19 +12,19 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = HanjutvJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
+fn import_text_media(text : String, media : String) -> @v3.DanmakuBundle raise {
   let a = HanjutvJsonAdapter::with_media_id(media)
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {
@@ -40,7 +40,7 @@ fn ext(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json
 
 ///|
 /// 按 did 找记录
-fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
+fn by_id(batch : @v3.DanmakuBundle, id : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if r.id == id {
       return r
@@ -51,7 +51,7 @@ fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
 
 ///|
 /// 按 did 找 origin
-fn origin_of(batch : @v3.ImportBatch, danmaku_id : String) -> @v3.OriginRecord {
+fn origin_of(batch : @v3.DanmakuBundle, danmaku_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) =>
@@ -491,8 +491,8 @@ test "import 非韩剧TV 形态抛 UnsupportedFormat" {
 // ---------------------------------------------------------------------------
 
 ///|
-fn export_text(b : @v3.ImportBatch) -> String raise {
-  let a = HanjutvJsonAdapter::new()
+fn export_text(b : @v3.DanmakuBundle) -> String raise {
+  let a = HanjutvJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
 }
 
@@ -547,7 +547,7 @@ test "跨格式记录内嵌 dan_any（无损往返）" {
     data: Some(foreign_data),
     content_digest: Some(@digest.semantic_digest(foreign_data)),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [foreign],
     origins: [],
     origin_links: [],
@@ -556,6 +556,7 @@ test "跨格式记录内嵌 dan_any（无损往返）" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = export_text(batch)
@@ -602,8 +603,8 @@ test "导出往返 content_digest 一致" {
 ///|
 test "Lossy 策略强制写 lossy 标记" {
   let b = import_text(real_envelope)
-  let a = HanjutvJsonAdapter::new()
-  let out = @utf8.decode(a.export_with_policy(b, HanjutvExportPolicy::Lossy))
+  let t = HanjutvJsonTransformer::new()
+  let out = @utf8.decode(t.export_with_policy(b, HanjutvExportPolicy::Lossy))
   assert_true(out.contains("\"dan_any\":\"lossy\""))
   assert_true(try_import(out) is Err(@adapter_api.AdapterError::LossyReimportRejected(_)))
 }
@@ -614,7 +615,7 @@ test "导出：did 字符串形态不被强转成数字（往返保形）" {
     "{\"rescode\":0,\"more\":0,\"danmus\":[{\"did\":\"abc-1\",\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":1}]}",
   )
   assert_eq(b.records[0].id, "abc-1")
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   assert_true(out.contains("\"did\":\"abc-1\""))
 }
@@ -624,7 +625,7 @@ test "导出：非数值 sc（落 raw）能原样回放" {
   let b = import_text(
     "{\"rescode\":0,\"more\":0,\"danmus\":[{\"did\":7,\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":\"red\",\"tp\":1}]}",
   )
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   assert_true(out.contains("\"sc\":\"red\""))
 }
@@ -634,7 +635,7 @@ test "导出：未知键（平台未来字段）不丢失" {
   let b = import_text(
     "{\"rescode\":0,\"more\":0,\"danmus\":[{\"did\":9,\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":1,\"futureField\":\"x\",\"another\":42}]}",
   )
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   assert_true(out.contains("\"futureField\":\"x\""))
   assert_true(out.contains("\"another\":42"))
@@ -643,7 +644,7 @@ test "导出：未知键（平台未来字段）不丢失" {
 ///|
 test "导出：多次导出字节完全一致（Map 迭代序无关）" {
   let b = import_text(regression_envelope)
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   let o2 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   let o3 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
@@ -672,7 +673,7 @@ test "非整数 t（如 1.5）不静默截断丢失（原值保留在 raw 可回
   let raw = @json_ext.read_ext_object(b.origins[0], "hanjutv.raw")
   assert_eq(raw.get("t").unwrap(), @jsonlib.Json::number(1.5))
   // 导出后仍是 1.5
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   assert_true(out.contains("\"t\":1.5"))
 }
@@ -682,7 +683,7 @@ test "未观测 tp 导出时原值优先（不被折叠成 1）" {
   let b = import_text(
     "{\"rescode\":0,\"more\":0,\"danmus\":[{\"did\":1,\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":5}]}",
   )
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   // raw 里保留 tp=5 → 导出必须回放 5，不能写 1
   assert_true(out.contains("\"tp\":5"))
@@ -706,7 +707,7 @@ test "非数值 ec（形态异常）仍可往返" {
   let b = import_text(
     "{\"rescode\":0,\"more\":0,\"danmus\":[{\"did\":1,\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"ec\":\"blue\",\"tp\":1}]}",
   )
-  let a = HanjutvJsonAdapter::new()
+  let a = HanjutvJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
   assert_true(out.contains("\"ec\":\"blue\""))
 }
@@ -739,7 +740,7 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     content: Some({ body: @v3.DanmakuContent_Body::Text("无来源二") }),
     send_time: None,
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [
       { id: "f1", data: Some(foreign_data), content_digest: Some(@digest.semantic_digest(foreign_data)) },
       { id: "f2", data: Some(foreign2), content_digest: Some(@digest.semantic_digest(foreign2)) },
@@ -751,6 +752,7 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let once = export_text(batch)
@@ -823,7 +825,7 @@ test "原生记录判定要求 hanjutv.json 格式（不误收同平台其它格
     imported_at_ms: o.imported_at_ms,
     extensions: o.extensions,
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: b.records,
     origins: [tampered],
     origin_links: b.origin_links,
@@ -832,6 +834,7 @@ test "原生记录判定要求 hanjutv.json 格式（不误收同平台其它格
     weight_signals: b.weight_signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = export_text(batch)

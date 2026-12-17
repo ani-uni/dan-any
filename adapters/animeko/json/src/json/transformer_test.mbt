@@ -5,7 +5,7 @@
 // "color 回放原始 -1"、"location 回放原始串"、"二次导出字节相同"。
 
 ///|
-fn build_batch(text : String) -> @v3.ImportBatch raise {
+fn build_batch(text : String) -> @v3.DanmakuBundle raise {
   let a = AnimekoJsonAdapter::with_media_id("1353850")
   @adapter_api.DanmakuAdapter::import_bytes(
     a,
@@ -15,7 +15,7 @@ fn build_batch(text : String) -> @v3.ImportBatch raise {
 }
 
 ///|
-fn export_of(batch : @v3.ImportBatch, mode : @sem.AnimekoEmbedMode) -> String raise {
+fn export_of(batch : @v3.DanmakuBundle, mode : @sem.AnimekoEmbedMode) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = AnimekoJsonTransformer::with_options(mode)
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -128,7 +128,7 @@ test "export：幂等（二次导出字节相同）" {
 ///|
 test "export：无 animeko 来源 → 内嵌载体" {
   let b = build_batch(@json.animeko_response_sample())
-  let foreign : @v3.ImportBatch = {
+  let foreign : @v3.DanmakuBundle = {
     records: b.records,
     origins: [],
     origin_links: [],
@@ -137,6 +137,7 @@ test "export：无 animeko 来源 → 内嵌载体" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let items = items_in(export_of(foreign, @sem.AnimekoEmbedMode::Embed))
@@ -151,7 +152,7 @@ test "export：无 animeko 来源 → 内嵌载体" {
 ///|
 test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
   let b = build_batch(@json.animeko_response_sample())
-  let foreign : @v3.ImportBatch = {
+  let foreign : @v3.DanmakuBundle = {
     records: b.records,
     origins: [],
     origin_links: [],
@@ -160,6 +161,7 @@ test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = export_of(foreign, @sem.AnimekoEmbedMode::Lossy)

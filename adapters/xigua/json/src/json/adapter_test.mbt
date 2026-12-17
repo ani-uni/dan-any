@@ -1,7 +1,7 @@
 // xigua JSON 适配器测试（一手样本 + 边界）。
 
 ///|
-fn import_src(text : String) -> @v3.ImportBatch raise {
+fn import_src(text : String) -> @v3.DanmakuBundle raise {
   let a = XiguaJsonAdapter::with_media_id("6551333775337325060")
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), @identity.DeterministicRecordIdProvider::new(1690000000000L))
 }

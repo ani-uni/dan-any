@@ -1,5 +1,5 @@
 ///|
-fn rt_json(s : String) -> (String, @v3.ImportBatch, @v3.ImportBatch) raise {
+fn rt_json(s : String) -> (String, @v3.DanmakuBundle, @v3.DanmakuBundle) raise {
   let a : &@adapter_api.DanmakuAdapter = TencentJsonAdapter::with_media_id("m")
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,

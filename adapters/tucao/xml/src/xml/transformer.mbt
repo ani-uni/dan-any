@@ -246,12 +246,12 @@ pub struct TucaoXmlExportSession {
 }
 
 ///|
-pub fn TucaoXmlExportSession::new(t : TucaoXmlTransformer, batch : @v3.ImportBatch) -> TucaoXmlExportSession raise {
+pub fn TucaoXmlExportSession::new(t : TucaoXmlTransformer, batch : @v3.DanmakuBundle) -> TucaoXmlExportSession raise {
   TucaoXmlExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v3.ImportBatch) -> TucaoXmlExportSession raise {
+pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v3.DanmakuBundle) -> TucaoXmlExportSession raise {
 
   // record → origin 索引（取第一条链接）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -448,7 +448,7 @@ pub fn TucaoXmlExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = TucaoXmlExportSession::new(self, batch)
   match session.step(0) {

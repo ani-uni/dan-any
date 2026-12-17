@@ -9,14 +9,14 @@ fn det_r() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_r() -> @v3.ImportBatch raise {
+fn import_r() -> @v3.DanmakuBundle raise {
   let a = HanjutvJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(regression_envelope), det_r())
 }
 
 ///|
-fn export_r(b : @v3.ImportBatch) -> String raise {
-  let a = HanjutvJsonAdapter::new()
+fn export_r(b : @v3.DanmakuBundle) -> String raise {
+  let a = HanjutvJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b))
 }
 

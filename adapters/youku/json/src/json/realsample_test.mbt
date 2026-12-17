@@ -20,7 +20,7 @@ fn real_idp() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn real_batch() -> @v3.ImportBatch raise {
+fn real_batch() -> @v3.DanmakuBundle raise {
   let inner = "{\"code\":1,\"data\":{\"result\":" +
     @json.youku_items_sample() +
     ",\"count\":10,\"scm\":\"0\"}}"

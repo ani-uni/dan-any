@@ -34,12 +34,12 @@ pub struct DanuniV2JsonExportSession {
 }
 
 ///|
-pub fn DanuniV2JsonExportSession::new(t : DanuniV2JsonTransformer, batch : @v3.ImportBatch) -> DanuniV2JsonExportSession raise {
+pub fn DanuniV2JsonExportSession::new(t : DanuniV2JsonTransformer, batch : @v3.DanmakuBundle) -> DanuniV2JsonExportSession raise {
   DanuniV2JsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, batch : @v3.ImportBatch) -> DanuniV2JsonExportSession raise {
+pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, batch : @v3.DanmakuBundle) -> DanuniV2JsonExportSession raise {
 
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -100,7 +100,7 @@ pub fn DanuniV2JsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = DanuniV2JsonExportSession::new(self, batch)
   match session.step(0) {

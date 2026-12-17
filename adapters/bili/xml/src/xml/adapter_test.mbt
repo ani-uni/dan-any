@@ -245,7 +245,7 @@ fn find_sub(s : String, needle : String) -> Int32? {
 
 ///|
 /// 反向转换器测试辅助：构造无 bili 来源的外来标准记录批次
-fn foreign_batch() -> @v3.ImportBatch {
+fn foreign_batch() -> @v3.DanmakuBundle {
   let data : @v3.Danmaku = {
     time: Some({ position_ms: 1234U, duration_ms: None, }),
     author: Some({ id: Some({ domain: "baha", id: "sn123", }), }),
@@ -277,6 +277,7 @@ fn foreign_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -694,7 +695,7 @@ fn malformed_reason(body : String, idp : &@identity.RecordIdProvider) -> String 
 
 ///|
 /// 取第 i 条记录的正文
-fn text_of(batch : @v3.ImportBatch, i : Int) -> String raise {
+fn text_of(batch : @v3.DanmakuBundle, i : Int) -> String raise {
   match batch.records[i].data.unwrap().content.unwrap().body {
     @v3.DanmakuContent_Body::Text(t) => t
     _ => fail("应为纯文本弹幕")

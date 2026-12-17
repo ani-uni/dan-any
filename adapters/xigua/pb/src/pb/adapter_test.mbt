@@ -9,7 +9,7 @@ fn decode_hex(s : String) -> Bytes {
 }
 
 ///|
-fn import_pb(bytes : Bytes) -> @v3.ImportBatch raise {
+fn import_pb(bytes : Bytes) -> @v3.DanmakuBundle raise {
   let a = XiguaPbAdapter::with_media_id("6551333775337325060")
   @adapter_api.DanmakuAdapter::import_bytes(a, bytes, @identity.DeterministicRecordIdProvider::new(1690000000000L))
 }
@@ -89,9 +89,9 @@ test "损坏 PB → MalformedInput" {
 ///|
 test "导出：原生回放 / 跨格式 dan_any / lossy 拒绝" {
   let batch = import_pb(decode_hex(page_proto_hex))
-  let a = XiguaPbAdapter::with_media_id("6551333775337325060")
+  let a = XiguaPbTransformer::new()
   // 默认导出（原生）
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = XiguaPbTransformer::new()
   let out = t.export_bytes(batch)
   let re = import_pb(out)
   assert_eq(re.records.length(), 50)
@@ -111,8 +111,7 @@ test "导出：原生回放 / 跨格式 dan_any / lossy 拒绝" {
 test "跨格式 PB：清空 origin_links → dan_any 内嵌 → 重导入保留语义" {
   let batch = import_pb(decode_hex(page_proto_hex))
   batch.origin_links = []
-  let a = XiguaPbAdapter::with_media_id("6551333775337325060")
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = XiguaPbTransformer::new()
   let out = t.export_bytes(batch)
   let re = import_pb(out)
   assert_eq(re.records.length(), 50)

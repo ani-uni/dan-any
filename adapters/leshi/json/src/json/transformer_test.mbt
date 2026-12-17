@@ -6,21 +6,20 @@ fn det2() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import2(text : String) -> @v3.ImportBatch raise {
+fn import2(text : String) -> @v3.DanmakuBundle raise {
   let a = LeshiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det2())
 }
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
-  let a = LeshiJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = LeshiJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch))
 }
 
 ///|
-fn texport_policy(batch : @v3.ImportBatch, policy : LeshiExportPolicy) -> String raise {
-  let a = LeshiJsonAdapter::new()
+fn texport_policy(batch : @v3.DanmakuBundle, policy : LeshiExportPolicy) -> String raise {
+  let a = LeshiJsonTransformer::new()
   @utf8.decode(a.export_with_policy(batch, policy))
 }
 

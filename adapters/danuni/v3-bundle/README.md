@@ -1,6 +1,6 @@
 # danuni-bundle adapter
 
-源格式：danuni 项目组内 v3 交换协议 `DanmakuBundle`（protobuf，`dan_any.v3` 包的原生容器），不是外部平台弹幕格式。本模块做 `DanmakuBundle` ↔ `ImportBatch` 直通。
+源格式：danuni 项目组内 v3 交换协议 `DanmakuBundle`（protobuf，`dan_any.v3` 包的原生容器），不是外部平台弹幕格式。本模块直接导入/导出该原生容器（`DanmakuBundle` ↔ `DanmakuBundle` 直通）。
 
 ## 元信息字段
 
@@ -17,7 +17,7 @@
 
 ## 源格式字段 → v3 映射
 
-| 源字段（`DanmakuBundle`） | v3 目标（`ImportBatch`） |
+| 源字段（`DanmakuBundle`） | v3 目标（`DanmakuBundle`） |
 |---|---|
 | `header.format_version` | 仅导入闸门：必须为 `1U`，否则 `UnsupportedFeature` |
 | `header.title` / `header.media` | 不消费；导出时由 `DanuniV3BundleTransformer.title` 与空 `media` 重建 |
@@ -40,7 +40,7 @@
 
 ## 导出与有损标记
 
-- 输出形态：`DanmakuBundle` 序列化字节；`header = {format_version: 1, title: 配置值, media: []}`，其余集合取 `ImportBatch` 同名字段。
+- 输出形态：`DanmakuBundle` 序列化字节；`header = {format_version: 1, title: 配置值, media: []}`，其余集合取 `DanmakuBundle` 同名字段。
 - 标记：`dan_any` / `danuni` 标记不适用——这是 v3 原生容器，不经反向转换器，无 `dan_any` 产物键或升级 tip。
 - 原生还原：原生 v3 数据直通；不生成 BlobAttachment、RecordLocator 或 `PreservationReport`。
 - 跨格式嵌入：无载体位，外部平台记录不会被本适配器内嵌；由各平台 adapter 自己的 transformer 负责。

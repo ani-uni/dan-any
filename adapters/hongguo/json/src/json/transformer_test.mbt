@@ -6,22 +6,21 @@ fn det2() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import2(text : String) -> @v3.ImportBatch raise {
+fn import2(text : String) -> @v3.DanmakuBundle raise {
   let a = HongguoJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det2())
 }
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
-  let a = HongguoJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
+  let t : &@adapter_api.DanmakuTransformer = HongguoJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch))
 }
 
 ///|
-fn texport_policy(batch : @v3.ImportBatch, policy : HongguoExportPolicy) -> String raise {
-  let a = HongguoJsonAdapter::new()
-  @utf8.decode(a.export_with_policy(batch, policy))
+fn texport_policy(batch : @v3.DanmakuBundle, policy : HongguoExportPolicy) -> String raise {
+  let t = HongguoJsonTransformer::new()
+  @utf8.decode(t.export_with_policy(batch, policy))
 }
 
 ///|
@@ -68,7 +67,7 @@ test "App 原生：数据逐字段保留 + data_list 元素外层键回放" {
 test "跨格式：无来源记录内嵌 dan_any，重导入无损还原" {
   let source = import2(real_web_response)
   let rec = source.records[0]
-  let naked : @v3.ImportBatch = {
+  let naked : @v3.DanmakuBundle = {
     records: [rec],
     origins: [],
     origin_links: [],
@@ -77,6 +76,7 @@ test "跨格式：无来源记录内嵌 dan_any，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = texport(naked)
@@ -92,7 +92,7 @@ test "Lossy 策略：写 lossy 标记，重导入被拒绝" {
   let out = texport_policy(batch, HongguoExportPolicy::Lossy)
   assert_true(has(out, "\"dan_any\":\"lossy\""))
   // 验证重导入被拒绝
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(import2(out))
   } catch {
     e => Err(e)
@@ -126,7 +126,7 @@ test "编辑 placement：App 原生导出写新值而非回放旧值" {
     data: Some(new_data),
     content_digest: Some(@digest.semantic_digest(new_data)),
   }
-  let edited : @v3.ImportBatch = {
+  let edited : @v3.DanmakuBundle = {
     records: [new_rec],
     origins: batch.origins,
     origin_links: batch.origin_links,
@@ -135,6 +135,7 @@ test "编辑 placement：App 原生导出写新值而非回放旧值" {
     weight_signals: batch.weight_signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = texport(edited)
@@ -154,7 +155,7 @@ test "多分片 Ordinal 冲突：不静默丢记录" {
   for o in b.origins { origins.push(o) }
   for l in a.origin_links { links.push(l) }
   for l in b.origin_links { links.push(l) }
-  let combined : @v3.ImportBatch = {
+  let combined : @v3.DanmakuBundle = {
     records,
     origins,
     origin_links: links,
@@ -163,6 +164,7 @@ test "多分片 Ordinal 冲突：不静默丢记录" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = texport(combined)
@@ -173,7 +175,7 @@ test "多分片 Ordinal 冲突：不静默丢记录" {
 test "doc 缺失（跨格式批次）：导出合法默认 Web 信封" {
   let batch = import2(real_web_response)
   let rec = batch.records[0]
-  let naked : @v3.ImportBatch = {
+  let naked : @v3.DanmakuBundle = {
     records: [rec],
     origins: batch.origins,
     origin_links: [],
@@ -182,6 +184,7 @@ test "doc 缺失（跨格式批次）：导出合法默认 Web 信封" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   // 有 origin 但 link 断开 → 走 rebuild；doc 仍从 origin 的 doc 扩展读

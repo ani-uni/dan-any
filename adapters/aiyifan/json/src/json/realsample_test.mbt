@@ -23,7 +23,7 @@ fn real_idp() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn real_web() -> @v3.ImportBatch raise {
+fn real_web() -> @v3.DanmakuBundle raise {
   @adapter_api.DanmakuAdapter::import_bytes(
     real_adapter(),
     @utf8.encode(@json.aiyifan_web_sample()),
@@ -32,7 +32,7 @@ fn real_web() -> @v3.ImportBatch raise {
 }
 
 ///|
-fn real_app() -> @v3.ImportBatch raise {
+fn real_app() -> @v3.DanmakuBundle raise {
   @adapter_api.DanmakuAdapter::import_bytes(
     real_adapter(),
     @utf8.encode(@json.aiyifan_app_sample()),
@@ -41,7 +41,7 @@ fn real_app() -> @v3.ImportBatch raise {
 }
 
 ///|
-fn real_export(b : @v3.ImportBatch) -> String raise {
+fn real_export(b : @v3.DanmakuBundle) -> String raise {
   let t = AiyifanJsonTransformer::new()
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b).clamped_view())
 }

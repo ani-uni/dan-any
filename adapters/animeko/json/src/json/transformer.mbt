@@ -66,12 +66,12 @@ pub struct AnimekoJsonExportSession {
 }
 
 ///|
-pub fn AnimekoJsonExportSession::new(t : AnimekoJsonTransformer, batch : @v3.ImportBatch) -> AnimekoJsonExportSession raise {
+pub fn AnimekoJsonExportSession::new(t : AnimekoJsonTransformer, batch : @v3.DanmakuBundle) -> AnimekoJsonExportSession raise {
   AnimekoJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batch : @v3.ImportBatch) -> AnimekoJsonExportSession raise {
+pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batch : @v3.DanmakuBundle) -> AnimekoJsonExportSession raise {
 
   // record_id → animeko origin（只认 animeko，保留首个）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -276,7 +276,7 @@ pub fn AnimekoJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = AnimekoJsonExportSession::new(self, batch)
   match session.step(0) {

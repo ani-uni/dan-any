@@ -254,9 +254,9 @@ fn map_record(rec : @v3.DanmakuRecord, to_bstar : Bool) -> @v3.DanmakuRecord {
 /// weight 信号全部转 bstar；OriginLink 的 origin_id 同步重映射，避免指向 bili OriginID。
 /// `media_id` 非空时绑定到请求媒体（web PB 载荷不含 oid），并参与 OriginID 材料。
 pub fn map_batch_import(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   media_id : String,
-) -> @v3.ImportBatch {
+) -> @v3.DanmakuBundle {
   // origin_id → record_id（无来源 danmaku_id 时用记录 id 作 OriginID 材料，与 bili-pb 对齐）
   let record_of_origin : Map[String, String] = Map([])
   for l in batch.origin_links {
@@ -321,6 +321,7 @@ pub fn map_batch_import(
     weight_signals: batch.weight_signals.map(s => map_signal(s, true)),
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -329,7 +330,7 @@ pub fn map_batch_import(
 /// 导出方向：只把 origins 的身份/扩展前缀翻回 bili（供 bili-pb 识别原生来源并读取
 /// bili.origin_mode/bili.attr 等）；records 与 weight 信号保持 bstar 身份，
 /// 这样跨格式内嵌的 DanmakuRecord 里 author.id.domain 仍是 bstar。
-pub fn map_batch_export(batch : @v3.ImportBatch) -> @v3.ImportBatch {
+pub fn map_batch_export(batch : @v3.DanmakuBundle) -> @v3.DanmakuBundle {
   {
     records: batch.records,
     origins: batch.origins.map(o => map_origin(o, false, false, "", "")),
@@ -339,6 +340,7 @@ pub fn map_batch_export(batch : @v3.ImportBatch) -> @v3.ImportBatch {
     weight_signals: batch.weight_signals,
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -384,12 +386,12 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbBstarAdapter with fn import_bytes
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   if bytes.length() == 0 {
     raise @adapter_api.AdapterError::MalformedInput("bili.pb.bstar 输入为空")
   }
   let inner = @bili_pb.BiliPbAdapter::new()
-  let decoded : Result[@v3.ImportBatch, Error] = try {
+  let decoded : Result[@v3.DanmakuBundle, Error] = try {
     Ok(@adapter_api.DanmakuAdapter::import_bytes(inner, bytes, idp))
   } catch {
     e => Err(e)

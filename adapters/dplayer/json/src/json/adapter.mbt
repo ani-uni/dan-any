@@ -154,7 +154,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   // preserve_number_repr=true：秒数与颜色的十进制原文参与精确解析（计划 §5.2）
   let root = @jsonlib.parse(bytes_to_string(bytes), preserve_number_repr=true)
   let root_map = match root {
@@ -560,6 +560,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

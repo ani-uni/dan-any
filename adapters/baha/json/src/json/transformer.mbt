@@ -93,12 +93,12 @@ pub struct BahaJsonExportSession {
 }
 
 ///|
-pub fn BahaJsonExportSession::new(t : BahaJsonTransformer, batch : @v3.ImportBatch) -> BahaJsonExportSession raise {
+pub fn BahaJsonExportSession::new(t : BahaJsonTransformer, batch : @v3.DanmakuBundle) -> BahaJsonExportSession raise {
   BahaJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v3.ImportBatch) -> BahaJsonExportSession raise {
+pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v3.DanmakuBundle) -> BahaJsonExportSession raise {
 
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -324,7 +324,7 @@ pub fn BahaJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for BahaJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = BahaJsonExportSession::new(self, batch)
   match session.step(0) {

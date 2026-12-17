@@ -11,7 +11,7 @@
 
 ///|
 test "逐字节保真：导出等于官方响应原文" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   let batch = import_text(real_envelope)
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(real_envelope, out)
@@ -19,7 +19,7 @@ test "逐字节保真：导出等于官方响应原文" {
 
 ///|
 test "逐字节保真：裸数组与包装形态归一后与原文一致" {
-  let a = MaiduiduiJsonAdapter::new()
+  let a = MaiduiduiJsonTransformer::new()
   // 裸数组 / Wrapped 是宿主裁剪形态，导出统一回官方 Raw 形态
   let from_wrapped = import_text(real_wrapped)
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, from_wrapped))

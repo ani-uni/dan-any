@@ -87,7 +87,7 @@ fn v2_item_from_extra(extra : Map[String, @jsonlib.Json]) -> @jsonlib.Json {
 }
 
 ///|
-fn normalize_v2_colors(batch : @v3.ImportBatch) -> @v3.ImportBatch {
+fn normalize_v2_colors(batch : @v3.DanmakuBundle) -> @v3.DanmakuBundle {
   for record in batch.records {
     match record.data {
       Some(data) =>
@@ -113,7 +113,7 @@ fn normalize_v2_colors(batch : @v3.ImportBatch) -> @v3.ImportBatch {
 fn restore_v2_pb(
   text : String,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch? {
+) -> @v3.DanmakuBundle? {
   let pb_text = match header_value(text, ";RawPb:") {
     Some(v) => v
     None => return None
@@ -146,7 +146,7 @@ fn restore_old_raw(
   text : String,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch? {
+) -> @v3.DanmakuBundle? {
   let raw_text = match header_value(text, ";Raw:") {
     Some(v) => v
     None => return None
@@ -216,7 +216,7 @@ fn restore_biliy_raw(
   list : Array[@jsonlib.Json],
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch? {
+) -> @v3.DanmakuBundle? {
   let font_sizes : Array[UInt] = [25U, 25U, 36U]
   match root.get("config") {
     Some(@jsonlib.Json::Object(config)) =>
@@ -352,6 +352,7 @@ fn restore_biliy_raw(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   })
 }
@@ -361,7 +362,7 @@ pub fn restore_raw_ass(
   text : String,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch? {
+) -> @v3.DanmakuBundle? {
   let v3_text = match header_value(text, ";DanAnyV3:") {
     Some(v) => v
     None => ""
@@ -377,7 +378,7 @@ pub fn restore_raw_ass(
     }
     match decode_blob(v3_text, compress, base) {
       Some(raw) =>
-        match (try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(raw)) catch {
+        match (try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(raw)) catch {
           _ => return restore_v2_pb(text, idp)
         }) {
           batch => return Some(batch)
@@ -393,7 +394,7 @@ pub fn restore_raw_ass(
 }
 
 ///| 生成 v3 raw + v2 兼容 raw 注释行。
-pub fn build_raw_lines(batch : @v3.ImportBatch) -> Array[String] {
+pub fn build_raw_lines(batch : @v3.DanmakuBundle) -> Array[String] {
   let lines : Array[String] = []
   let buf : @buffer.Buffer = Buffer()
   let wrote = try {

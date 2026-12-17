@@ -147,7 +147,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let env = match detect_envelope(bytes) {
     Some(e) => e
     None => raise @adapter_api.AdapterError::UnsupportedFormat
@@ -524,6 +524,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
     attachments: [
       { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes },
     ],
+    header: None,
     preservation: Some({ field_losses: losses, note: Some(notes.join("\n")) }),
     weight_signals: [],
     relations: [],

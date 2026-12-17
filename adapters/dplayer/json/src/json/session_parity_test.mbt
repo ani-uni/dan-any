@@ -1,5 +1,5 @@
 ///|
-fn parity_batch() -> @v3.ImportBatch {
+fn parity_batch() -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<5 {
     let danmaku : @v3.Danmaku = {
@@ -24,6 +24,7 @@ fn parity_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None,
   }
 }

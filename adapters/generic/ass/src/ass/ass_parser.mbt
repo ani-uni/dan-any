@@ -550,7 +550,7 @@ pub fn parse_visible_ass(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
   fallback_options : AssOptions,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let styles : Map[String, AssStyle] = Map([])
   let events : Array[(String, String, String, String, String, String)] = []
   let mut play_res_x = fallback_options.play_res_x
@@ -722,7 +722,7 @@ pub fn parse_visible_ass(
     index += 1
   }
   ignore(play_res_x)
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records,
     origins,
     origin_links: links,
@@ -737,6 +737,7 @@ pub fn parse_visible_ass(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   batch

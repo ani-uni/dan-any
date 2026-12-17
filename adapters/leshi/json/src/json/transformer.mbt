@@ -343,7 +343,7 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
 
 ///|
 /// 从 batch 里取 doc（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
   for o in batch.origins {
     let d = read_doc(o.extensions)
     if d.length() > 0 {
@@ -424,7 +424,18 @@ fn build_root(doc : Map[String, @jsonlib.Json], data : @jsonlib.Json) -> @jsonli
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for LeshiJsonAdapter with fn info(
+///|
+/// leshi json 弹幕导出转换器。
+#derive(Eq)
+pub struct LeshiJsonTransformer {}
+
+///|
+pub fn LeshiJsonTransformer::new() -> Self {
+  LeshiJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for LeshiJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -444,12 +455,12 @@ pub struct LeshiJsonExportSession {
 
 ///|
 pub fn LeshiJsonExportSession::new_with_state(
-  of : LeshiJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : LeshiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : LeshiExportPolicy,
 ) -> LeshiJsonExportSession raise {
 
-  let _ = of
+  let _ = t
   let doc = doc_from_batch(batch)
   let link_map : Map[String, String] = Map([])
   let ordinal_map : Map[String, Int] = Map([])
@@ -571,22 +582,22 @@ pub fn LeshiJsonExportSession::step(
 }
 
 ///|
-pub fn LeshiJsonExportSession::new(t : LeshiJsonAdapter, batch : @v3.ImportBatch) -> LeshiJsonExportSession raise {
+pub fn LeshiJsonExportSession::new(t : LeshiJsonTransformer, batch : @v3.DanmakuBundle) -> LeshiJsonExportSession raise {
   LeshiJsonExportSession::new_with_state(t, batch, LeshiExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for LeshiJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for LeshiJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, LeshiExportPolicy::Default)
+  LeshiJsonTransformer::export_with_policy(self, batch, LeshiExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn LeshiJsonAdapter::export_with_policy(
-  self : LeshiJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn LeshiJsonTransformer::export_with_policy(
+  self : LeshiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : LeshiExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -594,11 +605,11 @@ pub fn LeshiJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : LeshiJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : LeshiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : LeshiExportPolicy,
 ) -> Bytes raise {
-  let session = LeshiJsonExportSession::new_with_state(of, batch, policy)
+  let session = LeshiJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

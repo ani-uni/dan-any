@@ -234,7 +234,7 @@ const EDGE_XML : String =
 
 ///|
 /// 导入辅助：固定 ID Provider + 校验全绿
-fn import_ok(xml : String, tvid : String) -> @v3.ImportBatch raise {
+fn import_ok(xml : String, tvid : String) -> @v3.DanmakuBundle raise {
   let adapter = @xml.IqiyiXmlAdapter::with_media_id(tvid)
   let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
   let batch = @adapter_api.DanmakuAdapter::import_bytes(
@@ -411,7 +411,7 @@ test "结构化错误：code 非 A00000 / 非 XML" {
   let adapter = @xml.IqiyiXmlAdapter::new()
   let idp = @identity.DeterministicRecordIdProvider::new(1L)
   let bad = "<danmu><code>E0001</code><data></data></danmu>"
-  let r : Result[@v3.ImportBatch, Error] = Ok(
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
     @adapter_api.DanmakuAdapter::import_bytes(adapter, @utf8.encode(bad), idp),
   ) catch {
     e => Err(e)
@@ -420,7 +420,7 @@ test "结构化错误：code 非 A00000 / 非 XML" {
     Ok(_) => fail("应拒绝非 A00000")
     Err(_) => ()
   }
-  let r2 : Result[@v3.ImportBatch, Error] = Ok(
+  let r2 : Result[@v3.DanmakuBundle, Error] = Ok(
     @adapter_api.DanmakuAdapter::import_bytes(
       adapter,
       @utf8.encode("<html></html>"),
@@ -494,7 +494,7 @@ test "导出：font/opacity 从扩展原值还原（不发明字号语义）" {
 test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）" {
   let src = import_ok(EDGE_XML, "t")
   // 模拟"无 iqiyi 来源"的 batch：清空 origins/links
-  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
+  let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let tf = @xml.IqiyiXmlTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let text = @utf8.decode(out)
@@ -527,13 +527,13 @@ test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）"
 ///|
 test "反向转换器：Lossy 标记的重导入被拒绝" {
   let src = import_ok(EDGE_XML, "t")
-  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
+  let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let tf = @xml.IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let text = @utf8.decode(out)
   assert_true(text.contains("<danAny>lossy</danAny>"))
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
-  let r : Result[@v3.ImportBatch, Error] = Ok(
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
     @adapter_api.DanmakuAdapter::import_bytes(
       @xml.IqiyiXmlAdapter::new(),
       out,
@@ -915,7 +915,7 @@ fn one_bullet_raw(content_id : String, content : String, name : String) -> Strin
 
 ///|
 /// 取第 i 条记录的正文
-fn iq_text(batch : @v3.ImportBatch, i : Int) -> String raise {
+fn iq_text(batch : @v3.DanmakuBundle, i : Int) -> String raise {
   match batch.records[i].data.unwrap().content.unwrap().body {
     @v3.DanmakuContent_Body::Text(t) => t
     _ => fail("应为纯文本弹幕")

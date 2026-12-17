@@ -1,13 +1,13 @@
 // 乐视视频 JSON 适配器边界测试：坏时间/空文本/未知字段/缺 id/lossy 载体。
 
 ///|
-fn import_edge(text : String) -> @v3.ImportBatch raise {
+fn import_edge(text : String) -> @v3.DanmakuBundle raise {
   let a = LeshiJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), @identity.DeterministicRecordIdProvider::new(1700000000000L))
 }
 
 ///|
-fn try_import_edge(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import_edge(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_edge(text))
   } catch {
@@ -16,7 +16,7 @@ fn try_import_edge(text : String) -> Result[@v3.ImportBatch, Error] {
 }
 
 ///|
-fn loss_paths_edge(batch : @v3.ImportBatch) -> Array[String] {
+fn loss_paths_edge(batch : @v3.DanmakuBundle) -> Array[String] {
   let out : Array[String] = []
   match batch.preservation {
     Some(p) =>

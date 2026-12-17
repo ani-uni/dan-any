@@ -143,12 +143,12 @@ pub struct AiyifanJsonExportSession {
 }
 
 ///|
-pub fn AiyifanJsonExportSession::new(t : AiyifanJsonTransformer, batch : @v3.ImportBatch) -> AiyifanJsonExportSession raise {
+pub fn AiyifanJsonExportSession::new(t : AiyifanJsonTransformer, batch : @v3.DanmakuBundle) -> AiyifanJsonExportSession raise {
   AiyifanJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batch : @v3.ImportBatch) -> AiyifanJsonExportSession raise {
+pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batch : @v3.DanmakuBundle) -> AiyifanJsonExportSession raise {
 
   // record_id → aiyifan origin（只认 aiyifan，且保留首个——多条来源时不能绑到别平台）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -556,7 +556,7 @@ pub fn AiyifanJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = AiyifanJsonExportSession::new(self, batch)
   match session.step(0) {

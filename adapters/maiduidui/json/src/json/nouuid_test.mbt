@@ -8,19 +8,20 @@
 ///|
 test "缺 uuid 的两条记录：两次导出字节一致（origin 不坍缩）" {
   let a = MaiduiduiJsonAdapter::new()
+  let t = MaiduiduiJsonTransformer::new()
   let text = "{\"msgType\":0,\"data\":[{\"times\":1,\"barrageList\":[{\"content\":\"a\",\"times\":1,\"colorList\":[\"#ffffff\"],\"barrageUuid\":1},{\"content\":\"b\",\"times\":1,\"colorList\":[\"#ffffff\"],\"barrageUuid\":1}]}]}"
   let b1 = @adapter_api.DanmakuAdapter::import_bytes(
     a,
     @utf8.encode(text),
     @identity.DeterministicRecordIdProvider::new(1L),
   )
-  let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b1))
+  let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b1))
   let b2 = @adapter_api.DanmakuAdapter::import_bytes(
     a,
     @utf8.encode(o1),
     @identity.DeterministicRecordIdProvider::new(1L),
   )
-  let o2 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, b2))
+  let o2 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b2))
   assert_eq(o1, o2)
   // 两条记录的内容都必须还在（没有互相覆盖）
   assert_true(o1.contains("\"content\":\"a\""))

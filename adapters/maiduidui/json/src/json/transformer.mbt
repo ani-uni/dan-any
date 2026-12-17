@@ -320,7 +320,18 @@ fn bucket_second_of(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn info(
+///|
+/// maiduidui json 弹幕导出转换器。
+#derive(Eq)
+pub struct MaiduiduiJsonTransformer {}
+
+///|
+pub fn MaiduiduiJsonTransformer::new() -> Self {
+  MaiduiduiJsonTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -340,8 +351,8 @@ pub struct MaiduiduiJsonExportSession {
 
 ///|
 pub fn MaiduiduiJsonExportSession::new_with_state(
-  of : MaiduiduiJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : MaiduiduiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MaiduiduiExportPolicy,
 ) -> MaiduiduiJsonExportSession raise {
 
@@ -381,7 +392,7 @@ pub fn MaiduiduiJsonExportSession::new_with_state(
     ("msg", @jsonlib.Json::string("操作成功")),
     ("data", @jsonlib.Json::array(bucket_json)),
   ]
-  let _ = of
+  let _ = t
   utf8(obj_of(root_pairs).stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -438,22 +449,22 @@ pub fn MaiduiduiJsonExportSession::step(
 }
 
 ///|
-pub fn MaiduiduiJsonExportSession::new(t : MaiduiduiJsonAdapter, batch : @v3.ImportBatch) -> MaiduiduiJsonExportSession raise {
+pub fn MaiduiduiJsonExportSession::new(t : MaiduiduiJsonTransformer, batch : @v3.DanmakuBundle) -> MaiduiduiJsonExportSession raise {
   MaiduiduiJsonExportSession::new_with_state(t, batch, MaiduiduiExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, MaiduiduiExportPolicy::Default)
+  MaiduiduiJsonTransformer::export_with_policy(self, batch, MaiduiduiExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn MaiduiduiJsonAdapter::export_with_policy(
-  self : MaiduiduiJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn MaiduiduiJsonTransformer::export_with_policy(
+  self : MaiduiduiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MaiduiduiExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -461,11 +472,11 @@ pub fn MaiduiduiJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : MaiduiduiJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : MaiduiduiJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : MaiduiduiExportPolicy,
 ) -> Bytes raise {
-  let session = MaiduiduiJsonExportSession::new_with_state(of, batch, policy)
+  let session = MaiduiduiJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

@@ -8,13 +8,13 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = TucaoXmlAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_text_pid(text : String, pid : String) -> @v3.ImportBatch raise {
+fn import_text_pid(text : String, pid : String) -> @v3.DanmakuBundle raise {
   let a = TucaoXmlAdapter::with_player_id(pid)
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
@@ -143,7 +143,7 @@ fn tags_of(rec : @v3.DanmakuRecord) -> Array[@v3.Tag] {
 }
 
 ///|
-fn origin_of(batch : @v3.ImportBatch, record_id : String) -> @v3.OriginRecord {
+fn origin_of(batch : @v3.DanmakuBundle, record_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) => if sd.id == record_id { return o }
@@ -154,7 +154,7 @@ fn origin_of(batch : @v3.ImportBatch, record_id : String) -> @v3.OriginRecord {
 }
 
 ///|
-fn link_of(batch : @v3.ImportBatch, record_id : String) -> @v3.OriginLink {
+fn link_of(batch : @v3.DanmakuBundle, record_id : String) -> @v3.OriginLink {
   for l in batch.origin_links {
     if l.record_id == record_id {
       return l
@@ -164,7 +164,7 @@ fn link_of(batch : @v3.ImportBatch, record_id : String) -> @v3.OriginLink {
 }
 
 ///|
-fn loss_paths(batch : @v3.ImportBatch) -> Array[String] {
+fn loss_paths(batch : @v3.DanmakuBundle) -> Array[String] {
   match batch.preservation {
     Some(p) => p.field_losses.map(l => l.field_path)
     None => []
@@ -172,7 +172,7 @@ fn loss_paths(batch : @v3.ImportBatch) -> Array[String] {
 }
 
 ///|
-fn note_of(batch : @v3.ImportBatch) -> String {
+fn note_of(batch : @v3.DanmakuBundle) -> String {
   match batch.preservation {
     Some(p) =>
       match p.note {
@@ -185,7 +185,7 @@ fn note_of(batch : @v3.ImportBatch) -> String {
 
 ///|
 /// 每条记录重算摘要并验证 validate_record
-fn assert_all_valid(batch : @v3.ImportBatch) -> Unit raise {
+fn assert_all_valid(batch : @v3.DanmakuBundle) -> Unit raise {
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
     let d = match r.data {

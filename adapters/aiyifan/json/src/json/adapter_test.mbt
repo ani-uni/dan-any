@@ -12,13 +12,13 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = AiyifanJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {
@@ -27,12 +27,12 @@ fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
 }
 
 ///|
-fn import_web() -> @v3.ImportBatch raise {
+fn import_web() -> @v3.DanmakuBundle raise {
   import_text(@json.aiyifan_web_sample())
 }
 
 ///|
-fn import_app() -> @v3.ImportBatch raise {
+fn import_app() -> @v3.DanmakuBundle raise {
   import_text(@json.aiyifan_app_sample())
 }
 

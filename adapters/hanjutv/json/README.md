@@ -29,7 +29,7 @@
 | `fs`（恒 5，非像素字号） | 不发 `size_px`；原值进 `hanjutv.style` |
 | `lc`（点赞计数）、`bc`（语义未知）、`qua`（lc 派生档位） | 只进 `hanjutv.signals`；不发 `WeightSignal`，不重复计权 |
 | `rescode`/`ts`/`lastId`/`nextAxis`/`more` | `hanjutv.doc`，只挂首条 origin |
-| 文件整体字节 | `ImportBatch.attachments` 的 BlobAttachment（EXACT_BYTE） |
+| 文件整体字节 | `DanmakuBundle.attachments` 的 BlobAttachment（EXACT_BYTE） |
 | 元素序号 | `OriginLink` 的 `RecordLocator.Ordinal` |
 
 不消费字段：不建 Tag（无字幕/高级/交互/直播/保护概念）、不置 `send_time`（格式无任何时间戳，`ts` 是服务端响应时刻）、author 留空（无 uid/昵称）、不发 `opacity`（客户端设置）、不发 `BOTTOM`（实测无证据）。非法形态的 `t`/`tp`/`sc`/`lc` 不静默丢失，按实际键集回 `hanjutv.raw`。媒体编号 `pid` 由适配器注入，文件不携带。

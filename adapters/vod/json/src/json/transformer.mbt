@@ -137,12 +137,12 @@ pub struct VodJsonExportSession {
 }
 
 ///|
-pub fn VodJsonExportSession::new(t : VodJsonTransformer, batch : @v3.ImportBatch) -> VodJsonExportSession raise {
+pub fn VodJsonExportSession::new(t : VodJsonTransformer, batch : @v3.DanmakuBundle) -> VodJsonExportSession raise {
   VodJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.ImportBatch) -> VodJsonExportSession raise {
+pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.DanmakuBundle) -> VodJsonExportSession raise {
 
   // ---- 文档级元数据（首个 origin 的 vod.doc）----
   let mut media_id = ""
@@ -339,7 +339,7 @@ pub fn VodJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = VodJsonExportSession::new(self, batch)
   match session.step(0) {

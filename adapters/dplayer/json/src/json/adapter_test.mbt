@@ -179,7 +179,7 @@ test "code≠0：按官方 api.js 视为失败" {
   let bytes = @utf8.encode(
     "{\"code\":1,\"msg\":\"invalid token\",\"data\":[]}",
   )
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = try Ok(
     adapter.import_bytes(bytes, idp),
   ) catch {
     e => Err(e)
@@ -279,7 +279,7 @@ test "导出：无字号/倒序/时间形态 + SCROLL_LTR 折叠为 0" {
     content: Some({ body: @v3.DanmakuContent_Body::Text("hello"), }),
     send_time: None,
   }
-  let manual : @v3.ImportBatch = {
+  let manual : @v3.DanmakuBundle = {
     records: [
       {
         id: "rec-1",
@@ -294,6 +294,7 @@ test "导出：无字号/倒序/时间形态 + SCROLL_LTR 折叠为 0" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let out = transformer.export_bytes(manual)
@@ -372,7 +373,7 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
     content: Some({ body: @v3.DanmakuContent_Body::Native(@utf8.encode("<bas>x</bas>")), }),
     send_time: Some({ seconds: 1672574400L, nanos: 0, }),
   }
-  let foreign : @v3.ImportBatch = {
+  let foreign : @v3.DanmakuBundle = {
     records: [
       {
         id: "foreign-1",
@@ -387,6 +388,7 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let adapter : &@adapter_api.DanmakuAdapter = @json.DplayerJsonAdapter::new()
@@ -416,7 +418,7 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
   guard! arr[0] is @jsonlib.Json::Array(row)
   guard! row[5] is @jsonlib.Json::String(flag)
   assert_eq(flag, "lossy")
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = try Ok(
     adapter.import_bytes(out2, idp),
   ) catch {
     e => Err(e)
@@ -442,7 +444,7 @@ test "反向转换器：篡改内嵌摘要被拒" {
   let bytes = @utf8.encode(
     "{\"data\":[[1.0,0,16777215,\"a\",\"x\",\"deadbeef\"]]}",
   )
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = try Ok(
     adapter.import_bytes(bytes, idp),
   ) catch {
     e => Err(e)
@@ -465,7 +467,7 @@ test "反向转换器：dan_any 字段类型非法被拒" {
     1764400000000L,
   )
   let bytes = @utf8.encode("{\"data\":[[1.0,0,16777215,\"a\",\"x\",5]]}")
-  let result : Result[@v3.ImportBatch, Error] = try Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = try Ok(
     adapter.import_bytes(bytes, idp),
   ) catch {
     e => Err(e)

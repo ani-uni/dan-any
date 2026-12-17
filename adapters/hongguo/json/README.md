@@ -26,7 +26,7 @@
 | App `expand.danmaku_position_type` 0/1/2 | `PLACEMENT_SCROLL_RTL` / `BOTTOM` / `TOP`；未知值回退滚动 + `FieldLoss`（社区 2=top/3=bottom 口径不兼容） |
 | App `create_timestamp`（Unix 秒） | `send_time`（nanos=0；2000..2100 范围内） |
 | App `user_info.user_id`/`id`/`uid`/`encode_user_id`、`creator_id` | `Author.id{domain="hongguo"}` |
-| 文件整体字节 | `ImportBatch.attachments` 的 BlobAttachment（EXACT_BYTE） |
+| 文件整体字节 | `DanmakuBundle.attachments` 的 BlobAttachment（EXACT_BYTE） |
 | 元素序号 / 被跳过条目 | `OriginLink.RecordLocator.Ordinal`；跳过条目原文进 `hongguo.skipped` |
 
 不消费字段：`digg_count`/`stat.digg_count` 只进 `hongguo.signals`，官方无权重公式 → 不发 `WeightSignal`；`DanmakuTextSize`/`Speed`/`Style` 是本地设置或装饰 → 不发 `size_px`/`opacity`/`bold`；Web 前端硬编码白色/scroll/14px/500 字重不是源字段；Web `offset_time_ms+1000` 是渲染偏移，不写入接口原值；空文本弹幕跳过 + `FieldLoss`。媒体编号 `media_id` 由适配器注入，App 缺省时从 `group_id`/`book_id` 等回填。

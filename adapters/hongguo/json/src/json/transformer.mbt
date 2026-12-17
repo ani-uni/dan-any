@@ -303,7 +303,7 @@ fn item_of(
 
 ///|
 /// 从 batch 中找 doc 扩展（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.ImportBatch) -> Map[String, @jsonlib.Json] {
+fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
   for o in batch.origins {
     for e in o.extensions {
       if e.payload_type == @sem.HONGGUO_EXT_DOC {
@@ -447,7 +447,17 @@ fn build_root(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn info(
+/// 红果短剧弹幕 JSON 导出转换器。
+#derive(Eq)
+pub struct HongguoJsonTransformer {}
+
+///|
+pub fn HongguoJsonTransformer::new() -> Self {
+  HongguoJsonTransformer::{}
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -467,12 +477,12 @@ pub struct HongguoJsonExportSession {
 
 ///|
 pub fn HongguoJsonExportSession::new_with_state(
-  of : HongguoJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : HongguoJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HongguoExportPolicy,
 ) -> HongguoJsonExportSession raise {
 
-  ignore(of)
+  ignore(t)
   let doc = doc_from_batch(batch)
   let env_kind = match doc_envelope(doc) {
     "app" => "app"
@@ -642,22 +652,22 @@ pub fn HongguoJsonExportSession::step(
 }
 
 ///|
-pub fn HongguoJsonExportSession::new(t : HongguoJsonAdapter, batch : @v3.ImportBatch) -> HongguoJsonExportSession raise {
+pub fn HongguoJsonExportSession::new(t : HongguoJsonTransformer, batch : @v3.DanmakuBundle) -> HongguoJsonExportSession raise {
   HongguoJsonExportSession::new_with_state(t, batch, HongguoExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for HongguoJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, HongguoExportPolicy::Default)
+  HongguoJsonTransformer::export_with_policy(self, batch, HongguoExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn HongguoJsonAdapter::export_with_policy(
-  self : HongguoJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn HongguoJsonTransformer::export_with_policy(
+  self : HongguoJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HongguoExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -665,11 +675,11 @@ pub fn HongguoJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : HongguoJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : HongguoJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HongguoExportPolicy,
 ) -> Bytes raise {
-  let session = HongguoJsonExportSession::new_with_state(of, batch, policy)
+  let session = HongguoJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

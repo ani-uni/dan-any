@@ -28,7 +28,7 @@ CI 可运行 `./scripts/check-adapter-independence.sh` 校验。
 ## 2. 实现契约（必须）
 
 1. **只接收原始 Bytes**：`import_bytes(bytes, idp)`；不写数据库、不做网络 IO、不扫描文件系统。
-2. **原始字节内嵌**：整块放入 `ImportBatch.attachments`（`sha256` + `data`），
+2. **原始字节内嵌**：整块放入 `DanmakuBundle.attachments`（`sha256` + `data`），
    `OriginLink.locator` 用 `Ordinal`/`ByteRange` 定位单条记录 → `byte_fidelity = EXACT_BYTE`。
 3. **三段规则**：
    - 原始位图/字段 → `OriginRecord.extensions`（`payload_type = "<platform>.<name>"`）；
@@ -36,7 +36,7 @@ CI 可运行 `./scripts/check-adapter-independence.sh` 校验。
    - 纯平台语义 → 只留扩展载荷。
 4. **时间**：发送时间进 `Danmaku.send_time`（秒级源 `nanos=0`）；小数秒解析用
    `@time.decimal_seconds_to_ms`（精确十进制、最近毫秒、半值远离零）；未知不伪造。
-5. **weight/热度**：原始信号进扩展；计算结果进 `ImportBatch.weight_signals`
+5. **weight/热度**：原始信号进扩展；计算结果进 `DanmakuBundle.weight_signals`
    （`algorithm_id = "dan_any.<platform>.convert"`，版本化）。
 6. **保真**：`OriginRecord.fidelity` 必须设置；有损记录 `semantic_fidelity = PARTIAL`
    并在 `PreservationReport.field_losses` 写明字段与原因。

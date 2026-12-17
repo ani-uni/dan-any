@@ -2,7 +2,7 @@
 
 ///|
 test "v3 bundle 导入导出直通 + 验证闸门" {
-  // 手工构造 ImportBatch（不依赖其它 adapter 模块）
+  // 手工构造 DanmakuBundle（不依赖其它 adapter 模块）
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
   )
@@ -18,7 +18,7 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     }),
     content_digest: Some({ algorithm: "sha256", value: Bytes::make(32, b'\x01') }),
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [record],
     origins: [],
     origin_links: [],
@@ -35,11 +35,12 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     ],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
   let bundle_bytes = v3t.export_bytes(batch)
-  // bundle → ImportBatch
+  // bundle → DanmakuBundle
   let v3a : &@adapter_api.DanmakuAdapter = @v3bundle.DanuniV3BundleAdapter::new()
   assert_true(v3a.detect(bundle_bytes))
   let reimported = v3a.import_bytes(bundle_bytes, idp)
@@ -67,7 +68,7 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
       value: Bytes::make(32, b'\x00'),
     }),
   }
-  let bad_batch : @v3.ImportBatch = {
+  let bad_batch : @v3.DanmakuBundle = {
     records: [bad_record],
     origins: [],
     origin_links: [],
@@ -76,10 +77,11 @@ test "v3 bundle 导入导出直通 + 验证闸门" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let bad_bundle = v3t.export_bytes(bad_batch)
-  let result : Result[@v3.ImportBatch, Error] = Ok(
+  let result : Result[@v3.DanmakuBundle, Error] = Ok(
     v3a.import_bytes(bad_bundle, idp),
   ) catch {
     e => Err(e)
@@ -97,13 +99,15 @@ test "不支持的 format_version 显式拒绝（未发布阶段不做版本兼�
     attachments: [],
     weight_signals: [],
     relations: [],
-    merge_groups: []
+    merge_groups: [],
+    preservation: None,
+    dedupe_report: None
   }
   let buf = @buffer.Buffer()
   bundle.write(buf)
   let bytes = buf.to_bytes()
   let a : &@adapter_api.DanmakuAdapter = @v3bundle.DanuniV3BundleAdapter::new()
-  let result : Result[@v3.ImportBatch, Error] = Ok(a.import_bytes(bytes, @identity.DeterministicRecordIdProvider::new(0L))) catch {
+  let result : Result[@v3.DanmakuBundle, Error] = Ok(a.import_bytes(bytes, @identity.DeterministicRecordIdProvider::new(0L))) catch {
     e => Err(e)
   }
   match result {
@@ -128,7 +132,7 @@ test "v3 bundle 导入为已有来源 ID 补标准平台 ID 扩展（幂等）" 
     imported_at_ms: None,
     extensions: [platform_id],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [],
     origins: [origin],
     origin_links: [],
@@ -137,6 +141,7 @@ test "v3 bundle 导入为已有来源 ID 补标准平台 ID 扩展（幂等）" 
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
@@ -163,7 +168,7 @@ test "v3 bundle 导入为缺失标准 ID 的来源补写扩展" {
     imported_at_ms: None,
     extensions: [],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [],
     origins: [origin],
     origin_links: [],
@@ -172,6 +177,7 @@ test "v3 bundle 导入为缺失标准 ID 的来源补写扩展" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
   let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
@@ -197,7 +203,7 @@ test "v3 bundle 导入：instance_id 注入 + 幂等（已有扩展不覆盖）"
     imported_at_ms: None,
     extensions: [@json_ext.make_instance_id_ext("danuni", "existing")],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [],
     origins: [make_origin()],
     origin_links: [],
@@ -206,6 +212,7 @@ test "v3 bundle 导入：instance_id 注入 + 幂等（已有扩展不覆盖）"
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None,
   }
   let v3t : &@adapter_api.DanmakuTransformer = @v3bundle.DanuniV3BundleTransformer::new()
@@ -216,7 +223,7 @@ test "v3 bundle 导入：instance_id 注入 + 幂等（已有扩展不覆盖）"
   // 无标准扩展时注入
   let origin2 = make_origin()
   origin2.extensions = []
-  let batch2 : @v3.ImportBatch = { ..batch, origins: [origin2], }
+  let batch2 : @v3.DanmakuBundle = { ..batch, origins: [origin2], }
   let bytes2 = v3t.export_bytes(batch2)
   let imported2 = a.import_bytes(bytes2, @identity.DeterministicRecordIdProvider::new(0L))
   assert_eq(@json_ext.read_instance_id(imported2.origins[0]), Some("my-instance"))

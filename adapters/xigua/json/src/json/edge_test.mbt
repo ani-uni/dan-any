@@ -1,7 +1,7 @@
 // xigua JSON 边界与审查测试。
 
 ///|
-fn import_edges(text : String) -> @v3.ImportBatch raise {
+fn import_edges(text : String) -> @v3.DanmakuBundle raise {
   let a = XiguaJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), @identity.DeterministicRecordIdProvider::new(1690000000000L))
 }

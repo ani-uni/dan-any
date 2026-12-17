@@ -1,4 +1,4 @@
-// ASS 转换器：ImportBatch → ASS 文本（含 v3/v2 raw）。
+// ASS 转换器：DanmakuBundle → ASS 文本（含 v3/v2 raw）。
 
 ///|
 pub struct AssTransformer {
@@ -58,13 +58,13 @@ pub struct AssExportSession {
 }
 
 ///|
-pub fn AssExportSession::new(t : AssTransformer, batch : @v3.ImportBatch) -> AssExportSession raise {
+pub fn AssExportSession::new(t : AssTransformer, batch : @v3.DanmakuBundle) -> AssExportSession raise {
   AssExportSession::new_with_state(batch, t.options, t.measure)
 }
 
 ///|
 pub fn AssExportSession::new_with_state(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   options : AssOptions,
   measure : WidthMeasure?,
 ) -> AssExportSession raise {
@@ -181,7 +181,7 @@ pub fn AssExportSession::step(
 
 ///| 直接生成 ASS 文本（便于宿主不经 Adapter trait 调用）。
 pub fn generate_ass_text(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   options : AssOptions,
   measure : WidthMeasure?,
 ) -> String {

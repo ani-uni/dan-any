@@ -240,7 +240,17 @@ fn item_of(
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn info(
+/// 韩剧TV 弹幕 JSON 导出转换器。
+#derive(Eq)
+pub struct HanjutvJsonTransformer {}
+
+///|
+pub fn HanjutvJsonTransformer::new() -> Self {
+  HanjutvJsonTransformer::{}
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HanjutvJsonTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -260,8 +270,8 @@ pub struct HanjutvJsonExportSession {
 
 ///|
 pub fn HanjutvJsonExportSession::new_with_state(
-  of : HanjutvJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : HanjutvJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HanjutvExportPolicy,
 ) -> HanjutvJsonExportSession raise {
 
@@ -339,7 +349,7 @@ pub fn HanjutvJsonExportSession::new_with_state(
   }
   root_pairs.push(("danmus", @jsonlib.Json::array(items)))
   // 媒体标识写在根级（官方响应不回传 pid，但导出时保留可追溯性，且 detect 不依赖它）
-  let _ = of
+  let _ = t
   utf8(obj_of(root_pairs).stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -382,22 +392,22 @@ pub fn HanjutvJsonExportSession::step(
 }
 
 ///|
-pub fn HanjutvJsonExportSession::new(t : HanjutvJsonAdapter, batch : @v3.ImportBatch) -> HanjutvJsonExportSession raise {
+pub fn HanjutvJsonExportSession::new(t : HanjutvJsonTransformer, batch : @v3.DanmakuBundle) -> HanjutvJsonExportSession raise {
   HanjutvJsonExportSession::new_with_state(t, batch, HanjutvExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for HanjutvJsonAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for HanjutvJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, HanjutvExportPolicy::Default)
+  HanjutvJsonTransformer::export_with_policy(self, batch, HanjutvExportPolicy::Default)
 }
 
 ///|
 /// 指定策略导出（Lossy 用于"强制有损"路径）
-pub fn HanjutvJsonAdapter::export_with_policy(
-  self : HanjutvJsonAdapter,
-  batch : @v3.ImportBatch,
+pub fn HanjutvJsonTransformer::export_with_policy(
+  self : HanjutvJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HanjutvExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -405,11 +415,11 @@ pub fn HanjutvJsonAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : HanjutvJsonAdapter,
-  batch : @v3.ImportBatch,
+  t : HanjutvJsonTransformer,
+  batch : @v3.DanmakuBundle,
   policy : HanjutvExportPolicy,
 ) -> Bytes raise {
-  let session = HanjutvJsonExportSession::new_with_state(of, batch, policy)
+  let session = HanjutvJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

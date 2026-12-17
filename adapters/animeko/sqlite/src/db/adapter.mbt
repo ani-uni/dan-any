@@ -279,7 +279,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let db = open_db(bytes, self.wal)
   let wal_header = db.header()
   let is_wal_mode = wal_header.write_version == 2 || wal_header.read_version == 2
@@ -584,6 +584,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -629,14 +630,14 @@ pub fn SqliteImportContext::new(db : @sqlite.Database, wal_used : Bool, is_wal_m
 
 
 
-///| 载体特化流式导入：从已打开 DB 用游标逐行吐出小 ImportBatch。
+///| 载体特化流式导入：从已打开 DB 用游标逐行吐出小 DanmakuBundle。
 ///| 每行生成一条记录（与整块路径同一字段映射），回调后立即丢弃。
 pub fn import_db_stream(
   db : @sqlite.Database,
   root_page : Int,
   wal_used : Bool,
   idp : &@identity.RecordIdProvider,
-  emit : (@v3.ImportBatch) -> Unit,
+  emit : (@v3.DanmakuBundle) -> Unit,
 ) -> Unit raise @adapter_api.AdapterError {
   let ddl = match danmaku_ddl(db) {
     Some(s) => s
@@ -728,7 +729,7 @@ pub fn import_db_stream(
         let media = @sem.subject_episode_media_id(subject_id, episode_id)
         let record : @v3.DanmakuRecord = { id: rid, data: Some(data_sem), content_digest: Some(@digest.semantic_digest(data_sem)) }
         let origin_id = @identity.origin_id_v1(@sem.ANIMEKO_PLATFORM, media_id=media, danmaku_id=rid, author_id=author)
-        let batch : @v3.ImportBatch = {
+        let batch : @v3.DanmakuBundle = {
           records: [record],
           origins: [{
             id: origin_id,
@@ -755,6 +756,7 @@ pub fn import_db_stream(
           weight_signals: [],
           relations: [],
           merge_groups: [],
+          header: None,
           dedupe_report: None,
         }
         ignore(tag)

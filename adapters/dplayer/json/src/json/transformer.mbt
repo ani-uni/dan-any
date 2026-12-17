@@ -64,7 +64,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn info
 ///|
 pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = DplayerJsonExportSession::new(self, batch)
   match session.step(batch.records.length()) {
@@ -76,7 +76,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
 ///|
 /// 分片导出会话：逐条投影到 data 数组，跑完后一次性序列化（JSON 需要先收齐数组）。
 pub struct DplayerJsonExportSession {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   embed : @common.DplayerEmbedMode
   origin_by_record : Map[String, @v3.OriginRecord]
   mut player_id : String
@@ -88,7 +88,7 @@ pub struct DplayerJsonExportSession {
 ///|
 pub fn DplayerJsonExportSession::new(
   transformer : DplayerJsonTransformer,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> DplayerJsonExportSession raise {
   // record_id → origin
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])

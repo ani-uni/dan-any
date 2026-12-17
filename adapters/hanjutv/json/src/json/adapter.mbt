@@ -133,7 +133,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let env = match detect_envelope(bytes) {
     Some(e) => e
     None => raise @adapter_api.AdapterError::UnsupportedFormat
@@ -476,6 +476,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

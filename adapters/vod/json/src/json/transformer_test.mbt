@@ -6,20 +6,20 @@ fn tdet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn timport_text(text : String) -> @v3.ImportBatch raise {
+fn timport_text(text : String) -> @v3.DanmakuBundle raise {
   let a : &@adapter_api.DanmakuAdapter = @json.VodJsonAdapter::new()
   a.import_bytes(@utf8.encode(text), tdet())
 }
 
 ///|
-fn texport(batch : @v3.ImportBatch) -> String raise {
+fn texport(batch : @v3.DanmakuBundle) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = @json.VodJsonTransformer::new()
   @utf8.decode(t.export_bytes(batch))
 }
 
 ///|
 fn texport_policy(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   p : @common.VodEmbedMode,
 ) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = @json.VodJsonTransformer::with_options(
@@ -58,11 +58,12 @@ test "导出：原生往返幂等（导出→重导入→再导出逐字节一�
 
 ///|
 test "导出：空批次仍产出合法空载体" {
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [],
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -81,11 +82,12 @@ test "反向：无来源 Embed 内嵌段可无损还原" {
     "{\"code\":23,\"name\":\"x\",\"danum\":1,\"danmuku\":[[1,\"right\",\"#fff\",\"\",\"hello\",\"\",\"\",\"25px\",\"\"]]}",
   )
   // 抹掉来源，模拟跨格式转换
-  let b2 : @v3.ImportBatch = {
+  let b2 : @v3.DanmakuBundle = {
     records: b1.records,
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -106,11 +108,12 @@ test "反向：Lossy 有损标记重导入被拒绝" {
   let b1 = timport_text(
     "{\"code\":23,\"name\":\"x\",\"danum\":1,\"danmuku\":[[1,\"right\",\"#fff\",\"\",\"hello\",\"\",\"\",\"25px\",\"\"]]}",
   )
-  let b2 : @v3.ImportBatch = {
+  let b2 : @v3.DanmakuBundle = {
     records: b1.records,
     origins: [],
     origin_links: [],
     attachments: [],
+    header: None,
     preservation: None,
     weight_signals: [],
     relations: [],
@@ -119,7 +122,7 @@ test "反向：Lossy 有损标记重导入被拒绝" {
   }
   let out = texport_policy(b2, @common.VodEmbedMode::Lossy)
   assert_true(out.contains("lossy"))
-  let reimport : Result[@v3.ImportBatch, Error] = Ok(timport_text(out)) catch {
+  let reimport : Result[@v3.DanmakuBundle, Error] = Ok(timport_text(out)) catch {
     e => Err(e)
   }
   match reimport {

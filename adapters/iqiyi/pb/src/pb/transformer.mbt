@@ -193,12 +193,12 @@ pub struct IqiyiPbExportSession {
 }
 
 ///|
-pub fn IqiyiPbExportSession::new(t : IqiyiPbTransformer, batch : @v3.ImportBatch) -> IqiyiPbExportSession raise {
+pub fn IqiyiPbExportSession::new(t : IqiyiPbTransformer, batch : @v3.DanmakuBundle) -> IqiyiPbExportSession raise {
   IqiyiPbExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.ImportBatch) -> IqiyiPbExportSession raise {
+pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.DanmakuBundle) -> IqiyiPbExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -557,7 +557,7 @@ pub fn IqiyiPbExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = IqiyiPbExportSession::new(self, batch)
   match session.step(0) {

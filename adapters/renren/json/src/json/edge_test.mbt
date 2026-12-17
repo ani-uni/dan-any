@@ -6,20 +6,20 @@ fn edet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn eimport(text : String) -> @v3.ImportBatch raise {
+fn eimport(text : String) -> @v3.DanmakuBundle raise {
   let a = RenrenJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), edet())
 }
 
 ///|
 enum EResult {
-  Ok(@v3.ImportBatch)
+  Ok(@v3.DanmakuBundle)
   Err(Error)
 }
 
 ///|
 fn etry(text : String) -> EResult {
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(eimport(text))
   } catch {
     e => Err(e)
@@ -182,7 +182,7 @@ test "p 非字符串：正文保留，p 原值进 raw" {
     Some(@jsonlib.Json::Number(n, ..)) => assert_eq(n, 123.0)
     _ => fail("数值 p 应当进 raw")
   }
-  let a = RenrenJsonAdapter::new()
+  let a = RenrenJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(out, text)
 }
@@ -194,7 +194,7 @@ test "a 非字符串进 raw，原生导出不把它改写成空串" {
   assert_true(raw.contains("a"))
   let author = eext(batch.origins[0], "renren.author")
   assert_eq(author.length(), 0)
-  let a = RenrenJsonAdapter::new()
+  let a = RenrenJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(out, text)
 }
@@ -203,7 +203,7 @@ test "p 多余段原值进 raw 且导出逐字回放" {
   let p = "1.000,1,25,16777215,0,0,1,2,0,0,0,extra1,extra2"
   let text = "[{\"d\":\"x\",\"p\":\"" + p + "\",\"a\":\"\",\"e\":\"\"}]"
   let batch = eimport(text)
-  let a = RenrenJsonAdapter::new()
+  let a = RenrenJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(out, text)
 }
@@ -259,7 +259,7 @@ test "notes 说明 11 段语义与不映射项" {
 test "空 a / 空 e 逐字节回放" {
   let text = "[{\"d\":\"x\",\"p\":\"1.000,1,25,16777215,0,0,1,2,0,0,0\",\"a\":\"\",\"e\":\"\"}]"
   let batch = eimport(text)
-  let a = RenrenJsonAdapter::new()
+  let a = RenrenJsonTransformer::new()
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(a, batch))
   assert_eq(out, text)
 }

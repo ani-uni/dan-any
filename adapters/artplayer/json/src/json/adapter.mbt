@@ -153,7 +153,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let root = @jsonlib.parse(bytes_to_string(bytes), preserve_number_repr=true)
   let (items, root_map) = match root {
     @jsonlib.Json::Array(arr) => (arr, Map([]))
@@ -548,6 +548,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }

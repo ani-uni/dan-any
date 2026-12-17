@@ -219,12 +219,12 @@ pub struct YoukuJsonExportSession {
 }
 
 ///|
-pub fn YoukuJsonExportSession::new(t : YoukuJsonTransformer, batch : @v3.ImportBatch) -> YoukuJsonExportSession raise {
+pub fn YoukuJsonExportSession::new(t : YoukuJsonTransformer, batch : @v3.DanmakuBundle) -> YoukuJsonExportSession raise {
   YoukuJsonExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : @v3.ImportBatch) -> YoukuJsonExportSession raise {
+pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : @v3.DanmakuBundle) -> YoukuJsonExportSession raise {
 
   // record_id → youku origin（只认 youku，且保留首个——多条来源时不能绑到别平台）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
@@ -531,7 +531,7 @@ pub fn YoukuJsonExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = YoukuJsonExportSession::new(self, batch)
   match session.step(0) {

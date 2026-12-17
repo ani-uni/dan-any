@@ -74,7 +74,7 @@ fn build_seg_from_hex(bullets_hex : Array[String]) -> Bytes {
 }
 
 ///|
-fn import_ok(bytes : Bytes, tvid : String) -> @v3.ImportBatch raise {
+fn import_ok(bytes : Bytes, tvid : String) -> @v3.DanmakuBundle raise {
   let adapter = IqiyiPbAdapter::with_media_id(tvid)
   let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
   let batch = @adapter_api.DanmakuAdapter::import_bytes(adapter, bytes, idp)
@@ -279,7 +279,7 @@ test "结构化错误：code 非 A00000 拒绝" {
   write_string_field(buf, 1, "E0001")
   write_string_field(buf, 6, "")
   let idp = @identity.DeterministicRecordIdProvider::new(1L)
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(
       @adapter_api.DanmakuAdapter::import_bytes(
         IqiyiPbAdapter::new(),
@@ -406,7 +406,7 @@ test "反向转换器：Embed 1000 字段内嵌可无损还原" {
     (12, "0"), (46, "3"), (60, "1626608551914"),
   ])
   let src = import_ok(build_seg_from_hex([a]), "t")
-  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
+  let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let tf = IqiyiPbTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let re = import_ok(out, "t")
@@ -435,11 +435,11 @@ test "反向转换器：Lossy 1000 重导入被拒绝" {
     (12, "0"), (60, "1626608551914"),
   ])
   let src = import_ok(build_seg_from_hex([a]), "t")
-  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
+  let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let tf = IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(
       @adapter_api.DanmakuAdapter::import_bytes(
         IqiyiPbAdapter::new(),
@@ -604,13 +604,13 @@ test "回归：PB lossy 载体抛 LossyReimportRejected 而不是 MalformedInput
     (12, "0"), (60, "1626608551914"),
   ])
   let src = import_ok(build_seg_from_hex([a]), "t")
-  let stripped : @v3.ImportBatch = { ..src, origins: [], origin_links: [], }
+  let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
     @pb.IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy),
     stripped,
   )
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
-  let r : Result[@v3.ImportBatch, Error] = try {
+  let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(@adapter_api.DanmakuAdapter::import_bytes(@pb.IqiyiPbAdapter::new(), out, idp))
   } catch {
     e => Err(e)

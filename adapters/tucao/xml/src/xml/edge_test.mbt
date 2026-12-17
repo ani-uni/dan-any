@@ -7,13 +7,13 @@ fn edet() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn eimp_bytes(bytes : Bytes) -> @v3.ImportBatch raise {
+fn eimp_bytes(bytes : Bytes) -> @v3.DanmakuBundle raise {
   let a = TucaoXmlAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, bytes, edet())
 }
 
 ///|
-fn eimp(text : String) -> @v3.ImportBatch raise {
+fn eimp(text : String) -> @v3.DanmakuBundle raise {
   eimp_bytes(@utf8.encode(text))
 }
 

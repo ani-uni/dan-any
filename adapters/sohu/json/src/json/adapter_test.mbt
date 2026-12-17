@@ -8,19 +8,19 @@ fn det() -> &@identity.RecordIdProvider {
 }
 
 ///|
-fn import_text(text : String) -> @v3.ImportBatch raise {
+fn import_text(text : String) -> @v3.DanmakuBundle raise {
   let a = SohuJsonAdapter::new()
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn import_text_media(text : String, media : String) -> @v3.ImportBatch raise {
+fn import_text_media(text : String, media : String) -> @v3.DanmakuBundle raise {
   let a = SohuJsonAdapter::with_media_id(media)
   @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(text), det())
 }
 
 ///|
-fn try_import(text : String) -> Result[@v3.ImportBatch, Error] {
+fn try_import(text : String) -> Result[@v3.DanmakuBundle, Error] {
   try {
     Ok(import_text(text))
   } catch {
@@ -40,7 +40,7 @@ fn ext(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json
 }
 
 ///|
-fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
+fn by_id(batch : @v3.DanmakuBundle, id : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if r.id == id {
       return r
@@ -50,7 +50,7 @@ fn by_id(batch : @v3.ImportBatch, id : String) -> @v3.DanmakuRecord {
 }
 
 ///|
-fn by_text(batch : @v3.ImportBatch, text : String) -> @v3.DanmakuRecord {
+fn by_text(batch : @v3.DanmakuBundle, text : String) -> @v3.DanmakuRecord {
   for r in batch.records {
     if text_of(r) == text {
       return r
@@ -60,7 +60,7 @@ fn by_text(batch : @v3.ImportBatch, text : String) -> @v3.DanmakuRecord {
 }
 
 ///|
-fn origin_of(batch : @v3.ImportBatch, danmaku_id : String) -> @v3.OriginRecord {
+fn origin_of(batch : @v3.DanmakuBundle, danmaku_id : String) -> @v3.OriginRecord {
   for o in batch.origins {
     match o.source_danmaku {
       Some(sd) =>
@@ -186,7 +186,7 @@ fn author_of(rec : @v3.DanmakuRecord) -> String? {
 }
 
 ///|
-fn loss_paths(batch : @v3.ImportBatch) -> Array[String] {
+fn loss_paths(batch : @v3.DanmakuBundle) -> Array[String] {
   match batch.preservation {
     Some(p) => p.field_losses.map(l => l.field_path)
     None => []
@@ -253,8 +253,7 @@ test "info-only：等价导入，导出与原文逐字节一致" {
   let batch = import_text(real_info_only)
   assert_eq(batch.records.length(), 5)
   assert_eq(batch.origins[0].source_media.unwrap().media_id, "10129772")
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   assert_eq(out, @utf8.encode(real_info_only))
 }
@@ -265,8 +264,7 @@ test "空分片：0 记录、detect 通过、原始字节保留" {
   assert_eq(batch.attachments.length(), 1)
   assert_eq(batch.attachments[0].data, @utf8.encode(real_empty))
   // 无记录承载 doc：导出回落为默认空响应（原始字节在附件）
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   let text = match @utf8.decode(out) {
     s => s
@@ -293,8 +291,7 @@ test "真实 22 条变体：导出与原文逐字节一致，覆盖所有 t 形�
     }
   }
   assert_true(colored > 0)
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   assert_eq(out, @utf8.encode(real_curated))
 }
@@ -341,8 +338,7 @@ test "22 条真实样本覆盖全部 t 组合（form/p/m/s/vip）" {
 test "t 为对象的 20 条：颜色取 t.c，导出逐字节一致" {
   let batch = import_text(real_object_t)
   assert_eq(batch.records.length(), 20)
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   assert_eq(out, @utf8.encode(real_object_t))
 }
@@ -410,8 +406,7 @@ test "未知键与 recommend_comments：不丢，原样保留" {
     assert_true(text_of(r) != "推荐弹幕")
   }
   // 导出仍保留 recommend_comments
-  let a = SohuJsonAdapter::new()
-  let t : &@adapter_api.DanmakuTransformer = a
+  let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   let text = match @utf8.decode(out) {
     s => s

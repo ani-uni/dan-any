@@ -1,7 +1,7 @@
 // 西瓜视频 PB 导出转换器。
 // 三条路由：
 // 1. 原生来源且非还原标记 → 按生成的 Danmaku 类型重建 PB（已知字段原值；未知字段在
-//    重新序列化时按 proto3 规则省略——原始字节仍在 ImportBatch 附件中可恢复）。
+//    重新序列化时按 proto3 规则省略——原始字节仍在 DanmakuBundle 附件中可恢复）。
 // 2. 跨格式/无来源 → per-record dan_any(1000)=hex(DanmakuRecord)。
 // 3. 升级有损/Lossy → dan_any_lossy(1001)="lossy"，重导入拒绝。
 
@@ -153,7 +153,18 @@ fn has_lossy_flag(bytes : Bytes) -> Bool {
 }
 
 ///|
-pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn info(
+///|
+/// xigua pb 弹幕导出转换器。
+#derive(Eq)
+pub struct XiguaPbTransformer {}
+
+///|
+pub fn XiguaPbTransformer::new() -> Self {
+  XiguaPbTransformer::{ }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for XiguaPbTransformer with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
   ignore(self)
@@ -172,12 +183,12 @@ pub struct XiguaPbExportSession {
 
 ///|
 pub fn XiguaPbExportSession::new_with_state(
-  of : XiguaPbAdapter,
-  batch : @v3.ImportBatch,
+  t : XiguaPbTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaPbExportPolicy,
 ) -> XiguaPbExportSession raise {
 
-  ignore(of)
+  ignore(t)
   let link_map : Map[String, String] = Map([])
   for l in batch.origin_links {
     match l.origins {
@@ -250,21 +261,21 @@ pub fn XiguaPbExportSession::step(
 }
 
 ///|
-pub fn XiguaPbExportSession::new(t : XiguaPbAdapter, batch : @v3.ImportBatch) -> XiguaPbExportSession raise {
+pub fn XiguaPbExportSession::new(t : XiguaPbTransformer, batch : @v3.DanmakuBundle) -> XiguaPbExportSession raise {
   XiguaPbExportSession::new_with_state(t, batch, XiguaPbExportPolicy::Default)
 }
 
-pub impl @adapter_api.DanmakuTransformer for XiguaPbAdapter with fn export_bytes(
+pub impl @adapter_api.DanmakuTransformer for XiguaPbTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  export_with_policy(self, batch, XiguaPbExportPolicy::Default)
+  XiguaPbTransformer::export_with_policy(self, batch, XiguaPbExportPolicy::Default)
 }
 
 ///|
-pub fn XiguaPbAdapter::export_with_policy(
-  self : XiguaPbAdapter,
-  batch : @v3.ImportBatch,
+pub fn XiguaPbTransformer::export_with_policy(
+  self : XiguaPbTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaPbExportPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
@@ -272,11 +283,11 @@ pub fn XiguaPbAdapter::export_with_policy(
 
 ///|
 fn export_with_policy(
-  of : XiguaPbAdapter,
-  batch : @v3.ImportBatch,
+  t : XiguaPbTransformer,
+  batch : @v3.DanmakuBundle,
   policy : XiguaPbExportPolicy,
 ) -> Bytes raise {
-  let session = XiguaPbExportSession::new_with_state(of, batch, policy)
+  let session = XiguaPbExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')

@@ -81,12 +81,12 @@ pub struct BiliPbExportSession {
 }
 
 ///|
-pub fn BiliPbExportSession::new(t : BiliPbTransformer, batch : @v3.ImportBatch) -> BiliPbExportSession raise {
+pub fn BiliPbExportSession::new(t : BiliPbTransformer, batch : @v3.DanmakuBundle) -> BiliPbExportSession raise {
   BiliPbExportSession::new_with_state(t, batch)
 }
 
 ///|
-pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.ImportBatch) -> BiliPbExportSession raise {
+pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.DanmakuBundle) -> BiliPbExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
@@ -378,7 +378,7 @@ pub fn BiliPbExportSession::step(
 
 pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let session = BiliPbExportSession::new(self, batch)
   match session.step(0) {
