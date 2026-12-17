@@ -7,7 +7,16 @@ cd "$(dirname "$0")/.."
 
 [ "${DAN_ANY_SKIP_GENERATE:-0}" = "1" ] || ./scripts/generate-code.sh
 
-grep -v '^#' scripts/exports-manifest.tsv | while IFS="$(printf '\t')" read -r npm_path pkg_path; do
+python3 -I -c '
+import json, pathlib
+m = json.loads(pathlib.Path("scripts/packages-manifest.json").read_text())
+for key in ("core", "plugins"):
+    for e in m[key]:
+        print(e["npmPath"])
+print(m["adaptersAll"]["npmPath"])
+for e in m["adapters"]:
+    print(e["npmPath"])
+' | while IFS= read -r npm_path; do
   [ -n "$npm_path" ] || continue
   pkg="bindings/exports/$npm_path/src/api"
   moon build --target js --release "$pkg" >/dev/null

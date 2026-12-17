@@ -81,8 +81,8 @@ echo "== 不同文件 import：record ID 不同 =="
 if cmp -s "$TMP/a1.hex" "$TMP/a2-import.hex"; then echo "FAIL: 不同文件导入 ID 相同"; exit 1; fi
 echo "PASS: 不同文件导入 ID 不同"
 
-# 从 hex 编码的 protobuf（ImportBatch 或 DanmakuBundle）中提取 record.id。
-# 第二参数为 records 字段号：ImportBatch=1，DanmakuBundle=2。
+# 从 hex 编码的 DanmakuBundle protobuf 中提取 record.id。
+# 第二参数为 records 字段号：DanmakuBundle=1。
 record_ids() {
   python3 - "$1" "${2:-1}" <<'PY'
 import sys

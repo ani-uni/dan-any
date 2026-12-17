@@ -10,7 +10,7 @@ export default defineConfig({
     ],
     platform: "neutral",
     dts: true,
-    // exports map is hand-written in package.json
+    sourcemap: false,
     minify: true,
     attw: { profile: "esm-only" },
   },

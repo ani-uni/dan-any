@@ -16,7 +16,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "declarationMap": true,
+    "declarationMap": false,
     "paths": {
       "@/*": ["./src/ts/*"],
       "@dan-uni/dan-any": ["./dist/*"]

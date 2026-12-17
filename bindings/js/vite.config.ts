@@ -5,7 +5,7 @@ export default defineConfig({
     entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts", "src/ts/gen/**/*.ts"],
     platform: "neutral",
     dts: true,
-    // exports map is hand-written in package.json
+    sourcemap: false,
     minify: true,
     attw: { profile: "esm-only" },
   },

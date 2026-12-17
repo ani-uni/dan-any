@@ -1,60 +1,50 @@
 #!/usr/bin/env python3
-"""Generate TS subpath entry files for npm packages from exports-manifest.tsv.
+"""Generate TS subpath entries for npm packages from scripts/packages-manifest.json.
 
 JS package (@dan-uni/dan-any): every subpath wraps its own MoonBit JS artifact.
 WASM package (@ani-uni/dan-any): every subpath is a thin wrapper over the `full`
-bundle through OP_COMPONENT_CALL, exporting the same names as the JS subpath.
-Both packages export `ready` from the root and from every subpath.
+bundle through a ComponentCall abi.Request, exporting the same names as JS.
+Also synchronizes the `exports` map of both package.json files from the manifest.
+
+Plugin method specs come from `moon run cli/src/main -- plugin --list`, the
+compiled plugin_manifest() ground truth (no hand-written dictionary).
 """
 
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = ROOT / "scripts" / "exports-manifest.tsv"
-CATALOG = ROOT / "scripts" / "adapter-catalog.tsv"
-# WASM 子路径按 npm 路径调用 full 的辅助表（与 generate-exports.py 的 NPM_KEY_PREFIX 一致）。
+MANIFEST = ROOT / "scripts" / "packages-manifest.json"
 NPM_KEY_PREFIX = "npm:"
 PROCESSING_IDS = {
     "extractDedupeKeys": "dan_any.core.processing.extract_dedupe_keys",
     "filterByKeys": "dan_any.core.processing.filter_by_keys",
 }
 
-# plugin_id → method → (config proto message, report proto message, proto file)
-# 供生成的子路径导出 PLUGIN_METHODS 目录，宿主无需读 MoonBit 源码即可知道如何编码。
-PLUGIN_METHODS = {
-    "dan_any.plugin.curation": {"curate": ("CurationInput", "CurationReport", "curation")},
-    "dan_any.plugin.ad-offset": {"apply": ("AdOffsetConfig", "AdOffsetReport", "ad_offset")},
-    "dan_any.plugin.detaolu": {
-        "run": ("DetaoluConfig", "DetaoluReport", "detaolu"),
-        "strict_deduplicate": ("DetaoluConfig", "DetaoluReport", "detaolu"),
-        # dedupe/merge/similar 只产出 batch，不产出 report（见 plugins/detaolu run_plugin）。
-        # report 为空字符串表示该方法无 report，调用方应用 pluginCall 取 response.batch。
-        "dedupe": ("DetaoluConfig", "", "detaolu"),
-        "merge": ("DetaoluConfig", "", "detaolu"),
-        "similar": ("DetaoluConfig", "", "detaolu"),
-    },
-    "dan_any.plugin.weight-formula": {"apply": ("WeightFormulaConfig", "WeightFormulaReport", "weight_formula")},
-    "dan_any.plugin.analytics": {
-        "heatmap": ("HeatmapConfig", "HeatmapReport", "analytics"),
-        "content_stats": ("ContentStatsConfig", "ContentStatsReport", "analytics"),
-        "field_stats": ("FieldStatsConfig", "FieldStatsReport", "analytics"),
-        "find_peak": ("HeatmapConfig", "HeatmapPoint", "analytics"),
-        "daily_heatmap": ("DailyHeatmapConfig", "DailyHeatmapReport", "analytics"),
-    },
-    "dan_any.plugin.federation-dedupe": {"dedupe": ("FederationDedupeConfig", "FederationDedupeReport", "federation_dedupe")},
-}
+# plugin_id → { method → spec }，由 cli 编译产物提供。
+PLUGIN_METHODS = {}
 
 
-def parse_manifest():
-    rows = []
-    for line in MANIFEST.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        npm_path, _ = line.split("\t")
-        rows.append(npm_path.strip())
-    return rows
+def load_manifest():
+    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    core = [e["npmPath"] for e in data["core"]]
+    plugins = [e["npmPath"] for e in data["plugins"]]
+    adapters = [e["npmPath"] for e in data["adapters"]]
+    all_entry = data["adaptersAll"]["npmPath"]
+    return data, core, plugins, adapters, all_entry
+
+
+def load_plugin_methods():
+    out = subprocess.check_output(
+        ["moon", "run", "cli/src/main", "--", "plugin", "--list"],
+        cwd=ROOT,
+        text=True,
+    )
+    result = {}
+    for item in json.loads(out):
+        result[item["plugin_id"]] = {m["name"]: m for m in item["methods"]}
+    return result
 
 
 def wrapper_has(npm_path, name):
@@ -75,11 +65,7 @@ def has_export(npm_path):
 
 
 def plugin_id(npm_path):
-    """插件 npm 子路径 → 插件 id（plugins/<name> → dan_any.plugin.<name>）。"""
-    pid = "dan_any.plugin." + npm_path[len("plugins/"):]
-    if pid not in PLUGIN_METHODS:
-        raise ValueError(f"{npm_path}: PLUGIN_METHODS 缺少 {pid}")
-    return pid
+    return "dan_any.plugin." + npm_path[len("plugins/"):]
 
 
 def pkg_up(npm_path):
@@ -97,18 +83,38 @@ def lower_camel(name):
     return parts[:1].lower() + parts[1:]
 
 
+def type_short(type_name):
+    """dan_any.v3.HeatmapConfig → HeatmapConfig；空字符串保持空。"""
+    return type_name.rsplit(".", 1)[-1] if type_name else ""
+
+
+def plugin_catalog_ts(npm_path):
+    pid = plugin_id(npm_path)
+    catalog = PLUGIN_METHODS[pid]
+    lines = []
+    for method, spec in catalog.items():
+        lines.append(
+            "    " + json.dumps(method) + ": { "
+            + "input: " + json.dumps(type_short(spec["input_type"])) + ", "
+            + "config: " + json.dumps(type_short(spec["config_type"])) + ", "
+            + "report: " + json.dumps(type_short(spec["report_type"])) + ", "
+            + "returnsBundle: " + json.dumps(spec["returns_bundle"]) + ", "
+            + "resumable: " + json.dumps(spec["resumable"]) + ", "
+            + "},"
+        )
+    return pid, "\n".join(lines)
+
+
 def adapter_ts(npm_path, has_export_cap):
     """JS 包：直接包装逐包 MoonBit JS 产物。"""
     up = pkg_up(npm_path)
     export_fn = (
-        '/** 导出：ImportBatch protobuf 二进制 → 目标格式字节。 */\n'
-        'export function exportBytes(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
-        '  const bytes = batch instanceof ArrayBuffer ? new Uint8Array(batch) : batch;\n'
+        '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。 */\n'
+        'export function exportBytes(bundle: Uint8Array | ArrayBuffer): Uint8Array {\n'
+        '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
         '  return mb.component_export(bytes) as Uint8Array;\n'
         '}\n\n'
     ) if has_export_cap else ""
-    # 真实增量进度：transformer 包装层导出 set_progress_callback，
-    # exportBytes 经此注入回调（与计算在同一 MoonBit 模块实例）。
     progress_fn = (
         '/** 设置导出进度回调（计算过程中同步调用）。 */\n'
         'export function setProgressCallback(cb: (p: { processed: number; total: number }) => void): void {\n'
@@ -140,7 +146,7 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
   return (mb.component_detect(bytes) as number) !== 0;
 }}
 
-/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
+/** 导入：原生输入 → DanmakuBundle protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
 export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
   return mb.component_import(bytes, seed as never) as Uint8Array;
@@ -160,14 +166,14 @@ export const component: ComponentModule = {{
 
 
 def wasm_adapter_ts(npm_path, has_export_cap):
-    """WASM 包：经 full 组合包的 OP_COMPONENT_CALL 调用内置适配器，导出名与 JS 包一致。"""
+    """WASM 包：经 full 的 ComponentCall 调用内置适配器，导出名与 JS 包一致。"""
     up = pkg_up(npm_path)
     key = NPM_KEY_PREFIX + npm_path
     export_fn = (
-        '/** 导出：ImportBatch protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
-        'export function exportBytes(batch: Uint8Array | ArrayBuffer): Uint8Array {\n'
-        '  const bytes = batch instanceof ArrayBuffer ? new Uint8Array(batch) : batch;\n'
-        '  return callComponentSync(`${KEY}:export`, componentFrame(KEY, bytes));\n'
+        '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
+        'export function exportBytes(bundle: Uint8Array | ArrayBuffer): Uint8Array {\n'
+        '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
+        '  return callComponentSync(`${KEY}:export`, bytes);\n'
         '}\n\n'
     ) if has_export_cap else ""
     progress_fn = (
@@ -175,16 +181,15 @@ def wasm_adapter_ts(npm_path, has_export_cap):
         'export function setProgressCallback(_cb: (p: { processed: number; total: number }) => void): void {}\n\n'
     ) if has_export_cap else ""
     component_export = (
-        "  component_export: (b) => callComponentSync(`${KEY}:export`, componentFrame(KEY, b)),\n"
+        "  component_export: (b) => callComponentSync(`${KEY}:export`, b),\n"
     ) if has_export_cap else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
-// 薄封装：全部经 full 组合包的 OP_COMPONENT_CALL 调用内置适配器，导出名与 JS 包一致。
+// 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
 import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 import {{
   callComponent,
   callComponentSync,
-  componentFrame,
   ready,
 }} from "{ts_up(npm_path)}full-loader.js";
 
@@ -202,13 +207,13 @@ export function info(): string {{
 /** 检测：接受任一原生输入（string / JSON / Uint8Array / ArrayBuffer / BufferLike / File）。 */
 export async function detect(input: BinaryInput): Promise<boolean> {{
   const {{ bytes }} = await normalizeInput(input);
-  return (await callComponent(`${{KEY}}:detect`, componentFrame(KEY, bytes)))[0] === 1;
+  return (await callComponent(`${{KEY}}:detect`, bytes))[0] === 1;
 }}
 
-/** 导入：原生输入 → ImportBatch protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
+/** 导入：原生输入 → DanmakuBundle protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
 export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return callComponent(KEY, componentFrame(KEY, bytes, seed));
+  return callComponent(KEY, bytes, seed);
 }}
 
 {export_fn}{progress_fn}/**
@@ -218,20 +223,10 @@ export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promis
  */
 export const component: ComponentModule = {{
   component_info: () => callComponentSync(`${{KEY}}:info`, new Uint8Array(0)),
-  component_detect: (b) => callComponentSync(`${{KEY}}:detect`, componentFrame(KEY, b))[0] ?? 0,
-  component_import: (b, seed) => callComponentSync(KEY, componentFrame(KEY, b, seed)),
+  component_detect: (b) => callComponentSync(`${{KEY}}:detect`, b)[0] ?? 0,
+  component_import: (b, seed) => callComponentSync(KEY, b, seed ?? 0n),
 {component_export}}};
 '''
-
-
-def plugin_catalog_ts(npm_path):
-    plugin_id_ = plugin_id(npm_path)
-    catalog = PLUGIN_METHODS[plugin_id_]
-    catalog_lines = "\n".join(
-        f"    {method!r}: {{ config: {cfg!r}, report: {rep!r}, proto: {proto!r} }},"
-        for method, (cfg, rep, proto) in catalog.items()
-    )
-    return plugin_id_, catalog_lines
 
 
 def plugin_ts(npm_path):
@@ -257,12 +252,21 @@ export {{ PluginStatus, type PluginResponse }} from "{up}../npm-shared/src/gen/d
 
 const pluginModule = mb as typeof mb & {{
   component_call?: (bytes: Uint8Array) => Uint8Array;
+  component_manifest?: () => Uint8Array;
   set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
 }};
 
 /** 设置真实增量进度回调（计算过程中同步调用）。 */
 export function setProgressCallback(cb: (p: {{ processed: number; total: number }}) => void): void {{
   pluginModule.set_progress_callback?.((processed, total) => cb({{ processed, total }}));
+}}
+
+/** 插件自描述清单（PluginManifest protobuf 二进制）。 */
+export function manifest(): Uint8Array {{
+  if (!pluginModule.component_manifest) {{
+    throw new Error("dan-any: 插件模块 {npm_path} 未导出 component_manifest（请先构建 MoonBit 产物）");
+  }}
+  return pluginModule.component_manifest();
 }}
 
 export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
@@ -280,7 +284,7 @@ export function pluginCall(
   pluginId: string,
   method: string,
   configBytes: Uint8Array,
-  batchBytes: Uint8Array,
+  payload: Uint8Array,
   createdAtMs?: bigint,
 ): PluginResponse {{
   const request = toBinary(
@@ -288,9 +292,10 @@ export function pluginCall(
     create(PluginRequestSchema, {{
       pluginId,
       method,
+      payload,
       config: configBytes,
-      batch: batchBytes,
       createdAtMs: createdAtMs ?? 0n,
+      envEntries: [],
     }}),
   );
   const response = fromBinary(PluginResponseSchema, runPlugin(request)) as PluginResponse;
@@ -300,37 +305,36 @@ export function pluginCall(
   return response;
 }}
 
-/** 强类型调用：传入 config/report 的 protobuf schema 与普通对象，返回解码后的 report。 */
+/** 强类型调用：传入 config/report 的 protobuf schema 与普通对象，返回 bundle 与解码后的 report。 */
 export function callPlugin<C extends Message, R extends Message>(
   pluginId: string,
   method: string,
   configSchema: Schema<C>,
   config: Partial<C>,
-  batch: Uint8Array,
-  reportSchema: Schema<R>,
+  payload: Uint8Array,
+  reportSchema?: Schema<R>,
   createdAtMs?: bigint,
-): R {{
+): {{ bundle?: Uint8Array; report?: R }} {{
   const response = pluginCall(
     pluginId,
     method,
     toBinary(configSchema, create(configSchema, config)),
-    batch,
+    payload,
     createdAtMs,
   );
-  // 该 method 不产出 report 时（如 detaolu 的 dedupe/merge/similar）显式报错，
-  // 避免 fromBinary 把空字节解成全零 report 造成"处理成功"的假象；
-  // 这类方法应使用 pluginCall 读取 response.batch。
-  if (response.report.length === 0) {{
-    throw new Error(
-      `dan-any 插件 ${{pluginId}}.${{method}} 未产出 report；请改用 pluginCall 读取 response.batch`,
-    );
-  }}
-  return fromBinary(reportSchema, response.report) as R;
+  return {{
+    ...(response.outputBundle.length > 0 ? {{ bundle: response.outputBundle }} : {{}}),
+    ...(reportSchema && response.report.length > 0
+      ? {{ report: fromBinary(reportSchema, response.report) as R }}
+      : {{}}),
+  }};
 }}
 
-/** 该插件 id 与 method → config/report proto 消息名目录。 */
+/** 该插件 id 与 method → 自描述 method 目录。 */
 export const PLUGIN_ID = "{pid}";
-export const PLUGIN_METHODS: Record<string, {{ config: string; report: string; proto: string }}> = {{
+export const PLUGIN_METHODS: Record<string, {{
+  input: string; config: string; report: string; returnsBundle: boolean; resumable: boolean;
+}}> = {{
 {catalog_lines}
 }};
 
@@ -351,16 +355,21 @@ def wasm_plugin_ts(npm_path):
     up = pkg_up(npm_path)
     pid, catalog_lines = plugin_catalog_ts(npm_path)
     return f'''// 自动生成的 WASM 插件子路径：{npm_path}
-// 薄封装：经 full 组合包的 OP_COMPONENT_CALL 调用内置插件，导出名与 JS 包一致。
+// 薄封装：经 full 组合包的 ComponentCall 调用内置插件，导出名与 JS 包一致。
 import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
 import {{
   PluginRequestSchema,
   PluginResponseSchema,
   PluginStatus,
+  PluginManifestSchema,
   type PluginResponse,
 }} from "{up}../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
-import {{ callComponent, callComponentSync, ready }} from "{ts_up(npm_path)}full-loader.js";
+import {{
+  callComponent,
+  callComponentSync,
+  ready,
+}} from "{ts_up(npm_path)}full-loader.js";
 
 export {{ ready }};
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
@@ -372,6 +381,12 @@ export function setProgressCallback(_cb: (p: {{ processed: number; total: number
 
 export function available(): boolean {{ return true; }}
 
+/** 插件自描述清单：从 full 的 :manifest 组件读取并解码。须先 await ready。 */
+export async function manifest() {{
+  const bytes = await callComponent(`${{PLUGIN_ID}}:manifest`, new Uint8Array(0));
+  return fromBinary(PluginManifestSchema, bytes);
+}}
+
 /** 底层函数式调用：PluginRequest protobuf 二进制 → PluginResponse protobuf 二进制。须先 await ready。 */
 export function runPlugin(request: Uint8Array): Uint8Array {{
   return callComponentSync(PLUGIN_ID, request);
@@ -382,7 +397,7 @@ export function pluginCall(
   pluginId: string,
   method: string,
   configBytes: Uint8Array,
-  batchBytes: Uint8Array,
+  payload: Uint8Array,
   createdAtMs?: bigint,
 ): PluginResponse {{
   const request = toBinary(
@@ -390,9 +405,10 @@ export function pluginCall(
     create(PluginRequestSchema, {{
       pluginId,
       method,
+      payload,
       config: configBytes,
-      batch: batchBytes,
       createdAtMs: createdAtMs ?? 0n,
+      envEntries: [],
     }}),
   );
   const response = fromBinary(PluginResponseSchema, runPlugin(request)) as PluginResponse;
@@ -402,37 +418,36 @@ export function pluginCall(
   return response;
 }}
 
-/** 强类型调用：传入 config/report 的 protobuf schema 与普通对象，返回解码后的 report。 */
+/** 强类型调用：传入 config/report 的 protobuf schema 与普通对象，返回 bundle 与解码后的 report。 */
 export function callPlugin<C extends Message, R extends Message>(
   pluginId: string,
   method: string,
   configSchema: Schema<C>,
   config: Partial<C>,
-  batch: Uint8Array,
-  reportSchema: Schema<R>,
+  payload: Uint8Array,
+  reportSchema?: Schema<R>,
   createdAtMs?: bigint,
-): R {{
+): {{ bundle?: Uint8Array; report?: R }} {{
   const response = pluginCall(
     pluginId,
     method,
     toBinary(configSchema, create(configSchema, config)),
-    batch,
+    payload,
     createdAtMs,
   );
-  // 该 method 不产出 report 时（如 detaolu 的 dedupe/merge/similar）显式报错，
-  // 避免 fromBinary 把空字节解成全零 report 造成"处理成功"的假象；
-  // 这类方法应使用 pluginCall 读取 response.batch。
-  if (response.report.length === 0) {{
-    throw new Error(
-      `dan-any 插件 ${{pluginId}}.${{method}} 未产出 report；请改用 pluginCall 读取 response.batch`,
-    );
-  }}
-  return fromBinary(reportSchema, response.report) as R;
+  return {{
+    ...(response.outputBundle.length > 0 ? {{ bundle: response.outputBundle }} : {{}}),
+    ...(reportSchema && response.report.length > 0
+      ? {{ report: fromBinary(reportSchema, response.report) as R }}
+      : {{}}),
+  }};
 }}
 
-/** 该插件 id 与 method → config/report proto 消息名目录。 */
+/** 该插件 id 与 method → 自描述 method 目录。 */
 export const PLUGIN_ID = "{pid}";
-export const PLUGIN_METHODS: Record<string, {{ config: string; report: string; proto: string }}> = {{
+export const PLUGIN_METHODS: Record<string, {{
+  input: string; config: string; report: string; returnsBundle: boolean; resumable: boolean;
+}}> = {{
 {catalog_lines}
 }};
 
@@ -454,11 +469,11 @@ def core_processing_ts(npm_path):
 import {{ create, toBinary, fromBinary }} from "@bufbuild/protobuf";
 import * as mb from "{up}moonbit-dist/exports/core/processing/api.js";
 import {{
-  ImportBatchSchema,
+  DanmakuBundleSchema,
   DedupeKeysSchema,
   FilterByKeysInputSchema,
   FilterByKeysResultSchema,
-  type ImportBatch,
+  type DanmakuBundle,
   type DedupeKeys,
   type FilterByKeysResult,
 }} from "{up}../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
@@ -470,21 +485,19 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
 
 /** 提取批次去重键（严格键 + 内容键），供宿主持久化到唯一索引。 */
-export function extractDedupeKeys(batch: ImportBatch | Uint8Array): DedupeKeys {{
-  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
+export function extractDedupeKeys(bundle: DanmakuBundle | Uint8Array): DedupeKeys {{
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
   return fromBinary(DedupeKeysSchema, mb.extract_dedupe_keys(bytes) as Uint8Array) as DedupeKeys;
 }}
 
-/** 按已持久化键过滤批次：返回保留的 batch、新增键与报告。 */
+/** 按已持久化键过滤批次：返回保留的 bundle、新增键与报告。 */
 export function filterByKeys(
-  batch: ImportBatch | Uint8Array,
+  bundle: DanmakuBundle | Uint8Array,
   seen: DedupeKeys,
 ): FilterByKeysResult {{
-  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
-  // FilterByKeysInput.batch 是 message 字段：塞入 Uint8Array 会被 protobuf-es 当作空消息，
-  // 导致 core 收到零条记录、结果为空批次。须先解码成真正的 ImportBatch。
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
   const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{
-    batch: fromBinary(ImportBatchSchema, bytes),
+    bundle: fromBinary(DanmakuBundleSchema, bytes),
     seen,
   }}));
   return fromBinary(FilterByKeysResultSchema, mb.filter_by_keys(input) as Uint8Array) as FilterByKeysResult;
@@ -500,11 +513,11 @@ def wasm_core_processing_ts(npm_path):
     return f'''// 自动生成的 WASM 包 core/processing 子路径：跨批次去重键 API（经 full 组合包的内置 processing 工具）。
 import {{ create, toBinary, fromBinary }} from "@bufbuild/protobuf";
 import {{
-  ImportBatchSchema,
+  DanmakuBundleSchema,
   DedupeKeysSchema,
   FilterByKeysInputSchema,
   FilterByKeysResultSchema,
-  type ImportBatch,
+  type DanmakuBundle,
   type DedupeKeys,
   type FilterByKeysResult,
 }} from "{up}../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
@@ -517,24 +530,22 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 export function available(): boolean {{ return true; }}
 
 /** 提取批次去重键（严格键 + 内容键），供宿主持久化到唯一索引。须先 await ready。 */
-export function extractDedupeKeys(batch: ImportBatch | Uint8Array): DedupeKeys {{
-  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
+export function extractDedupeKeys(bundle: DanmakuBundle | Uint8Array): DedupeKeys {{
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
   return fromBinary(
     DedupeKeysSchema,
     callComponentSync("{extract_id}", bytes),
   ) as DedupeKeys;
 }}
 
-/** 按已持久化键过滤批次：返回保留的 batch、新增键与报告。须先 await ready。 */
+/** 按已持久化键过滤批次：返回保留的 bundle、新增键与报告。须先 await ready。 */
 export function filterByKeys(
-  batch: ImportBatch | Uint8Array,
+  bundle: DanmakuBundle | Uint8Array,
   seen: DedupeKeys,
 ): FilterByKeysResult {{
-  const bytes = batch instanceof Uint8Array ? batch : toBinary(ImportBatchSchema, batch);
-  // FilterByKeysInput.batch 是 message 字段：塞入 Uint8Array 会被 protobuf-es 当作空消息，
-  // 导致 core 收到零条记录、结果为空批次。须先解码成真正的 ImportBatch。
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
   const input = toBinary(FilterByKeysInputSchema, create(FilterByKeysInputSchema, {{
-    batch: fromBinary(ImportBatchSchema, bytes),
+    bundle: fromBinary(DanmakuBundleSchema, bytes),
     seen,
   }}));
   return fromBinary(
@@ -568,50 +579,27 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 '''
 
 
-def parse_catalog():
-    """adapter-catalog.tsv → 行 dict；校验列数与 TSV 存在。"""
-    if not CATALOG.exists():
-        raise ValueError(f"缺少 {CATALOG}")
-    rows = []
-    for line in CATALOG.read_text(encoding="utf-8").splitlines():
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) != 6:
-            raise ValueError(f"adapter-catalog.tsv 列数错误（应为 6）：{line}")
-        npm_path, adapter_id, display_name, extensions, mimes, can_export = parts
-        rows.append({
-            "npm_path": npm_path.strip(),
-            "adapter_id": adapter_id.strip(),
-            "display_name": display_name.strip(),
-            "extensions": extensions.split(),
-            "mimes": mimes.split(),
-            "can_export": can_export.strip() == "true",
-        })
-    return rows
-
-
-def catalog_ts(rows, wasm):
-    """adapters/catalog：结构化 adapter 展示元数据，宿主无需维护手写表。"""
+def catalog_ts(entries, wasm):
+    """adapters/catalog：结构化 adapter 展示元数据。"""
     up = pkg_up("adapters/catalog")
     ready_import = (
         f'import {{ ready }} from "{ts_up("adapters/catalog")}full-loader.js";'
         if wasm
         else f'import {{ ready }} from "{up}../npm-shared/src/ready.js";'
     )
-    entries = "\n".join(
+    lines = "\n".join(
         "  " + json.dumps({
-            "npmPath": r["npm_path"],
-            "adapterId": r["adapter_id"],
-            "displayName": r["display_name"],
+            "npmPath": r["npmPath"],
+            "adapterId": r["id"],
+            "displayName": r["displayName"],
             "extensions": r["extensions"],
             "mimes": r["mimes"],
-            "canExport": r["can_export"],
-        }, ensure_ascii=False) + "," for r in rows
+            "canExport": r["canExport"],
+        }, ensure_ascii=False) + "," for r in entries
     )
     pkg = "WASM" if wasm else "JS"
     return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 展示元数据。
-// 来源：scripts/adapter-catalog.tsv（人工维护）；canExport 需与 wrapper 能力一致。
+// 来源：scripts/packages-manifest.json（人工维护）；canExport 需与 wrapper 能力一致。
 {ready_import}
 
 export {{ ready }};
@@ -627,9 +615,9 @@ export interface AdapterCatalogEntry {{
   canExport: boolean;
 }}
 
-/** 全部 adapter 的展示元数据（与 exports-manifest 中的格式包一一对应）。 */
+/** 全部 adapter 的展示元数据（与 manifest 一一对应）。 */
 export const adapterCatalog: AdapterCatalogEntry[] = [
-{entries}
+{lines}
 ];
 '''
 
@@ -665,6 +653,28 @@ export const allPluginComponents: Record<string, ComponentModule> = {{
 '''
 
 
+def sync_package_exports(core, plugins, adapters, all_entry):
+    """由 manifest 确定性更新两个 package.json 的 exports 字段。"""
+    paths = list(core) + list(plugins) + [all_entry] + list(adapters)
+    for target in ("js", "wasm"):
+        path = ROOT / "bindings" / target / "package.json"
+        pkg = json.loads(path.read_text(encoding="utf-8"))
+        exports = {
+            ".": "./dist/index.js",
+            "./package.json": "./package.json",
+            "./gen/*": "./dist/gen/*",
+        }
+        if target == "wasm":
+            exports["./init"] = "./dist/index.js"
+        exports["./plugins/all"] = "./dist/exports/plugins/all/index.js"
+        exports["./adapters/catalog"] = "./dist/exports/adapters/catalog/index.js"
+        for p in paths:
+            exports["./" + p] = "./dist/exports/" + p + "/index.js"
+        if pkg["exports"] != exports:
+            pkg["exports"] = exports
+            path.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def write(pkg, npm_path, content):
     d = ROOT / "bindings" / pkg / "src" / "ts" / "exports" / npm_path
     d.mkdir(parents=True, exist_ok=True)
@@ -672,26 +682,31 @@ def write(pkg, npm_path, content):
 
 
 def main():
-    rows = parse_manifest()
-    plugins = [p for p in rows if has_plugin_call(p)]
-    for npm_path in rows:
+    if not MANIFEST.exists():
+        raise ValueError(f"缺少 {MANIFEST}")
+    data, core, plugins, adapters, all_entry = load_manifest()
+    global PLUGIN_METHODS
+    PLUGIN_METHODS = load_plugin_methods()
+    paths = core + plugins + [all_entry] + adapters
+    plugin_paths = [p for p in paths if p.startswith("plugins/") and p in plugins]
+    for npm_path in paths:
         if npm_path == "core/processing":
             js, wasm = core_processing_ts(npm_path), wasm_core_processing_ts(npm_path)
-        elif has_plugin_call(npm_path):
+        elif npm_path.startswith("plugins/"):
             js, wasm = plugin_ts(npm_path), wasm_plugin_ts(npm_path)
-        elif has_component(npm_path):
+        elif npm_path.startswith("adapters/") and npm_path != all_entry:
             cap = has_export(npm_path)
             js, wasm = adapter_ts(npm_path, cap), wasm_adapter_ts(npm_path, cap)
         else:
             js, wasm = available_only_ts(npm_path, False), available_only_ts(npm_path, True)
         write("js", npm_path, js)
         write("wasm", npm_path, wasm)
-    write("js", "plugins/all", plugins_all_ts(plugins, False))
-    write("wasm", "plugins/all", plugins_all_ts(plugins, True))
-    catalog = parse_catalog()
-    write("js", "adapters/catalog", catalog_ts(catalog, False))
-    write("wasm", "adapters/catalog", catalog_ts(catalog, True))
-    print(f"generated TS subpath entries for {len(rows)} paths + plugins/all + adapters/catalog")
+    write("js", "plugins/all", plugins_all_ts(plugin_paths, False))
+    write("wasm", "plugins/all", plugins_all_ts(plugin_paths, True))
+    write("js", "adapters/catalog", catalog_ts(data["adapters"], False))
+    write("wasm", "adapters/catalog", catalog_ts(data["adapters"], True))
+    sync_package_exports(core, plugins, adapters, all_entry)
+    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog; synced package exports")
 
 
 if __name__ == "__main__":
