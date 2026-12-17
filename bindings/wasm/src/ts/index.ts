@@ -35,6 +35,7 @@ export {
   encodeEnvRequest,
   type Transport,
 } from "../../../npm-shared/src/client.js";
+export { DanAnyError, type DanAnyErrorCode } from "../../../npm-shared/src/errors.js";
 export type { FullClientOptions } from "./full-loader.js";
 export type { WasmSource, WasmTarget } from "./wasm-source.js";
 export type {
@@ -49,7 +50,9 @@ export type {
   ProgressStepUnits,
   ComponentHandler,
   ComponentModule,
+  UseModule,
   DanAnyClient,
+  ConvertResult,
   EnvEntryInit,
   EnvOptionsInit,
 } from "../../../npm-shared/src/types.js";

@@ -29,7 +29,7 @@ test("daily_heatmap：注入时区后输出密集 days[]，setEnv 覆盖生效",
   const client = makeClient();
   const reg = client.registerComponentModule(A, biliSub.component);
   const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
-  const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
+  const batchBytes = jsPkg.toBinary(jsPkg.v3.DanmakuBundleSchema, batch);
 
   const configBytes = (start: string, end: string) => jsPkg.toBinary(
     DailyHeatmapConfigSchema,
@@ -59,7 +59,7 @@ test("heatmap：granularityMs=0 按 position 范围自动选粒度", async () =>
   const client = makeClient();
   const reg = client.registerComponentModule(A, biliSub.component);
   const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
-  const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
+  const batchBytes = jsPkg.toBinary(jsPkg.v3.DanmakuBundleSchema, batch);
   const configBytes = jsPkg.toBinary(
     HeatmapConfigSchema,
     jsPkg.create(HeatmapConfigSchema, { granularityMs: 0 }),

@@ -1,7 +1,7 @@
 // 公共 client.merge + import 自动文件哈希种子：JS / WASM 两个 npm 包同形验证。
 import { test, expect } from "vite-plus/test";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { ImportBatchSchema } from "./gen/dan_any/v3/bundle_pb.js";
+import { DanmakuBundleSchema } from "./gen/dan_any/v3/bundle_pb.js";
 import {
   DanmakuRecordSchema,
   DanmakuSchema,
@@ -25,14 +25,8 @@ const clients = [jsClient, wasmClient] as const;
 const A = "dan_any.adapter.bili-xml";
 
 function registerBili(client: any) {
-  client.registerAdapterComponent(A, (payload: Uint8Array) => {
-    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-    const idLen = view.getUint32(0, false);
-    return bili.component_import(
-      payload.subarray(4 + idLen + 8),
-      view.getBigUint64(4 + idLen, false) as never,
-    );
-  });
+  client.registerAdapterComponent(A, (payload: Uint8Array, seed: bigint) =>
+    bili.component_import(payload, seed as never));
 }
 // WASM 包内置全部组件，注册是空操作；保留调用以确认不报错。
 registerBili(jsClient);
@@ -52,15 +46,15 @@ function mkRecord(id: string, text: string, digestFill: number) {
 }
 
 function mkBatch(records: ReturnType<typeof mkRecord>[]) {
-  return toBinary(ImportBatchSchema, create(ImportBatchSchema, { records }));
+  return toBinary(DanmakuBundleSchema, create(DanmakuBundleSchema, { records }));
 }
 
 /** 带来源关联的单记录 batch：无平台 ID，供 import_dedupe 的内容键兜底去重。 */
 function mkBatchWithOrigin(record: ReturnType<typeof mkRecord>) {
   const originId = `origin-${record.id}`;
   return toBinary(
-    ImportBatchSchema,
-    create(ImportBatchSchema, {
+    DanmakuBundleSchema,
+    create(DanmakuBundleSchema, {
       records: [record],
       origins: [
         create(OriginRecordSchema, {

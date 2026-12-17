@@ -12,8 +12,12 @@ const echo = () =>
   wasmPkg.toBinary(
     wasmPkg.RequestSchema,
     wasmPkg.create(wasmPkg.RequestSchema, {
-      op: wasmPkg.Op.ECHO,
-      batch: wasmPkg.toBinary(wasmPkg.v3.ImportBatchSchema, wasmPkg.create(wasmPkg.v3.ImportBatchSchema, {})),
+      payload: {
+        case: "echo",
+        value: wasmPkg.create(wasmPkg.EchoRequestSchema, {
+          bundle: wasmPkg.toBinary(wasmPkg.v3.DanmakuBundleSchema, wasmPkg.create(wasmPkg.v3.DanmakuBundleSchema, {})),
+        }),
+      },
     }),
   );
 
@@ -64,7 +68,7 @@ test("createClient()：Node 下不传来源即可初始化，默认目标在当�
   const client = await wasmPkg.createClient();
   const auto = await wasmPkg.createClient();
   expect(client.abiVersion()).toBe(1);
-  same(client.process(echo()), Uint8Array.from([0x12, 0x00]));
+  same(client.process(echo()), Uint8Array.from([0x22, 0x00]));
   // 默认 client 与显式 client 共用同一个 wasm 实例；danAny 被多次等待返回同一个 client。
   expect(await wasmPkg.danAny).toBe(await wasmPkg.danAny);
   expect(auto).not.toBe(client);

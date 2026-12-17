@@ -5,7 +5,8 @@
 import { test, expect } from "vite-plus/test";
 import { readFile } from "node:fs/promises";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { Op, RequestSchema, ResponseSchema, ImportConfigSchema, ImportOutput } from "./gen/dan_any/abi/v1/abi_pb.js";
+import { RequestSchema, ResponseSchema, ComponentCallRequestSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
+import { echo as echoReq, componentCallRequest, streamOpen, streamPush, streamFinish, streamPull, decodeResponse, bytesPayload } from "./lib/abi.js";
 import { PluginRequestSchema, PluginResponseSchema, PluginStatus } from "./gen/dan_any/v3/plugin_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
@@ -69,8 +70,8 @@ const REGS_XML = [
     canDetect: true,
     canImport: true,
     canExport: true,
-    detectComponentId: A_XML,
-    exportComponentId: T_XML,
+    detectComponentId: `${A_XML}:detect`,
+    exportComponentId: `${A_XML}:export`,
   },
 ];
 const FULL_FILES = ["dan-any-full.gc.wasm", "dan-any-full.wasm"] as const;
@@ -115,54 +116,29 @@ function pumpOf(exports: WebAssembly.Exports): (request: Uint8Array) => Uint8Arr
   };
 }
 
-/** ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload。 */
-function frame(id: string, payload: Uint8Array, seed: bigint = 0n): Uint8Array {
-  const idBytes = new TextEncoder().encode(id);
-  const out = new Uint8Array(4 + idBytes.length + 8 + payload.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, idBytes.length, false);
-  out.set(idBytes, 4);
-  view.setBigUint64(4 + idBytes.length, seed, false);
-  out.set(payload, 4 + idBytes.length + 8);
-  return out;
-}
-
 function componentCall(
   pump: (r: Uint8Array) => Uint8Array,
   componentId: string,
   payload: Uint8Array,
 ): Uint8Array {
-  const resp = fromBinary(
-    ResponseSchema,
-    pump(
-      toBinary(
-        RequestSchema,
-        create(RequestSchema, { op: Op.COMPONENT_CALL, componentId, componentPayload: payload }),
-      ),
-    ),
-  );
+  const req = toBinary(RequestSchema, create(RequestSchema, {
+    payload: { case: "componentCall", value: create(ComponentCallRequestSchema, { componentId, payload, importSeed: 0n }) },
+  }));
+  const resp = decodeResponse(pump(req));
   expect(resp.status).toBe(0);
-  expect(resp.componentResult).toBeDefined();
-  return resp.componentResult!;
+  return bytesPayload(resp);
 }
 
 /** JS 核心：按宿主的方式注册 bili-xml 的三个 key，作为自动注册表的基准。 */
 async function jsCorePump() {
   const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
   const client = jsPkg.createClient();
-  const parse = (p: Uint8Array) => {
-    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
-    const idLen = v.getUint32(0, false);
-    return { seed: v.getBigUint64(4 + idLen, false), body: p.subarray(4 + idLen + 8) };
-  };
-  client.registerAdapterComponent(A_XML, (p: Uint8Array) => {
-    const f = parse(p);
-    return bili.component_import(f.body, f.seed as never);
-  });
+  client.registerAdapterComponent(A_XML, (p: Uint8Array, seed: bigint) =>
+    bili.component_import(p, seed as never));
   client.registerAdapterComponent(`${A_XML}:detect`, (p: Uint8Array) =>
-    Uint8Array.from([bili.component_detect(parse(p).body)]),
+    Uint8Array.from([bili.component_detect(p)]),
   );
-  client.registerAdapterComponent(T_XML, (p: Uint8Array) => bili.component_export(parse(p).body));
+  client.registerAdapterComponent(`${A_XML}:export`, (p: Uint8Array) => bili.component_export(p));
   const { process } = client;
   return (request: Uint8Array) => process(request);
 }
@@ -219,32 +195,23 @@ for (const file of FULL_FILES) {
     expect((exports as Record<string, () => number>).dan_any_abi_version()).toBe(1);
 
     const jsCore = await import("../bindings/js/moonbit-dist/api.js");
-    const echo = toBinary(
-      RequestSchema,
-      create(RequestSchema, {
-        op: Op.ECHO,
-        batch: toBinary(
-          jsPkg.v3.ImportBatchSchema,
-          create(jsPkg.v3.ImportBatchSchema, {}),
-        ),
-      }),
-    );
+    const echo = echoReq(new Uint8Array(0), false);
     const echoed = pumpOf(exports)(echo);
     same(echoed, jsCore.dan_any_js_process(echo));
-    expect(echoed).toEqual(Uint8Array.from([0x12, 0x00]));
+    expect(echoed).toEqual(Uint8Array.from([0x22, 0x00]));
   });
 
   test(`${file}：内置 bili-xml 的导入 / 检测 / 导出与逐包 MoonBit JS 逐字节一致`, async () => {
     const pump = pumpOf(await instantiateFull(file));
     const jsBili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
-    const batch = componentCall(pump, A_XML, frame(A_XML, XML));
+    const batch = componentCall(pump, A_XML, XML);
     same(batch, jsBili.component_import(XML, 0n));
-    same(componentCall(pump, T_XML, frame(T_XML, batch)), jsBili.component_export(batch));
-    expect(componentCall(pump, `${A_XML}:detect`, frame(A_XML, XML))).toEqual(
+    same(componentCall(pump, `${A_XML}:export`, batch), jsBili.component_export(batch));
+    expect(componentCall(pump, `${A_XML}:detect`, XML)).toEqual(
       Uint8Array.from([1]),
     );
     expect(
-      componentCall(pump, `${A_XML}:detect`, frame(A_XML, new Uint8Array([1, 2, 3]))),
+      componentCall(pump, `${A_XML}:detect`, new Uint8Array([1, 2, 3])),
     ).toEqual(Uint8Array.from([0]));
   });
 
@@ -259,10 +226,10 @@ for (const file of FULL_FILES) {
     ).toBe(info);
 
     const key = "npm:adapters/bili/xml";
-    const batch = componentCall(pump, key, frame(key, XML));
+    const batch = componentCall(pump, key, XML);
     const jsBili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
     same(batch, jsBili.component_import(XML, 0n));
-    same(componentCall(pump, `${key}:export`, frame(key, batch)), jsBili.component_export(batch));
+    same(componentCall(pump, `${key}:export`, batch), jsBili.component_export(batch));
 
     const jsProcessing = await import("../bindings/js/moonbit-dist/exports/core/processing/api.js");
     same(
@@ -289,34 +256,15 @@ for (const file of FULL_FILES) {
   });
 
   test(`${file}：不带注册信息的流式请求走自动注册表，与 JS 核心逐字节一致`, async () => {
-    const importConfig = toBinary(
-      ImportConfigSchema,
-      create(ImportConfigSchema, {
-        adapterId: A_XML,
-        codec: 1,
-        output: ImportOutput.FRAMES,
-      }),
-    );
     const run = (process: (r: Uint8Array) => Uint8Array) => {
-      const open = fromBinary(
-        ResponseSchema,
-        process(
-          toBinary(RequestSchema, create(RequestSchema, { op: Op.IMPORT_OPEN, importConfig })),
-        ),
-      );
+      const opened = decodeResponse(process(streamOpen({ adapterId: A_XML, codec: 1 as any }, false)));
+      const handle = opened.payload.case === "sessionOpen" ? opened.payload.value.handle : 0;
       const rest = [
-        { op: Op.IMPORT_PUSH, importChunk: XML },
-        { op: Op.IMPORT_FINISH },
-        { op: Op.IMPORT_PULL, importMaxBytes: 65536 },
-      ].map((step) =>
-        process(
-          toBinary(
-            RequestSchema,
-            create(RequestSchema, { ...step, importHandle: open.importHandle }),
-          ),
-        ),
-      );
-      return { open, rest };
+        process(streamPush(handle, XML, false)),
+        process(streamFinish(handle, false)),
+        process(streamPull(handle, 65536, false)),
+      ];
+      return { open: opened, rest };
     };
     const expected = run(await jsCorePump());
     const actual = run(pumpOf(await instantiateFull(file)));
@@ -373,13 +321,13 @@ test("子路径 plugins/analytics：runPlugin / pluginCall / callPlugin 与 JS �
       pluginId: j.PLUGIN_ID,
       method: "heatmap",
       config,
-      batch,
+      payload: batch,
     }),
   );
   same(w.runPlugin(request), j.runPlugin(request));
   const jr = j.callPlugin(j.PLUGIN_ID, "heatmap", HeatmapConfigSchema, {}, batch, HeatmapReportSchema);
   const wr = w.callPlugin(w.PLUGIN_ID, "heatmap", HeatmapConfigSchema, {}, batch, HeatmapReportSchema);
-  same(toBinary(HeatmapReportSchema, wr), toBinary(HeatmapReportSchema, jr));
+  same(toBinary(HeatmapReportSchema, wr.report!), toBinary(HeatmapReportSchema, jr.report!));
   same(
     w.pluginCall(w.PLUGIN_ID, "heatmap", config, batch).report,
     j.pluginCall(j.PLUGIN_ID, "heatmap", config, batch).report,
@@ -409,7 +357,7 @@ test("子路径 core/processing：filterByKeys(Uint8Array batch) 不丢记录", 
   const empty = create(DedupeKeysSchema, { strict: [], content: [] });
   for (const pkg of [j, w]) {
     const result = pkg.filterByKeys(batch, empty);
-    const decoded = fromBinary(jsPkg.v3.ImportBatchSchema, toBinary(jsPkg.v3.ImportBatchSchema, result.batch!));
+    const decoded = fromBinary(jsPkg.v3.DanmakuBundleSchema, toBinary(jsPkg.v3.DanmakuBundleSchema, result.bundle!));
     expect(decoded.records.length).toBeGreaterThan(0);
   }
 });
@@ -457,17 +405,17 @@ async function runFlow(client: any) {
   const out: Record<string, Uint8Array | number> = {};
 
   const xmlBatch = await client.import(XML, A_XML, { adapters: REGS_XML });
-  const xmlBytes = toBinary(jsPkg.v3.ImportBatchSchema, xmlBatch);
+  const xmlBytes = toBinary(jsPkg.v3.DanmakuBundleSchema, xmlBatch);
   out.importXml = xmlBytes;
   out.exportXml = client.export(xmlBatch, T_XML);
   out.convertXml = (await client.convert(XML, { from: "auto", to: T_XML, adapters: REGS_XML }))
     .bytes;
   out.importJson = toBinary(
-    jsPkg.v3.ImportBatchSchema,
+    jsPkg.v3.DanmakuBundleSchema,
     await client.import(DPLAYER_JSON, A_JSON, { codecHint: "none" }),
   );
   const pbBatch = await client.import(BILI_PB, A_PB, { codecHint: "none" });
-  out.importPb = toBinary(jsPkg.v3.ImportBatchSchema, pbBatch);
+  out.importPb = toBinary(jsPkg.v3.DanmakuBundleSchema, pbBatch);
   out.exportPb = client.export(pbBatch, T_PB);
   out.heatmap = client.plugin(
     "dan_any.plugin.analytics",

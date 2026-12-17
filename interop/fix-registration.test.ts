@@ -16,7 +16,7 @@ test("registerComponentModule 返回元数据，detect/import/export 各自独�
   expect(reg.id).toBe(A);
   expect(reg.componentId).toBe(A);
   expect(reg.detectComponentId).toBe(`${A}:detect`);
-  expect(reg.exportComponentId).toBe(T);
+  expect(reg.exportComponentId).toBe(`${A}:export`);
   expect(reg.platform).toBe("bili");
   expect(reg.carrier).toBe("xml");
   expect(reg.canDetect).toBe(true);
@@ -24,24 +24,21 @@ test("registerComponentModule 返回元数据，detect/import/export 各自独�
   expect(reg.canExport).toBe(true);
 
   // detect 组件注册在 id:detect，export 注册在 transformer id —— 互不覆盖。
-  // 直接调 detect key：返回 1 字节 [1]（命中）；旧实现会误调 component_import 返回 ImportBatch。
-  const idBytes = new TextEncoder().encode(`${A}:detect`);
+  // 直接调 detect key：返回 1 字节 [1]（命中）；旧实现会误调 component_import 返回 DanmakuBundle。
   const inputBytes = new TextEncoder().encode(xml);
-  const frame = new Uint8Array(4 + idBytes.length + 8 + inputBytes.length);
-  const view = new DataView(frame.buffer);
-  view.setUint32(0, idBytes.length, false);
-  frame.set(idBytes, 4);
-  view.setBigUint64(4 + idBytes.length, 0n, false);
-  frame.set(inputBytes, 4 + idBytes.length + 8);
   const req = jsPkg.toBinary(jsPkg.RequestSchema, jsPkg.create(jsPkg.RequestSchema, {
-    op: jsPkg.Op.COMPONENT_CALL,
-    componentId: `${A}:detect`,
-    componentPayload: frame,
+    payload: {
+      case: "componentCall",
+      value: jsPkg.create(jsPkg.ComponentCallRequestSchema, {
+        componentId: `${A}:detect`, payload: inputBytes, importSeed: 0n,
+      }),
+    },
   }));
   const resp = jsPkg.fromBinary(jsPkg.ResponseSchema, client.process(req));
   expect(resp.status).toBe(0);
-  expect(Array.from(resp.componentResult!)).toEqual([1]);
-  // export key 返回 XML 字节（而非 ImportBatch）由下面的 convert 测试覆盖。
+  expect(resp.payload.case).toBe("bytes");
+  expect(Array.from(resp.payload.value.data)).toEqual([1]);
+  // export key 返回 XML 字节（而非 DanmakuBundle）由下面的 convert 测试覆盖。
 });
 
 test("用 registerComponentModule 返回的 registration 直接 convert 成功", async () => {
@@ -83,22 +80,21 @@ test("PLUGIN_METHODS：detaolu 的 dedupe/merge/similar 报告为空", () => {
   expect(detaoluSub.PLUGIN_METHODS["similar"].report).toBe("");
 });
 
-test("callPlugin 对无 report 的 method 明确报错而非返回全零报告", async () => {
+test("callPlugin 对无 report 的 method 返回 report=undefined 而非全零报告", async () => {
   // 构造一个空 batch（无记录）；dedupe 方法返回 batch 但 report 为空。
-  const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, jsPkg.create(jsPkg.v3.ImportBatchSchema, {}));
+  const batchBytes = jsPkg.toBinary(jsPkg.v3.DanmakuBundleSchema, jsPkg.create(jsPkg.v3.DanmakuBundleSchema, {}));
   const { DetaoluConfigSchema, DetaoluReportSchema } = await import(
     "../bindings/js/dist/gen/dan_any/v3/detaolu_pb.js"
   );
-  expect(() =>
-    detaoluSub.callPlugin(
-      detaoluSub.PLUGIN_ID,
-      "dedupe",
-      DetaoluConfigSchema,
-      {},
-      batchBytes,
-      DetaoluReportSchema,
-    )
-  ).toThrow(/未产出 report/);
+  const result = detaoluSub.callPlugin(
+    detaoluSub.PLUGIN_ID,
+    "dedupe",
+    DetaoluConfigSchema,
+    {},
+    batchBytes,
+    DetaoluReportSchema,
+  );
+  expect(result.report).toBeUndefined();
 });
 
 test("client 插件通道：allPluginComponents + client.plugin 端到端可用", async () => {
@@ -114,7 +110,7 @@ test("client 插件通道：allPluginComponents + client.plugin 端到端可用"
   // 用 bili-xml 导入一个真实 batch，再调用 analytics.heatmap。
   const reg = client.registerComponentModule(A, biliSub.component);
   const batch = await client.import(xml, A, { adapters: [reg], codecHint: "none" });
-  const batchBytes = jsPkg.toBinary(jsPkg.v3.ImportBatchSchema, batch);
+  const batchBytes = jsPkg.toBinary(jsPkg.v3.DanmakuBundleSchema, batch);
   const configBytes = jsPkg.toBinary(HeatmapConfigSchema, jsPkg.create(HeatmapConfigSchema, {}));
   const resp = client.plugin("dan_any.plugin.analytics", "heatmap", configBytes, batchBytes);
   expect(resp.status).toBe(0);

@@ -2,12 +2,13 @@
 // 覆盖：导入（流式阶段）、导出、插件、convert 转发；OP_PROGRESS_QUERY；裸 ABI 不带快照。
 import { test, expect } from "vite-plus/test";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { Op, RequestSchema, ResponseSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
+import { RequestSchema, ResponseSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
+import { progressQuery, echo } from "./lib/abi.js";
 import {
   ProgressOperation,
   ProgressPhase,
   ProgressUnit,
-} from "../bindings/js/dist/gen/dan_any/abi/v1/progress_pb.js";
+} from "../bindings/js/dist/gen/dan_any/v3/progress_pb.js";
 import { HeatmapConfigSchema } from "../bindings/js/dist/gen/dan_any/v3/analytics_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
@@ -27,8 +28,8 @@ const REGS = [
     canDetect: true,
     canImport: true,
     canExport: true,
-    detectComponentId: A,
-    exportComponentId: T,
+    detectComponentId: `${A}:detect`,
+    exportComponentId: `${A}:export`,
   },
 ];
 
@@ -74,7 +75,7 @@ async function runFlow(client: any) {
   });
   const exportState = client.progress();
   const config = toBinary(HeatmapConfigSchema, create(HeatmapConfigSchema, {}));
-  const batchBytes = toBinary(jsPkg.v3.ImportBatchSchema, batch);
+  const batchBytes = toBinary(jsPkg.v3.DanmakuBundleSchema, batch);
   client.plugin("dan_any.plugin.analytics", "heatmap", config, batchBytes, {
     onProgress: (p: any) => p.state && states.push(p.state),
   });
@@ -129,8 +130,8 @@ test("三宿主：convert 把进度同时传给导入与导出阶段", async () 
   for (const client of [js, gc, linear]) {
     ops.clear();
     const result = await client.convert(XML, {
-      from: "auto",
-      to: T,
+      from: A,
+      to: A,
       adapters: REGS,
       detectOptions: { codecHint: "none" },
       onProgress: (p: any) => p.state && ops.add(p.state.operation),
@@ -145,10 +146,7 @@ test("三宿主：convert 把进度同时传给导入与导出阶段", async () 
 test("OP_PROGRESS_QUERY 返回当前快照；裸 ABI 响应不带 progress_state", async () => {
   const { js } = await makeClients();
   await js.import(XML, A, { adapters: REGS, codecHint: "none" });
-  const query = toBinary(
-    RequestSchema,
-    create(RequestSchema, { op: Op.PROGRESS_QUERY, wantProgress: false }),
-  );
+  const query = progressQuery(false);
   const resp = fromBinary(ResponseSchema, js.process(query));
   expect(resp.status).toBe(0);
   expect(resp.progressState?.operation).toBe(ProgressOperation.IMPORT);
@@ -159,13 +157,6 @@ test("OP_PROGRESS_QUERY 返回当前快照；裸 ABI 响应不带 progress_state
   // debug
 
   // 不设 want_progress 的普通请求保持原有字节形态（逐字节比较的宿主不受影响）。
-  const echo = toBinary(
-    RequestSchema,
-    create(RequestSchema, {
-      op: Op.ECHO,
-      batch: toBinary(jsPkg.v3.ImportBatchSchema, create(jsPkg.v3.ImportBatchSchema, {})),
-      wantProgress: false,
-    }),
-  );
-  expect(fromBinary(ResponseSchema, js.process(echo)).progressState).toBeUndefined();
+  const echoReq = echo(toBinary(jsPkg.v3.DanmakuBundleSchema, create(jsPkg.v3.DanmakuBundleSchema, {})), false);
+  expect(fromBinary(ResponseSchema, js.process(echoReq)).progressState).toBeUndefined();
 });

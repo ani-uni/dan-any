@@ -16,7 +16,7 @@ export interface WasmInstancePoolOptions {
   size?: number;
   /** 实例工厂：每次调用创建一个全新的 WASM 实例。 */
   factory: () => Promise<WasmInstance> | WasmInstance;
-  /** 每个新实例创建后注入的 OP_ENV_SET Request 字节（与客户端构造时采集的值一致）。 */
+  /** 每个新实例创建后注入的 EnvSet Request 字节（与客户端构造时采集的值一致）。 */
   envRequest?: Uint8Array;
 }
 

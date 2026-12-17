@@ -5,14 +5,21 @@
 // Vite 据此把 .wasm 处理成带 hash 的资源，提成常量或辅助函数都会让它失效。
 
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { Op, RequestSchema, ResponseSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
+import {
+  AbiStatus,
+  RequestSchema,
+  ResponseSchema,
+  ComponentCallRequestSchema,
+} from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   collectAutoEnv,
   createDanAnyClient,
   encodeEnvRequest,
   type Transport,
 } from "../../../npm-shared/src/client.js";
+import { DanAnyError } from "../../../npm-shared/src/errors.js";
 import type { DanAnyClient, EnvOptionsInit } from "../../../npm-shared/src/types.js";
+import { adapterCatalog } from "./exports/adapters/catalog/index.js";
 import {
   instantiateDanAny,
   loadWasmFrom,
@@ -61,6 +68,19 @@ function defaultTarget(): WasmTarget {
   return (autoTarget ??= resolveTarget("auto"));
 }
 
+/** full 包内置的全部适配器注册信息（零样板：detect/import/export 开箱即用）。 */
+const builtinAdapters = adapterCatalog.map((entry) => ({
+  id: entry.adapterId,
+  componentId: entry.adapterId,
+  detectComponentId: `${entry.adapterId}:detect`,
+  exportComponentId: `${entry.adapterId}:export`,
+  platform: entry.npmPath.split("/")[1] ?? "unknown",
+  carrier: entry.npmPath.split("/").slice(2).join("-") || "unknown",
+  canDetect: true,
+  canImport: true,
+  canExport: entry.canExport,
+}));
+
 /** 加载指定目标的 full 实例；每个目标整个包只加载一次，所有 client 与子路径封装共用。 */
 function load(target: WasmTarget): Promise<Loaded> {
   let promise = loading.get(target);
@@ -69,18 +89,27 @@ function load(target: WasmTarget): Promise<Loaded> {
       .then(instantiateDanAny)
       .then((abi) => {
         // 默认实例带上自动采集的时区环境，子路径的插件调用与 client.plugin 行为一致。
-        const env = collectAutoEnv();
-        if (env.length > 0) {
-          const response = fromBinary(ResponseSchema, abi.process(encodeEnvRequest(env)));
-          if (response.status !== 0) throw new Error(`dan-any: env 注入失败 ${response.status}`);
-        }
-        const loaded = { abi };
+        injectEnv(abi);
+        const loaded: Loaded = { abi };
         settled.set(target, loaded);
         return loaded;
       });
     loading.set(target, promise);
   }
   return promise;
+}
+
+/** 注入宿主时区环境（全部 transport 共用一次即可，这里 full 只有一条通道）。 */
+function injectEnv(abi: ScalarAbi): void {
+  const env = collectAutoEnv();
+  if (env.length > 0) {
+    const response = fromBinary(ResponseSchema, abi.process(encodeEnvRequest(env)));
+    if (response.status !== AbiStatus.OK) {
+      throw new DanAnyError(`dan-any: env 注入失败 ${response.status}`, response.status, {
+        phase: "envSet",
+      });
+    }
+  }
 }
 
 /** full 组合包加载完成的信号；惰性，第一次被等待时才开始加载。 */
@@ -90,92 +119,118 @@ export const ready: Promise<void> = lazy(() => load(defaultTarget()).then(() => 
 export async function createFullClient(options: FullClientOptions = {}): Promise<DanAnyClient> {
   const { target = "auto", ...envOptions } = options;
   const loaded = await load(resolveTarget(target));
-  return createDanAnyClient(transportOf(loaded.abi), envOptions);
+  return createDanAnyClient(transportOf(loaded.abi), {
+    ...envOptions,
+    builtinAdapters: envOptions.builtinAdapters ?? builtinAdapters,
+  });
 }
 
 /** 默认 client：被等待时才创建。 */
 export const danAny: Promise<DanAnyClient> = lazy(() => createFullClient());
 
-/** 单一 wasm 通道。内置组件已在 wasm 里，registerComponent 是空操作。 */
+/** WASM 实例单一通道。内置组件已在 wasm 里，registerComponent 是空操作。 */
 export function transportOf(abi: ScalarAbi): Transport {
   return {
     abiVersion: () => abi.abiVersion(),
     process(request) {
-      // OP_IMPORT_SET_STORE 让核心按需回调宿主读取字节，wasm 执行中回调不了宿主：
-      // 这里直接报清楚，而不是让 wasm 里的适配器报一句莫名的打开失败。
-      // Request.op 是 field 1（varint），本 ABI 下 op 值均 < 128，单字节即可读出。
-      if (request.length > 1 && request[0] === 0x08 && request[1] === Op.IMPORT_SET_STORE) {
-        throw new Error(
+      // streamSetStore 是 Request.payload field 19（tag = 19 << 3 | 2 = 0x9a, 0x01）。
+      // WASM 执行中不能回调宿主读取字节，给出明确错误而不是让 wasm 报莫名失败。
+      if (hasStreamSetStore(request)) {
+        throw new DanAnyError(
           "dan-any: WASM 包不支持宿主 byteStore（需要从 wasm 回调宿主）。请改用 stream.push 逐块推送输入，或使用 JS 包 @dan-uni/dan-any",
+          "UNSUPPORTED",
+          { phase: "streamSetStore" },
         );
       }
       const response = abi.process(request);
       // 「未知组件」的失败响应很短；长响应不必为此解码。
       if (response.length < 256) {
         const resp = fromBinary(ResponseSchema, response);
-        if (resp.status === -3 && resp.error?.startsWith("unknown component")) {
+        if (
+          resp.status === AbiStatus.UNSUPPORTED_OP &&
+          resp.error?.startsWith("unknown component")
+        ) {
           const id = resp.error.slice("unknown component:".length).trim();
-          throw new Error(
+          throw new DanAnyError(
             "dan-any: 组件 " +
               id +
               " 不在 WASM 包的内置组件里。WASM 包只包含内置适配器与插件；宿主自定义组件请使用 JS 包 @dan-uni/dan-any",
+            "NOT_REGISTERED",
+            { phase: "componentCall", details: { componentId: id } },
           );
         }
       }
       return response;
     },
     registerComponent() {},
-    // 支持 ABI 作业协议：长调用按预算分片，进度随每片响应返回。
     jobs: true,
   };
 }
 
-/** ABI 组件帧：u32_be(id_len) + id + u64_be(seed) + payload。 */
-export function componentFrame(
-  componentId: string,
-  payload: Uint8Array,
-  seed: bigint = 0n,
-): Uint8Array {
-  const idBytes = new TextEncoder().encode(componentId);
-  const frame = new Uint8Array(4 + idBytes.length + 8 + payload.length);
-  const view = new DataView(frame.buffer);
-  view.setUint32(0, idBytes.length, false);
-  frame.set(idBytes, 4);
-  view.setBigUint64(4 + idBytes.length, seed, false);
-  frame.set(payload, 4 + idBytes.length + 8);
-  return frame;
+/** 探测一个（可能未解码完整的）Request 是否携带 streamSetStore payload。 */
+function hasStreamSetStore(request: Uint8Array): boolean {
+  try {
+    const req = fromBinary(RequestSchema, request);
+    return req.payload.case === "streamSetStore";
+  } catch {
+    return false;
+  }
 }
 
 function componentResult(response: Uint8Array): Uint8Array {
   const resp = fromBinary(ResponseSchema, response);
-  if (resp.status < 0) {
-    throw new Error(`dan-any ABI 错误 ${resp.status}: ${resp.error ?? ""}`);
+  if (resp.status !== AbiStatus.OK) {
+    throw new DanAnyError(`dan-any ABI 错误 ${resp.status}: ${resp.error ?? ""}`, resp.status, {
+      phase: "componentCall",
+    });
   }
-  if (!resp.componentResult) {
-    throw new Error("dan-any: 组件调用未返回 component_result");
+  if (resp.payload.case !== "bytes") {
+    throw new DanAnyError("dan-any: 组件调用未返回 bytes payload", "INVALID_INPUT", {
+      phase: "componentCall",
+    });
   }
-  return resp.componentResult;
+  return resp.payload.value.data;
 }
 
-function componentRequest(componentId: string, payload: Uint8Array): Uint8Array {
+function componentRequest(
+  componentId: string,
+  payload: Uint8Array,
+  importSeed: bigint,
+): Uint8Array {
   return toBinary(
     RequestSchema,
-    create(RequestSchema, { op: Op.COMPONENT_CALL, componentId, componentPayload: payload }),
+    create(RequestSchema, {
+      wantProgress: false,
+      payload: {
+        case: "componentCall",
+        value: create(ComponentCallRequestSchema, { componentId, payload, importSeed }),
+      },
+    }),
   );
 }
 
 /** 经 full 里注册的组件执行一次调用（异步，自动等待加载）。 */
-export function callComponent(componentId: string, payload: Uint8Array): Promise<Uint8Array> {
+export function callComponent(
+  componentId: string,
+  payload: Uint8Array,
+  seed: bigint = 0n,
+): Promise<Uint8Array> {
   return load(defaultTarget()).then((loaded) =>
-    componentResult(loaded.abi.process(componentRequest(componentId, payload))),
+    componentResult(loaded.abi.process(componentRequest(componentId, payload, seed))),
   );
 }
 
 /** 同步版本：调用前必须已 await ready。 */
-export function callComponentSync(componentId: string, payload: Uint8Array): Uint8Array {
+export function callComponentSync(
+  componentId: string,
+  payload: Uint8Array,
+  seed: bigint = 0n,
+): Uint8Array {
   const loaded = settled.get(defaultTarget());
   if (!loaded) {
-    throw new Error("dan-any: WASM 尚未初始化，请先 await ready");
+    throw new DanAnyError("dan-any: WASM 尚未初始化，请先 await ready", "UNSUPPORTED", {
+      phase: "componentCall",
+    });
   }
-  return componentResult(loaded.abi.process(componentRequest(componentId, payload)));
+  return componentResult(loaded.abi.process(componentRequest(componentId, payload, seed)));
 }

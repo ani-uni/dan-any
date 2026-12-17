@@ -1,65 +1,35 @@
-// OP_CONVERT / OP_EXPORT：组件桥接 Registry → core converter/transformer（JS 绑定）。
+// convert：import + export 两阶段；slug / 全 id / 旧 transformer id 都能作为 to。
 import { test, expect } from "vite-plus/test";
-import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import {
-  RequestSchema,
-  ResponseSchema,
-  Op,
-  InputSelectionSchema,
-  AdapterRegistrationSchema,
-} from "./gen/dan_any/abi/v1/abi_pb.js";
-import { Codec, DetectOptionsSchema } from "./gen/dan_any/parser/v1/parser_pb.js";
 
-const main = await import("../bindings/js/moonbit-dist/api.js");
-const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
+const jsPkg = await import("../bindings/js/dist/index.js");
+const bili = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+const ddplay = await import("../bindings/js/dist/exports/adapters/ddplay/json/index.js");
 
-const ADAPTER_ID = "dan_any.adapter.bili-xml";
-const TRANSFORMER_ID = "dan_any.transformer.bili-xml";
+const xml = '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">convert test</d></i>';
 
-function registerBili() {
-  const parse = (payload: Uint8Array) => {
-    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-    const idLen = view.getUint32(0, false);
-    return { seed: view.getBigUint64(4 + idLen, false), body: payload.subarray(4 + idLen + 8) };
-  };
-  (main as any).dan_any_register_component(ADAPTER_ID, (payload: Uint8Array) => {
-    const f = parse(payload);
-    // 同一回调承担 detect/import/export：按载荷是否为 ImportBatch 判定。
-    // convert 链路中 detect/import 收到的是源文件字节；export 收到 ImportBatch。
-    return bili.component_import(f.body, f.seed as never);
-  });
-  (main as any).dan_any_register_component(TRANSFORMER_ID, (payload: Uint8Array) =>
-    bili.component_export(parse(payload).body),
-  );
+function clientWithBili() {
+  const client = jsPkg.createClient();
+  client.use([bili.component, ddplay.component]);
+  return client;
 }
 
-function registration() {
-  return create(AdapterRegistrationSchema, {
-    id: ADAPTER_ID,
-    componentId: ADAPTER_ID,
-    version: "3",
-    platform: "bili",
-    carrier: "xml",
-    canDetect: true,
-    canImport: true,
-    canExport: true,
-    detectComponentId: ADAPTER_ID,
-    exportComponentId: TRANSFORMER_ID,
-  });
-}
-
-test("会话式 ABI 替代 OP_CONVERT：import 返回帧流", () => {
-  registerBili();
-  const xml = new TextEncoder().encode(
-    '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,10">convert test</d></i>',
-  );
-  // 旧 OP_CONVERT 已删除：convert 由调用方用 import（会话 op）+ transformer 子路径完成。
-  const frames = (main as any).dan_any_import(xml, ADAPTER_ID, Codec.NONE) as Uint8Array;
-  expect(frames.length).toBeGreaterThan(0);
+test("convert：to 接受 slug / 全 adapter id / 旧 transformer id", async () => {
+  const targets = ["ddplay-json", "dan_any.adapter.ddplay-json", "dan_any.transformer.ddplay-json"];
+  for (const to of targets) {
+    const client = clientWithBili();
+    const result = await client.convert(xml, { from: "bili-xml", to });
+    expect(result.bundle.records.length).toBe(1);
+    expect(result.bytes.length).toBeGreaterThan(0);
+    expect(result.inputAdapterId).toBe("dan_any.adapter.bili-xml");
+    expect(result.outputAdapterId).toBe("dan_any.adapter.ddplay-json");
+  }
 });
 
-test("会话式 ABI 替代 OP_EXPORT：组件 transformer 由子路径导出", async () => {
-  registerBili();
-  const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
-  expect(typeof bili.component_export).toBe("function");
+test("convert：目标导出组件未注册时抛结构化 DanAnyError（AbiStatus.UNSUPPORTED_OP）", async () => {
+  const client = jsPkg.createClient();
+  client.use(bili.component);
+  await expect(client.convert(xml, { from: "bili-xml", to: "unknown-format" })).rejects.toMatchObject({
+    name: "DanAnyError",
+    code: 5,
+  });
 });

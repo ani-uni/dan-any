@@ -12,6 +12,8 @@ const transport: Transport = {
   abiVersion: () => moonbit.dan_any_js_abi_version() as number,
   process: (request) => moonbit.dan_any_js_process(request) as Uint8Array,
   registerComponent: (id, handler: ComponentHandler) => {
+    // MoonBit JS 后端：(Bytes, UInt64) -> Bytes? 映射为 (Uint8Array, bigint) -> Uint8Array | undefined。
+    // 直接传递 (payload, seed)，无二进制分帧。
     moonbit.dan_any_register_component(id, handler as never);
   },
 };
@@ -27,7 +29,13 @@ export const danAny: DanAnyClient = createClient();
 /** 已完成的 Promise：与 WASM 包的 ready 用法一致（await ready 在两边都能跑）。 */
 export { ready } from "../../../npm-shared/src/ready.js";
 
-export { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
+export {
+  createDanAnyClient,
+  encodeEnvRequest,
+  collectAutoEnv,
+  type Transport,
+} from "../../../npm-shared/src/client.js";
+export { DanAnyError, type DanAnyErrorCode } from "../../../npm-shared/src/errors.js";
 export type {
   BinaryInput,
   AdapterSelection,
@@ -36,11 +44,14 @@ export type {
   ConvertOptionsInit,
   AdapterRegistrationInit,
   BatchSummary,
+  BatchSummaryInclude,
   BatchProjectionInit,
   ProgressStepUnits,
   ComponentHandler,
   ComponentModule,
+  UseModule,
   DanAnyClient,
+  ConvertResult,
   EnvEntryInit,
   EnvOptionsInit,
 } from "../../../npm-shared/src/types.js";

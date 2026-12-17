@@ -4,7 +4,7 @@ import {
   ProgressOperation,
   ProgressPhase,
   ProgressUnit,
-} from "../bindings/js/dist/gen/dan_any/abi/v1/progress_pb.js";
+} from "../bindings/js/dist/gen/dan_any/v3/progress_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
 const wasmPkg = await import("../bindings/wasm/dist/index.js");
@@ -125,15 +125,8 @@ test("detect 组件缺失时由上层调用方回退试导入（适配器自身�
   const client = jsPkg.createClient();
   // 只注册导入组件，不注册 <id>:detect：detect 组件不可用。
   const mod = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
-  const parse = (p: Uint8Array) => {
-    const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
-    const idLen = v.getUint32(0, false);
-    return { seed: v.getBigUint64(4 + idLen, false), body: p.subarray(4 + idLen + 8) };
-  };
-  client.registerAdapterComponent("dan_any.adapter.bili-xml", (p: Uint8Array) => {
-    const f = parse(p);
-    return mod.component_import(f.body, f.seed as never);
-  });
+  client.registerAdapterComponent("dan_any.adapter.bili-xml", (p: Uint8Array, seed: bigint) =>
+    mod.component_import(p, seed as never));
   const reg = {
     id: "dan_any.adapter.bili-xml",
     platform: "bili",

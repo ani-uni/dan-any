@@ -1,16 +1,9 @@
-// 组件帧携带 import_seed：同一输入不同 seed → 不同 record id；相同 seed → 相同 id。
-// 走真实生成的适配器包装层 + ABI 分发（OP_IMPORT_* 会话）。
+// import_seed：同一输入不同 seed → 不同 record id；相同 seed → 相同 id。
+// seed 经 WholeImportConfig.importSeed 直接传给组件回调（无二进制分帧）。
 import { test, expect } from "vite-plus/test";
-import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import {
-  RequestSchema,
-  ResponseSchema,
-  Op,
-  ImportConfigSchema,
-  ImportOutput,
-  AdapterRegistrationSchema,
-} from "./gen/dan_any/abi/v1/abi_pb.js";
-import { ImportBatchSchema } from "./gen/dan_any/v3/bundle_pb.js";
+import { fromBinary } from "@bufbuild/protobuf";
+import { DanmakuBundleSchema } from "./gen/dan_any/v3/bundle_pb.js";
+import { importOpen, importPush, importFinish, importPull, importClose, decodeResponse } from "./lib/abi.js";
 
 const main = await import("../bindings/js/moonbit-dist/api.js");
 const bili = await import("../bindings/js/moonbit-dist/exports/adapters/bili/xml/api.js");
@@ -21,90 +14,35 @@ const XML = new TextEncoder().encode(
   '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,0,10">seed test</d></i>',
 );
 
-// 宿主回调：新帧 u32_be(id_len)+id+u64_be(seed)+payload，把 seed 传给生成包装层。
 function register() {
-  (main as any).dan_any_register_component(A, (payload: Uint8Array) => {
-    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-    const idLen = view.getUint32(0, false);
-    const seed = view.getBigUint64(4 + idLen, false);
-    return bili.component_import(payload.subarray(4 + idLen + 8), seed as never);
-  });
+  (main as any).dan_any_register_component(A, (payload: Uint8Array, seed: bigint) =>
+    bili.component_import(payload, seed as never));
 }
 
-function registration() {
-  return create(AdapterRegistrationSchema, {
-    id: A,
-    componentId: A,
-    version: "3",
-    platform: "bili",
-    carrier: "xml",
-    canDetect: true,
-    canImport: true,
-    detectComponentId: A,
-  });
-}
-
-function process(fields: Record<string, unknown>) {
-  return fromBinary(
-    ResponseSchema,
-    (main as any).dan_any_js_process(
-      toBinary(RequestSchema, create(RequestSchema, fields as never)),
-    ),
-  );
-}
-
-/** 导入同一份 XML（BATCH 输出），返回 record id 列表。 */
+/** 导入同一份 XML，返回 record id 列表。 */
 function importWithSeed(seed: bigint): string[] {
-  const reg = registration();
-  const cfg = create(ImportConfigSchema, {
-    adapterId: A,
-    output: ImportOutput.BATCH,
-    importSeed: seed,
-  });
-  const opened = process({
-    op: Op.IMPORT_OPEN,
-    importConfig: cfg,
-    adapterRegistrations: [reg],
-  });
-  expect(opened.status).toBe(0);
-  const handle = opened.importHandle!;
+  const opened = decodeResponse(main.dan_any_js_process(
+    importOpen({ adapterId: A, totalBytes: BigInt(XML.length), importSeed: seed })));
+  const handle = opened.payload.case === "sessionOpen" ? opened.payload.value.handle : 0;
   expect(handle).toBeGreaterThan(0);
-
-  const pushed = process({
-    op: Op.IMPORT_PUSH,
-    importHandle: handle,
-    importChunk: XML,
-  });
-  expect(pushed.status).toBe(0);
-
-  const finished = process({
-    op: Op.IMPORT_FINISH,
-    importHandle: handle,
-    adapterRegistrations: [reg],
-  });
-  expect(finished.status).toBe(0);
-
-  let out = new Uint8Array(0);
+  main.dan_any_js_process(importPush(handle, XML));
+  main.dan_any_js_process(importFinish(handle));
+  const parts: Uint8Array[] = [];
   while (true) {
-    const pulled = process({
-      op: Op.IMPORT_PULL,
-      importHandle: handle,
-      importMaxBytes: 0,
-    });
-    if (!pulled.importOutput || pulled.importOutput.length === 0) break;
-    const part = pulled.importOutput;
-    const merged = new Uint8Array(out.length + part.length);
-    merged.set(out);
-    merged.set(part, out.length);
-    out = merged;
+    const pulled = decodeResponse(main.dan_any_js_process(importPull(handle, 0)));
+    const part = pulled.payload.case === "sessionPull" ? pulled.payload.value.output : new Uint8Array(0);
+    if (part.length === 0) break;
+    parts.push(part);
   }
-  process({ op: Op.IMPORT_CLOSE, importHandle: handle });
-
-  const batch = fromBinary(ImportBatchSchema, out);
-  return batch.records.map((r) => r.id);
+  main.dan_any_js_process(importClose(handle));
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return fromBinary(DanmakuBundleSchema, out).records.map((r) => r.id);
 }
 
-test("组件帧传 seed：seed 1 与 seed 2 产出不同 record id", () => {
+test("importSeed 1 与 seed 2 产出不同 record id", () => {
   register();
   const ids1 = importWithSeed(1n);
   const ids2 = importWithSeed(2n);
@@ -113,7 +51,7 @@ test("组件帧传 seed：seed 1 与 seed 2 产出不同 record id", () => {
   expect(ids1).not.toEqual(ids2);
 });
 
-test("组件帧传 seed：相同 seed 两次导入产出相同 record id", () => {
+test("相同 importSeed 两次导入产出相同 record id", () => {
   register();
   const a = importWithSeed(7n);
   const b = importWithSeed(7n);

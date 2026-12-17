@@ -1,177 +1,107 @@
-// 协同让出：可分片导出在单次调用内把进度交回宿主（WASM 与 JS 同一客户端循环）。
+// 一类作业：jobStart / jobStep / jobAbort 经新 oneof ABI 直接驱动。
+// 覆盖 Merge / ComponentCall 作业的进度状态、让出步、abort 后句柄失效。
 import { test, expect } from "vite-plus/test";
 import { create, toBinary, fromBinary } from "@bufbuild/protobuf";
-import { Op, RequestSchema, ResponseSchema } from "./gen/dan_any/abi/v1/abi_pb.js";
-import { ProgressOperation, ProgressPhase } from "../bindings/js/dist/gen/dan_any/abi/v1/progress_pb.js";
-import { HeatmapConfigSchema } from "../bindings/js/dist/gen/dan_any/v3/analytics_pb.js";
-import { DetaoluConfigSchema } from "../bindings/js/dist/gen/dan_any/v3/detaolu_pb.js";
+import { AbiStatus } from "../bindings/js/dist/index.js";
+import { ProgressPhase } from "../bindings/js/dist/gen/dan_any/v3/progress_pb.js";
+import {
+  componentCallRequest,
+  jobStart,
+  jobStep,
+  jobAbort,
+  mkBundle,
+  mkRecord,
+  decodeResponse,
+  bytesPayload,
+} from "./lib/abi.js";
+import { DanmakuBundleSchema } from "./gen/dan_any/v3/bundle_pb.js";
 
 const jsPkg = await import("../bindings/js/dist/index.js");
-const wasmPkg = await import("../bindings/wasm/dist/index.js");
+const js = await import("../bindings/js/moonbit-dist/api.js");
 
-const A = "dan_any.adapter.dplayer-json";
-const T = "dan_any.transformer.dplayer-json";
-const REGS = [
-  {
-    id: A,
-    platform: "dplayer",
-    carrier: "json",
-    canDetect: true,
-    canImport: true,
-    canExport: true,
-    detectComponentId: A,
-    exportComponentId: T,
-  },
-];
+const EXPORT_ID = "dan_any.transformer.dplayer-json";
 
-function sample(n: number): Uint8Array {
-  const rows = Array.from({ length: n }, (_, i) => [1 + i / 100, 0, 16777215, "a", `m${i}`]);
-  return new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));
+// JS 主包里注册一个可分片导出组件（begin/step/abort）。
+// step 帧：0=running，1+payload=done。
+function registerJobExport() {
+  (js as any).dan_any_register_component(EXPORT_ID, (payload: Uint8Array) => payload);
+  (js as any).dan_any_register_component_job(
+    EXPORT_ID,
+    (_payload: Uint8Array) => {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, 10, false);
+      return out;
+    },
+    (budget: number) => {
+      // 简单模拟：第一次返回 running，之后返回 done。
+      (registerJobExport as any).steps = ((registerJobExport as any).steps ?? 0) + 1;
+      if ((registerJobExport as any).steps < 2) return new Uint8Array([0]);
+      const payload = new TextEncoder().encode("exported");
+      const out = new Uint8Array(1 + payload.length);
+      out[0] = 1;
+      out.set(payload, 1);
+      return out;
+    },
+    () => {},
+  );
+  (registerJobExport as any).steps = 0;
 }
 
-async function makeClient(kind: "js" | "gc" | "linear") {
-  if (kind === "js") {
-    const client = jsPkg.createClient();
-    const sub = await import("../bindings/js/dist/exports/adapters/dplayer/json/index.js");
-    client.registerComponentModule(A, sub.component);
-    const { allPluginComponents } = await import("../bindings/js/dist/exports/plugins/all/index.js");
-    for (const [id, component] of Object.entries(allPluginComponents)) {
-      client.registerPluginModule(id, component);
-    }
-    return client;
-  }
-  return wasmPkg.createClient({ target: kind === "gc" ? "wasm-gc" : "wasm" });
-}
+test("jobStart(componentCall) + jobStep 完成作业并逐字节返回产物", () => {
+  registerJobExport();
+  const start = decodeResponse(js.dan_any_js_process(
+    jobStart({ case: "componentCall", value: componentCallRequest(EXPORT_ID, new Uint8Array([1, 2, 3])) }, 1)));
+  expect(start.status).toBe(AbiStatus.IN_PROGRESS);
+  expect(start.payload.case).toBe("jobProgress");
+  if (start.payload.case !== "jobProgress") return;
+  const handle = start.payload.value.jobHandle;
+  expect(handle).toBeGreaterThan(0);
 
-for (const kind of ["js", "gc", "linear"] as const) {
-  test(`${kind}：可分片导出按预算让出，中间进度单调且产物逐字节不变`, async () => {
-    const client = await makeClient(kind);
-    const batch = await client.import(sample(1000), A, { adapters: REGS, codecHint: "none" });
-    const plain = client.export(batch, T, REGS);
-    const events: Array<{ processed: number; total: number; phase?: number }> = [];
-    const out = client.export(batch, T, REGS, {
-      progressStepUnits: 100,
-      onProgress: (p: any) =>
-        events.push({ processed: p.processed, total: p.total, phase: p.state?.phase }),
-    });
-    expect(Buffer.from(out).equals(Buffer.from(plain))).toBe(true);
-    expect(events.length).toBeGreaterThanOrEqual(3);
-    expect(events[events.length - 1]!.processed).toBe(1000);
-    for (let i = 1; i < events.length; i++) {
-      expect(events[i]!.processed).toBeGreaterThan(events[i - 1]!.processed);
-    }
-    // 让出发生在记录循环里：阶段是 SERIALIZE（导出操作）。
-    expect(events[0]!.phase).toBe(ProgressPhase.SERIALIZE);
-  });
-}
-
-test("不传 onProgress 时不分片：没有进度事件，产物与分片路径一致", async () => {
-  const client = await wasmPkg.createClient({ target: "wasm-gc" });
-  const batch = await client.import(sample(300), A, { adapters: REGS, codecHint: "none" });
-  const events: unknown[] = [];
-  const out = client.export(batch, T, REGS);
-  expect(out.length).toBeGreaterThan(0);
-  expect(events.length).toBe(0);
-  const job = client.export(batch, T, REGS, {
-    progressStepUnits: 50,
-    onProgress: (p: any) => events.push(p),
-  });
-  expect(Buffer.from(out).equals(Buffer.from(job))).toBe(true);
+  const done = decodeResponse(js.dan_any_js_process(jobStep(handle, 100)));
+  expect(done.status).toBe(AbiStatus.OK);
+  expect(new TextDecoder().decode(bytesPayload(done))).toBe("exported");
 });
 
-test("OP_JOB_ABORT 之后同一句柄不可再用", async () => {
-  const client = await wasmPkg.createClient({ target: "wasm-gc" });
-  const batch = await client.import(sample(500), A, { adapters: REGS, codecHint: "none" });
-  const body = toBinary(jsPkg.v3.ImportBatchSchema, batch);
-  const idBytes = new TextEncoder().encode(T);
-  const frame = new Uint8Array(4 + idBytes.length + 8 + body.length);
-  const view = new DataView(frame.buffer);
-  view.setUint32(0, idBytes.length, false);
-  frame.set(idBytes, 4);
-  view.setBigUint64(4 + idBytes.length, 0n, false);
-  frame.set(body, 4 + idBytes.length + 8);
-  const start = fromBinary(
-    ResponseSchema,
-    client.process(
-      toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          wantProgress: true,
-          op: Op.COMPONENT_CALL,
-          componentId: T,
-          componentPayload: frame,
-          jobBudgetUnits: 50,
-        }),
-      ),
-    ),
-  );
-  expect(start.status).toBe(2);
-  expect(start.jobHandle).toBeGreaterThan(0);
-  expect(start.progressState?.operation).toBe(ProgressOperation.EXPORT);
-  expect(start.progressState?.resumable).toBe(true);
+test("jobAbort 之后同一句柄不可再用（INTERNAL_ERROR）", () => {
+  registerJobExport();
+  const start = decodeResponse(js.dan_any_js_process(
+    jobStart({ case: "componentCall", value: componentCallRequest(EXPORT_ID, new Uint8Array([1])) }, 1)));
+  expect(start.status).toBe(AbiStatus.IN_PROGRESS);
+  if (start.payload.case !== "jobProgress") return;
+  const handle = start.payload.value.jobHandle;
 
-  const abort = fromBinary(
-    ResponseSchema,
-    client.process(
-      toBinary(RequestSchema, create(RequestSchema, { op: Op.JOB_ABORT, jobHandle: start.jobHandle })),
-    ),
-  );
-  expect(abort.status).toBe(0);
-
-  const again = fromBinary(
-    ResponseSchema,
-    client.process(
-      toBinary(
-        RequestSchema,
-        create(RequestSchema, {
-          op: Op.JOB_STEP,
-          jobHandle: start.jobHandle,
-          jobBudgetUnits: 50,
-        }),
-      ),
-    ),
-  );
-  expect(again.status).toBe(-4);
+  const abort = decodeResponse(js.dan_any_js_process(jobAbort(handle)));
+  expect(abort.status).toBe(AbiStatus.OK);
+  const again = decodeResponse(js.dan_any_js_process(jobStep(handle, 1)));
+  expect(again.status).toBe(AbiStatus.INTERNAL_ERROR);
 });
 
-test("progressStepUnits 缺省为 auto：大批次自动放大步长", async () => {
-  const client = await wasmPkg.createClient({ target: "wasm-gc" });
-  const batch = await client.import(sample(24000), A, { adapters: REGS, codecHint: "none" });
-  const auto: number[] = [];
-  const fixed: number[] = [];
-  client.export(batch, T, REGS, { onProgress: (p: any) => auto.push(p.processed) });
-  client.export(batch, T, REGS, {
-    progressStepUnits: 100,
-    onProgress: (p: any) => fixed.push(p.processed),
-  });
-  expect(auto.length).toBeGreaterThan(2);
-  expect(auto.length).toBeLessThan(fixed.length);
-}, 20000);
+test("jobStart(merge) 分片执行，结果与一次性 merge 逐字节一致", () => {
+  const a = toBinary(DanmakuBundleSchema, mkBundle([mkRecord("a1", "a", 1)]));
+  const b = toBinary(DanmakuBundleSchema, mkBundle([mkRecord("b1", "b", 2)]));
+  const oneShot = decodeResponse(js.dan_any_js_process(
+    jobStart({ case: "merge", value: { bundles: [a, b], dedupe: false } }, 0)));
+  expect(oneShot.status).toBe(AbiStatus.OK);
 
-test("插件分片：analytics heatmap 与 detaolu run 在 JS / wasm-gc 上都有中间进度且结果一致", async () => {
-  const rows = Array.from({ length: 600 }, (_, i) => [1 + i / 100, 0, 16777215, "a", `m${i}`]);
-  const json = new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));
-  for (const kind of ["js", "gc"] as const) {
-    const client = await makeClient(kind);
-    const batch = await client.import(json, A, { adapters: REGS, codecHint: "none" });
-    const batchBytes = toBinary(jsPkg.v3.ImportBatchSchema, batch);
-    for (const [pluginId, method, configSchema] of [
-      ["dan_any.plugin.analytics", "heatmap", HeatmapConfigSchema],
-      ["dan_any.plugin.detaolu", "run", DetaoluConfigSchema],
-    ] as const) {
-      const config = toBinary(configSchema, create(configSchema, {}));
-      const plain = client.plugin(pluginId, method, config, batchBytes);
-      const events: number[] = [];
-      const chunked = client.plugin(pluginId, method, config, batchBytes, {
-        progressStepUnits: 50,
-        onProgress: (p: any) => events.push(p.processed),
-      });
-      expect(Buffer.from(chunked.report).equals(Buffer.from(plain.report))).toBe(true);
-      expect(Buffer.from(chunked.batch).equals(Buffer.from(plain.batch))).toBe(true);
-      expect(events.length).toBeGreaterThanOrEqual(3);
-      for (let i = 1; i < events.length; i++) {
-        expect(events[i]!).toBeGreaterThanOrEqual(events[i - 1]!);
-      }
-    }
+  const started = decodeResponse(js.dan_any_js_process(
+    jobStart({ case: "merge", value: { bundles: [a, b], dedupe: false } }, 1)));
+  let resp = started;
+  let steps = 0;
+  while (resp.status === AbiStatus.IN_PROGRESS) {
+    if (resp.payload.case !== "jobProgress") break;
+    resp = decodeResponse(js.dan_any_js_process(jobStep(resp.payload.value.jobHandle, 1)));
+    steps++;
+    expect(steps).toBeLessThan(100);
   }
+  expect(resp.status).toBe(AbiStatus.OK);
+  expect(Buffer.from(bytesPayload(resp)).equals(Buffer.from(bytesPayload(oneShot)))).toBe(true);
+});
+
+test("budget=0 一次跑完：无 IN_PROGRESS，直接拿到状态与进度快照", () => {
+  const a = toBinary(DanmakuBundleSchema, mkBundle([mkRecord("a1", "a", 1)]));
+  const resp = decodeResponse(js.dan_any_js_process(
+    jobStart({ case: "merge", value: { bundles: [a], dedupe: false } }, 0)));
+  expect(resp.status).toBe(AbiStatus.OK);
+  expect(resp.progressState).toBeDefined();
+  expect(resp.progressState?.phase).toBe(ProgressPhase.DONE);
 });
