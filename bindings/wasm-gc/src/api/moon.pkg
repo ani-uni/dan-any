@@ -2,7 +2,4 @@ pkgtype(kind: "foreign_library")
 
 import {
   "ani-uni/dan-any/bindings/abi/src/dispatch" @abi,
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/abi/v1" @abiv1,
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/parser/v1" @parserproto,
-  "moonbitlang/core/buffer" @buffer,
 }

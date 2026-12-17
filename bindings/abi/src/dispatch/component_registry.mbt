@@ -1,20 +1,40 @@
-// 组件桥接的 adapter / transformer。
-//
-// 宿主注册的是 (Bytes) -> Bytes? 回调；这里把它们包装成 core 的 DanmakuAdapter /
-// DanmakuTransformer trait 对象，让 core 的 parser / converter 在 MoonBit 内跑完整
-// detect → import → convert → export 链路。主包与 converter 都不内置任何 adapter。
+// 组件桥接的 adapter / transformer：把宿主注册的组件回调包装成 core 的
+// DanmakuAdapter / DanmakuTransformer，让 core 在 MoonBit 内跑完整链路。
+// 回调签名 (id, seed, input) -> output：payload 直接传递，不做任何二进制分帧。
 
-///| 组件回调表（与 dispatch 共享同一注册表）
-///| (component_id, seed, input) -> 结果；seed 用于导入时的确定性 ID 生成。
-type ComponentCaller = (String, UInt64, Bytes) -> Bytes?
+///| 组件回调：(component_id, seed, input) -> 结果；seed 用于确定性 ID 生成。
+pub type ComponentCaller = (String, UInt64, Bytes) -> Bytes?
 
-///| detect 回调存在时可检测；否则一律不命中
+///| 组件回调表（与 dispatch 共享同一注册表）。
+let component_registry : Ref[Map[String, (Bytes, UInt64) -> Bytes?]] = Ref(Map([]))
+
+///| 注册组件调用器：id → (payload, seed) → 结果字节。payload 直接透传，无分帧。
+pub fn register_component(
+  id : String,
+  handler : (Bytes, UInt64) -> Bytes?,
+) -> Unit {
+  component_registry.val[id] = handler
+}
+
+///| 直接调用已注册组件；未注册返回 None。payload 与 seed 原样传给回调。
+pub fn call_component(id : String, payload : Bytes, seed : UInt64) -> Bytes? {
+  match component_registry.val.get(id) {
+    Some(handler) => handler(payload, seed)
+    None => None
+  }
+}
+
+///| 供组件桥接 Registry 使用的调用器：把 seed 与 input 原样传给组件。
+pub fn component_caller(id : String, seed : UInt64, input : Bytes) -> Bytes? {
+  call_component(id, input, seed)
+}
+
+///| detect 回调存在时可检测；否则一律不命中。
 pub struct ComponentAdapter {
   info : @adapter_api.AdapterInfo
   detect_component_id : String?
   import_component_id : String?
   caller : ComponentCaller
-  ///| 导入用的确定性 ID 种子（非导入场景为 0）。
   seed : UInt64
 }
 
@@ -40,7 +60,7 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   _idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   let id = match self.import_component_id {
     Some(id) => id
     None => raise @adapter_api.AdapterError::UnsupportedFormat
@@ -48,13 +68,13 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes(
   match (self.caller)(id, self.seed, bytes) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{id}")
     Some(result) =>
-      try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(result)) catch {
-        _ => raise @adapter_api.AdapterError::MalformedInput("组件返回非法 ImportBatch: \{id}")
+      try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(result)) catch {
+        _ => raise @adapter_api.AdapterError::MalformedInput("组件返回非法 DanmakuBundle: \{id}")
       }
   }
 }
 
-///| 组件持有的 transformer 元信息
+///| 组件持有的 transformer 元信息。
 pub struct ComponentTransformer {
   info : @adapter_api.AdapterInfo
   export_component_id : String
@@ -67,14 +87,18 @@ pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn info(s
 
 pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  bundle : @v3.DanmakuBundle,
 ) -> Bytes raise {
   let buf : @buffer.Buffer = Buffer()
-  batch.write(buf)
+  bundle.write(buf)
   match (self.caller)(self.export_component_id, 0UL, buf.to_bytes()) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{self.export_component_id}")
     Some(result) => result
   }
+}
+
+impl @adapter_api.StreamParsable for ComponentAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
 }
 
 ///| 从宿主注入的描述构造 Registry。
@@ -118,8 +142,7 @@ pub fn registry_from_registrations(
       registry.register(adapter)
     }
     if reg.can_export && reg.export_component_id != "" {
-      // transformer id 由 adapter id 推导（dan_any.adapter.<slug> → dan_any.transformer.<slug>），
-      // 与 converter.resolve_transformer 的约定一致。
+      // transformer id 由 adapter id 推导，与 converter.resolve_transformer 一致。
       let transformer_id = if reg.id.has_prefix("dan_any.adapter.") {
         "dan_any.transformer." + reg.id[16:].to_owned()
       } else {
@@ -137,6 +160,18 @@ pub fn registry_from_registrations(
   registry
 }
 
-impl @adapter_api.StreamParsable for ComponentAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
-  @adapter_api.ChunkAccumulatingStream::new(self)
+///| 显式注册优先；否则从全局组件表自动推断（全部可导入/可检测）。
+pub fn registry_for_seed(seed : UInt64) -> @adapter_api.Registry {
+  let auto : Array[@abiv1.AdapterRegistration] = []
+  for id, _ in component_registry.val {
+    auto.push({
+      ..@abiv1.AdapterRegistration::default(),
+      id,
+      component_id: id,
+      can_import: true,
+      can_detect: true,
+      detect_component_id: id,
+    })
+  }
+  registry_from_registrations(auto, component_caller, seed)
 }

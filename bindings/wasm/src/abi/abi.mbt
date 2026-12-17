@@ -10,9 +10,6 @@
 ///| 传输失败（模块内部异常；业务错误在 Response.status）
 const ERR_TRANSPORT : Int32 = -1
 
-///| PoC 解码失败（P0 跨语言互验）
-const ERR_DECODE : Int32 = -1
-
 ///| 模块内输入缓冲：宿主经 alloc + input_write_byte 填充
 let input_buf : Ref[FixedArray[Byte]] = Ref(FixedArray::make(0, b'\x00'))
 
@@ -53,30 +50,6 @@ pub fn dan_any_process(input_len : Int32) -> Int32 {
   let input = Bytes::from_array(input_buf.val[:input_len])
   // 空 Response 是合法编码（全默认字段不编码），不能视为传输失败
   output_buf.val = @abidispatch.handle_request(input)
-  0
-}
-
-///| PoC 兼容入口：原始 dan_any.v3.poc.TestRecord → 解码 → 重编码。
-///| 仅用于 P0 跨语言互验（TestRecord 的未知枚举/未知字段/oneof 边界），
-///| 不参与 ABI v1 Request/Response 协议。
-#export_name("dan_any_poc_process")
-pub fn dan_any_poc_process(input_len : Int32) -> Int32 {
-  if input_len < 0 || input_len > input_buf.val.length() {
-    return ERR_TRANSPORT
-  }
-  let bytes = Bytes::from_array(input_buf.val[:input_len])
-  let msg : @poc.TestRecord = try {
-    @poc.TestRecord::read(@lib.BytesReader::from_bytes(bytes))
-  } catch {
-    _ => return ERR_DECODE
-  }
-  let buf : @buffer.Buffer = Buffer()
-  let w : Result[Unit, Error] = try Ok(msg.write(buf)) catch { e => Err(e) }
-  match w {
-    Err(_) => return ERR_DECODE
-    Ok(_) => ()
-  }
-  output_buf.val = buf.to_bytes()
   0
 }
 
