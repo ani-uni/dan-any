@@ -1,7 +1,8 @@
 # @ani-uni/dan-any（WASM）
 
 dan-any v3 的 WebAssembly 绑定。包内是一个 `full` 组合包：核心 + 全部内置适配器与插件。
-初始化是异步的；之后 client 的使用方式与 JS 包 `@dan-uni/dan-any` 相同。
+初始化是异步的；之后 client 的使用方式与 JS 包 `@dan-uni/dan-any` 相同，错误统一抛
+`DanAnyError`，交换类型是 `DanmakuBundle`（字节或对象）。
 
 ## 使用
 
@@ -10,7 +11,16 @@ import { createClient, ready } from "@ani-uni/dan-any";
 
 const client = await createClient(); // 异步：需要初始化 wasm
 await ready; // 或者只等初始化完成
+
+// 零样板：内置适配器已注册，无需 client.use() 或传 adapters，也无需知道导出组件的注册名
+const result = await client.convert(file, { to: "ddplay-json" });
+const bundle = result.bundle; // DanmakuBundle
 ```
+
+`detect` / `import` / `convert` 可用，内置组件按 adapter id 或裸 slug 解析。`BinaryInput`
+只接受 `string` / `File` / `Blob` / `ArrayBuffer` / `ArrayBufferView` / `Uint8Array`。
+`callPlugin` 子路径返回 `{ bundle?, report? }`，`createStream` 的 FRAMES 路径与 JS 包一致
+（但 `byteStore` 不支持，改用 `stream.push` 逐块推送）。
 
 - **Vite 8 零配置**：`createClient()` 不传参数即可。`.wasm` 是依赖自带的资源，构建时输出为带
   hash 的文件，不需要复制到 `public/`。
@@ -54,8 +64,8 @@ optimizeDeps: { exclude: ["@ani-uni/dan-any"] },
 
 WASM 在执行中不能回调宿主，与 JS 包相比：
 
-- 全部内置适配器与插件已在 `full` 里，`client.registerComponentModule` / `registerPluginModule`
-  是空操作。**不支持宿主自定义组件**：调用未内置的组件会报错并提示改用 JS 包。
+- 全部内置适配器与插件已在 `full` 里，`client.use()` / register 类接口是空操作。
+  **不支持宿主自定义组件**：调用未内置的组件会报错并提示改用 JS 包。
 - **进度**：执行中不能回调宿主，但每次 ABI 响应都带回一份统一进度快照（正在运行什么、处在哪个
   阶段、已处理/总数）。用 `client.progress()` 读取，`client.onProgress(cb)` 按响应/分片触发；
   `createStream({ onProgress })` 在每块 PUSH 后同时给字节与阶段。
@@ -79,25 +89,22 @@ WASM 在执行中不能回调宿主，与 JS 包相比：
 当前偏移），子路径的插件调用与 `client.plugin` 因此都能读到本地时区。`createClient(options)`
 的 `env` 可补充或覆盖（如 `TZIF_ID` / `TZIF_BYTES`），`autoEnv: false` 只关闭该 client 自己的
 自动注入（实例里已有的不受影响），构造后可用 `client.setEnv(entries)`。实例池用
-`envRequest: encodeEnvRequest(entries)` 为每个新实例注入同一份快照。裸 WASM 调用方可直接发送
-`OP_ENV_SET` Request。
+`envRequest: encodeEnvRequest(entries)` 为每个新实例注入同一份快照。
 
 固定偏移不反映历史夏令时；需要精确的本地日历日请提供 TZif 字节。
 
 ## 子路径
 
 `./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./plugins/<name>`、`./plugins/all`、
-`./adapters/all`、`./gen/*`，导出名与 JS 包的同名子路径一致，全部经 `full` 的
-`OP_COMPONENT_CALL` 实现。`./core/*`（`core/processing` 除外）与 `./adapters/all` 只有
-`available()` 与 `ready`。
-
-子路径导出的 `component` 对象也可以注册到 JS 包的 client 上：JS 核心编排，wasm 执行组件计算。
+`./adapters/all`、`./gen/*`，导出名与 JS 包的同名子路径一致，全部经 `full` 的组件调用实现。
+适配器清单由 `scripts/packages-manifest.json` 生成；子路径的 `callPlugin` 返回
+`{ bundle?, report? }`，`component` 对象也可注册到 JS 包的 client 上（JS 核心编排，wasm 执行组件计算）。
 
 ## 非 JS 宿主
 
 `moonbit-dist/full/*.wasm` 导出与纯核心相同的 7 个标量函数，并内置全部适配器、插件与
 `core/processing` 工具。Rust / Go 等宿主直接加载 `.wasm`，用 Request / Response 二进制驱动全部
-op；`OP_COMPONENT_CALL` 的 `component_id` 用内置组件的 id。
+op；组件调用的 `component_id` 用内置组件的 id。
 
 | 函数                       | 签名                            | 说明                                                     |
 | -------------------------- | ------------------------------- | -------------------------------------------------------- |
@@ -113,24 +120,18 @@ op；`OP_COMPONENT_CALL` 的 `component_id` 用内置组件的 id。
 `dan_any_process(n)` → `result_len`/`result_read_byte` → `release`。空 Response 是合法
 的全默认 protobuf 编码，不能当作传输失败。
 
-## 状态码
+## 状态码与 ABI
 
-`Response.status`：0=OK；1=VALIDATION_ISSUES；-1=REQUEST_DECODE；-2=BATCH_DECODE；
--3=UNSUPPORTED_OP；-4=INTERNAL；-5=CONVERT_ERROR。
+`Response.status` 为 `AbiStatus`（见 `proto/dan_any/abi/v1/abi.proto`），均为非负枚举：
+0=OK、1=VALIDATION_ISSUES、2=IN_PROGRESS、3=REQUEST_DECODE_ERROR、4=BUNDLE_DECODE_ERROR、
+5=UNSUPPORTED_OP、6=INTERNAL_ERROR、7=CONVERT_ERROR，没有负状态码。`Request` 与 `Response`
+的 payload 都是 `oneof`。
 
-## 操作
-
-`Request.op`：`OP_ECHO` / `OP_VALIDATE` / `OP_COMPONENT_CALL` / `OP_IMPORT_OPEN` / `OP_IMPORT_PUSH` /
-`OP_IMPORT_STEP` / `OP_IMPORT_FINISH` / `OP_IMPORT_PULL` / `OP_IMPORT_CLOSE` / `OP_IMPORT_SET_STORE` /
-`OP_MERGE_BATCHES` / `OP_BATCH_SUMMARY` / `OP_BATCH_PROJECT` / `OP_JOB_STEP` / `OP_JOB_ABORT` /
-`OP_PROGRESS_QUERY` / `OP_PROGRESS_REGISTER` / `OP_ENV_SET`。全部 op 都在同一个 wasm 里执行。
-detect / import / convert / export 由导入会话 op 与 `OP_COMPONENT_CALL` 组合完成，
-所有转换逻辑始终在 MoonBit 内，不在 TS 中编排。
-
-`OP_IMPORT_SET_STORE`（宿主随机读存储）需要回调宿主，在 `full` 里不可用；`OP_PROGRESS_REGISTER`
-依赖宿主注册的回调组件。`OP_JOB_STEP` / `OP_JOB_ABORT` / `OP_PROGRESS_QUERY` 与
-`Request.want_progress` / `job_budget_units`、`Response.progress_state` 承载统一进度与分片让出，
-状态定义见 `proto/dan_any/abi/v1/progress.proto`。`OP_BATCH_SUMMARY` / `OP_BATCH_PROJECT`
-只做 wire 级扫描与字节拷贝，不 Decode `ImportBatch`。
-
-WASM 组件回调需要宿主函数指针 import，当前 MoonBit WASM 后端未提供稳定导出，不在 ABI v1 范围内。
+`Request.payload` 包含：`echo` / `validate` / `componentCall` / `mergeBundles` /
+`batchSummary` / `batchProject` / `splitBatch` / `importOpen` / `importPush` / `importFinish` /
+`importPull` / `importClose` / `streamOpen` / `streamPush` / `streamFinish` / `streamPull` /
+`streamClose` / `streamSetStore` / `jobStart` / `jobStep` / `jobAbort` / `envSet` /
+`progressRegister` / `progressQuery`。`jobStart.target` 也是 `oneof`（componentCall / merge /
+importFinish），对应 `JobStart` / `JobStep` / `JobAbort` 三段式可分片作业。所有 op 都在同一个
+wasm 里执行。进度状态见 `proto/dan_any/v3/progress.proto`。
+`batchSummary` / `batchProject` 只做 wire 级扫描与字节拷贝，不 Decode DanmakuBundle。

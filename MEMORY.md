@@ -5,5 +5,5 @@
 - [Adapter 约定](memories/adapter-conventions.md) — 独立模块、无解压、保真、扩展载荷、验证
 - [CLI 与组件](memories/cli-and-components.md) — CLI 入口、组件 ABI、包坐标
 - [文档与命名规范](memories/doc-conventions.md) — README/CONTRIBUTOR/AGENT 分工、md 禁项、命名与 AdapterInfo 规则
-- [流式与并行边界](memories/streaming-parallel-design.md) — 会话 ABI opcode、native 线程 UB 风险已移除、JS 宿主 parallel.ts、流式内存边界诚实标注
+- [流式与并行边界](memories/streaming-parallel-design.md) — 会话 oneof 路径、native 线程不用闭包捕获、JS 宿主 parallel.ts / WASM 实例池、流式内存边界诚实标注
 - [字节路径与合并进度](memories/byte-path-merge-progress.md) — importBytes/batchSummary/projectBatch、合并分片 job、progressStepUnits auto、heatmap 自动粒度、detect 排序边界
