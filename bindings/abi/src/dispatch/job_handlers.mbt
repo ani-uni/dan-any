@@ -5,6 +5,7 @@
 enum JobStepOutcome {
   Running
   Done(Bytes)
+  DoneSession(UInt, UInt)
   Failed(@abiv1.AbiStatus, String)
 }
 
@@ -39,11 +40,17 @@ impl ActiveJob for MergeJob with fn abort(self) -> Unit {
   self.run.val.abort()
 }
 
+priv enum ImportFinishStage {
+  PendingDedupe
+  PendingSerialize
+  Finished
+}
+
 ///| Whole 导入后处理作业：包装 @import_session.ImportSession。
-///| finish_parse 已在 START 前完成；本作业只跑 postprocess。
+///| finish_parse 已在 START 前完成；本作业按 DEDUPE / SERIALIZE 分步推进，不消费输出缓冲。
 priv struct ImportFinishJob {
   session : Ref[@import_session.ImportSession]
-  result : Ref[Bytes?]
+  stage : Ref[ImportFinishStage]
 }
 
 impl ActiveJob for ImportFinishJob with fn component_id(_self) -> String {
@@ -51,19 +58,35 @@ impl ActiveJob for ImportFinishJob with fn component_id(_self) -> String {
 }
 
 impl ActiveJob for ImportFinishJob with fn step(self, _budget : Int) -> JobStepOutcome {
-  match self.result.val {
-    Some(bytes) => JobStepOutcome::Done(bytes)
-    None => {
-      self.session.val.postprocess()
+  match self.stage.val {
+    ImportFinishStage::PendingDedupe => {
+      self.session.val.postprocess_dedupe()
       match self.session.val.peek_error() {
         Some(e) => JobStepOutcome::Failed(@abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR, e)
         None => {
-          let bytes = self.session.val.pull(0)
-          self.result.val = Some(bytes)
-          JobStepOutcome::Done(bytes)
+          self.stage.val = ImportFinishStage::PendingSerialize
+          JobStepOutcome::Running
         }
       }
     }
+    ImportFinishStage::PendingSerialize => {
+      self.session.val.postprocess_serialize()
+      match self.session.val.peek_error() {
+        Some(e) => JobStepOutcome::Failed(@abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR, e)
+        None => {
+          self.stage.val = ImportFinishStage::Finished
+          JobStepOutcome::DoneSession(
+            self.session.val.record_count().reinterpret_as_uint(),
+            self.session.val.output_length().reinterpret_as_uint(),
+          )
+        }
+      }
+    }
+    ImportFinishStage::Finished =>
+      JobStepOutcome::DoneSession(
+        self.session.val.record_count().reinterpret_as_uint(),
+        self.session.val.output_length().reinterpret_as_uint(),
+      )
   }
 }
 
@@ -121,15 +144,15 @@ pub fn register_component_job(
   component_jobs.val[id] = (begin, step, abort)
 }
 
-///| 活动作业表：句柄 → 作业对象 + 结果出口类型。
-let active_jobs : Ref[Map[UInt, (&ActiveJob, Bool)]] = Ref(Map([]))
+///| 活动作业表：句柄 → 作业对象。
+let active_jobs : Ref[Map[UInt, &ActiveJob]] = Ref(Map([]))
 let job_next_handle : Ref[UInt] = Ref(1U)
 
-///| 把作业存入活动表；finish_as_session 决定 Done 用 SessionFinish 还是 Bytes。
-fn install_job(job : &ActiveJob, finish_as_session : Bool) -> UInt {
+///| 把作业存入活动表。
+fn install_job(job : &ActiveJob) -> UInt {
   let handle = job_next_handle.val
   job_next_handle.val = handle + 1U
-  active_jobs.val[handle] = (job, finish_as_session)
+  active_jobs.val[handle] = job
   handle
 }
 
@@ -140,14 +163,14 @@ fn step_once(handle : UInt, budget : Int) -> JobStepOutcome {
       @abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR,
       "未知 job_handle",
     )
-    Some((job, _)) => job.step(budget)
+    Some(job) => job.step(budget)
   }
 }
 
 ///| 释放作业（完成/中止时调用）。
 fn release_job(handle : UInt, do_abort : Bool) -> Unit {
   match active_jobs.val.get(handle) {
-    Some((job, _)) => {
+    Some(job) => {
       if do_abort {
         job.abort()
       }
@@ -165,7 +188,8 @@ fn run_job(handle : UInt, budget : UInt) -> @abiv1.Response {
       let outcome = step_once(handle, -1)
       match outcome {
         JobStepOutcome::Running => steps += 1
-        JobStepOutcome::Done(_) | JobStepOutcome::Failed(_, _) => return finish_job(handle, outcome)
+        JobStepOutcome::Done(_) | JobStepOutcome::DoneSession(_, _) | JobStepOutcome::Failed(_, _) =>
+          return finish_job(handle, outcome)
       }
     }
     return error_response(
@@ -185,23 +209,19 @@ fn finish_job(handle : UInt, outcome : JobStepOutcome) -> @abiv1.Response {
       release_job(handle, true)
       error_response(status, msg)
     }
-    JobStepOutcome::Done(bytes) => {
-      let as_session = match active_jobs.val.get(handle) {
-        Some((_, flag)) => flag
-        None => false
-      }
+    JobStepOutcome::DoneSession(record_count, output_length) => {
       release_job(handle, false)
-      if as_session {
-        ok_response(
-          @abiv1.Response_Payload::SessionFinish({
-            record_count: 0U,
-            done: true,
-            output_length: bytes.length().reinterpret_as_uint(),
-          }),
-        )
-      } else {
-        ok_bytes(bytes)
-      }
+      ok_response(
+        @abiv1.Response_Payload::SessionFinish({
+          record_count,
+          done: true,
+          output_length,
+        }),
+      )
+    }
+    JobStepOutcome::Done(bytes) => {
+      release_job(handle, false)
+      ok_bytes(bytes)
     }
   }
 }
@@ -215,7 +235,7 @@ fn handle_job_start_inner(req : @abiv1.JobStartRequest) -> @abiv1.Response {
         merge.dedupe,
       ))
       let job : &ActiveJob = MergeJob::{ run, }
-      run_job(install_job(job, false), req.budget_units)
+      run_job(install_job(job), req.budget_units)
     }
     @abiv1.JobStartRequest_Target::ImportFinish(finish) => {
       let session = match import_session_of(finish.handle) {
@@ -231,25 +251,36 @@ fn handle_job_start_inner(req : @abiv1.JobStartRequest) -> @abiv1.Response {
         Some(e) => return error_response(@abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR, e)
         None => ()
       }
-      let job : &ActiveJob = ImportFinishJob::{ session: Ref(session), result: Ref(None), }
-      run_job(install_job(job, true), req.budget_units)
+      let job : &ActiveJob = ImportFinishJob::{
+        session: Ref(session),
+        stage: Ref(ImportFinishStage::PendingDedupe),
+      }
+      let handle = install_job(job)
+      if req.budget_units == 0U {
+        run_job(handle, 0U)
+      } else {
+        finish_job(handle, JobStepOutcome::Running)
+      }
     }
     @abiv1.JobStartRequest_Target::ComponentCall(call) => {
       match component_jobs.val.get(call.component_id) {
         Some((begin, step, abort)) => {
-          // begin 返回 u32_be(总单位数)，仅用于让出上限决策，作业总以同一 step/abort 推进。
           ignore(begin(call.payload))
           let job : &ActiveJob = ComponentJob::{
             component_id_: call.component_id,
             step_fn: step,
             abort_fn: abort,
           }
-          run_job(install_job(job, false), req.budget_units)
+          run_job(install_job(job), req.budget_units)
         }
-        None => error_response(
-          @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,
-          "未知可分片组件: \{call.component_id}",
-        )
+        None =>
+          match call_component(call.component_id, call.payload, call.import_seed) {
+            Some(bytes) => ok_bytes(bytes)
+            None => error_response(
+              @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,
+              "unknown component: \{call.component_id}",
+            )
+          }
       }
     }
     _ => error_response(

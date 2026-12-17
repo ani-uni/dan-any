@@ -76,6 +76,8 @@ const builtinAdapters = adapterCatalog.map((entry) => ({
   exportComponentId: `${entry.adapterId}:export`,
   platform: entry.npmPath.split("/")[1] ?? "unknown",
   carrier: entry.npmPath.split("/").slice(2).join("-") || "unknown",
+  extensions: entry.extensions,
+  mimes: entry.mimes,
   canDetect: true,
   canImport: true,
   canExport: entry.canExport,
@@ -133,9 +135,8 @@ export function transportOf(abi: ScalarAbi): Transport {
   return {
     abiVersion: () => abi.abiVersion(),
     process(request) {
-      // streamSetStore 是 Request.payload field 19（tag = 19 << 3 | 2 = 0x9a, 0x01）。
-      // WASM 执行中不能回调宿主读取字节，给出明确错误而不是让 wasm 报莫名失败。
-      if (hasStreamSetStore(request)) {
+      // streamSetStore 请求很短（仅含短字符串 storeComponentId）；长请求不必为此解码。
+      if (request.length < 256 && hasStreamSetStore(request)) {
         throw new DanAnyError(
           "dan-any: WASM 包不支持宿主 byteStore（需要从 wasm 回调宿主）。请改用 stream.push 逐块推送输入，或使用 JS 包 @dan-uni/dan-any",
           "UNSUPPORTED",

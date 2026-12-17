@@ -181,12 +181,26 @@ pub fn ImportSession::finish(
   registry : @adapter_api.Registry,
 ) -> Unit {
   self.finish_parse(registry)
-  self.postprocess()
+  if self.error is None {
+    self.postprocess()
+  }
 }
 
 ///|
-/// FINISH 后处理：去重 + 附件策略 + 编码（resumable DEDUPE/SERIALIZE 作业体）。
+/// FINISH 后处理：去重 + 附件策略 + 编码。
 pub fn ImportSession::postprocess(self : ImportSession) -> Unit {
+  self.postprocess_dedupe()
+  if self.error is None {
+    self.postprocess_serialize()
+  }
+}
+
+///|
+/// FINISH 后处理阶段 1：可选去重。
+pub fn ImportSession::postprocess_dedupe(self : ImportSession) -> Unit {
+  if self.error is Some(_) {
+    return
+  }
   let bundle = match self.pending_bundle {
     Some(b) => b
     None => {
@@ -195,11 +209,24 @@ pub fn ImportSession::postprocess(self : ImportSession) -> Unit {
     }
   }
   @progress.enter_phase(@v3.PROGRESS_PHASE_DEDUPE, "")
-  let bundle = if self.options.dedupe {
+  if self.options.dedupe {
     let (deduped, _) = @processing.import_dedupe(bundle)
-    deduped
-  } else {
-    bundle
+    self.pending_bundle = Some(deduped)
+  }
+}
+
+///|
+/// FINISH 后处理阶段 2：附件策略与编码。
+pub fn ImportSession::postprocess_serialize(self : ImportSession) -> Unit {
+  if self.error is Some(_) {
+    return
+  }
+  let bundle = match self.pending_bundle {
+    Some(b) => b
+    None => {
+      ImportSession::fail(self, "导入尚未解析")
+      return
+    }
   }
   @progress.enter_phase(@v3.PROGRESS_PHASE_SERIALIZE, "")
   let attachments = ImportSession::apply_attachment_policy(
@@ -210,13 +237,12 @@ pub fn ImportSession::postprocess(self : ImportSession) -> Unit {
   )
   let bundle = { ..bundle, attachments, }
   self.record_count = bundle.records.length()
-  // 主进度由 adapter 解析循环里的 begin_import_batch/report_advance 驱动；
-  // 这里不再提前 report_current(N,N)，保证 100% 与解析完成同步。
   match encode_bundle(bundle) {
     Ok(bytes) => {
       self.output = bytes
       self.output_pos = 0
       self.done = true
+      self.pending_bundle = None
       @progress.finish_run()
     }
     Err(e) => ImportSession::fail(self, e)

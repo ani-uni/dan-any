@@ -555,8 +555,7 @@ pub fn dan_any_release() -> Unit {
   output_buf.val = Bytes::make(0, b'\x00')
 }
 
-///| 辅助 key 的组件调用由本包应答，其余请求原样交给 ABI 分发。
-///| Request 只有几个字段、bytes 字段是拷贝，这里多解码一次的代价可以忽略。
+///| 辅助 key 的组件调用由本包应答，其余已解码请求直接交给 ABI 分发，避免二次解码。
 fn handle(input : Bytes) -> Bytes {
   let decoded : Result[@abiv1.Request, Error] = try Ok(
     @abiv1.Request::read(@lib.BytesReader::from_bytes(input)),
@@ -565,11 +564,11 @@ fn handle(input : Bytes) -> Bytes {
   }
   let req = match decoded {
     Ok(req) => req
-    Err(_) => return @abidispatch.handle_request(input)
+    Err(_) => return @abidispatch.request_decode_error_response()
   }
   let call = match req.payload {
     @abiv1.Request_Payload::ComponentCall(c) => c
-    _ => return @abidispatch.handle_request(input)
+    _ => return @abidispatch.handle_request_decoded(req)
   }
   match aux_components.val.get(call.component_id) {
     Some(handler) =>
@@ -586,12 +585,12 @@ fn handle(input : Bytes) -> Bytes {
           }
           match written {
             Ok(_) => buf.to_bytes()
-            Err(_) => @abidispatch.handle_request(input)
+            Err(_) => @abidispatch.handle_request_decoded(req)
           }
         }
-        None => @abidispatch.handle_request(input)
+        None => @abidispatch.handle_request_decoded(req)
       }
-    None => @abidispatch.handle_request(input)
+    None => @abidispatch.handle_request_decoded(req)
   }
 }
 

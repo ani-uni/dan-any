@@ -251,8 +251,13 @@
       "moonbitPkg": "ani-uni/dan-any/adapters/danuni/v3-bundle/src/v3bundle",
       "id": "dan_any.adapter.danuni-v3-bundle",
       "displayName": "DanUni v3 Bundle",
-      "extensions": [],
-      "mimes": [],
+      "extensions": [
+        ".binpb",
+        ".pb.bin"
+      ],
+      "mimes": [
+        "application/x-protobuf"
+      ],
       "canExport": true
     },
     {

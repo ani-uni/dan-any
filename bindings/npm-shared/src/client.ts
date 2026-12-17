@@ -399,9 +399,10 @@ export function createDanAnyClient(
       : options?.attachment === "normalized"
         ? ImportAttachment.NORMALIZED
         : ImportAttachment.NONE;
+    const sourceFilename = options?.filename ?? filename;
     const config = create(WholeImportConfigSchema, {
       adapterId,
-      sourceFilename: filename,
+      sourceFilename,
       codec: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
       jobIndex: options?.jobIndex ?? 0,
       totalBytes: BigInt(Math.trunc(total)),
@@ -435,17 +436,35 @@ export function createDanAnyClient(
           state: lastProgress,
         });
       }
-      let finished = send({
-        case: "importFinish",
-        value: create(ImportFinishRequestSchema, { handle }),
-      }, "importFinish");
-      if (options?.onProgress) {
-        const emit = () => options.onProgress!({
-          readBytes: total, totalBytes: total, ratio: 1, state: lastProgress,
-        });
-        if (transport.jobs) {
-          finished = runJobLoop(finished, options.progressStepUnits, emit, "records");
-        }
+      if (options?.onProgress && transport.jobs) {
+        let lastEmitRev = -1n;
+        const emit = () => {
+          if (!lastProgress || lastProgress.revision === lastEmitRev) return;
+          lastEmitRev = lastProgress.revision;
+          options.onProgress!({
+            readBytes: total, totalBytes: total, ratio: 1, state: lastProgress,
+          });
+        };
+        const budget = typeof options.progressStepUnits === "number"
+          ? Math.max(1, Math.trunc(options.progressStepUnits))
+          : 100;
+        const started = send({
+          case: "jobStart",
+          value: create(JobStartRequestSchema, {
+            target: {
+              case: "importFinish",
+              value: create(ImportFinishRequestSchema, { handle }),
+            },
+            budgetUnits: budget,
+          }),
+        }, "importFinish");
+        runJobLoop(started, options.progressStepUnits, emit, "records");
+        emit();
+      } else {
+        send({
+          case: "importFinish",
+          value: create(ImportFinishRequestSchema, { handle }),
+        }, "importFinish");
       }
       const importMod = importModules.get(adapterId);
       const snapshot = importMod?.progress_snapshot?.();
@@ -569,9 +588,17 @@ export function createDanAnyClient(
     },
     async detect(input: BinaryInput, options?: DetectOptionsInit) {
       const { bytes, filename } = await normalizeInput(input);
-      let regs = effectiveAdapters(options?.adapters).map(buildRegistration);
+      const effectiveFilename = options?.filename ?? filename;
+      const resolvedCodec = options?.codecHint ? (CODEC_MAP[options.codecHint] ?? Codec.NONE) : Codec.NONE;
+      const rawRegs = effectiveAdapters(options?.adapters);
+      let regs = rawRegs.map(buildRegistration);
       const sourceText = `${filename ?? ""} ${options?.filename ?? ""} ${options?.url ?? ""} ${options?.contentType ?? ""}`.toLowerCase();
       if (sourceText.trim() !== "") {
+        const pathCandidates = [filename, options?.filename, options?.url]
+          .filter((v): v is string => !!v)
+          .map((v) => v.toLowerCase().split(/[?#]/, 1)[0] ?? "");
+        const contentTypeText = (options?.contentType ?? "").toLowerCase();
+        const primaryMime = contentTypeText.split(";", 1)[0]?.trim() ?? "";
         const hintScore = (reg: AdapterRegistrationInit): number => {
           const id = canonicalAdapterId(reg.id).toLowerCase();
           const slug = id.startsWith(ADAPTER_PREFIX) ? id.slice(ADAPTER_PREFIX.length) : id;
@@ -585,11 +612,27 @@ export function createDanAnyClient(
             sourceText.includes(`.${carrier}`) ||
             sourceText.includes(`/${carrier}`) ||
             sourceText.includes(`;${carrier}`)
-          )) value = value > 0 ? value + 2 : 2;
+          )) value += 2;
+          const exts = reg.extensions ?? [];
+          if (
+            exts.length > 0 &&
+            pathCandidates.some((p) => exts.some((ext) => {
+              const e = ext.toLowerCase();
+              return e.length > 0 && p.endsWith(e);
+            }))
+          ) value += 3;
+          const mimes = reg.mimes ?? [];
+          if (
+            primaryMime &&
+            mimes.some((m) => {
+              const lower = m.toLowerCase();
+              return lower === primaryMime || contentTypeText.includes(lower);
+            })
+          ) value += 2;
           return value;
         };
-        regs = regs
-          .map((reg, index) => ({ reg, index, value: hintScore(reg) }))
+        regs = rawRegs
+          .map((raw, index) => ({ reg: buildRegistration(raw), index, value: hintScore(raw) }))
           .sort((a, b) => b.value - a.value || a.index - b.index)
           .map((entry) => entry.reg);
       }
@@ -616,7 +659,7 @@ export function createDanAnyClient(
       };
       const trialImportHit = (regId: string): boolean => {
         const stream = client.createStream(regId, {
-          filename,
+          filename: effectiveFilename,
           codec: options?.codecHint,
           adapters: options?.adapters,
         });
@@ -656,7 +699,7 @@ export function createDanAnyClient(
               format: reg.carrier || "unknown",
               platform: reg.platform || "unknown",
               confidence: 1,
-              codec: options?.codecHint ?? "none",
+              codec: resolvedCodec,
               evidence: usedFallback ? "stream import fallback" : "detect component",
             } as DetectResult["candidates"][number]);
             tested = i + 1;
@@ -674,7 +717,7 @@ export function createDanAnyClient(
       }
       return {
         candidates,
-        codec: options?.codecHint ?? "none",
+        codec: resolvedCodec,
         originalSize: bytes.length,
         normalizedSize: bytes.length,
         error: undefined,
@@ -947,8 +990,10 @@ export function createDanAnyClient(
         envEntries: envSnapshot.map(encodeEnvEntry),
       });
       const pluginRequest = toBinary(PluginRequestSchema, payload);
+      let lastEmitRev = -1n;
       const emit = () => {
-        if (!lastProgress) return;
+        if (!lastProgress || lastProgress.revision === lastEmitRev) return;
+        lastEmitRev = lastProgress.revision;
         const total = lastProgress.total;
         options?.onProgress?.({
           processed: Number(lastProgress.processed),
@@ -969,7 +1014,9 @@ export function createDanAnyClient(
         return resp;
       };
       if (options?.onProgress && transport.jobs) {
-        return decodePlugin(runComponentJob(pluginId, pluginRequest, 0n, options.progressStepUnits, emit));
+        const resp = decodePlugin(runComponentJob(pluginId, pluginRequest, 0n, options.progressStepUnits, emit));
+        emit();
+        return resp;
       }
       const mod = pluginModules.get(pluginId);
       if (options?.onProgress && mod?.component_call_job && mod.component_call_step) {

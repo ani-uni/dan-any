@@ -147,6 +147,106 @@ test "JobStart unknown component" {
     }),
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP)
+  assert_true(resp.error.unwrap().has_prefix("unknown component:"))
+}
+
+test "JobStart ComponentCall falls back to non-chunked component" {
+  @dispatch.register_component("sync.only", fn(payload, _seed) { Some(payload) })
+  let resp = call(req(@abiv1.Request_Payload::JobStart({
+    budget_units: 10U,
+    target: @abiv1.JobStartRequest_Target::ComponentCall({
+      component_id: "sync.only",
+      payload: b"fallback-ok",
+      import_seed: 0UL,
+    }),
+  })))
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::Bytes(p) => assert_eq(p.data, b"fallback-ok")
+    _ => abort("回退同步组件应返回 Bytes payload")
+  }
+}
+
+test "JobStart ImportFinish yields by phase and keeps output for pull" {
+  @dispatch.register_component("one.record.import", fn(_payload, _seed) {
+    let d : @v3.Danmaku = {
+      time: Some({ position_ms: 1000U, duration_ms: None }),
+      author: None, classification: None, appearance: None,
+      content: Some({ body: @v3.DanmakuContent_Body::Text("hi") }), send_time: None,
+    }
+    let bundle : @v3.DanmakuBundle = {
+      ..@v3.DanmakuBundle::default(),
+      records: [{ id: "r1", data: Some(d), content_digest: None }],
+    }
+    let buf : Buffer = Buffer()
+    bundle.write(buf) catch { _ => () }
+    Some(buf.to_bytes())
+  })
+  let cfg : @abiv1.WholeImportConfig = {
+    ..@abiv1.WholeImportConfig::default(),
+    adapter_id: "one.record.import",
+  }
+  let opened = call(req(@abiv1.Request_Payload::ImportOpen({ config: Some(cfg), })))
+  let h = match opened.payload {
+    @abiv1.Response_Payload::SessionOpen(p) => p.handle
+    _ => abort("ImportOpen 应返回 SessionOpen")
+  }
+  ignore(call(req(@abiv1.Request_Payload::ImportPush({ handle: h, chunk: b"raw", }))))
+  let s0 = call({
+    ..req(@abiv1.Request_Payload::JobStart({
+      budget_units: 10U,
+      target: @abiv1.JobStartRequest_Target::ImportFinish({ handle: h }),
+    })),
+    want_progress: true,
+  })
+  assert_eq(s0.status, @abiv1.AbiStatus::ABI_STATUS_IN_PROGRESS)
+  let jh = match s0.payload {
+    @abiv1.Response_Payload::JobProgress(p) => p.job_handle
+    _ => abort("JobStart ImportFinish 应返回 JobProgress")
+  }
+  let s1 = call({
+    ..req(@abiv1.Request_Payload::JobStep({ job_handle: jh, budget_units: 10U })),
+    want_progress: true,
+  })
+  assert_eq(s1.status, @abiv1.AbiStatus::ABI_STATUS_IN_PROGRESS)
+  assert_eq(s1.progress_state.unwrap().phase, @v3.ProgressPhase::PROGRESS_PHASE_DEDUPE)
+  let s2 = call({
+    ..req(@abiv1.Request_Payload::JobStep({ job_handle: jh, budget_units: 10U })),
+    want_progress: true,
+  })
+  assert_eq(s2.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match s2.payload {
+    @abiv1.Response_Payload::SessionFinish(p) => {
+      assert_eq(p.done, true)
+      assert_eq(p.record_count, 1U)
+      assert_true(p.output_length > 0U)
+    }
+    _ => abort("完成时应返回 SessionFinish")
+  }
+  let pulled = call(req(@abiv1.Request_Payload::ImportPull({ handle: h, max_bytes: 0U })))
+  match pulled.payload {
+    @abiv1.Response_Payload::SessionPull(p) => {
+      assert_true(p.output.length() > 0)
+      let decoded = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(p.output)) catch {
+        _ => abort("pull 字节应可解码为 DanmakuBundle")
+      }
+      assert_eq(decoded.records.length(), 1)
+    }
+    _ => abort("ImportPull 应返回 SessionPull")
+  }
+  ignore(call(req(@abiv1.Request_Payload::ImportClose({ handle: h, }))))
+}
+
+test "handle_request_decoded dispatches without re-decoding" {
+  let raw = @dispatch.handle_request_decoded(req(@abiv1.Request_Payload::Echo({ bundle: b"ok", })))
+  let resp = @abiv1.Response::read(@lib.BytesReader::from_bytes(raw)) catch {
+    _ => abort("应返回可解码 Response")
+  }
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::Bytes(p) => assert_eq(p.data, b"ok")
+    _ => abort("应返回 Bytes payload")
+  }
 }
 
 test "JobStart ImportFinish unknown handle" {

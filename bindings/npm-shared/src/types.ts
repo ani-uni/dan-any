@@ -39,6 +39,7 @@ export interface DetectOptionsInit {
 export interface ImportOptionsInit extends Omit<DetectOptionsInit, "onProgress"> {
   totalBytes?: number;
   onProgress?: (p: { readBytes: number; totalBytes: number; ratio?: number; state?: ProgressState }) => void;
+  progressStepUnits?: ProgressStepUnits;
   chunkSize?: number;
   jobIndex?: number;
   createdAtMs?: bigint;
@@ -78,6 +79,8 @@ export interface AdapterRegistrationInit {
   version?: string;
   platform: string;
   carrier: string;
+  extensions?: string[];
+  mimes?: string[];
   formatVersion?: string;
   source?: string;
   canDetect?: boolean;

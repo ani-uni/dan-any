@@ -81,24 +81,39 @@ pub(all) struct WeightFormulaOutcome {
   report : @v3.WeightFormulaReport
 }
 
+///| 构建 origin_id → OriginRecord 索引，避免按记录查找时退化为 O(N^2)。
+fn index_origins(batch : @v3.DanmakuBundle) -> Map[String, @v3.OriginRecord] {
+  let by_id : Map[String, @v3.OriginRecord] = Map([])
+  for o in batch.origins {
+    by_id[o.id] = o
+  }
+  by_id
+}
+
 ///| 对整批应用公式配置，产出 WeightSignal（不修改输入）
 pub fn apply_formulas(
   batch : @v3.DanmakuBundle,
   config : @v3.WeightFormulaConfig,
   computed_at_ms : UInt64?,
 ) -> WeightFormulaOutcome {
+  let origin_by_id = index_origins(batch)
   let origins_by_record : Map[String, Array[@v3.ExtensionPayload]] = Map([])
   for link in batch.origin_links {
+    let list = match origins_by_record.get(link.record_id) {
+      Some(v) => v
+      None => {
+        let fresh : Array[@v3.ExtensionPayload] = []
+        origins_by_record[link.record_id] = fresh
+        fresh
+      }
+    }
     for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          let list = match origins_by_record.get(link.record_id) {
-            Some(v) => v
-            None => []
+      match origin_by_id.get(att.origin_id) {
+        Some(o) =>
+          for ext in o.extensions {
+            list.push(ext)
           }
-          for ext in o.extensions { list.push(ext) }
-          origins_by_record[link.record_id] = list
-        }
+        None => ()
       }
     }
   }
@@ -147,6 +162,108 @@ pub fn apply_formulas(
     effective: Some(effective),
     signal_count: signals.length().reinterpret_as_uint(),
     rule_count: config.rules.length().reinterpret_as_uint(),
+  }
+  { signals, report }
+}
+
+///| 按每条记录关联的 origin.platform 自动套用内置默认公式（多来源按 MAX 聚合）。
+pub fn apply_default_formulas(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+) -> WeightFormulaOutcome {
+  let origin_by_id = index_origins(batch)
+  let origins_by_record : Map[String, Array[@v3.OriginRecord]] = Map([])
+  for link in batch.origin_links {
+    let list = match origins_by_record.get(link.record_id) {
+      Some(v) => v
+      None => {
+        let fresh : Array[@v3.OriginRecord] = []
+        origins_by_record[link.record_id] = fresh
+        fresh
+      }
+    }
+    for att in link.origins {
+      match origin_by_id.get(att.origin_id) {
+        Some(o) => list.push(o)
+        None => ()
+      }
+    }
+  }
+  let config_cache : Map[String, @v3.WeightFormulaConfig?] = Map([])
+  let used_algos : Map[String, Bool] = Map([])
+  let source_algorithm_ids : Array[String] = []
+  let mut used_rule_count = 0
+  let signals : Array[@v3.WeightSignal] = []
+  for r in batch.records {
+    let origins = match origins_by_record.get(r.id) {
+      Some(v) => v
+      None => continue
+    }
+    let mut has_value = false
+    let mut best = 0.0
+    let mut record_algo = ""
+    let mut multi_algo = false
+    for o in origins {
+      let cfg_opt = match config_cache.get(o.platform) {
+        Some(cached) => cached
+        None => {
+          let loaded = default_config(o.platform)
+          config_cache[o.platform] = loaded
+          loaded
+        }
+      }
+      let cfg = match cfg_opt {
+        Some(c) => c
+        None => continue
+      }
+      let mut origin_hit = false
+      for rule in cfg.rules {
+        match eval_rule(rule, o.extensions) {
+          Some(v) => {
+            let weighted = v * rule.weight
+            if !has_value || weighted > best {
+              best = weighted
+            }
+            has_value = true
+            origin_hit = true
+          }
+          None => ()
+        }
+      }
+      if origin_hit {
+        if record_algo == "" {
+          record_algo = cfg.algorithm_id
+        } else if record_algo != cfg.algorithm_id {
+          multi_algo = true
+        }
+        if used_algos.get(cfg.algorithm_id) is None {
+          used_algos[cfg.algorithm_id] = true
+          source_algorithm_ids.push(cfg.algorithm_id)
+          used_rule_count += cfg.rules.length()
+        }
+      }
+    }
+    if !has_value {
+      continue
+    }
+    let algo_id = if multi_algo { "dan_any.formula.default" } else { record_algo }
+    signals.push({
+      target_record_id: r.id,
+      value: clamp01(best),
+      algorithm_id: algo_id,
+      algorithm_version: "1",
+      computed_at_ms,
+    })
+  }
+  let effective : @v3.EffectiveWeight = {
+    value: 0.0,
+    algorithm_id: "dan_any.formula.default",
+    source_algorithm_ids,
+  }
+  let report : @v3.WeightFormulaReport = {
+    effective: Some(effective),
+    signal_count: signals.length().reinterpret_as_uint(),
+    rule_count: used_rule_count.reinterpret_as_uint(),
   }
   { signals, report }
 }
@@ -254,10 +371,18 @@ pub fn plugin_manifest() -> @v3.PluginManifest {
       true,
       false,
     ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "apply_default",
+      "dan_any.v3.DanmakuBundle",
+      "",
+      "dan_any.v3.WeightFormulaReport",
+      true,
+      false,
+    ),
   ])
 }
 
-///| 统一插件入口：method="apply"，req.payload = DanmakuBundle，req.config = WeightFormulaConfig。
+///| 统一插件入口：method="apply" / "apply_default"，req.payload = DanmakuBundle。
 ///| 产出信号写回 bundle.weight_signals（替换已有派生信号），报告写 resp.report。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   if req.plugin_id != WEIGHT_FORMULA_PLUGIN_ID {
@@ -266,7 +391,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       "unknown plugin_id: \{req.plugin_id}",
     )
   }
-  if req.method_ != "apply" {
+  if req.method_ != "apply" && req.method_ != "apply_default" {
     return error_response(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       "unknown method: \{req.method_}",
@@ -277,16 +402,20 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     Ok(v) => v
     Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
-  let config : @v3.WeightFormulaConfig = if req.config.length() == 0 {
-    Default::default()
+  let outcome = if req.method_ == "apply_default" {
+    apply_default_formulas(batch, Some(req.created_at_ms))
   } else {
-    let r : Result[@v3.WeightFormulaConfig, Error] = decode_message(req.config)
-    match r {
-      Ok(v) => v
-      Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
+    let config : @v3.WeightFormulaConfig = if req.config.length() == 0 {
+      Default::default()
+    } else {
+      let r : Result[@v3.WeightFormulaConfig, Error] = decode_message(req.config)
+      match r {
+        Ok(v) => v
+        Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
+      }
     }
+    apply_formulas(batch, config, Some(req.created_at_ms))
   }
-  let outcome = apply_formulas(batch, config, Some(req.created_at_ms))
   let batch_bytes = match encode_message({ ..batch, weight_signals: outcome.signals }) {
     Some(v) => v
     None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "batch encode failed")

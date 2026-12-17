@@ -4,23 +4,8 @@
 ///| ABI 版本（与 dan_any.abi.v1 协议一致）。
 pub const ABI_VERSION : Int32 = 1
 
-///| 顶层入口：按 Request.payload 分发到各领域处理器。
-pub fn handle_request(request_bytes : Bytes) -> Bytes {
-  let decoded : Result[@abiv1.Request, Error] = try {
-    Ok(@abiv1.Request::read(@lib.BytesReader::from_bytes(request_bytes)))
-  } catch {
-    e => Err(e)
-  }
-  let (resp, want_progress) = match decoded {
-    Ok(req) => (process(req), req.want_progress)
-    Err(_) => (
-      error_response(
-        @abiv1.AbiStatus::ABI_STATUS_REQUEST_DECODE_ERROR,
-        "request decode failed",
-      ),
-      false,
-    )
-  }
+///| 编码 Response（按需附带进度快照）。
+fn encode_response(resp : @abiv1.Response, want_progress : Bool) -> Bytes {
   let resp = if want_progress && resp.progress_state is None {
     { ..resp, progress_state: Some(@progress.snapshot()), }
   } else {
@@ -36,6 +21,35 @@ pub fn handle_request(request_bytes : Bytes) -> Bytes {
   match r {
     Ok(b) => b
     Err(_) => Bytes::make(0, b'\x00')
+  }
+}
+
+///| 编码 Request 解码失败响应。
+pub fn request_decode_error_response() -> Bytes {
+  encode_response(
+    error_response(
+      @abiv1.AbiStatus::ABI_STATUS_REQUEST_DECODE_ERROR,
+      "request decode failed",
+    ),
+    false,
+  )
+}
+
+///| 处理已解码的 Request，避免外层路由重复反序列化。
+pub fn handle_request_decoded(req : @abiv1.Request) -> Bytes {
+  encode_response(process(req), req.want_progress)
+}
+
+///| 顶层入口：按 Request.payload 分发到各领域处理器。
+pub fn handle_request(request_bytes : Bytes) -> Bytes {
+  let decoded : Result[@abiv1.Request, Error] = try {
+    Ok(@abiv1.Request::read(@lib.BytesReader::from_bytes(request_bytes)))
+  } catch {
+    e => Err(e)
+  }
+  match decoded {
+    Ok(req) => handle_request_decoded(req)
+    Err(_) => request_decode_error_response()
   }
 }
 
