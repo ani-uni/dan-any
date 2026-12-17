@@ -1,5 +1,6 @@
-// dan-any v3 CLI：detect / import / export / convert。
-// 静态链接全部内置 adapter；复用 core/parser 的三模式解析。
+// dan-any v3 CLI：detect / import / export / convert / merge /
+// validate / summary / project / split / plugin。
+// 静态链接全部内置 adapter 与插件；复用 core 的唯一实现。
 
 const EXIT_USAGE : Int32 = 2
 const EXIT_FORMAT : Int32 = 3
@@ -13,12 +14,12 @@ pub(all) suberror CliError {
 }
 
 ///| 全部内置 adapter 注册表（静态链接 adapters/all 模块）
-fn make_registry() -> @adapter_api.Registry {
+pub fn make_registry() -> @adapter_api.Registry {
   @all.make_registry()
 }
 
 ///| codec 枚举 → 名称（detect JSON）
-fn codec_name(c : @parser.Codec) -> String {
+pub fn codec_name(c : @parser.Codec) -> String {
   match c {
     @parser.CODEC_GZIP => "gzip"
     @parser.CODEC_ZLIB => "zlib"
@@ -30,7 +31,7 @@ fn codec_name(c : @parser.Codec) -> String {
 }
 
 ///| 名称 → codec 枚举
-fn codec_from_name(s : String?) -> @parser.Codec {
+pub fn codec_from_name(s : String?) -> @parser.Codec {
   match s {
     Some("gzip") => @parser.CODEC_GZIP
     Some("zlib") => @parser.CODEC_ZLIB
@@ -41,16 +42,24 @@ fn codec_from_name(s : String?) -> @parser.Codec {
   }
 }
 
-///| 构造 DetectOptions
-fn options_of(opts : Map[String, String], path : String) -> @parser.DetectOptions {
-  let hint : @parser.SourceHint = {
-    filename: Some(path),
-    url: None,
-    content_type: None,
-    content_encoding: None,
+///| 附件策略：默认 none，与 JS/WASM Client 一致
+pub fn attachment_from_name(s : String?) -> @import_session.ImportAttachmentPolicy {
+  match s {
+    Some("original") => @import_session.ImportAttachmentPolicy::Original
+    Some("normalized") => @import_session.ImportAttachmentPolicy::Normalized
+    _ => @import_session.ImportAttachmentPolicy::NoAttachment
   }
+}
+
+///| 构造 DetectOptions
+pub fn options_of(opts : Map[String, String], path : String) -> @parser.DetectOptions {
   {
-    source_hint: Some(hint),
+    source_hint: Some({
+      filename: Some(path),
+      url: None,
+      content_type: None,
+      content_encoding: None,
+    }),
     platform_hint: opts.get("platform"),
     adapter_id: opts.get("adapter"),
     codec_hint: Some(codec_from_name(opts.get("codec"))),
@@ -58,129 +67,384 @@ fn options_of(opts : Map[String, String], path : String) -> @parser.DetectOption
   }
 }
 
-///| DetectResult → JSON 文本（人读）
-fn detect_json(result : @parser.DetectResult) -> String {
-  let parts = []
+///| detect 结果 → JSON 文本
+pub fn detect_json(result : @parser.DetectResult) -> String {
+  let items = []
   for c in result.candidates {
-    parts.push(
-      "{\"adapter_id\":\"\{c.adapter_id}\",\"format\":\"\{c.format}\",\"platform\":\"\{c.platform}\",\"confidence\":\{c.confidence},\"evidence\":\"\{c.evidence}\"}",
-    )
+    let codec = match c.codec {
+      Some(v) => codec_name(v)
+      None => "unknown"
+    }
+    items.push(@json_ext.jobj([
+      ("adapter_id", @json.Json::string(c.adapter_id)),
+      ("format", @json.Json::string(c.format)),
+      ("platform", @json.Json::string(c.platform)),
+      ("confidence", @json.Json::number(c.confidence)),
+      ("codec", @json.Json::string(codec)),
+    ]))
   }
-  let err = match result.error {
-    Some(e) => ",\"error\":\"\{e}\""
-    None => ""
-  }
-  "{\"codec\":\"\{codec_name(result.codec)}\",\"original_size\":\{result.original_size},\"normalized_size\":\{result.normalized_size},\"candidates\":[\{parts.join(",")}]\{err}}"
+  @json_ext.jobj([
+    ("candidates", @json.Json::array(items)),
+    ("codec", @json.Json::string(codec_name(result.codec))),
+  ]).stringify()
 }
 
-///| 写输出（文件 path；stdout 时输出 hex）
-fn write_output(path : String?, bytes : Bytes) -> Unit raise CliError {
+///| 逗号分隔列表 → 去空白后的数组
+pub fn split_list(s : String?) -> Array[String] {
+  match s {
+    None => []
+    Some(v) => v.split(",").map(x => x.trim().to_owned()).filter(x => !x.is_empty()).collect()
+  }
+}
+
+///| 逗号分隔 uint32 字段号列表
+pub fn split_u32(s : String?) -> Array[UInt32] {
+  let out : Array[UInt32] = []
+  for item in split_list(s) {
+    let parsed : Result[UInt32, Error] = try Ok(@string.parse_uint(item)) catch {
+      e => Err(e)
+    }
+    match parsed {
+      Ok(n) => out.push(n)
+      Err(_) => ()
+    }
+  }
+  out
+}
+
+///| 原始字节写 stdout 或文件；hex 模式输出十六进制文本。
+pub fn write_output(path : String?, bytes : Bytes, hex : Bool) -> Unit raise CliError {
+  let out = if hex { @utf8.encode(@crypto.bytes_to_hex_string(bytes)) } else { bytes }
   match path {
-    Some(p) =>
-      if p != "-" {
-        try @fs.write_bytes_to_file(p, bytes) catch {
-          _ => raise CliError::Format("无法写文件: \{p}")
-        }
-        return
+    Some(p) if p != "-" => {
+      try @fs.write_bytes_to_file(p, out) catch {
+        _ => raise CliError::Format("无法写文件: \{p}")
       }
-    None => ()
+    }
+    _ => {
+      write_stdout_bytes(out)
+    }
   }
-  println(@crypto.bytes_to_hex_string(bytes))
 }
 
-///| 内置命令定义（clap 子命令：detect/import/export/convert）
-fn parser() -> @clap.Parser {
+///| 读取文件；`-` 表示 stdin。
+pub fn read_input(path : String) -> Bytes raise CliError {
+  if path == "-" {
+    try @fs.read_file_to_bytes("/dev/stdin") catch {
+      _ => raise CliError::Format("无法读取 stdin")
+    }
+  } else {
+    try @fs.read_file_to_bytes(path) catch {
+      _ => raise CliError::Format("无法读取文件: \{path}")
+    }
+  }
+}
+
+///| CLI 子命令定义
+pub fn parser() -> @clap.Parser {
   @clap.Parser::new(subcmds={
     "detect": @clap.SubCommand::new(
       args={
-        "platform": @clap.Arg::named(short='p', help="平台提示"),
-        "adapter": @clap.Arg::named(short='a', help="adapter id"),
-        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
+        "platform": @clap.Arg::named(short='p', nargs=@clap.Nargs::AtMost(1), help="平台提示"),
+        "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::AtMost(1), help="adapter id 列表（组检测）"),
+        "group": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="adapter id 列表（组内保序检测）"),
+        "codec": @clap.Arg::named(short='c', nargs=@clap.Nargs::AtMost(1), help="gzip|zlib|deflate|brotli|none"),
         "slow": @clap.Arg::flag(short='s', help="允许慢速全量检测"),
-        "progress": @clap.Arg::flag(help="显示检测进度（已测试/总数 + 当前适配器）"),
-        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+        "progress": @clap.Arg::flag(help="显示检测进度"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="输入文件"),
       },
       help="按文件识别格式",
     ),
     "import": @clap.SubCommand::new(
       args={
-        "platform": @clap.Arg::named(short='p', help="平台提示"),
-        "adapter": @clap.Arg::named(short='a', help="输入 adapter id（缺省 auto）"),
-        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
-        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
-        "dedupe": @clap.Arg::flag(help="入库前显式去重（platform_id 严格键；content 仅无 ID 记录兜底；默认关）"),
-        "seed": @clap.Arg::named(help="record ID 种子（u64；缺省由输入文件哈希派生）"),
+        "platform": @clap.Arg::named(short='p', nargs=@clap.Nargs::AtMost(1), help="平台提示"),
+        "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::AtMost(1), help="输入 adapter id（缺省 auto）"),
+        "codec": @clap.Arg::named(short='c', nargs=@clap.Nargs::AtMost(1), help="gzip|zlib|deflate|brotli|none"),
+        "attachment": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="none|original|normalized（缺省 none）"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
+        "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
+        "dedupe": @clap.Arg::flag(help="入库前显式去重（默认关）"),
+        "seed": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="record ID 种子（u64；缺省由输入字节哈希派生）"),
         "progress": @clap.Arg::flag(help="显示导入进度"),
-        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="输入文件"),
       },
-      help="导入（ImportBatch 或帧流）",
+      help="导入为 DanmakuBundle",
     ),
     "export": @clap.SubCommand::new(
       args={
-        "adapter": @clap.Arg::named(short='a', help="输出 adapter id（缺省 auto）"),
-        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
+        "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::AtMost(1), help="输出 adapter/transformer id 或 auto"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
+        "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
         "progress": @clap.Arg::flag(help="显示按记录数的进度"),
-        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="ImportBatch 文件"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="DanmakuBundle 文件"),
       },
       help="导出目标格式",
     ),
     "convert": @clap.SubCommand::new(
       args={
-        "to": @clap.Arg::named(short='t', help="输出 adapter id（必填）"),
-        "from": @clap.Arg::named(short='f', help="auto|platform:<p>|group:id1,id2|ID"),
-        "platform": @clap.Arg::named(short='p', help="平台提示"),
-        "codec": @clap.Arg::named(short='c', help="gzip|zlib|deflate|brotli|none"),
-        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
-        "seed": @clap.Arg::named(help="record ID 种子（u64；缺省由输入文件哈希派生）"),
-        "file": @clap.Arg::positional(nargs=@clap.Nargs::Fixed(1), help="输入文件"),
+        "to": @clap.Arg::named(short='t', nargs=@clap.Nargs::AtMost(1), help="输出 adapter id（必填）"),
+        "from": @clap.Arg::named(short='f', nargs=@clap.Nargs::AtMost(1), help="auto|platform:<p>|group:id1,id2|ID"),
+        "platform": @clap.Arg::named(short='p', nargs=@clap.Nargs::AtMost(1), help="平台提示"),
+        "codec": @clap.Arg::named(short='c', nargs=@clap.Nargs::AtMost(1), help="gzip|zlib|deflate|brotli|none"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
+        "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
+        "progress": @clap.Arg::flag(help="显示进度"),
+        "seed": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="record ID 种子（u64）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="输入文件"),
       },
       help="文件直接转换为目标格式",
     ),
     "merge": @clap.SubCommand::new(
       args={
-        "dedupe": @clap.Arg::flag(help="合并后运行 import_dedupe（合并结果去重）"),
-        "output": @clap.Arg::named(short='o', help="输出文件（缺省 stdout）"),
-        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtLeast(2), help="两个或更多 ImportBatch 文件"),
+        "dedupe": @clap.Arg::flag(help="合并后去重"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
+        "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtLeast(2), help="两个或更多 DanmakuBundle 文件"),
       },
-      help="合并多个 ImportBatch",
+      help="合并多个 DanmakuBundle",
+    ),
+    "validate": @clap.SubCommand::new(
+      args={
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="DanmakuBundle 文件"),
+      },
+      help="校验 DanmakuBundle 全部记录，输出 JSON 摘要",
+    ),
+    "summary": @clap.SubCommand::new(
+      args={
+        "include": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="逗号分隔：position,advanced,authors"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="DanmakuBundle 文件"),
+      },
+      help="字节级摘要（不解码 bundle）",
+    ),
+    "project": @clap.SubCommand::new(
+      args={
+        "top": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="顶层保留字段号，逗号分隔；空=全保留"),
+        "record": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="record 保留字段号，逗号分隔"),
+        "origin": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="origin 保留字段号，逗号分隔"),
+        "link": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="origin_link 保留字段号，逗号分隔"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
+        "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="DanmakuBundle 文件"),
+      },
+      help="按字段号投影 bundle 字节",
+    ),
+    "split": @clap.SubCommand::new(
+      args={
+        "records-per-chunk": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="每片记录数（必填）"),
+        "mode": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="records-only|full-metadata（缺省 records-only）"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出前缀或目录（必填）"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::AtMost(1), help="DanmakuBundle 文件"),
+      },
+      help="按记录数分片输出 bundle 字节",
+    ),
+    "plugin": @clap.SubCommand::new(
+      args={
+        "list": @clap.Arg::flag(help="列出全部内置插件清单（JSON）"),
+        "plugin": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="插件 id 或短名"),
+        "method": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="插件方法名"),
+        "config": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="插件配置 binpb 文件"),
+        "report": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="报告输出文件"),
+        "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出 bundle 文件"),
+        "hex": @clap.Arg::flag(help="输出十六进制文本"),
+        "file": @clap.Arg::positional(nargs=@clap.Nargs::Range(0, 2), help="输入 bundle 文件"),
+      },
+      help="调用内置插件（--list 列出清单）",
     ),
   })
 }
 
-///| 从 clap 子命令取值构造旧的 opts（供现有命令实现复用）
-fn opts_of(value : @clap.SimpleValue, slow : Bool) -> Map[String, String] raise @clap.ParserError {
-  let opts : Map[String, String] = Map([])
-  for key in ["adapter", "to", "from", "platform", "codec", "output", "chunk", "seed"] {
-    match value.get_option(key) {
-      Some(v) => opts[key] = v
-      None => ()
-    }
+///| 取 flag（缺省 false）
+pub fn flag_of(sub : @clap.SimpleValue, name : String) -> Bool {
+  match sub.get_flag(name) {
+    Some(true) => true
+    _ => false
   }
-  if slow {
-    opts["slow"] = "true"
-  }
-  match value.get_option("output") {
-    Some(v) => opts["o"] = v
-    None => ()
-  }
-  opts
 }
 
-///| --seed <u64> → Int64；缺省由输入字节哈希派生。解析失败由 clap 报 ParserError。
-fn seed_of(sub : @clap.SimpleValue, bytes : Bytes) -> Int64 raise @clap.ParserError {
-  let seed : UInt64? = sub.get_option("seed")
+///| 取选项（解析后 clap 已校验；如遇异常返回 None）
+pub fn opt_of(sub : @clap.SimpleValue, name : String) -> String? {
+  try sub.get_option(name) catch {
+    _ => None
+  }
+}
+
+///| --seed <u64> → Int64；缺省由输入字节哈希派生。
+pub fn seed_of(sub : @clap.SimpleValue, bytes : Bytes) -> Int64 raise CliError {
+  let seed : UInt64? = match opt_of(sub, "seed") {
+    Some(s) => {
+      let parsed : Result[UInt64, Error] = try Ok(@string.parse_uint64(s)) catch {
+        e => Err(e)
+      }
+      match parsed {
+        Ok(v) => Some(v)
+        Err(_) => raise CliError::Usage("无效 seed: \{s}")
+      }
+    }
+    None => None
+  }
   match seed {
     Some(s) => s.reinterpret_as_int64()
     None => @identity.seed_from_bytes(bytes)
   }
 }
 
+///| 进度 sink：detect 进度条
+pub fn with_detect_progress(bytes : Bytes, opts : Map[String, String]) -> @parser.DetectResult {
+  let sink = fn(processed : Int, total : Int) {
+    let snap = @progress.snapshot()
+    println("\r[detect] \{processed}/\{total} \{snap.component_id}")
+  }
+  @progress.register_progress_sink("detect", sink)
+  let result = if split_list(opts.get("group")).length() > 0 {
+    @core_parser.detect_group(bytes, split_list(opts.get("group")), make_registry(), options_of(opts, ""))
+  } else {
+    @core_parser.detect_all(bytes, make_registry(), options_of(opts, ""))
+  }
+  @progress.unregister_progress_sink("detect")
+  println("")
+  result
+}
+
+///| 记录 validate 问题 → JSON 数组
+pub fn validation_issues_json(issues : Array[@validation.ValidationIssue]) -> Array[@json.Json] {
+  let items = []
+  for i in issues {
+    items.push(@json_ext.jobj([
+      ("code", @json.Json::string(i.code)),
+      ("path", @json.Json::string(i.path)),
+      ("message", @json.Json::string(i.message)),
+    ]))
+  }
+  items
+}
+
+///| BatchStats → JSON 文本
+pub fn summary_json(stats : @batch_wire.BatchStats) -> String {
+  let num = fn(n : Int) { @json.Json::number(n.to_double()) }
+  let pos = fn(p : UInt32?) {
+    match p {
+      Some(v) => @json.Json::number(v.to_double())
+      None => @json.Json::null()
+    }
+  }
+  @json_ext.jobj([
+    ("total_bytes", num(stats.total_bytes)),
+    ("records", num(stats.records)),
+    ("origins", num(stats.origins)),
+    ("origin_links", num(stats.origin_links)),
+    ("attachments", num(stats.attachments)),
+    ("weight_signals", num(stats.weight_signals)),
+    ("relations", num(stats.relations)),
+    ("merge_groups", num(stats.merge_groups)),
+    ("has_header", @json.Json::boolean(stats.has_header)),
+    ("has_preservation", @json.Json::boolean(stats.has_preservation)),
+    ("has_dedupe_report", @json.Json::boolean(stats.has_dedupe_report)),
+    ("min_position_ms", pos(stats.min_position_ms)),
+    ("max_position_ms", pos(stats.max_position_ms)),
+    ("records_without_position", num(stats.records_without_position)),
+    ("advanced_records", num(stats.advanced_records)),
+    ("records_with_author", num(stats.records_with_author)),
+    ("distinct_authors", num(stats.distinct_authors)),
+  ]).stringify()
+}
+
+///| SummaryInclude 解析：逗号分隔 position,advanced,authors
+pub fn summary_include(s : String?) -> @batch_wire.SummaryInclude {
+  let list = split_list(s)
+  {
+    position: list.contains("position"),
+    advanced: list.contains("advanced"),
+    authors: list.contains("authors"),
+  }
+}
+
+///| split 模式解析
+pub fn split_mode(s : String?) -> @batch_wire.SplitMode {
+  match s {
+    Some("full-metadata") => @batch_wire.SplitMode::FullMetadata
+    _ => @batch_wire.SplitMode::RecordsOnly
+  }
+}
+
+///| 插件短名解析 → 完整 plugin id
+pub fn plugin_id_of(name : String) -> String? {
+  if name.has_prefix("dan_any.plugin.") {
+    return Some(name)
+  }
+  match name {
+    "analytics" => Some("dan_any.plugin.analytics")
+    "detaolu" => Some("dan_any.plugin.detaolu")
+    "ad-offset" | "ad_offset" => Some("dan_any.plugin.ad-offset")
+    "curation" => Some("dan_any.plugin.curation")
+    "federation-dedupe" | "federation_dedupe" => Some("dan_any.plugin.federation-dedupe")
+    "weight-formula" | "weight_formula" => Some("dan_any.plugin.weight-formula")
+    _ => None
+  }
+}
+
+///| 全部内置插件清单（供 --list 与测试共用）
+pub fn plugin_manifests() -> Array[@v3.PluginManifest] {
+  [
+    @ad_offset.plugin_manifest(),
+    @analytics.plugin_manifest(),
+    @curation.plugin_manifest(),
+    @detaolu.plugin_manifest(),
+    @federation_dedupe.plugin_manifest(),
+    @weight_formula.plugin_manifest(),
+  ]
+}
+
+///| 插件清单 → JSON 文本
+pub fn plugin_manifests_json() -> String {
+  let items = []
+  for m in plugin_manifests() {
+    let methods = []
+    for spec in m.methods {
+      methods.push(@json_ext.jobj([
+        ("name", @json.Json::string(spec.name)),
+        ("input_type", @json.Json::string(spec.input_type)),
+        ("config_type", @json.Json::string(spec.config_type)),
+        ("report_type", @json.Json::string(spec.report_type)),
+        ("returns_bundle", @json.Json::boolean(spec.returns_bundle)),
+        ("resumable", @json.Json::boolean(spec.resumable)),
+      ]))
+    }
+    items.push(@json_ext.jobj([
+      ("plugin_id", @json.Json::string(m.plugin_id)),
+      ("version", @json.Json::string(m.version)),
+      ("methods", @json.Json::array(methods)),
+    ]))
+  }
+  @json.Json::array(items).stringify()
+}
+
+///| 插件调用分发
+pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  match req.plugin_id {
+    "dan_any.plugin.ad-offset" => @ad_offset.run_plugin(req)
+    "dan_any.plugin.analytics" => @analytics.run_plugin(req)
+    "dan_any.plugin.curation" => @curation.run_plugin(req)
+    "dan_any.plugin.detaolu" => @detaolu.run_plugin(req)
+    "dan_any.plugin.federation-dedupe" => @federation_dedupe.run_plugin(req)
+    "dan_any.plugin.weight-formula" => @weight_formula.run_plugin(req)
+    _ => @v3.PluginResponse::PluginResponse(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      b"", b"", "unknown plugin: \{req.plugin_id}",
+    )
+  }
+}
+
+///| 从 ParserError 构造 Usage 错误
+pub fn usage_error(e : @clap.ParserError) -> CliError {
+  CliError::Usage(@clap.ParserError::to_string(e))
+}
+
 ///| 运行命令（返回退出码）
-fn run(args : Array[String]) -> Int32 raise CliError {
+pub fn run(args : Array[String]) -> Int32 raise CliError {
   let p = parser()
   let value = @clap.SimpleValue::new(p.prog)
   let help = try p.parse(value, args[1:]) catch {
-    e => raise CliError::Usage(@clap.ParserError::to_string(e))
+    e => raise usage_error(e)
   }
   match help {
     Some(msg) => {
@@ -191,65 +455,52 @@ fn run(args : Array[String]) -> Int32 raise CliError {
   }
   let sub = match value.subcmd {
     Some(s) => s
-    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|merge；import/convert 支持 --seed <u64>")
+    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|merge|validate|summary|project|split|plugin")
   }
   let cmd = sub.name
-  let slow = match sub.get_flag("slow") {
-    Some(v) => v
-    None => false
+  let files = try sub.get_positional() catch {
+    e => raise usage_error(e)
   }
-  let opts : Map[String, String] = try opts_of(sub, slow) catch {
-    e => raise CliError::Usage(@clap.ParserError::to_string(e))
-  }
-  match sub.get_flag("progress") {
-    Some(true) => opts["progress"] = "1"
-    _ => ()
-  }
-  match sub.get_flag("dedupe") {
-    Some(true) => opts["dedupe"] = "1"
-    _ => ()
-  }
-  match sub.get_flag("frames") {
-    Some(true) => opts["frames"] = "1"
-    _ => ()
-  }
-  let file_values = try sub.get_positional() catch {
-    e => raise CliError::Usage(@clap.ParserError::to_string(e))
-  }
-  let path = if file_values.length() > 0 { file_values[0] } else { "" }
+  let path = if files.length() > 0 { files[0] } else { "" }
+  let hex = flag_of(sub, "hex")
+  let progress = flag_of(sub, "progress")
   match cmd {
     "detect" => {
-      let bytes = try @fs.read_file_to_bytes(path) catch {
-        _ => raise CliError::Format("无法读取文件: \{path}")
-      }
-      let result = if opts.get("progress") == Some("1") {
-        let sink = fn(processed : Int, total : Int) {
-          let snap = @progress.snapshot()
-          println("\r[detect] \{processed}/\{total} \{snap.component_id}")
+      let bytes = read_input(path)
+      let opts : Map[String, String] = Map([])
+      for key in ["platform", "adapter", "group", "codec"] {
+        match opt_of(sub, key) {
+          Some(v) => opts[key] = v
+          None => ()
         }
-        @progress.register_progress_sink("detect", sink)
-        let r = @core_parser.detect_all(bytes, make_registry(), options_of(opts, path))
-        @progress.unregister_progress_sink("detect")
-        println("")
-        r
+      }
+      if flag_of(sub, "slow") {
+        opts["slow"] = "true"
+      }
+      let result = if progress {
+        with_detect_progress(bytes, opts)
+      } else if split_list(opts.get("group")).length() > 0 {
+        @core_parser.detect_group(bytes, split_list(opts.get("group")), make_registry(), options_of(opts, path))
       } else {
         @core_parser.detect_all(bytes, make_registry(), options_of(opts, path))
       }
       println(detect_json(result))
-      EXIT_USAGE - 2 // 0
+      EXIT_USAGE - 2
     }
     "import" => {
-      let bytes = try @fs.read_file_to_bytes(path) catch {
-        _ => raise CliError::Format("无法读取文件: \{path}")
+      let bytes = read_input(path)
+      let opts : Map[String, String] = Map([])
+      for key in ["platform", "adapter", "codec", "attachment"] {
+        match opt_of(sub, key) {
+          Some(v) => opts[key] = v
+          None => ()
+        }
       }
-      let options = options_of(opts, path)
-      let seed = try seed_of(sub, bytes) catch {
-        e => raise CliError::Usage(@clap.ParserError::to_string(e))
-      }
+      let seed = seed_of(sub, bytes)
       let adapter_id = match opts.get("adapter") {
         Some(a) => a
         None => {
-          let detected = @api.detect(bytes, make_registry(), options)
+          let detected = @api.detect(bytes, make_registry(), options_of(opts, path))
           if detected.candidates.length() == 0 {
             raise CliError::Format("无法识别格式，请指定 --adapter")
           }
@@ -258,43 +509,42 @@ fn run(args : Array[String]) -> Int32 raise CliError {
       }
       let import_options : @api.ImportOptions = {
         ..@api.ImportOptions::new(adapter_id),
-        source_hint: options.source_hint,
-        codec_hint: options.codec_hint,
+        source_hint: options_of(opts, path).source_hint,
+        codec_hint: options_of(opts, path).codec_hint,
         total_bytes: bytes.length().to_int64(),
-        attachment: @import_session.ImportAttachmentPolicy::Original,
-        dedupe: opts.get("dedupe") == Some("1"),
+        attachment: attachment_from_name(opts.get("attachment")),
+        dedupe: flag_of(sub, "dedupe"),
         seed,
-        // CLI 已在 seed_of 中按 --seed 或文件哈希得到显式种子（含显式 0）。
         auto_seed: false,
       }
-      if opts.get("progress") == Some("1") {
-        install_import_progress()
-      }
+      if progress { install_import_progress() }
       let out = try @api.import_bytes(bytes, import_options, make_registry()) catch {
         e => {
-          if opts.get("progress") == Some("1") { uninstall_import_progress() }
-          raise CliError::Import(e.message())
+          if progress { uninstall_import_progress() }
+          raise CliError::Import(@api.CoreError::message(e))
         }
       }
-      if opts.get("progress") == Some("1") {
-        uninstall_import_progress()
+      if progress { uninstall_import_progress() }
+      write_output(opt_of(sub, "output"), out, hex)
+      EXIT_USAGE - 2
+    }
+    "export" => {
+      let bytes = read_input(path)
+      let adapter = opt_of(sub, "adapter")
+      let out = try @api.export_bytes(bytes, adapter, make_registry()) catch {
+        e => raise CliError::Import(@api.CoreError::message(e))
       }
-      write_output(opts.get("o"), out)
+      write_output(opt_of(sub, "output"), out, hex)
       EXIT_USAGE - 2
     }
     "convert" => {
-      let bytes = try @fs.read_file_to_bytes(path) catch {
-        _ => raise CliError::Format("无法读取文件: \{path}")
-      }
-      let output = match opts.get("to") {
+      let bytes = read_input(path)
+      let output = match opt_of(sub, "to") {
         Some(a) => a
-        None => match opts.get("transformer") {
-          Some(a) => a
-          None => raise CliError::Usage("convert 需要 --to ADAPTER 或 --transformer ID")
-        }
+        None => raise CliError::Usage("convert 需要 --to ADAPTER")
       }
-      let input_spec = opts.get("from")
-      let platform_hint = opts.get("platform")
+      let input_spec = opt_of(sub, "from")
+      let platform_hint = opt_of(sub, "platform")
       let selection : @converter.InputAdapterSelection = match input_spec {
         None => match platform_hint {
           Some(p) => @converter.InputAdapterSelection::PlatformAuto(p)
@@ -306,91 +556,169 @@ fn run(args : Array[String]) -> Int32 raise CliError {
           } else if spec.has_prefix("platform:") {
             @converter.InputAdapterSelection::PlatformAuto(spec[9:].to_owned())
           } else if spec.has_prefix("group:") {
-            let group = spec[6:].to_owned()
-            let ids = group.split(",").map(id => id.trim().to_owned()).collect()
-            @converter.InputAdapterSelection::GroupAuto(ids)
+            @converter.InputAdapterSelection::GroupAuto(split_list(Some(spec[6:].to_owned())))
           } else {
             @converter.InputAdapterSelection::Explicit(spec)
           }
       }
-      let options = options_of(opts, path)
-      let seed = try seed_of(sub, bytes) catch {
-        e => raise CliError::Usage(@clap.ParserError::to_string(e))
+      let opts : Map[String, String] = Map([])
+      for key in ["platform", "codec"] {
+        match opt_of(sub, key) {
+          Some(v) => opts[key] = v
+          None => ()
+        }
       }
+      let seed = seed_of(sub, bytes)
       let idp = @identity.DeterministicRecordIdProvider::new(seed)
-      let result : @converter.ConvertResult = try @converter.convert(
-        bytes,
-        selection,
-        output,
-        make_registry(),
-        idp,
-        options,
-      ) catch {
+      let result = try @converter.convert(bytes, selection, output, make_registry(), idp, options_of(opts, path)) catch {
         e => raise CliError::Format(@converter.ConvertError::message(e))
       }
-      write_output(opts.get("o"), result.bytes)
-      EXIT_USAGE - 2
-    }
-    "export" => {
-      let bytes = try @fs.read_file_to_bytes(path) catch {
-        _ => raise CliError::Format("无法读取文件: \{path}")
-      }
-      let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch {
-        _ => raise CliError::Format("输入不是合法 ImportBatch")
-      }
-      let adapter_id = opts.get("adapter")
-      let transformer : &@adapter_api.DanmakuTransformer = match adapter_id {
-        Some(id) if id != "auto" =>
-          try @converter.resolve_transformer(id, make_registry()) catch {
-            e => raise CliError::Usage(@converter.ConvertError::message(e))
-          }
-        _ =>
-          try @converter.infer_transformer(batch, make_registry()) catch {
-            e => raise CliError::Usage(@converter.ConvertError::message(e))
-          }
-      }
-      if opts.get("progress") == Some("1") {
-        let bar = ComputeProgressBar::new(batch.records.length())
-        @progress.begin_export(transformer.info().id, batch.records.length(), false)
-        @progress.begin_batch(batch.records.length())
-        bar.update(0)
-        let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
-          e => {
-            @progress.abort_run(e.to_string())
-            raise CliError::Import(e.to_string())
-          }
-        }
-        @progress.finish_batch()
-        @progress.finish_run()
-        bar.update(batch.records.length())
-        write_output(opts.get("o"), out)
-      } else {
-        let out = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
-          e => raise CliError::Import(e.to_string())
-        }
-        write_output(opts.get("o"), out)
-      }
+      write_output(opt_of(sub, "output"), result.bytes, hex)
       EXIT_USAGE - 2
     }
     "merge" => {
-      if file_values.length() < 2 {
-        raise CliError::Usage("merge 需要两个或更多 ImportBatch 文件")
+      if files.length() < 2 {
+        raise CliError::Usage("merge 需要两个或更多 DanmakuBundle 文件")
       }
       let all_bytes : Array[Bytes] = []
-      for p in file_values {
-        let bytes = try @fs.read_file_to_bytes(p) catch {
-          _ => raise CliError::Format("无法读取文件: \{p}")
-        }
-        all_bytes.push(bytes)
+      for p in files {
+        all_bytes.push(read_input(p))
       }
-      let merged = try @api.merge_batches(all_bytes, dedupe=opts.get("dedupe") == Some("1")) catch {
-        e =>
-          match e {
-            @api.CoreError::MergeError(msg) => raise CliError::Import(msg)
-            _ => raise CliError::Format(e.message())
+      let merged = try @api.merge_bundles(all_bytes, dedupe=flag_of(sub, "dedupe")) catch {
+        e => raise CliError::Import(@api.CoreError::message(e))
+      }
+      write_output(opt_of(sub, "output"), merged, hex)
+      EXIT_USAGE - 2
+    }
+    "validate" => {
+      let bytes = read_input(path)
+      let bundle = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {
+        _ => raise CliError::Format("输入不是合法 DanmakuBundle")
+      }
+      let issues : Array[@validation.ValidationIssue] = []
+      for r in bundle.records {
+        issues.append(@validation.validate_record(r))
+      }
+      let ok = issues.length() == 0
+      println(@json_ext.jobj([
+        ("ok", @json.Json::boolean(ok)),
+        ("errors", @json.Json::array(validation_issues_json(issues))),
+      ]).stringify())
+      if ok { EXIT_USAGE - 2 } else { EXIT_IMPORT }
+    }
+    "summary" => {
+      let bytes = read_input(path)
+      let stats = try @api.batch_summary(bytes, summary_include(opt_of(sub, "include"))) catch {
+        e => raise CliError::Format(@api.CoreError::message(e))
+      }
+      println(summary_json(stats))
+      EXIT_USAGE - 2
+    }
+    "project" => {
+      let bytes = read_input(path)
+      let out = try @api.project_batch(
+        bytes,
+        split_u32(opt_of(sub, "top")),
+        split_u32(opt_of(sub, "record")),
+        split_u32(opt_of(sub, "origin")),
+        split_u32(opt_of(sub, "link")),
+      ) catch {
+        e => raise CliError::Format(@api.CoreError::message(e))
+      }
+      write_output(opt_of(sub, "output"), out, hex)
+      EXIT_USAGE - 2
+    }
+    "split" => {
+      let bytes = read_input(path)
+      let n : Int32 = match opt_of(sub, "records-per-chunk") {
+        Some(v) => {
+          let parsed : Result[Int32, Error] = try Ok(@string.parse_int(v)) catch {
+            e => Err(e)
           }
+          match parsed {
+            Ok(x) => x
+            Err(_) => raise CliError::Usage("无效 --records-per-chunk: \{v}")
+          }
+        }
+        None => raise CliError::Usage("split 需要 --records-per-chunk N")
       }
-      write_output(opts.get("o"), merged)
+      let prefix = match opt_of(sub, "output") {
+        Some(v) => v
+        None => raise CliError::Usage("split 需要 -o 输出前缀或目录")
+      }
+      let chunks = match @api.split_batch(bytes, n, split_mode(opt_of(sub, "mode"))) {
+        Ok(c) => c
+        Err(e) => raise CliError::Format("分片失败: \{e}")
+      }
+      let paths = []
+      for i in 0..<chunks.length() {
+        let idx = if i < 10 { "00\{i}" } else if i < 100 { "0\{i}" } else { "\{i}" }
+        let name = "\{prefix}.\{idx}.binpb"
+        try @fs.write_bytes_to_file(name, chunks[i]) catch {
+          _ => raise CliError::Format("无法写文件: \{name}")
+        }
+        paths.push(@json.Json::string(name))
+      }
+      println(
+        @json_ext.jobj([
+          ("chunks", @json.Json::number(chunks.length().to_double())),
+          ("paths", @json.Json::array(paths)),
+        ]).stringify(),
+      )
+      EXIT_USAGE - 2
+    }
+    "plugin" => {
+      if flag_of(sub, "list") {
+        println(plugin_manifests_json())
+        return EXIT_USAGE - 2
+      }
+      let name = match opt_of(sub, "plugin") {
+        Some(v) => v
+        None => raise CliError::Usage("plugin 需要 --plugin ID 或 --list")
+      }
+      let full_id = match plugin_id_of(name) {
+        Some(v) => v
+        None => raise CliError::Usage("未知插件: \{name}（可用 --list 查看）")
+      }
+      let method_name = match opt_of(sub, "method") {
+        Some(v) => v
+        None => raise CliError::Usage("plugin 需要 --method NAME")
+      }
+      let payload = if files.length() > 0 { read_input(files[0]) } else { b"" }
+      let config = match opt_of(sub, "config") {
+        Some(p) => read_input(p)
+        None => b""
+      }
+      let req : @v3.PluginRequest = {
+        plugin_id: full_id,
+        method_: method_name,
+        payload,
+        config,
+        created_at_ms: 0UL,
+        env_entries: [],
+      }
+      let resp = run_plugin(req)
+      if resp.status != @v3.PluginStatus::PLUGIN_STATUS_OK {
+        raise CliError::Import("插件调用失败: \{resp.error}")
+      }
+      match opt_of(sub, "report") {
+        Some(rp) => write_output(Some(rp), resp.report, hex)
+        None => ()
+      }
+      if resp.output_bundle.length() > 0 {
+        match opt_of(sub, "output") {
+          Some(op) => write_output(Some(op), resp.output_bundle, hex)
+          None => match opt_of(sub, "report") {
+            None => write_output(None, resp.output_bundle, hex)
+            Some(_) => ()
+          }
+        }
+      } else {
+        match opt_of(sub, "report") {
+          Some(_) => ()
+          None => write_output(opt_of(sub, "output"), resp.report, hex)
+        }
+      }
       EXIT_USAGE - 2
     }
     _ => {
