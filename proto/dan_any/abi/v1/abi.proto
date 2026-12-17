@@ -1,101 +1,50 @@
 syntax = "proto3";
 
-// dan-any ABI v1：JS 与 WASM 绑定共用的请求/响应协议。
+// dan-any ABI：JS 与 WASM 绑定共用的请求/响应协议。
 // 宿主把 Request 编码为二进制交给绑定，绑定返回 Response 二进制；
-// 业务状态在 Response.status，传输层不抛异常（WASM 侧以标量状态码返回）。
+// 业务状态在 Response.status，传输层不抛异常。
 package dan_any.abi.v1;
 
 import "dan_any/parser/v1/parser.proto";
-import "dan_any/abi/v1/progress.proto";
+import "dan_any/v3/progress.proto";
 
-// 操作类型
-enum Op {
-  OP_UNSPECIFIED = 0;
-  OP_ECHO = 1;     // ImportBatch 解码 → 重编码（codec 往返，conformance 用）
-  OP_VALIDATE = 2; // 校验全部记录（问题写入 errors）
-  reserved 3, 4, 5; // 旧 OP_DEDUPE / OP_MERGE / OP_SIMILAR：已移至 detaolu 插件 method
-
-  reserved 6, 7, 9, 10; // 旧 OP_DETECT / OP_PARSE_IMPORT / OP_CONVERT / OP_EXPORT 已删除（未发布，无兼容负担）
-  OP_COMPONENT_CALL = 8; // 组件调用：component_id + component_payload → Response.component_result
-
-  reserved 11, 12, 13, 14, 15; // 旧 OP_STREAM_*：已并入 OP_IMPORT_*（输出模式 FRAMES）
-  OP_IMPORT_SET_STORE = 16; // 注册宿主字节存储（stream_store_component_id）；FRAMES/SQLite 有界路径
-  OP_PROGRESS_REGISTER = 17; // 注册进度监听（component_id + stream_store_component_id=监听名）
-  OP_ENV_SET = 18; // 设置宿主环境变量（可重复调用；同 key 覆盖）
-
-  // 进度与可让出的长调用（见 progress.proto）。
-  OP_JOB_STEP = 19;   // 推进可分片作业：job_handle + job_budget_units，返回 IN_PROGRESS 或最终结果
-  OP_JOB_ABORT = 20;  // 放弃作业：job_handle
-  OP_PROGRESS_QUERY = 21; // 读取当前进度快照（不执行计算）
-
-  // 统一导入会话（唯一导入路径）。OPEN → PUSH*（或 STEP*）→ FINISH → PULL* → CLOSE。
-  OP_IMPORT_OPEN = 22;   // 创建会话：import_config → import_handle
-  OP_IMPORT_PUSH = 23;   // 喂一块输入：import_handle + import_chunk
-  OP_IMPORT_STEP = 24;   // 推进已缓冲输入（增量适配器用；Whole 兜底时为空操作）
-  OP_IMPORT_FINISH = 25; // 结束输入并产出结果：import_handle
-  OP_IMPORT_PULL = 26;   // 拉取输出：import_handle + import_max_bytes → import_output
-  OP_IMPORT_CLOSE = 27;  // 释放会话
-  OP_MERGE_BATCHES = 28; // 合并多个 ImportBatch（core/batch_merge 唯一实现）
-  OP_BATCH_SUMMARY = 29; // 字节级 ImportBatch 摘要（不 Decode 成对象）
-  OP_BATCH_PROJECT = 30; // 字节级 ImportBatch 字段投影（按原始 wire 块拷贝）
-  OP_SPLIT_BATCH = 31;   // 字节级 ImportBatch 分片（recordsOnly / fullMetadata）
+// 业务状态码。
+enum AbiStatus {
+  ABI_STATUS_OK = 0;
+  ABI_STATUS_VALIDATION_ISSUES = 1;
+  ABI_STATUS_IN_PROGRESS = 2;
+  ABI_STATUS_REQUEST_DECODE_ERROR = 3;
+  ABI_STATUS_BUNDLE_DECODE_ERROR = 4;
+  ABI_STATUS_UNSUPPORTED_OP = 5;
+  ABI_STATUS_INTERNAL_ERROR = 6;
+  ABI_STATUS_CONVERT_ERROR = 7;
 }
 
-// 导入输出模式。
-enum ImportOutput {
-  IMPORT_OUTPUT_BATCH = 0;  // 完整 ImportBatch 字节
-  IMPORT_OUTPUT_FRAMES = 1; // 逐条 record 帧（播放器/流式消费）
+// 摘要扫描项。
+enum SummarySection {
+  SUMMARY_SECTION_UNSPECIFIED = 0;
+  SUMMARY_SECTION_POSITION = 1;
+  SUMMARY_SECTION_ADVANCED = 2;
+  SUMMARY_SECTION_AUTHORS = 3;
+}
+
+// 字节级分片模式。
+enum SplitMode {
+  SPLIT_MODE_RECORDS_ONLY = 0;
+  SPLIT_MODE_FULL_METADATA = 1;
 }
 
 // 原始输入附件策略。
 enum ImportAttachment {
-  IMPORT_ATTACHMENT_NONE = 0;       // 不附加（SDK 默认）
-  IMPORT_ATTACHMENT_ORIGINAL = 1;   // 附加原始（压缩）输入字节
-  IMPORT_ATTACHMENT_NORMALIZED = 2; // 附加解压后的归一化字节
+  IMPORT_ATTACHMENT_NONE = 0;
+  IMPORT_ATTACHMENT_ORIGINAL = 1;
+  IMPORT_ATTACHMENT_NORMALIZED = 2;
 }
 
-// 导入会话配置（OP_IMPORT_OPEN）。
-message ImportConfig {
-  string adapter_id = 1;
-  optional string source_filename = 2; // 文件名提示（参与 codec 判定）
-  optional uint32 codec = 3;           // dan_any.parser.v1.Codec 数值；未设置则嗅探
-  uint32 job_index = 4;                // 并行作业序号（确定性 ID 命名空间）
-  uint64 total_bytes = 5;              // 输入总字节数（0=未知）；进度分母
-  ImportOutput output = 6;             // 默认 BATCH
-  ImportAttachment attachment = 7;     // 默认 NONE
-  bool dedupe = 8;                     // 默认 false；true 时在 finish 后显式执行 import_dedupe
-  // 可选流式处理器（FRAMES 模式）：每次 PUSH/FINISH 解析出的新帧交给该插件处理。
-  string processor_plugin_id = 9;      // 空=不启用
-  string processor_method = 10;        // 空=默认 "run"
-  bytes processor_config = 11;         // 插件专有 Config proto 字节
-  // FRAMES 流式内核参数（BATCH 忽略）。
-  bool disable_stream_dedupe = 12;
-  bool disable_record_stream = 13;
-  uint32 chunk_size = 14;
-  repeated string seen_strict = 15;
-  repeated string seen_content = 16;
-  uint64 import_seed = 17; // record ID 生成种子；与 created_at_ms 无关，0=未指定
-}
-
-// 输入 adapter 选择（供宿主编排使用）。auto/platform/group 的识别由宿主完成。
-message InputSelection {
-  oneof kind {
-    bool auto = 1;                 // 全量检测取排序首位
-    string platform = 2;           // 平台内检测
-    string explicit_adapter_id = 3; // 直接指定（parse_for 仍校验格式）
-    GroupAdapterIds group = 4;     // 组内检测，保留组内顺序
-  }
-}
-
-message GroupAdapterIds {
-  repeated string adapter_ids = 1;
-}
-
-// 宿主注入的 adapter/transformer 描述。真正实现由宿主注册的组件回调承担；
-// 主包/converter 都不内置任何 adapter。
+// 宿主注入的 adapter/transformer 描述，真正实现由宿主注册的组件回调承担。
 message AdapterRegistration {
   string id = 1;
-  string component_id = 2;  // 导入组件回调键（未设置时回退到 id）
+  string component_id = 2;  // 导入组件回调键，未设置时回退到 id
   string version = 3;
   string platform = 4;
   string carrier = 5;
@@ -104,8 +53,8 @@ message AdapterRegistration {
   bool can_detect = 8;
   bool can_import = 9;
   bool can_export = 10;     // 作为 transformer 注册的凭据
-  string detect_component_id = 11; // detect 组件回调键（未设置时不注册 detect）
-  string export_component_id = 12; // export 组件回调键（未设置时不注册 transformer）
+  string detect_component_id = 11;
+  string export_component_id = 12;
 }
 
 message ConvertResult {
@@ -121,8 +70,7 @@ message EnvEntry {
   bytes value = 2;
 }
 
-// 字节级 ImportBatch 摘要（OP_BATCH_SUMMARY）。
-// 只做 wire 扫描，不解码成对象；min/max position 取自 records.data.time.position_ms。
+// 字节级 DanmakuBundle 摘要：只做 wire 扫描，不解码成对象。
 message BatchSummary {
   uint64 total_bytes = 1;
   uint32 records = 2;
@@ -137,88 +85,256 @@ message BatchSummary {
   optional uint32 min_position_ms = 11;
   optional uint32 max_position_ms = 12;
   uint32 records_without_position = 13;
-  // 以下三项只在 Request.batch_summary_include 请求时扫描，默认 0。
-  uint32 advanced_records = 14;    // content body = native（神弹幕/原生结构）
+  uint32 advanced_records = 14;    // content body = native
   uint32 records_with_author = 15; // 有 author.id 的记录数
   uint32 distinct_authors = 16;    // 不同 (domain,id) 作者数
 }
 
-// 字节级投影（OP_BATCH_PROJECT）。
-// 每个 mask 为空 = 该层全部保留（含未知字段）；非空只保留列出的字段号。
+// 字节级字段投影：每个 mask 为空 = 该层全部保留（含未知字段）。
 message BatchProjection {
-  repeated uint32 top_level_fields = 1; // ImportBatch 顶层字段号 1..9
+  repeated uint32 top_level_fields = 1; // DanmakuBundle 顶层字段号
   repeated uint32 record_fields = 2;    // DanmakuRecord 顶层字段号
   repeated uint32 origin_fields = 3;    // OriginRecord 顶层字段号
-  repeated uint32 link_fields = 4;      // OriginLink 顶层字段号（1=record_id, 2=origins）
+  repeated uint32 link_fields = 4;      // OriginLink 顶层字段号
 }
 
-// 字节级 ImportBatch 分片（OP_SPLIT_BATCH）。
+// 字节级 DanmakuBundle 分片配置。
 message SplitBatchConfig {
   uint32 records_per_chunk = 1; // 每片最多多少条 records；0 = 非法
-  uint32 mode = 2;              // 0=recordsOnly（默认），1=fullMetadata
+  SplitMode mode = 2;
 }
 
-// 请求
+message WholeImportConfig {
+  string adapter_id = 1;
+  optional string source_filename = 2; // 文件名提示，参与 codec 判定
+  optional dan_any.parser.v1.Codec codec = 3; // 未设置则嗅探
+  uint32 job_index = 4;                // 并行作业序号（确定性 ID 命名空间）
+  uint64 total_bytes = 5;              // 输入总字节数，0 = 未知
+  ImportAttachment attachment = 6;
+  bool dedupe = 7;
+  optional uint64 created_at_ms = 8;
+  uint64 import_seed = 9;              // record ID 生成种子，与 created_at_ms 无关，0 = 未指定
+}
+
+message StreamImportConfig {
+  string adapter_id = 1;
+  optional string source_filename = 2;
+  optional dan_any.parser.v1.Codec codec = 3;
+  uint32 job_index = 4;
+  uint64 total_bytes = 5;
+  string processor_plugin_id = 6;      // 空 = 不启用
+  string processor_method = 7;         // 空 = 默认 "run"
+  bytes processor_config = 8;
+  bool disable_stream_dedupe = 9;
+  bool disable_record_stream = 10;
+  uint32 chunk_size = 11;
+  repeated string seen_strict = 12;
+  repeated string seen_content = 13;
+  optional uint64 created_at_ms = 14;
+  uint64 import_seed = 15;
+}
+
+// 组件调用：结构化 envelope，取代手工二进制帧。
+message ComponentCallRequest {
+  string component_id = 1;
+  bytes payload = 2;
+  uint64 import_seed = 3;
+}
+
+// 作业种类，与 JobStartRequest.target 对应。
+enum JobKind {
+  JOB_KIND_UNSPECIFIED = 0;
+  JOB_KIND_COMPONENT_CALL = 1;
+  JOB_KIND_MERGE_BUNDLES = 2;
+  JOB_KIND_IMPORT_FINISH = 3;
+}
+
+// 可分片作业启动。target 决定作业类型，budget_units=0 表示一次跑完。
+message JobStartRequest {
+  oneof target {
+    ComponentCallRequest component_call = 1;
+    MergeBundlesRequest merge = 2;
+    ImportFinishRequest import_finish = 3;
+  }
+  uint32 budget_units = 10;
+}
+
+message JobStepRequest {
+  uint32 job_handle = 1;
+  uint32 budget_units = 2;
+}
+
+message JobAbortRequest {
+  uint32 job_handle = 1;
+}
+
+message EchoRequest {
+  bytes bundle = 1;
+}
+
+message ValidateRequest {
+  bytes bundle = 1;
+}
+
+message MergeBundlesRequest {
+  repeated bytes bundles = 1;
+  bool dedupe = 2;
+}
+
+message BatchSummaryRequest {
+  bytes bundle = 1;
+  repeated SummarySection include = 2;
+}
+
+message BatchProjectRequest {
+  bytes bundle = 1;
+  BatchProjection projection = 2;
+}
+
+message SplitBatchRequest {
+  bytes bundle = 1;
+  SplitBatchConfig config = 2;
+}
+
+message ImportOpenRequest {
+  WholeImportConfig config = 1;
+}
+
+message ImportPushRequest {
+  uint32 handle = 1;
+  bytes chunk = 2;
+}
+
+message ImportFinishRequest {
+  uint32 handle = 1;
+}
+
+message ImportPullRequest {
+  uint32 handle = 1;
+  uint32 max_bytes = 2;
+}
+
+message ImportCloseRequest {
+  uint32 handle = 1;
+}
+
+message StreamOpenRequest {
+  StreamImportConfig config = 1;
+}
+
+message StreamPushRequest {
+  uint32 handle = 1;
+  bytes chunk = 2;
+}
+
+message StreamFinishRequest {
+  uint32 handle = 1;
+}
+
+message StreamPullRequest {
+  uint32 handle = 1;
+  uint32 max_bytes = 2;
+}
+
+message StreamCloseRequest {
+  uint32 handle = 1;
+}
+
+message StreamSetStoreRequest {
+  string store_component_id = 1;
+}
+
+message EnvSetRequest {
+  repeated EnvEntry entries = 1;
+}
+
+message ProgressRegisterRequest {
+  string component_id = 1;
+  string listener_name = 2;
+}
+
+message ProgressQueryRequest {}
+
+// 请求：want_progress 控制响应是否携带 progress_state。
 message Request {
-  Op op = 1;
-  bytes batch = 2;                   // dan_any.v3.ImportBatch 编码
-  reserved 3, 4; // 旧 lifetime_ms / threshold（OP_MERGE / OP_SIMILAR 已移至 detaolu 插件）
-  optional uint64 created_at_ms = 5; // 过程元数据；UUIDv7 时间种子
-  // 组件调用 / 流式会话
-  bytes input_bytes = 6;             // 外部原始文件字节（压缩或未压缩）
-  dan_any.parser.v1.DetectOptions detect_options = 7;
-  optional string adapter_id = 8;    // 兼容字段（旧 OP_PARSE_IMPORT 已删除）
-  optional string component_id = 9;  // OP_COMPONENT_CALL：组件标识
-  bytes component_payload = 10;      // OP_COMPONENT_CALL：组件调用参数
-  // 兼容字段（旧 OP_CONVERT / OP_EXPORT 已删除）
-  InputSelection input_selection = 11;
-  optional string output_adapter_id = 12; // OP_CONVERT / OP_EXPORT：输出 transformer
-  repeated AdapterRegistration adapter_registrations = 13; // 宿主显式注入，非内置
-  reserved 14, 15, 16, 17; // 旧 StreamConfig / stream_handle / stream_chunk / stream_max_bytes
-  optional string stream_store_component_id = 18; // OP_IMPORT_SET_STORE / OP_PROGRESS_REGISTER：宿主组件 id
-  repeated EnvEntry env_entries = 19; // OP_ENV_SET：宿主环境变量
-  // 进度与让出（见 progress.proto）
-  uint32 job_budget_units = 20; // >0：OP_COMPONENT_CALL 可分片，每片最多推进这么多单位；0=一次跑完
-  uint32 job_handle = 21;       // OP_JOB_STEP / OP_JOB_ABORT 的作业句柄
-  bool want_progress = 22;      // 请求在响应里带 progress_state（客户端总是设置；裸 ABI 默认不带）
-  // 统一导入会话（OP_IMPORT_*）
-  ImportConfig import_config = 23;
-  uint32 import_handle = 24;
-  bytes import_chunk = 25;
-  uint32 import_max_bytes = 26;
-  repeated bytes merge_batch_bytes = 27; // 每个元素是一条编码后的 ImportBatch
-  bool merge_dedupe = 28;                // true 时合并后执行 import_dedupe
-  BatchProjection projection = 29;       // OP_BATCH_PROJECT：字段投影
-  // OP_BATCH_SUMMARY：可选扫描项（"advanced" / "authors"），空 = 只做基础计数。
-  repeated string batch_summary_include = 30;
-  SplitBatchConfig split_batch = 31;     // OP_SPLIT_BATCH：records 分片配置
+  bool want_progress = 1;
+  oneof payload {
+    EchoRequest echo = 2;
+    ValidateRequest validate = 3;
+    MergeBundlesRequest merge_bundles = 4;
+    BatchSummaryRequest batch_summary = 5;
+    BatchProjectRequest batch_project = 6;
+    SplitBatchRequest split_batch = 7;
+    ComponentCallRequest component_call = 8;
+    ImportOpenRequest import_open = 9;
+    ImportPushRequest import_push = 10;
+    ImportFinishRequest import_finish = 11;
+    ImportPullRequest import_pull = 12;
+    ImportCloseRequest import_close = 13;
+    StreamOpenRequest stream_open = 14;
+    StreamPushRequest stream_push = 15;
+    StreamFinishRequest stream_finish = 16;
+    StreamPullRequest stream_pull = 17;
+    StreamCloseRequest stream_close = 18;
+    StreamSetStoreRequest stream_set_store = 19;
+    JobStartRequest job_start = 20;
+    JobStepRequest job_step = 21;
+    JobAbortRequest job_abort = 22;
+    EnvSetRequest env_set = 23;
+    ProgressRegisterRequest progress_register = 24;
+    ProgressQueryRequest progress_query = 25;
+  }
 }
 
-// 响应
-// status：0 = OK；1 = VALIDATION_ISSUES；2 = IN_PROGRESS（分片未完成，见 job_handle）；
-//         -1 = REQUEST_DECODE_ERROR；-2 = BATCH_DECODE_ERROR；-3 = UNSUPPORTED_OP；
-//         -4 = INTERNAL_ERROR；-5 = CONVERT_ERROR
+message BytesPayload {
+  bytes data = 1;
+}
+
+message ValidatePayload {
+  repeated string errors = 1;
+}
+
+message SplitBatchPayload {
+  repeated bytes chunks = 1;
+}
+
+message SessionOpenPayload {
+  uint32 handle = 1;
+}
+
+message SessionPushPayload {
+  uint64 progress_read = 1;
+  uint64 progress_total = 2;
+}
+
+message SessionFinishPayload {
+  uint32 record_count = 1;
+  bool done = 2;
+  uint32 output_length = 3;
+}
+
+message SessionPullPayload {
+  bytes output = 1;
+}
+
+message JobProgressPayload {
+  uint32 job_handle = 1;
+}
+
+// 响应：payload 与 Request.payload 对应。
 message Response {
-  int32 status = 1;
-  optional bytes batch = 2;   // 结果 ImportBatch（ECHO/DEDUPE/MERGE/SIMILAR/PARSE_IMPORT）
-  repeated string errors = 3; // OP_VALIDATE 的问题（"record_id: CODE@path: message"）
-  optional string error = 4;  // 传输/解码/内部错误说明
-  optional bytes detect = 5;  // 兼容字段（旧 OP_DETECT 已删除）
-  optional bytes component_result = 6; // OP_COMPONENT_CALL：组件返回字节
-  optional ConvertResult convert_result = 7; // 兼容字段（旧 OP_CONVERT 已删除）
-  optional bytes exported_bytes = 8; // 语义 dan_any_import 的 record 帧流
-  reserved 9, 10; // 旧 stream_handle / stream_record_count
-  optional uint64 progress_read = 11;   // 进度：已读输入字节
-  optional uint64 progress_total = 12;  // 进度：输入总字节（0=未知）
-  // 进度与让出（见 progress.proto）
-  optional uint32 job_handle = 13;      // 分片作业句柄（status = IN_PROGRESS 时有效）
-  ProgressState progress_state = 14;    // 当前进度快照；每条响应都带
-  // 统一导入会话（OP_IMPORT_*）
-  optional bytes import_output = 15;          // OP_IMPORT_PULL：输出片段（Batch 字节或 record 帧）
-  optional uint32 import_handle = 16;         // OP_IMPORT_OPEN：新会话句柄
-  optional uint32 import_record_count = 17;   // OP_IMPORT_FINISH：记录数
-  optional bool import_done = 18;             // OP_IMPORT_FINISH/STEP：是否已完成
-  optional uint32 import_output_length = 19;  // 结果总字节数（便于宿主预分配）
-  BatchSummary batch_summary = 20;            // OP_BATCH_SUMMARY
-  repeated bytes split_chunks = 21;           // OP_SPLIT_BATCH：每片编码后的 ImportBatch
+  AbiStatus status = 1;
+  optional string error = 2;
+  optional dan_any.v3.ProgressState progress_state = 3;
+  oneof payload {
+    BytesPayload bytes = 4;
+    ValidatePayload validate = 5;
+    BatchSummary batch_summary = 6;
+    SplitBatchPayload split_batch = 7;
+    SessionOpenPayload session_open = 8;
+    SessionPushPayload session_push = 9;
+    SessionFinishPayload session_finish = 10;
+    SessionPullPayload session_pull = 11;
+    JobProgressPayload job_progress = 12;
+  }
 }

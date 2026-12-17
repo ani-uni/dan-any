@@ -30,7 +30,7 @@ syntax = "proto3";
 //
 // == 使用注意 ==
 // - 解码端遇到未知字段会丢弃（proto3 常规行为），B 站服务端持续加字段——v3 保真要求
-//   把原始响应字节整块内嵌 ImportBatch.attachments 兜底，decode 仅作语义投影。
+//   把原始响应字节整块内嵌 DanmakuBundle.attachments 兜底，decode 仅作语义投影。
 // - BAS（mode 9）/代码弹幕（mode 8）不在 seg 分包里：先取 DmWebViewReply.special_dms
 //   的专包 URL，专包本体仍按 DmSegMobileReply 解析；mode 7 高级弹幕 content 是
 //   14 元 JSON 数组（见 DanmakuElem.content 注释）；BAS 脚本语言官方仓库 Bilibili/bas。

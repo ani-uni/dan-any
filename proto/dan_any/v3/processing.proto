@@ -2,17 +2,17 @@ syntax = "proto3";
 
 package dan_any.v3;
 
-// 关系类型（计划 §6.5；2026-11-28 定案增加 INTERACTIVE）。
+// 关系类型。关系是标注而非语义，不参与 Semantic Digest。
 enum RelationKind {
   RELATION_UNSPECIFIED = 0;
   RELATION_DUPLICATE = 1;   // 精确语义重复候选（Content Digest 相同）
   RELATION_SIMILAR = 2;     // 模糊相似（时间/文本/作者/样式）
   RELATION_REPOST = 3;      // 转载
   RELATION_DERIVED = 4;     // 衍生（一条由另一条加工产生）
-  RELATION_INTERACTIVE = 5; // 交互弹幕指向目标（回复、命令弹幕点击等）
+  RELATION_INTERACTIVE = 5; // 交互弹幕指向目标（回复、命令弹幕点击等），与 danmaku.Tag.TAG_INTERACTIVE 配套
 }
 
-// 弹幕间关系。关系是标注，不物理删除记录（计划 §3.5）。
+// 弹幕间关系。关系是标注，不物理删除记录。
 message DanmakuRelation {
   string source_id = 1;
   string target_id = 2;
@@ -23,10 +23,9 @@ message DanmakuRelation {
   optional uint64 created_at_ms = 7;     // 过程元数据
 }
 
-// 权重信号（2026-11-28 定案 D2）。
-// 语义体不动；信号叠加共存；有效值按算法类别优先级 + computed_at 最新决议。
+// 权重信号。语义体不动；信号叠加共存；有效值按算法类别优先级 + computed_at 最新决议。
 // 初始值由来源平台转换算法提供（原始信号在平台扩展载荷）；
-// 后期可被用户反馈、ML 重算等其它信号影响——每种信号都是一条同型记录。
+// 后期可被用户反馈、ML 重算等信号影响——每种信号都是一条同型记录。
 // 明确不参与 Semantic Digest。
 message WeightSignal {
   string target_record_id = 1;
@@ -36,28 +35,27 @@ message WeightSignal {
   optional uint64 computed_at_ms = 5; // 过程元数据
 }
 
-// 合并组（P4，2026-12-01）：记录一次 merge 操作的参与者与统计。
-// 合并产物是派生记录（非导入），通过 DanmakuRelation(RELATION_DERIVED) 指向成员；
-// 本消息保存 v2 extra.danuni.merge 的兼容统计。不参与 Semantic Digest。
+// 合并组：记录一次多对一归并的参与者与统计；合并产物通过 RELATION_DERIVED 指向成员。
+// 不参与 Semantic Digest。
 message MergeGroup {
   string merged_record_id = 1;      // 合并产物记录 id
   repeated string member_ids = 2;   // 参与合并的原始记录（按合并输入顺序）
-  repeated string senders = 3;      // 去重后的发送者标识（"id@domain"，v2 merge.senders 语义）
-  uint32 member_count = 4;          // 成员数（v2 merge.count）
-  uint32 duration_ms = 5;           // 末成员 position - 首成员 position（v2 merge.duration）
-  string algorithm_id = 6;          // "dan_any.processing.merge"
+  repeated string senders = 3;      // 去重后的发送者标识（"id@domain"）
+  uint32 member_count = 4;          // 成员数
+  uint32 duration_ms = 5;           // 末成员 position - 首成员 position
+  string algorithm_id = 6;          // 如 "dan_any.processing.merge"
   string algorithm_version = 7;
 }
 
-// 过滤决策（P4）：单条记录的保留/丢弃与命中的规则。不物理删除记录。
+// 过滤决策：单条记录的保留/丢弃与命中的规则，不物理删除记录。
 message FilterDecision {
   string record_id = 1;
   bool kept = 2;
-  optional string rule_id = 3; // 导致丢弃的规则 id（kept=true 时缺省）
+  optional string rule_id = 3; // 导致该决策的规则 id（kept=true 时可缺省）
   optional string reason = 4;
 }
 
-// 过滤报告（P4）：一次过滤操作的完整决策与算法标识。
+// 过滤报告：一次过滤操作的完整决策与算法标识。
 message FilterReport {
   repeated FilterDecision decisions = 1;
   string algorithm_id = 2;
@@ -66,8 +64,8 @@ message FilterReport {
   uint32 dropped_count = 5;
 }
 
-// 导入期无重复约束报告：记录被严格键/内容键去除的数量与来源合并数量。
-// 不记 FieldLoss：这是无重复约束，不是有损转换。
+// 导入期去重约束报告：按严格键/内容键去除的数量与来源合并数量。
+// 去重不是有损转换，不记 FieldLoss。
 message ImportDedupeReport {
   uint32 input_count = 1;
   uint32 output_count = 2;
@@ -78,4 +76,3 @@ message ImportDedupeReport {
   string algorithm_id = 7;
   string algorithm_version = 8;
 }
-

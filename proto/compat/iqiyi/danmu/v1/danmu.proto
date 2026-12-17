@@ -28,7 +28,7 @@ syntax = "proto3";
 // - 线上原始载体是 brotli 压缩（`.br`）。**解压与格式判别不在适配器内**（由外部统一
 //   解析器负责）：iqiyi-pb 适配器接收**已解压**的 protobuf 字节，detect 依据首字段
 //   `1="A00000"` 这一 iqiyi 专有签名（同时把它与 bili 的 DmSegMobileReply 区分开）。
-// - 未在本契约内解码的原始字节靠 ImportBatch.attachments（整包）与记录级 ByteRange
+// - 未在本契约内解码的原始字节靠 DanmakuBundle.attachments（整包）与记录级 ByteRange
 //   兜底；decode 只做语义投影。
 //
 // == 字段语义锚点（官方外证据，见仓库外 iqiyi-research/iqiyi-api-research.md）==

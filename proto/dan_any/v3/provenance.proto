@@ -5,10 +5,11 @@ package dan_any.v3;
 import "dan_any/v3/common.proto";
 import "dan_any/v3/media.proto";
 
-// 不可变原始字节引用（SHA-256 内容寻址，计划 §5.5）。
+// 不可变原始字节引用（SHA-256 内容寻址）。用于记录级原始字节；
+// 文件级内嵌字节见 bundle.BlobAttachment，指向它的定位见 RecordLocator。
 message RawBlobRef {
   bytes sha256 = 1;               // 32 字节
-  optional uint64 size_bytes = 2; // 原始字节长度（可选）
+  optional uint64 size_bytes = 2; // 原始字节长度
 }
 
 // 原始记录定位：在 Raw Blob 内定位单条原始记录。
@@ -25,7 +26,7 @@ message ByteRange {
   uint64 length = 2;
 }
 
-// 保真等级（计划 §5.5）。字节保留与语义保真必须分开记录。
+// 保真等级。字节保留与语义保真分开记录。
 enum Fidelity {
   FIDELITY_UNSPECIFIED = 0;
   FIDELITY_EXACT_BYTE = 1;     // 原始字节完整保留，可恢复原文件/记录
@@ -34,28 +35,26 @@ enum Fidelity {
   FIDELITY_UNKNOWN = 4;        // 无法确认转换完整性
 }
 
-// 记录级保真摘要（2026-11-28 定案 D8：v2 DMAttr.Compatible 的 v3 形态）。
-// 挂在 OriginRecord 上：保真是"某次转换"的事实，多来源不歧义。
+// 记录级保真摘要，挂在 OriginRecord 上：保真是"某次转换"的事实，多来源不歧义。
 message FidelitySummary {
   Fidelity byte_fidelity = 1;
   Fidelity semantic_fidelity = 2;
   optional string note = 3;
 }
 
-// 来源记录：描述一次导入的事实。
-// id 确定性生成（P2 Origin ID 规范）；相同来源身份跨节点得到相同 id。
+// 来源记录：描述一次导入的事实。id 确定性生成，相同来源身份跨节点得到相同 id。
 message OriginRecord {
   string id = 1;
   string platform = 2;              // 来源平台
   string format = 3;                // 原始格式，如 "bilibili.xml"
   MediaIdentifier source_media = 4; // 来源媒体（可选）
-  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（domain=平台）// 平台原始弹幕 ID（可选）
+  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（可选，domain=平台）
   Identifier source_author = 6;     // 平台原始作者 ID（可选）
   string adapter_id = 7;
   string adapter_version = 8;
   FidelitySummary fidelity = 9;
-  optional uint64 imported_at_ms = 10; // 导入过程元数据，不参与 Semantic Digest
-  // 平台扩展载荷（计划 §3.11：原始位图/字段、v2 extra/attr/platform 原样存放）
+  optional uint64 imported_at_ms = 10; // 过程元数据，不参与 Semantic Digest
+  // 平台扩展载荷（原始位图/字段、平台 extra/attr 原样存放）。
   repeated ExtensionPayload extensions = 11;
 }
 
@@ -65,6 +64,8 @@ message OriginLink {
   repeated OriginAttachment origins = 2;
 }
 
+// 记录级来源附件：指向某来源内的某一原始记录。
+// raw 是记录级字节引用（RawBlobRef）；整文件字节见 bundle.BlobAttachment。
 message OriginAttachment {
   string origin_id = 1;
   RecordLocator locator = 2; // 在 Blob 内定位该原始记录（可选）
@@ -77,8 +78,7 @@ message FieldLoss {
   string reason = 2;
 }
 
-// 批量级保真报告（计划 §6.3：Adapter 导入必须包含保真信息）。
-// 有损转换无法静默标记为完全无损（计划 §11）。
+// 批量级保真报告。有损转换不能静默标记为完全无损。
 message PreservationReport {
   repeated FieldLoss field_losses = 1;
   optional string note = 2;

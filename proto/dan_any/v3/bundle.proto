@@ -10,61 +10,46 @@ import "dan_any/v3/processing.proto";
 // 交换容器头。
 message BundleHeader {
   uint32 format_version = 1;   // v3.0 = 1
-  optional string title = 2;   // 人读标题（不参与 Semantic Digest）
+  optional string title = 2;   // 人读标题，不参与 Semantic Digest
   repeated MediaRef media = 3; // 关联媒体
 }
 
-// 内嵌附件（2026-11-28 定案 D3）：content-addressed。
-// 交换导出时 data 全部内嵌（自包含，任何持有者可恢复原始字节）；
-// 节点内部流转可只带 sha256（data 留空，由 BlobStore 兜底）。
-// 读取方必须校验 sha256(data)——与"URI 是位置不是身份"同构。
-// 文件级 Blob 只存一份；记录级切片优先用 RecordLocator 指向文件 Blob。
+// 文件级内嵌 Blob，content-addressed。
+// 交换导出时 data 全部内嵌（自包含）；内部流转可只带 sha256（data 留空，由 BlobStore 兜底）。
+// 读取方必须校验 sha256(data)。记录级原始字节另见 provenance.RawBlobRef / OriginAttachment。
 message BlobAttachment {
   bytes sha256 = 1; // 32 字节
   bytes data = 2;   // 原始字节
 }
 
-// 弹幕集合交换容器（计划 §5.6）。
+// 弹幕集合的唯一交换容器：记录、来源、关联、附件、权重、处理标注与过程报告。
+// 关系与去重报告是标注而非语义，不参与 Semantic Digest；不物理删除记录。
 message DanmakuBundle {
-  BundleHeader header = 1;
-  repeated DanmakuRecord records = 2;
-  repeated OriginRecord origins = 3;
-  repeated OriginLink origin_links = 4;
-  repeated BlobAttachment attachments = 5;
-  repeated WeightSignal weight_signals = 6;
-  // 处理标注（P4，2026-12-01）：去重/相似/衍生/交互关系。
-  // 关系是标注而非语义，不参与 Semantic Digest；不物理删除记录。
-  repeated DanmakuRelation relations = 7;
-  repeated MergeGroup merge_groups = 8;
-}
-
-// Adapter 导入产物（计划 §6.3）：标准记录、来源、关联、Blob 引用与保真报告。
-// Adapter 不直接写数据库；持久化由调用方负责。
-message ImportBatch {
   repeated DanmakuRecord records = 1;
   repeated OriginRecord origins = 2;
   repeated OriginLink origin_links = 3;
   repeated BlobAttachment attachments = 4;
-  PreservationReport preservation = 5;
-  repeated WeightSignal weight_signals = 6; // v2 weight 等平台分数的落点（2026-11-28 P3 增加）
-  repeated DanmakuRelation relations = 7;   // P4：处理标注（Adapter 导入时为空）
-  repeated MergeGroup merge_groups = 8;     // P4：merge 操作记录（Adapter 导入时为空）
-  ImportDedupeReport dedupe_report = 9;     // 导入期无重复约束报告（parser 导入时写入）
+  repeated WeightSignal weight_signals = 5;
+  repeated DanmakuRelation relations = 6;
+  repeated MergeGroup merge_groups = 7;
+  optional BundleHeader header = 8;
+  optional PreservationReport preservation = 9;
+  optional ImportDedupeReport dedupe_report = 10;
 }
 
-// 跨批次去重键：宿主把 strict/content 键持久化为唯一索引（PG 等）。
+// 跨批次去重键：宿主把 strict/content 键持久化为唯一索引。
 message DedupeKeys {
   repeated string strict = 1;  // (adapter_id, platform, platform_id) 长度前缀拼接
   repeated string content = 2; // (adapter_id, digest_hex) 长度前缀拼接
 }
 
 message FilterByKeysInput {
-  ImportBatch batch = 1;
+  DanmakuBundle bundle = 1;
   DedupeKeys seen = 2;         // 已持久化的键
 }
 
 message FilterByKeysResult {
-  ImportBatch batch = 1;
+  DanmakuBundle bundle = 1;
   DedupeKeys new_keys = 2;
   ImportDedupeReport report = 3;
 }

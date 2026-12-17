@@ -1,22 +1,20 @@
 syntax = "proto3";
 
-// 统一插件 envelope（v3）：所有插件共用一个二进制入口。
-// config / report / batch 的内容由各插件自己的 proto 解释（按 plugin_id + method 约定），
-// core 与 ABI 只透传字节，不理解插件内部 schema。
+// 统一插件 envelope。core 与 ABI 只透传字节，不理解插件内部 schema；
+// payload / config / report 由各插件按 method 约定解释。
 package dan_any.v3;
 
 // 插件调用请求。
 message PluginRequest {
-  string plugin_id = 1;       // 如 "dan_any.plugin.analytics"
-  string method = 2;          // 如 "heatmap" / "curate" / "run"
-  bytes batch = 3;            // ImportBatch / CurationInput 等输入，按插件约定
-  bytes config = 4;           // 插件自己的 Config proto 编码，空 = 默认配置
-  uint64 created_at_ms = 5;   // 派生记录 ID 的时间种子（可选）
-  bool want_progress = 6;     // 请求按记录数上报进度（插件支持时）
-  // 宿主 env 快照：跨 JS 模块实例传递，插件入口在调用前写入本地 env store。
-  repeated PluginEnvEntry env_entries = 7;
+  string plugin_id = 1;
+  string method = 2;
+  bytes payload = 3;            // DanmakuBundle 或插件专有输入（如 CurationInput）
+  bytes config = 4;             // 插件专有 Config proto 字节，空 = 默认
+  uint64 created_at_ms = 5;     // 派生记录 ID 的时间种子
+  repeated PluginEnvEntry env_entries = 6; // 宿主 env 快照，跨 JS 模块实例传递
 }
 
+// 跨实例 env 传递项：插件入口在调用前写入本地 env store。
 message PluginEnvEntry {
   string key = 1;
   bytes value = 2;
@@ -24,20 +22,35 @@ message PluginEnvEntry {
 
 // 插件调用响应。
 message PluginResponse {
-  int32 status = 1;           // 0 = OK；负数 = 错误（见 PluginStatus）
-  bytes batch = 2;            // 结果 ImportBatch（无输出时为空）
-  bytes report = 3;           // 插件自己的 Report proto 编码
-  string error = 4;           // 错误说明
-  uint32 progress_processed = 5; // 已处理记录数（插件支持时）
-  uint32 progress_total = 6;    // 总记录数
+  PluginStatus status = 1;
+  bytes output_bundle = 2; // 插件变换记录时返回的 DanmakuBundle 编码
+  bytes report = 3;        // 插件专有 Report proto 编码
+  string error = 4;
 }
 
-// 插件状态码。与 ABI Response.status 独立（envelope 内部）。
-// 用正值编码（protoc-gen-mbt 的 enum→int 生成不支持负字面量）。
+// 插件状态码。与 ABI Response 状态独立。
+// 用非负值编码（protoc-gen-mbt 的 enum→int 生成不支持负字面量）。
 enum PluginStatus {
   PLUGIN_STATUS_OK = 0;
   PLUGIN_STATUS_UNKNOWN_PLUGIN = 1;
   PLUGIN_STATUS_UNKNOWN_METHOD = 2;
   PLUGIN_STATUS_BAD_INPUT = 3;
   PLUGIN_STATUS_INTERNAL = 4;
+}
+
+// 自描述方法签名。
+message PluginMethodSpec {
+  string name = 1;
+  string input_type = 2;   // 如 "dan_any.v3.DanmakuBundle" 或 "dan_any.v3.CurationInput"
+  string config_type = 3;  // 如 "dan_any.v3.HeatmapConfig"，无则空
+  string report_type = 4;  // 如 "dan_any.v3.HeatmapReport"，无则空
+  bool returns_bundle = 5;
+  bool resumable = 6;
+}
+
+// 插件自描述清单。
+message PluginManifest {
+  string plugin_id = 1;
+  string version = 2;
+  repeated PluginMethodSpec methods = 3;
 }

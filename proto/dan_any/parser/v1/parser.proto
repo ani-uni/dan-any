@@ -55,7 +55,7 @@ message DetectResult {
 }
 
 // 归一化后的输入：原始字节 + 解压后字节（若压缩）+ 识别/解析元数据。
-// 宿主负责把 original_bytes 放进 ImportBatch.attachments（EXACT_BYTE）。
+// 宿主负责把 original_bytes 放进 DanmakuBundle.attachments（EXACT_BYTE）。
 message ParsedInput {
   bytes original_bytes = 1;
   bytes normalized_bytes = 2;
