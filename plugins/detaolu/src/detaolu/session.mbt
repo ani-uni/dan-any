@@ -2,7 +2,7 @@
 
 ///|
 pub struct DetaoluRun {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   config : @v3.DetaoluConfig
   idp : &@identity.RecordIdProvider
   created_at_ms : UInt64?
@@ -26,7 +26,7 @@ pub struct DetaoluRun {
 
 ///|
 pub fn DetaoluRun::new(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.DetaoluConfig,
   idp : &@identity.RecordIdProvider,
   created_at_ms : UInt64?,
@@ -279,7 +279,7 @@ pub fn DetaoluRun::step(
     self.stage = 3
   }
   let algo_id = if self.config.non_strict { ALGO_ID_NON_STRICT } else { ALGO_ID }
-  let out_batch : @v3.ImportBatch = {
+  let out_batch : @v3.DanmakuBundle = {
     ..self.batch,
     records: self.out_records,
     merge_groups: self.merge_groups,
@@ -306,20 +306,31 @@ pub struct DetaoluPluginSession {
 }
 
 ///|
-fn session_response(batch : Bytes, report : Bytes) -> @v3.PluginResponse {
+fn session_response(bundle : Bytes, report : Bytes) -> @v3.PluginResponse {
   {
     ..Default::default(),
-    status: PLUGIN_STATUS_OK,
-    batch,
+    status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+    output_bundle: bundle,
     report,
   }
 }
 
 ///|
 pub fn DetaoluPluginSession::new(req : @v3.PluginRequest) -> DetaoluPluginSession raise {
-  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
+  if req.plugin_id != DETAOLU_PLUGIN_ID {
+    let resp = response_error(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+    let bytes = match encode_message(resp) {
+      Some(v) => v
+      None => empty_bytes()
+    }
+    return { step_fn: fn(_budget) { @adapter_api.ExportStep::Done(bytes) } }
+  }
+  let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(req.payload)) catch {
     _ => {
-      let resp = response_error(PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
+      let resp = response_error(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
       let bytes = match encode_message(resp) {
         Some(v) => v
         None => empty_bytes()
@@ -332,7 +343,7 @@ pub fn DetaoluPluginSession::new(req : @v3.PluginRequest) -> DetaoluPluginSessio
   } else {
     try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
       _ => {
-        let resp = response_error(PLUGIN_STATUS_BAD_INPUT, "config decode failed")
+        let resp = response_error(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         let bytes = match encode_message(resp) {
           Some(v) => v
           None => empty_bytes()
@@ -410,16 +421,16 @@ pub fn DetaoluPluginSession::step(
 
 ///|
 pub struct SimilarRun {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   created_at : UInt64?
   relations : Array[@v3.DanmakuRelation]
   n : Int
   mut cursor : Int
-  mut done : @v3.ImportBatch?
+  mut done : @v3.DanmakuBundle?
 }
 
 ///|
-pub fn SimilarRun::new(batch : @v3.ImportBatch, created_at : UInt64?) -> SimilarRun {
+pub fn SimilarRun::new(batch : @v3.DanmakuBundle, created_at : UInt64?) -> SimilarRun {
   {
     batch,
     created_at,
@@ -431,7 +442,7 @@ pub fn SimilarRun::new(batch : @v3.ImportBatch, created_at : UInt64?) -> Similar
 }
 
 ///|
-pub fn SimilarRun::step(self : SimilarRun, budget : Int) -> @v3.ImportBatch? {
+pub fn SimilarRun::step(self : SimilarRun, budget : Int) -> @v3.DanmakuBundle? {
   let limit = if budget <= 0 {
     self.n
   } else if self.cursor + budget > self.n {
@@ -483,7 +494,7 @@ pub fn SimilarRun::step(self : SimilarRun, budget : Int) -> @v3.ImportBatch? {
   if self.cursor < self.n {
     return None
   }
-  let out : @v3.ImportBatch = { ..self.batch, relations: self.relations }
+  let out : @v3.DanmakuBundle = { ..self.batch, relations: self.relations }
   self.done = Some(out)
   Some(out)
 }

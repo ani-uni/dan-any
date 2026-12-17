@@ -2,6 +2,8 @@
 // 按 DetaoluConfig 风格的规则计算 0..1 的 WeightSignal。
 
 
+const WEIGHT_FORMULA_PLUGIN_ID : String = "dan_any.plugin.weight-formula"
+
 ///| 从扩展载荷里读取 signal JSON 数值（只支持 JSON number，字符串数字不接）
 fn signal_number(exts : Array[@v3.ExtensionPayload], payload_type : String, key : String) -> Double? {
   for e in exts {
@@ -81,7 +83,7 @@ pub(all) struct WeightFormulaOutcome {
 
 ///| 对整批应用公式配置，产出 WeightSignal（不修改输入）
 pub fn apply_formulas(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.WeightFormulaConfig,
   computed_at_ms : UInt64?,
 ) -> WeightFormulaOutcome {
@@ -221,13 +223,8 @@ pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
   })
 }
 
-///| PluginStatus enum → Int（生成枚举的 to_enum().0 是 UInt32）。
-fn status_int(status : @v3.PluginStatus) -> Int {
-  status.to_enum().0.reinterpret_as_int()
-}
-
 ///| 构造错误响应（其余字段用默认值）。
-fn error_response(status : Int, message : String) -> @v3.PluginResponse {
+fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
 }
 
@@ -246,19 +243,39 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
   }
 }
 
-///| 统一插件入口：method="apply"，req.batch = ImportBatch，req.config = WeightFormulaConfig。
-///| 产出信号写回 batch.weight_signals（替换已有派生信号），报告写 resp.report。
+///| 插件能力声明。
+pub fn plugin_manifest() -> @v3.PluginManifest {
+  @v3.PluginManifest::PluginManifest(WEIGHT_FORMULA_PLUGIN_ID, "0.1.0", [
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "apply",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.WeightFormulaConfig",
+      "dan_any.v3.WeightFormulaReport",
+      true,
+      false,
+    ),
+  ])
+}
+
+///| 统一插件入口：method="apply"，req.payload = DanmakuBundle，req.config = WeightFormulaConfig。
+///| 产出信号写回 bundle.weight_signals（替换已有派生信号），报告写 resp.report。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  if req.plugin_id != WEIGHT_FORMULA_PLUGIN_ID {
+    return error_response(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+  }
   if req.method_ != "apply" {
     return error_response(
-      status_int(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD),
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       "unknown method: \{req.method_}",
     )
   }
-  let batch_res : Result[@v3.ImportBatch, Error] = decode_message(req.batch)
+  let batch_res : Result[@v3.DanmakuBundle, Error] = decode_message(req.payload)
   let batch = match batch_res {
     Ok(v) => v
-    Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "batch decode failed")
+    Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
   let config : @v3.WeightFormulaConfig = if req.config.length() == 0 {
     Default::default()
@@ -266,22 +283,22 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     let r : Result[@v3.WeightFormulaConfig, Error] = decode_message(req.config)
     match r {
       Ok(v) => v
-      Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+      Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
     }
   }
   let outcome = apply_formulas(batch, config, Some(req.created_at_ms))
   let batch_bytes = match encode_message({ ..batch, weight_signals: outcome.signals }) {
     Some(v) => v
-    None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "batch encode failed")
+    None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "batch encode failed")
   }
   let report_bytes = match encode_message(outcome.report) {
     Some(v) => v
-    None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+    None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
   }
   @v3.PluginResponse::{
     ..Default::default(),
-    status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
-    batch: batch_bytes,
+    status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+    output_bundle: batch_bytes,
     report: report_bytes,
   }
 }

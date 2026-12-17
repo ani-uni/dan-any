@@ -1,4 +1,6 @@
 
+const DETAOLU_PLUGIN_ID : String = "dan_any.plugin.detaolu"
+
 const ALGO_ID : String = "dan_any.plugin.detaolu"
 
 const ALGO_ID_NON_STRICT : String = "dan_any.plugin.detaolu.non_strict"
@@ -11,7 +13,7 @@ const BOT_ID : String = "detaolu[bot]"
 
 ///| 插件输出：过滤/去重后的批次视图 + 报告
 pub(all) struct DetaoluOutcome {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   report : @v3.DetaoluReport
 }
 
@@ -255,7 +257,7 @@ fn similarity_reason(
 
 ///| 过滤 + 去重主入口。输入不修改；返回展示视图与报告。
 pub fn detaolu(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.DetaoluConfig,
   idp : &@identity.RecordIdProvider,
   created_at_ms : UInt64?,
@@ -421,7 +423,7 @@ pub fn detaolu(
       similarity_reasons: reasons[ci],
     })
   }
-  let out_batch : @v3.ImportBatch = {
+  let out_batch : @v3.DanmakuBundle = {
     ..batch,
     records: out_records,
     merge_groups,
@@ -441,14 +443,6 @@ pub fn detaolu(
 }
 
 // ---- 统一插件入口（PluginRequest / PluginResponse envelope） ----
-
-const PLUGIN_STATUS_OK : Int = 0
-
-const PLUGIN_STATUS_UNKNOWN_METHOD : Int = 2
-
-const PLUGIN_STATUS_BAD_INPUT : Int = 3
-
-const PLUGIN_STATUS_INTERNAL : Int = 4
 
 const STRICT_ALGO_ID : String = "dan_any.plugin.detaolu.strict_deduplicate"
 
@@ -493,8 +487,8 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
 }
 
 ///| 构造错误响应。
-fn response_error(status : Int, error : String) -> @v3.PluginResponse {
-  @v3.PluginResponse::{ ..Default::default(), status, batch: empty_bytes(), report: empty_bytes(), error }
+fn response_error(status : @v3.PluginStatus, error : String) -> @v3.PluginResponse {
+  @v3.PluginResponse::{ ..Default::default(), status, error }
 }
 
 ///| 请求时间为 0 时视为未指定。
@@ -572,7 +566,7 @@ fn digest_hex(r : @v3.DanmakuRecord) -> String? {
 }
 
 ///| 严格去重：(platform, platform_id) 跨 format 同键保留首条，删除后到并归并来源。
-fn strict_deduplicate(batch : @v3.ImportBatch) -> (@v3.ImportBatch, @v3.DetaoluReport) {
+fn strict_deduplicate(batch : @v3.DanmakuBundle) -> (@v3.DanmakuBundle, @v3.DetaoluReport) {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
   let record_of : Map[String, @v3.DanmakuRecord] = Map([])
@@ -640,7 +634,7 @@ fn strict_deduplicate(batch : @v3.ImportBatch) -> (@v3.ImportBatch, @v3.DetaoluR
 }
 
 ///| digest 重复标注 + 同 origin_id 来源合并视图；记录不删除。
-fn dedupe_marks(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBatch {
+fn dedupe_marks(batch : @v3.DanmakuBundle, created_at : UInt64?) -> @v3.DanmakuBundle {
   let groups : Map[String, Array[String]] = Map([])
   let order : Array[String] = []
   for r in batch.records {
@@ -834,11 +828,11 @@ fn build_merge_slot(
 
 ///| v2 风格严格键合并：同键 + 时间窗内聚为派生记录。
 fn merge_plugin(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.DetaoluConfig,
   idp : &@identity.RecordIdProvider,
   created_at : UInt64?,
-) -> @v3.ImportBatch {
+) -> @v3.DanmakuBundle {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
   let sorted = batch.records.copy()
@@ -899,7 +893,7 @@ fn merge_plugin(
 }
 
 ///| 文本精确 + 时间衰减 + 作者加权，评分 ≥ 0.75 建立 RELATION_SIMILAR。
-fn similar_plugin(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBatch {
+fn similar_plugin(batch : @v3.DanmakuBundle, created_at : UInt64?) -> @v3.DanmakuBundle {
   let relations = batch.relations.copy()
   let n = batch.records.length()
   for i in 0..<n {
@@ -941,21 +935,73 @@ fn similar_plugin(batch : @v3.ImportBatch, created_at : UInt64?) -> @v3.ImportBa
   { ..batch, relations }
 }
 
+///| 插件能力声明。
+pub fn plugin_manifest() -> @v3.PluginManifest {
+  @v3.PluginManifest::PluginManifest(DETAOLU_PLUGIN_ID, "0.1.0", [
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "run",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DetaoluConfig",
+      "dan_any.v3.DetaoluReport",
+      true,
+      true,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "strict_deduplicate",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DetaoluConfig",
+      "dan_any.v3.DetaoluReport",
+      true,
+      false,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "dedupe",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DetaoluConfig",
+      "",
+      true,
+      false,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "merge",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DetaoluConfig",
+      "",
+      true,
+      false,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "similar",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DetaoluConfig",
+      "",
+      true,
+      true,
+    ),
+  ])
+}
+
 ///| 插件统一入口：解码 envelope → 按 method 分派 → 编码结果。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   @progress.set_current_name("\{req.plugin_id}:\{req.method_}")
-  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
-    _ => return response_error(PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
+  if req.plugin_id != DETAOLU_PLUGIN_ID {
+    return response_error(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+  }
+  let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(req.payload)) catch {
+    _ => return response_error(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
   let config = if req.config.length() == 0 {
     @v3.DetaoluConfig::default()
   } else {
     try @v3.DetaoluConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
-      _ => return response_error(PLUGIN_STATUS_BAD_INPUT, "config decode failed")
+      _ => return response_error(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
     }
   }
   let created_at = opt_created_at(req.created_at_ms)
-  let mut out_batch : @v3.ImportBatch = @v3.ImportBatch::default()
+  let mut out_batch : @v3.DanmakuBundle = @v3.DanmakuBundle::default()
   let mut report_bytes : Bytes = empty_bytes()
   match req.method_ {
     "run" => {
@@ -964,7 +1010,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       out_batch = outcome.batch
       report_bytes = match encode_message(outcome.report) {
         Some(v) => v
-        None => return response_error(PLUGIN_STATUS_INTERNAL, "report encode failed")
+        None => return response_error(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
     }
     "strict_deduplicate" => {
@@ -972,7 +1018,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       out_batch = result
       report_bytes = match encode_message(report) {
         Some(v) => v
-        None => return response_error(PLUGIN_STATUS_INTERNAL, "report encode failed")
+        None => return response_error(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
     }
     "dedupe" => {
@@ -988,18 +1034,16 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       out_batch = similar_plugin(batch, created_at)
       report_bytes = empty_bytes()
     }
-    _ => return response_error(PLUGIN_STATUS_UNKNOWN_METHOD, "unknown method: \{req.method_}")
+    _ => return response_error(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD, "unknown method: \{req.method_}")
   }
   let batch_bytes = match encode_message(out_batch) {
     Some(v) => v
-    None => return response_error(PLUGIN_STATUS_INTERNAL, "batch encode failed")
+    None => return response_error(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "batch encode failed")
   }
   @v3.PluginResponse::{
-    status: PLUGIN_STATUS_OK,
-    batch: batch_bytes,
+    status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+    output_bundle: batch_bytes,
     report: report_bytes,
     error: "",
-    progress_processed: 0,
-    progress_total: 0,
   }
 }

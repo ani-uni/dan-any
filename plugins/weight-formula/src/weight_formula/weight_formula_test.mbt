@@ -7,7 +7,7 @@ fn mk_ext(platform : String, key : String, value : Double) -> @v3.ExtensionPaylo
 }
 
 ///|
-fn batch_with(exts : Array[@v3.ExtensionPayload]) -> @v3.ImportBatch {
+fn batch_with(exts : Array[@v3.ExtensionPayload]) -> @v3.DanmakuBundle {
   let d : @v3.Danmaku = {
     time: Some({ position_ms: 1000U, duration_ms: None }),
     author: None, classification: None, appearance: None,
@@ -16,7 +16,7 @@ fn batch_with(exts : Array[@v3.ExtensionPayload]) -> @v3.ImportBatch {
   { records: [{ id: "r1", data: Some(d), content_digest: None }],
     origins: [{ id: "o1", platform: "bili", format: "bili.xml", source_media: None, source_danmaku: None, source_author: None, adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: exts }],
     origin_links: [{ record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] }],
-    attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
+    attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None }
 }
 
 ///|
@@ -78,12 +78,12 @@ test "default formula：从 raw payload 读 iqiyi scoreLevel" {
     platform: "iqiyi", payload_type: "iqiyi.raw", version: 1U,
     data: @utf8.encode("{\"scoreLevel\":3,\"likeCount\":0}"),
   }
-  let b : @v3.ImportBatch = {
+  let b : @v3.DanmakuBundle = {
     records: [{ id: "r1", data: Some(d), content_digest: None }],
     origins: [{ id: "o1", platform: "iqiyi", format: "iqiyi.xml", source_media: None, source_danmaku: None, source_author: None, adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [raw_ext] }],
     origin_links: [{ record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] }],
     attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None, header: None
   }
   let out = apply_formulas(b, default_config("iqiyi").unwrap(), None)
   assert_eq(out.signals.length(), 1)
@@ -97,4 +97,64 @@ test "danuni v2 weight 是 bili 风格 0..11，线性映射 8→约 0.727" {
   let out = apply_formulas(b, default_config("danuni").unwrap(), None)
   assert_eq(out.signals.length(), 1)
   assert_true(out.signals[0].value > 0.72 && out.signals[0].value < 0.73)
+}
+
+///|
+fn[T : @lib.Write] to_bytes(msg : T) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  ignore(try { msg.write(buf); Ok(()) } catch { e => Err(e) })
+  buf.to_bytes()
+}
+
+///|
+test "plugin_manifest：声明 apply 的精确类型与能力" {
+  let manifest = plugin_manifest()
+  assert_eq(manifest.plugin_id, "dan_any.plugin.weight-formula")
+  assert_eq(manifest.version, "0.1.0")
+  assert_eq(manifest.methods.length(), 1)
+  let spec = manifest.methods[0]
+  assert_eq(spec.name, "apply")
+  assert_eq(spec.input_type, "dan_any.v3.DanmakuBundle")
+  assert_eq(spec.config_type, "dan_any.v3.WeightFormulaConfig")
+  assert_eq(spec.report_type, "dan_any.v3.WeightFormulaReport")
+  assert_eq(spec.returns_bundle, true)
+  assert_eq(spec.resumable, false)
+}
+
+///|
+test "run_plugin：错误 plugin_id 返回 UNKNOWN_PLUGIN" {
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "wrong-plugin",
+    method_: "apply",
+    payload: batch_with([]) |> to_bytes,
+  }
+  assert_eq(run_plugin(req).status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN)
+}
+
+///|
+test "run_plugin / PluginResponse 往返：apply 产出 bundle 与 report" {
+  let b = batch_with([mk_ext("bili", "weight", 0.6)])
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.weight-formula",
+    method_: "apply",
+    payload: b |> to_bytes,
+    config: default_config("bili").unwrap() |> to_bytes,
+    created_at_ms: 100UL,
+  }
+  let resp = run_plugin(req)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp.output_bundle))
+  assert_eq(out.weight_signals.length(), 1)
+  assert_eq(out.weight_signals[0].value, 0.06)
+  let report = @v3.WeightFormulaReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(report.signal_count, 1U)
+  let resp2 = @v3.PluginResponse::read(@lib.BytesReader::from_bytes(resp |> to_bytes))
+  assert_eq(resp2.status, resp.status)
+  assert_eq(resp2.output_bundle, resp.output_bundle)
+  assert_eq(resp2.report, resp.report)
+  let req2 = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(req |> to_bytes))
+  assert_eq(req2.payload, req.payload)
+  assert_eq(req2.created_at_ms, req.created_at_ms)
 }

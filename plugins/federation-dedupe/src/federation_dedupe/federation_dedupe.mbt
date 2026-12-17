@@ -5,13 +5,7 @@ const ALGO_ID : String = "dan_any.plugin.federation-dedupe"
 
 const ALGO_VERSION : String = "1"
 
-const STATUS_OK : Int = 0
-
-const STATUS_UNKNOWN_METHOD : Int = 2
-
-const STATUS_BAD_INPUT : Int = 3
-
-const STATUS_INTERNAL : Int = 4
+const FEDERATION_PLUGIN_ID : String = "dan_any.plugin.federation-dedupe"
 
 ///| 长度前缀拼接，避免分隔符歧义。
 fn key_part(s : String) -> String {
@@ -117,9 +111,9 @@ fn merge_links(
 
 ///| 联邦去重主逻辑。
 fn dedupe(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.FederationDedupeConfig,
-) -> (@v3.ImportBatch, @v3.FederationDedupeReport) {
+) -> (@v3.DanmakuBundle, @v3.FederationDedupeReport) {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
   let ext_type = match config.instance_ext_type {
@@ -207,32 +201,40 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
   }
 }
 
+///| 插件能力声明。
+pub fn plugin_manifest() -> @v3.PluginManifest {
+  @v3.PluginManifest::PluginManifest(FEDERATION_PLUGIN_ID, "0.1.0", [
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "dedupe",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.FederationDedupeConfig",
+      "dan_any.v3.FederationDedupeReport",
+      true,
+      false,
+    ),
+  ])
+}
+
 ///| 插件入口：PluginRequest 二进制 → PluginResponse 二进制。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
-  if req.plugin_id != ALGO_ID {
+  if req.plugin_id != FEDERATION_PLUGIN_ID {
     return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_BAD_INPUT,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
       error: "unknown plugin_id: \{req.plugin_id}",
     }
   }
   if req.method_ != "dedupe" {
     return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_UNKNOWN_METHOD,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       error: "unknown method: \{req.method_}",
     }
   }
-  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)) catch {
+  let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(req.payload)) catch {
     _ => return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_BAD_INPUT,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
       error: "batch decode failed",
     }
   }
@@ -242,19 +244,15 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     try @v3.FederationDedupeConfig::read(@lib.BytesReader::from_bytes(req.config)) catch {
       _ => return @v3.PluginResponse::{
         ..Default::default(),
-        status: STATUS_BAD_INPUT,
-        batch: Bytes::make(0, b'\x00'),
-        report: Bytes::make(0, b'\x00'),
-        error: "config decode failed",
+        status: @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
+            error: "config decode failed",
       }
     }
   }
   if config.self_instance_id.is_empty() {
     return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_BAD_INPUT,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
       error: "self_instance_id 不可为空",
     }
   }
@@ -263,9 +261,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     Some(v) => v
     None => return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_INTERNAL,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_INTERNAL,
       error: "batch encode failed",
     }
   }
@@ -273,16 +269,13 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     Some(v) => v
     None => return @v3.PluginResponse::{
       ..Default::default(),
-      status: STATUS_INTERNAL,
-      batch: Bytes::make(0, b'\x00'),
-      report: Bytes::make(0, b'\x00'),
+      status: @v3.PluginStatus::PLUGIN_STATUS_INTERNAL,
       error: "report encode failed",
     }
   }
   @v3.PluginResponse::{
-    ..Default::default(),
-    status: STATUS_OK,
-    batch: batch_bytes,
+    status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+    output_bundle: batch_bytes,
     report: report_bytes,
     error: "",
   }

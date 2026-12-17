@@ -1,6 +1,6 @@
 # detaolu plugin
 
-弹幕过滤 + 相似去重插件。对单个 `ImportBatch` 产出过滤报告与合并视图，不修改输入。
+弹幕过滤 + 相似去重插件。对单个 `DanmakuBundle` 产出过滤报告与合并视图，不修改输入。
 
 API：`detaolu(batch, config, idp, created_at_ms) -> DetaoluOutcome`。返回的 `batch` 是展示视图（含代表记录、`MergeGroup`、`DanmakuRelation`），`report` 含逐条过滤决策与聚类统计。
 
@@ -35,7 +35,7 @@ API：`detaolu(batch, config, idp, created_at_ms) -> DetaoluOutcome`。返回的
 
 ## strict_deduplicate 的键口径
 
-`strict_deduplicate` 用 `(platform, platform_id)` 作键，跨 adapter/格式生效（同一平台弹幕通过 XML/PB/JSON 多接口取到时合并）。`core/processing/import_dedupe` 用 `(adapter_id,平台,platform_id)`，只在单格式/接口内约束，二者互不替代。两处都只在传入的单个 `ImportBatch` 内生效；跨批次去重由宿主持久化 `core/processing` 的 `extract_dedupe_keys` / `filter_by_keys` 返回的键完成。`cross_mode=false` 时不同 placement（滚动/顶/底）不参与相似聚类，样式语义不丢。
+`strict_deduplicate` 用 `(platform, platform_id)` 作键，跨 adapter/格式生效（同一平台弹幕通过 XML/PB/JSON 多接口取到时合并）。`core/processing/import_dedupe` 用 `(adapter_id,平台,platform_id)`，只在单格式/接口内约束，二者互不替代。两处都只在传入的单个 `DanmakuBundle` 内生效；跨批次去重由宿主持久化 `core/processing` 的 `extract_dedupe_keys` / `filter_by_keys` 返回的键完成。`cross_mode=false` 时不同 placement（滚动/顶/底）不参与相似聚类，样式语义不丢。
 
 ## 非严格模式（可选）
 

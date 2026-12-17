@@ -19,14 +19,14 @@ pub struct FieldStatsRun {
   min_count : UInt
   filtered_out_count : UInt
   records : Array[@v3.DanmakuRecord]
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   mut cursor : Int
   mut done : @v3.FieldStatsReport?
 }
 
 ///|
 pub fn FieldStatsRun::new(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.FieldStatsConfig,
 ) -> Result[FieldStatsRun, String] {
 

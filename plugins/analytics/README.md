@@ -1,6 +1,6 @@
 # analytics plugin
 
-时间轴热力图、每日弹幕热力与弹幕内容计数：纯函数、无网络/副作用，不修改 `ImportBatch`。
+时间轴热力图、每日弹幕热力与弹幕内容计数：纯函数、无网络/副作用，不修改 `DanmakuBundle`。
 
 API：
 

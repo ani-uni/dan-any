@@ -110,7 +110,7 @@ fn record_day(record : @v3.DanmakuRecord, zone : @time.Zone) -> Int64? {
 ///| 按本地日历日聚合 send_time；输出范围内每一天一条，含 count=0。
 ///| start_date/end_date 显式给定时闭区间；缺省端取有效记录的最小/最大日。
 pub fn compute_daily_heatmap(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.DailyHeatmapConfig,
 ) -> Result[@v3.DailyHeatmapReport, String] {
   let filter = filter_or_default(config.filter)

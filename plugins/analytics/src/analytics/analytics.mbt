@@ -1,5 +1,7 @@
 // analytics 插件：时间轴热力图与内容计数。
 
+const ANALYTICS_PLUGIN_ID : String = "dan_any.plugin.analytics"
+
 const HEATMAP_ALGO_ID : String = "dan_any.plugin.analytics.heatmap"
 
 const HEATMAP_ALGO_VERSION : String = "1"
@@ -127,7 +129,7 @@ fn resolve_granularity(
 
 ///| 时间轴热力图：按 granularity 分桶计数。
 pub fn compute_heatmap(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.HeatmapConfig,
 ) -> Result[@v3.HeatmapReport, String] {
   let max_buckets = match config.max_buckets {
@@ -241,7 +243,7 @@ pub fn find_peak(points : Array[@v3.HeatmapPoint]) -> @v3.HeatmapPoint? {
 
 ///| 字段分布统计：位置、颜色、字号、标签、作者、平台。
 pub fn compute_field_stats(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.FieldStatsConfig,
 ) -> Result[@v3.FieldStatsReport, String] {
   let top_n = match positive_or_default(config.top_n, DEFAULT_TOP_N, "INVALID_TOP_N") {
@@ -474,7 +476,7 @@ pub fn compute_field_stats(
 
 ///| 内容计数：只统计纯文本，按原串精确匹配。
 pub fn compute_content_stats(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.ContentStatsConfig,
 ) -> Result[@v3.ContentStatsReport, String] {
   let top_n = match positive_or_default(config.top_n, DEFAULT_TOP_N, "INVALID_TOP_N") {
@@ -580,13 +582,8 @@ pub fn compute_content_stats(
   })
 }
 
-///| PluginStatus enum → Int（生成枚举的 to_enum().0 是 UInt32）。
-fn status_int(status : @v3.PluginStatus) -> Int {
-  status.to_enum().0.reinterpret_as_int()
-}
-
 ///| 构造错误响应（其余字段用默认值）。
-fn error_response(status : Int, message : String) -> @v3.PluginResponse {
+fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
 }
 
@@ -605,19 +602,71 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
   }
 }
 
+///| 插件能力声明。
+pub fn plugin_manifest() -> @v3.PluginManifest {
+  @v3.PluginManifest::PluginManifest(ANALYTICS_PLUGIN_ID, "0.1.0", [
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "heatmap",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.HeatmapConfig",
+      "dan_any.v3.HeatmapReport",
+      false,
+      true,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "content_stats",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.ContentStatsConfig",
+      "dan_any.v3.ContentStatsReport",
+      false,
+      true,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "field_stats",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.FieldStatsConfig",
+      "dan_any.v3.FieldStatsReport",
+      false,
+      true,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "find_peak",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.HeatmapConfig",
+      "dan_any.v3.HeatmapPoint",
+      false,
+      true,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "daily_heatmap",
+      "dan_any.v3.DanmakuBundle",
+      "dan_any.v3.DailyHeatmapConfig",
+      "dan_any.v3.DailyHeatmapReport",
+      false,
+      true,
+    ),
+  ])
+}
+
 ///| 统一插件入口：按 req.method_ 分发到已有计算函数。
-///| find_peak 没有专用 envelope 字段：简化为从 batch 计算热力图，再取峰值；
-///| 空 batch / 无点返回空 report。
+///| find_peak 没有专用 envelope 字段：简化为从 bundle 计算热力图，再取峰值；
+///| 空 bundle / 无点返回空 report。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   @progress.set_current_name("\{req.plugin_id}:\{req.method_}")
+  if req.plugin_id != ANALYTICS_PLUGIN_ID {
+    return error_response(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+  }
   // env 随请求传递：JS 下插件子路径与主核心是独立 MoonBit 模块实例，各自持有 env store。
   for entry in req.env_entries {
     @env.set_env(entry.key, entry.value)
   }
-  let batch_res : Result[@v3.ImportBatch, Error] = decode_message(req.batch)
+  let batch_res : Result[@v3.DanmakuBundle, Error] = decode_message(req.payload)
   let batch = match batch_res {
     Ok(v) => v
-    Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "batch decode failed")
+    Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
   match req.method_ {
     "heatmap" => {
@@ -627,22 +676,22 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         let r : Result[@v3.HeatmapConfig, Error] = decode_message(req.config)
         match r {
           Ok(v) => v
-          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+          Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         }
       }
       // 复用批量实现的完整语义（配置校验、空输入早退、duration=max_position、桶数上限）；
       // streaming.mbt 的 HeatmapStream 供真正的逐条流式调用方使用。
       let report = match compute_heatmap(batch, config) {
         Ok(v) => v
-        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+        Err(e) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, e)
       }
       let bytes = match encode_message(report) {
         Some(v) => v
-        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+        None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
       @v3.PluginResponse::{
         ..Default::default(),
-        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        status: @v3.PluginStatus::PLUGIN_STATUS_OK,
         report: bytes,
       }
     }
@@ -653,22 +702,22 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         let r : Result[@v3.ContentStatsConfig, Error] = decode_message(req.config)
         match r {
           Ok(v) => v
-          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+          Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         }
       }
       // 复用批量实现的完整语义（top_n/min_count 校验、并列排序等）；
       // streaming.mbt 的 ContentStatsStream 供真正的逐条流式调用方使用。
       let report = match compute_content_stats(batch, config) {
         Ok(v) => v
-        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+        Err(e) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, e)
       }
       let bytes = match encode_message(report) {
         Some(v) => v
-        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+        None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
       @v3.PluginResponse::{
         ..Default::default(),
-        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        status: @v3.PluginStatus::PLUGIN_STATUS_OK,
         report: bytes,
       }
     }
@@ -679,20 +728,20 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         let r : Result[@v3.FieldStatsConfig, Error] = decode_message(req.config)
         match r {
           Ok(v) => v
-          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+          Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         }
       }
       let report = match compute_field_stats(batch, config) {
         Ok(v) => v
-        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+        Err(e) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, e)
       }
       let bytes = match encode_message(report) {
         Some(v) => v
-        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+        None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
       @v3.PluginResponse::{
         ..Default::default(),
-        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        status: @v3.PluginStatus::PLUGIN_STATUS_OK,
         report: bytes,
       }
     }
@@ -703,12 +752,12 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         let r : Result[@v3.HeatmapConfig, Error] = decode_message(req.config)
         match r {
           Ok(v) => v
-          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+          Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         }
       }
       let heatmap = match compute_heatmap(batch, config) {
         Ok(v) => v
-        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+        Err(e) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, e)
       }
       let peak = match find_peak(heatmap.points) {
         Some(p) => p
@@ -716,11 +765,11 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       }
       let bytes = match encode_message(peak) {
         Some(v) => v
-        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+        None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
       @v3.PluginResponse::{
         ..Default::default(),
-        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        status: @v3.PluginStatus::PLUGIN_STATUS_OK,
         report: bytes,
       }
     }
@@ -731,23 +780,23 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
         let r : Result[@v3.DailyHeatmapConfig, Error] = decode_message(req.config)
         match r {
           Ok(v) => v
-          Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "config decode failed")
+          Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
         }
       }
       let report = match compute_daily_heatmap(batch, config) {
         Ok(v) => v
-        Err(e) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), e)
+        Err(e) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, e)
       }
       let bytes = match encode_message(report) {
         Some(v) => v
-        None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+        None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
       }
       @v3.PluginResponse::{
         ..Default::default(),
-        status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+        status: @v3.PluginStatus::PLUGIN_STATUS_OK,
         report: bytes,
       }
     }
-    _ => error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD), "unknown method: \{req.method_}")
+    _ => error_response(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD, "unknown method: \{req.method_}")
   }
 }

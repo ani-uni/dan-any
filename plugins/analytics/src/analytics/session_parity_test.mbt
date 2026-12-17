@@ -1,5 +1,5 @@
 ///|
-fn parity_batch() -> @v3.ImportBatch {
+fn parity_batch() -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<40 {
     let text = "文本\{i % 7}"
@@ -22,7 +22,7 @@ fn parity_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None,
+    dedupe_report: None, header: None,
   }
 }
 
@@ -79,7 +79,7 @@ test "插件会话：heatmap/content_stats/field_stats/daily 与批量实现逐�
       ..Default::default(),
       plugin_id: "dan_any.plugin.analytics",
       method_: meth,
-      batch: batch_bytes,
+      payload: batch_bytes,
     }
     let baseline = run_plugin(req)
     for budget in [1, 7, 1000] {

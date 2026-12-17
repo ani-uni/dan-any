@@ -1,8 +1,8 @@
 // analytics 测试：热力图分桶（对齐 v2）+ 内容计数。
 
 ///|
-fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
+fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None }
 }
 
 ///|
@@ -41,7 +41,7 @@ fn record_text(id : String, text : String) -> @v3.DanmakuRecord {
 
 ///|
 fn heatmap_of(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.HeatmapConfig,
 ) -> @v3.HeatmapReport {
   match compute_heatmap(batch, config) {
@@ -52,7 +52,7 @@ fn heatmap_of(
 
 ///|
 fn heatmap_error(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.HeatmapConfig,
 ) -> String {
   match compute_heatmap(batch, config) {
@@ -63,7 +63,7 @@ fn heatmap_error(
 
 ///|
 fn stats_of(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.ContentStatsConfig,
 ) -> @v3.ContentStatsReport {
   match compute_content_stats(batch, config) {
@@ -74,7 +74,7 @@ fn stats_of(
 
 ///|
 fn stats_error(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.ContentStatsConfig,
 ) -> String {
   match compute_content_stats(batch, config) {
@@ -85,7 +85,7 @@ fn stats_error(
 
 ///|
 fn field_stats_of(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.FieldStatsConfig,
 ) -> @v3.FieldStatsReport {
   match compute_field_stats(batch, config) {
@@ -96,7 +96,7 @@ fn field_stats_of(
 
 ///|
 fn field_stats_error(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.FieldStatsConfig,
 ) -> String {
   match compute_field_stats(batch, config) {
@@ -678,7 +678,7 @@ test "field：平台分布按首个来源归属" {
     record_id: "c",
     origins: [{ origin_id: "o2", locator: None, raw: None }],
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records,
     origins: [o1, o2],
     origin_links: [link_a, link_b, link_c],
@@ -687,7 +687,7 @@ test "field：平台分布按首个来源归属" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None, header: None
   }
   let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
   assert_eq(report.platforms.length(), 2)
@@ -831,7 +831,7 @@ test "流式：过滤与批量一致" {
 }
 
 ///|
-fn daily_of(batch : @v3.ImportBatch, config : @v3.DailyHeatmapConfig) -> @v3.DailyHeatmapReport {
+fn daily_of(batch : @v3.DanmakuBundle, config : @v3.DailyHeatmapConfig) -> @v3.DailyHeatmapReport {
   match compute_daily_heatmap(batch, config) {
     Ok(report) => report
     Err(e) => abort("unexpected daily error: \{e}")
@@ -839,7 +839,7 @@ fn daily_of(batch : @v3.ImportBatch, config : @v3.DailyHeatmapConfig) -> @v3.Dai
 }
 
 ///|
-fn daily_error(batch : @v3.ImportBatch, config : @v3.DailyHeatmapConfig) -> String {
+fn daily_error(batch : @v3.DanmakuBundle, config : @v3.DailyHeatmapConfig) -> String {
   match compute_daily_heatmap(batch, config) {
     Ok(_) => abort("expected daily error")
     Err(e) => e
@@ -925,4 +925,79 @@ test "daily 流式与批量一致" {
   assert_eq(actual.days[0].count, expected.days[0].count)
   assert_eq(actual.days[1].count, expected.days[1].count)
   @env.clear_env()
+}
+
+///|
+fn[T : @lib.Write] to_bytes(msg : T) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  ignore(try { msg.write(buf); Ok(()) } catch { e => Err(e) })
+  buf.to_bytes()
+}
+
+///|
+test "plugin_manifest：声明五个方法的精确类型与能力" {
+  let manifest = plugin_manifest()
+  assert_eq(manifest.plugin_id, "dan_any.plugin.analytics")
+  assert_eq(manifest.version, "0.1.0")
+  assert_eq(manifest.methods.length(), 5)
+  let expected = [
+    ("heatmap", "dan_any.v3.HeatmapConfig", "dan_any.v3.HeatmapReport"),
+    ("content_stats", "dan_any.v3.ContentStatsConfig", "dan_any.v3.ContentStatsReport"),
+    ("field_stats", "dan_any.v3.FieldStatsConfig", "dan_any.v3.FieldStatsReport"),
+    ("find_peak", "dan_any.v3.HeatmapConfig", "dan_any.v3.HeatmapPoint"),
+    ("daily_heatmap", "dan_any.v3.DailyHeatmapConfig", "dan_any.v3.DailyHeatmapReport"),
+  ]
+  for i in 0..<expected.length() {
+    let spec = manifest.methods[i]
+    assert_eq(spec.name, expected[i].0)
+    assert_eq(spec.input_type, "dan_any.v3.DanmakuBundle")
+    assert_eq(spec.config_type, expected[i].1)
+    assert_eq(spec.report_type, expected[i].2)
+    assert_eq(spec.returns_bundle, false)
+    assert_eq(spec.resumable, true)
+  }
+}
+
+///|
+test "run_plugin / 会话：错误 plugin_id 返回 UNKNOWN_PLUGIN" {
+  let bundle = batch_of([record_at("a", 1000U)])
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "wrong-plugin",
+    method_: "heatmap",
+    payload: bundle |> to_bytes,
+  }
+  let resp = run_plugin(req)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN)
+  let session = AnalyticsPluginSession::new(req)
+  match session.step(1) {
+    @adapter_api.ExportStep::Done(bytes) => {
+      let sresp = @v3.PluginResponse::read(@lib.BytesReader::from_bytes(bytes))
+      assert_eq(sresp.status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN)
+    }
+    @adapter_api.ExportStep::Running(_, _) => abort("expected Done")
+  }
+}
+
+///|
+test "run_plugin / PluginResponse 往返：heatmap 产出 report 不产出 bundle" {
+  let bundle = batch_of([record_at("a", 1000U), record_at("b", 1500U)])
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.analytics",
+    method_: "heatmap",
+    payload: bundle |> to_bytes,
+  }
+  let resp = run_plugin(req)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  assert_eq(resp.output_bundle, Bytes::make(0, b'\x00'))
+  let report = @v3.HeatmapReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(report.input_count, 2U)
+  let resp2 = @v3.PluginResponse::read(@lib.BytesReader::from_bytes(resp |> to_bytes))
+  assert_eq(resp2.status, resp.status)
+  assert_eq(resp2.report, resp.report)
+  let req2 = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(req |> to_bytes))
+  assert_eq(req2.plugin_id, req.plugin_id)
+  assert_eq(req2.method_, req.method_)
+  assert_eq(req2.payload, req.payload)
 }

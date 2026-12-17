@@ -5,7 +5,7 @@
 
 ///|
 pub struct HeatmapRun {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   config : @v3.HeatmapConfig
   mut granularity : UInt
   max_buckets : UInt
@@ -25,7 +25,7 @@ pub struct HeatmapRun {
 
 ///|
 pub fn HeatmapRun::new(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.HeatmapConfig,
 ) -> Result[HeatmapRun, String] {
   let max_buckets = match config.max_buckets {
@@ -171,7 +171,7 @@ pub fn HeatmapRun::step(
 
 ///|
 pub struct ContentStatsRun {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   top_n : UInt
   min_count : UInt
   records : Array[@v3.DanmakuRecord]
@@ -188,7 +188,7 @@ pub struct ContentStatsRun {
 
 ///|
 pub fn ContentStatsRun::new(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.ContentStatsConfig,
 ) -> Result[ContentStatsRun, String] {
   let top_n = match positive_or_default(config.top_n, DEFAULT_TOP_N, "INVALID_TOP_N") {
@@ -342,13 +342,20 @@ fn plugin_response_bytes(resp : @v3.PluginResponse) -> Bytes {
 
 ///|
 fn error_plugin_bytes(status : @v3.PluginStatus, message : String) -> Bytes {
-  plugin_response_bytes(error_response(status_int(status), message))
+  plugin_response_bytes(error_response(status, message))
 }
 
 ///|
 pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSession raise {
-  let batch_res : Result[@v3.ImportBatch, Error] = try {
-    Ok(@v3.ImportBatch::read(@lib.BytesReader::from_bytes(req.batch)))
+  if req.plugin_id != ANALYTICS_PLUGIN_ID {
+    let bytes = error_plugin_bytes(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+    return { step_fn: fn(_budget) { @adapter_api.ExportStep::Done(bytes) } }
+  }
+  let batch_res : Result[@v3.DanmakuBundle, Error] = try {
+    Ok(@v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(req.payload)))
   } catch {
     e => Err(e)
   }
@@ -415,7 +422,7 @@ pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSe
                 }
                 {
                   ..Default::default(),
-                  status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+                  status: @v3.PluginStatus::PLUGIN_STATUS_OK,
                   report: (match encode_message(peak) {
                     Some(v) => v
                     None => Bytes::make(0, b'\x00')
@@ -424,7 +431,7 @@ pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSe
               } else {
                 {
                   ..Default::default(),
-                  status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+                  status: @v3.PluginStatus::PLUGIN_STATUS_OK,
                   report: (match encode_message(report) {
                     Some(v) => v
                     None => Bytes::make(0, b'\x00')
@@ -475,7 +482,7 @@ pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSe
             Ok(Some(report)) => {
               let resp : @v3.PluginResponse = {
                 ..Default::default(),
-                status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+                status: @v3.PluginStatus::PLUGIN_STATUS_OK,
                 report: (match encode_message(report) {
                   Some(v) => v
                   None => Bytes::make(0, b'\x00')
@@ -525,7 +532,7 @@ pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSe
             Ok(Some(report)) => {
               let resp : @v3.PluginResponse = {
                 ..Default::default(),
-                status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+                status: @v3.PluginStatus::PLUGIN_STATUS_OK,
                 report: (match encode_message(report) {
                   Some(v) => v
                   None => Bytes::make(0, b'\x00')
@@ -575,7 +582,7 @@ pub fn AnalyticsPluginSession::new(req : @v3.PluginRequest) -> AnalyticsPluginSe
             Ok(Some(report)) => {
               let resp : @v3.PluginResponse = {
                 ..Default::default(),
-                status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+                status: @v3.PluginStatus::PLUGIN_STATUS_OK,
                 report: (match encode_message(report) {
                   Some(v) => v
                   None => Bytes::make(0, b'\x00')

@@ -2,7 +2,7 @@
 
 权重公式插件：从 `OriginRecord.extensions` 的 `<platform>.signals` 读取原始信号，按配置的公式计算 0..1 的 `WeightSignal`，产出信号与报告，不修改输入。
 
-API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。返回的 `signals` 追加到 `ImportBatch.weight_signals` 后由后续聚合/过滤消费。
+API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。返回的 `signals` 追加到 `DanmakuBundle.weight_signals` 后由后续聚合/过滤消费。
 
 ## 字段表
 

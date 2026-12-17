@@ -1,6 +1,6 @@
 # curation plugin
 
-跨来源 ID 匹配与时间轴对齐建议插件：纯函数、无网络/副作用，只产出 `CurationReport`（哪些记录视为同一条、每条建议偏移多少），不修改 `ImportBatch`、不做批次合并、过滤或去重。后者属于另外的插件。
+跨来源 ID 匹配与时间轴对齐建议插件：纯函数、无网络/副作用，只产出 `CurationReport`（哪些记录视为同一条、每条建议偏移多少），不修改 `DanmakuBundle`、不做批次合并、过滤或去重。后者属于另外的插件。
 
 API：`curate(CurationInput) -> CurationReport`。
 

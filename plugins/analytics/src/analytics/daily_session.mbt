@@ -2,7 +2,7 @@
 
 ///|
 pub struct DailyRun {
-  batch : @v3.ImportBatch
+  batch : @v3.DanmakuBundle
   filter : @v3.StatsFilter
   explicit_start : Int64?
   explicit_end : Int64?
@@ -22,7 +22,7 @@ pub struct DailyRun {
 
 ///|
 pub fn DailyRun::new(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   config : @v3.DailyHeatmapConfig,
 ) -> Result[DailyRun, String] {
   let filter = filter_or_default(config.filter)

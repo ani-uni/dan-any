@@ -1,3 +1,5 @@
+const CURATION_PLUGIN_ID : String = "dan_any.plugin.curation"
+
 const CURATION_ALGO_ID : String = "dan_any.curation"
 
 const CURATION_ALGO_VERSION : String = "1"
@@ -198,13 +200,8 @@ pub fn curate(input : @v3.CurationInput) -> @v3.CurationReport {
   )
 }
 
-///| PluginStatus enum → Int（生成枚举的 to_enum().0 是 UInt32）。
-fn status_int(status : @v3.PluginStatus) -> Int {
-  status.to_enum().0.reinterpret_as_int()
-}
-
 ///| 构造错误响应（其余字段用默认值）。
-fn error_response(status : Int, message : String) -> @v3.PluginResponse {
+fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
 }
 
@@ -223,27 +220,47 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
   }
 }
 
-///| 统一插件入口：method="curate"，req.batch 是 CurationInput 的 proto 编码。
+///| 插件能力声明。
+pub fn plugin_manifest() -> @v3.PluginManifest {
+  @v3.PluginManifest::PluginManifest(CURATION_PLUGIN_ID, "0.1.0", [
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "curate",
+      "dan_any.v3.CurationInput",
+      "",
+      "dan_any.v3.CurationReport",
+      false,
+      false,
+    ),
+  ])
+}
+
+///| 统一插件入口：method="curate"，req.payload 是 CurationInput 的 proto 编码。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  if req.plugin_id != CURATION_PLUGIN_ID {
+    return error_response(
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+      "unknown plugin_id: \{req.plugin_id}",
+    )
+  }
   if req.method_ != "curate" {
     return error_response(
-      status_int(@v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD),
+      @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       "unknown method: \{req.method_}",
     )
   }
-  let input_res : Result[@v3.CurationInput, Error] = decode_message(req.batch)
+  let input_res : Result[@v3.CurationInput, Error] = decode_message(req.payload)
   let input = match input_res {
     Ok(v) => v
-    Err(_) => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT), "batch decode failed")
+    Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "input decode failed")
   }
   let report = curate(input)
   let bytes = match encode_message(report) {
     Some(v) => v
-    None => return error_response(status_int(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL), "report encode failed")
+    None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
   }
   @v3.PluginResponse::{
     ..Default::default(),
-    status: status_int(@v3.PluginStatus::PLUGIN_STATUS_OK),
+    status: @v3.PluginStatus::PLUGIN_STATUS_OK,
     report: bytes,
   }
 }

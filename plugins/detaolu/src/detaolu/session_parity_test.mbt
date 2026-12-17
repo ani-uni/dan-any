@@ -1,5 +1,5 @@
 ///|
-fn detaolu_parity_batch() -> @v3.ImportBatch {
+fn detaolu_parity_batch() -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<60 {
     let text = "重复文本\{i % 5}"
@@ -22,7 +22,7 @@ fn detaolu_parity_batch() -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None,
+    dedupe_report: None, header: None,
   }
 }
 
@@ -37,7 +37,7 @@ test "detaolu 会话：budget 1/7/1000 与批量 run 一致" {
     ..Default::default(),
     plugin_id: "dan_any.plugin.detaolu",
     method_: "run",
-    batch: batch_bytes,
+    payload: batch_bytes,
     created_at_ms: 1764400000000UL,
   }
   let baseline = run_plugin(req)
@@ -57,7 +57,7 @@ test "detaolu 会话：budget 1/7/1000 与批量 run 一致" {
     }
     let decoded = @v3.PluginResponse::read(@lib.BytesReader::from_bytes(out))
     assert_eq(decoded.status, baseline.status)
-    assert_eq(decoded.batch, baseline.batch)
+    assert_eq(decoded.output_bundle, baseline.output_bundle)
     assert_eq(decoded.report, baseline.report)
   }
 }
@@ -72,7 +72,7 @@ test "detaolu 会话：similar budget 1/7 与批量一致" {
     ..Default::default(),
     plugin_id: "dan_any.plugin.detaolu",
     method_: "similar",
-    batch: buf.to_bytes(),
+    payload: buf.to_bytes(),
     created_at_ms: 1764400000000UL,
   }
   let baseline = run_plugin(req)
@@ -91,6 +91,6 @@ test "detaolu 会话：similar budget 1/7 与批量一致" {
       }
     }
     let decoded = @v3.PluginResponse::read(@lib.BytesReader::from_bytes(out))
-    assert_eq(decoded.batch, baseline.batch)
+    assert_eq(decoded.output_bundle, baseline.output_bundle)
   }
 }
