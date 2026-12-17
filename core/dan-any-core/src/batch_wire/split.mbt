@@ -1,19 +1,27 @@
-// ImportBatch 字节级分片：recordsOnly（只复制 records）与 fullMetadata（按引用过滤）。
+// DanmakuBundle 字节级分片：recordsOnly（只复制 records）与 fullMetadata（按引用过滤）。
 // 全程 wire 层扫描与字节拷贝，不 Decode 成对象。
 
-///| 分片模式。
+///|
+/// 分片模式。
 pub(all) enum SplitMode {
   RecordsOnly
   FullMetadata
 }
 
-fn field_key(source : Bytes, range : (Int, Int)) -> Bytes {
+///|
+fn field_key(source : Bytes, range : (Int32, Int32)) -> Bytes {
   source[range.0:range.1].to_owned()
 }
 
-///| 读 [start,end) 内字段号 number 的所有 wire-type-2 值区间。
-fn all_bytes_fields(source : Bytes, start : Int, end : Int, number : Int) -> Array[(Int, Int)] {
-  let out : Array[(Int, Int)] = []
+///|
+/// 读 [start,end) 内字段号 number 的所有 wire-type-2 值区间。
+fn all_bytes_fields(
+  source : Bytes,
+  start : Int32,
+  end : Int32,
+  number : Int32,
+) -> Array[(Int32, Int32)] {
+  let out : Array[(Int32, Int32)] = []
   let mut i = start
   while i < end {
     match @wire.next_field(source, i, end) {
@@ -29,21 +37,23 @@ fn all_bytes_fields(source : Bytes, start : Int, end : Int, number : Int) -> Arr
   out
 }
 
-///| 从一条 DanmakuRecord 的字节区间取 id（字段 1）的相等 key。
-fn record_id_key(source : Bytes, start : Int, end : Int) -> Bytes? {
+///|
+/// 从一条 DanmakuRecord 的字节区间取 id（字段 1）的相等 key。
+fn record_id_key(source : Bytes, start : Int32, end : Int32) -> Bytes? {
   match first_bytes_field(source, start, end, 1) {
     Some(range) => Some(field_key(source, range))
     None => None
   }
 }
 
-///| message 的 [start,end) 内是否有一个字符串字段落在 ids 集合里。
+///|
+/// message 的 [start,end) 内是否有一个字符串字段落在 ids 集合里。
 fn message_matches(
   source : Bytes,
-  start : Int,
-  end : Int,
-  primary : Int,
-  secondary : Int,
+  start : Int32,
+  end : Int32,
+  primary : Int32,
+  secondary : Int32,
   ids : Map[Bytes, Bool],
 ) -> Bool {
   let mut i = start
@@ -64,11 +74,13 @@ fn message_matches(
 }
 
 ///| 从一条保留的 OriginLink 收集被引用的 origin_id 与 raw.sha256。
-///| 返回 true 表示存在无法映射到 sha256 的 locator-only 附件（此时附件应整体保留）。
+
+///|
+/// 返回 true 表示存在无法映射到 sha256 的 locator-only 附件（此时附件应整体保留）。
 fn collect_link_refs(
   source : Bytes,
-  start : Int,
-  end : Int,
+  start : Int32,
+  end : Int32,
   origin_ids : Map[Bytes, Bool],
   sha256s : Map[Bytes, Bool],
 ) -> Bool {
@@ -90,10 +102,11 @@ fn collect_link_refs(
   locator_only
 }
 
-///| 字节级分片：recordsPerChunk<=0 返回 Err；空输入返回空数组。
+///|
+/// 字节级分片：recordsPerChunk<=0 返回 Err；空输入返回空数组。
 pub fn split(
   bytes : Bytes,
-  records_per_chunk : Int,
+  records_per_chunk : Int32,
   mode : SplitMode,
 ) -> Result[Array[Bytes], String] {
   if records_per_chunk <= 0 {
@@ -104,10 +117,10 @@ pub fn split(
     SplitMode::FullMetadata => true
   }
   let chunks_ids : Array[Map[Bytes, Bool]] = []
-  let chunks_records : Array[Array[(Int, Int)]] = []
-  let record_chunk : Map[Bytes, Int] = Map([])
+  let chunks_records : Array[Array[(Int32, Int32)]] = []
+  let record_chunk : Map[Bytes, Int32] = Map([])
   let mut current_ids : Map[Bytes, Bool] = Map([])
-  let mut current_records : Array[(Int, Int)] = []
+  let mut current_records : Array[(Int32, Int32)] = []
   let meta : Array[@wire.WireField] = []
   let mut i = 0
   while i < bytes.length() {
@@ -213,50 +226,55 @@ pub fn split(
               None => ()
             }
           }
-        } else if m.number == 5 || m.number == 9 {
+        } else if m.number == 8 || m.number == 9 || m.number == 10 {
+          // header / preservation / dedupe_report：整段保留到每片。
           buf.write_bytesview(bytes[m.tag_start:m.field_end])
         } else if m.number == 3 {
+          // OriginLink：按 record_id 过滤。
           if message_matches(
-            bytes,
-            m.value_start,
-            m.value_end,
-            1,
-            1,
-            chunks_ids[ci],
-          ) {
+              bytes,
+              m.value_start,
+              m.value_end,
+              1,
+              1,
+              chunks_ids[ci],
+            ) {
+            buf.write_bytesview(bytes[m.tag_start:m.field_end])
+          }
+        } else if m.number == 5 {
+          // WeightSignal：按 target_record_id 过滤。
+          if message_matches(
+              bytes,
+              m.value_start,
+              m.value_end,
+              1,
+              1,
+              chunks_ids[ci],
+            ) {
             buf.write_bytesview(bytes[m.tag_start:m.field_end])
           }
         } else if m.number == 6 {
+          // DanmakuRelation：按 source_id / target_id 过滤。
           if message_matches(
-            bytes,
-            m.value_start,
-            m.value_end,
-            1,
-            1,
-            chunks_ids[ci],
-          ) {
+              bytes,
+              m.value_start,
+              m.value_end,
+              1,
+              2,
+              chunks_ids[ci],
+            ) {
             buf.write_bytesview(bytes[m.tag_start:m.field_end])
           }
         } else if m.number == 7 {
+          // MergeGroup：按 merged_record_id / member_ids 过滤。
           if message_matches(
-            bytes,
-            m.value_start,
-            m.value_end,
-            1,
-            2,
-            chunks_ids[ci],
-          ) {
-            buf.write_bytesview(bytes[m.tag_start:m.field_end])
-          }
-        } else if m.number == 8 {
-          if message_matches(
-            bytes,
-            m.value_start,
-            m.value_end,
-            1,
-            2,
-            chunks_ids[ci],
-          ) {
+              bytes,
+              m.value_start,
+              m.value_end,
+              1,
+              2,
+              chunks_ids[ci],
+            ) {
             buf.write_bytesview(bytes[m.tag_start:m.field_end])
           }
         }

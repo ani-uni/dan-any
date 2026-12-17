@@ -49,14 +49,14 @@ impl @adapter_api.DanmakuAdapter for FakeAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   ignore(self)
   ignore(bytes)
   // 用会话注入的 idp 生成一条记录，record ID 由 ImportOptions.seed 决定。
   let records : Array[@v3.DanmakuRecord] = [
     { id: idp.new_record_id(), data: None, content_digest: None },
   ]
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], header: None, dedupe_report: None }
 }
 
 ///|
@@ -85,7 +85,7 @@ impl @adapter_api.DanmakuTransformer for FakeTransformer with fn info(self) {
 ///|
 impl @adapter_api.DanmakuTransformer for FakeTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   ignore(batch)
   @utf8.encode("out:\{self.id}")
@@ -214,7 +214,7 @@ impl @adapter_api.DanmakuTransformer for IdEchoTransformer with fn info(self) {
 ///|
 impl @adapter_api.DanmakuTransformer for IdEchoTransformer with fn export_bytes(
   self,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
   ignore(self)
   let sb = StringBuilder()

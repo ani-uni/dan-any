@@ -6,39 +6,55 @@
 // DB 主体不进入 MoonBit 堆。四目标统一：内存与 DB 文件大小解耦。
 
 ///| 宿主字节存储接口（由绑定层注入）。
-///| read(offset, count) 返回恰好 count 字节；越界/短读由宿主处理。
+
+///|
+/// read(offset, count) 返回恰好 count 字节；越界/短读由宿主处理。
 pub struct HostByteStore {
   byte_length : () -> Int64
-  read_range : (Int64, Int) -> Bytes
+  read_range : (Int64, Int32) -> Bytes
 }
 
-pub fn HostByteStore::new(byte_length : () -> Int64, read_range : (Int64, Int) -> Bytes) -> Self {
-  { byte_length, read_range }
+///|
+pub fn HostByteStore::new(
+  byte_length : () -> Int64,
+  read_range : (Int64, Int32) -> Bytes,
+) -> Self {
+  { byte_length, read_range, }
 }
 
-///| 模块级宿主存储表（按会话 handle 区分；单实例内会话串行使用）。
-let host_byte_stores : Ref[Map[UInt, HostByteStore]] = Ref(Map([]))
+///|
+/// 模块级宿主存储表（按会话 handle 区分；单实例内会话串行使用）。
+let host_byte_stores : Ref[Map[UInt32, HostByteStore]] = Ref(Map([]))
 
-///| 注册宿主字节存储（由 ABI 层在 OPEN 后调用）。
-pub fn register_host_byte_store(handle : UInt, store : HostByteStore) -> Unit {
+///|
+/// 注册宿主字节存储（由 ABI 层在 OPEN 后调用）。
+pub fn register_host_byte_store(handle : UInt32, store : HostByteStore) -> Unit {
   host_byte_stores.val[handle] = store
 }
 
-///| 释放宿主字节存储（CLOSE）。
-pub fn unregister_host_byte_store(handle : UInt) -> Unit {
+///|
+/// 释放宿主字节存储（CLOSE）。
+pub fn unregister_host_byte_store(handle : UInt32) -> Unit {
   host_byte_stores.val.remove(handle)
 }
 
-///| 把宿主存储适配为 moonsqlitefile 的 RangeSource。
+///|
+/// 把宿主存储适配为 moonsqlitefile 的 RangeSource。
 pub struct HostRangeSource {
   store : HostByteStore
 }
 
+///|
 pub impl @sqlite.RangeSource for HostRangeSource with fn byte_length64(self) -> Int64 {
   (self.store.byte_length)()
 }
 
-pub impl @sqlite.RangeSource for HostRangeSource with fn read_range64(self, offset : Int64, count : Int) -> Bytes raise @sqlite.SourceError {
+///|
+pub impl @sqlite.RangeSource for HostRangeSource with fn read_range64(
+  self,
+  offset : Int64,
+  count : Int32,
+) -> Bytes raise @sqlite.SourceError {
   let data = (self.store.read_range)(offset, count)
   if data.length() != count {
     raise @sqlite.SourceError::ShortRead("host range short read")
@@ -46,21 +62,22 @@ pub impl @sqlite.RangeSource for HostRangeSource with fn read_range64(self, offs
   data
 }
 
-///| 从宿主存储打开 bounded SQLite DB 并逐行吐出。
+///|
+/// 从宿主存储打开 bounded SQLite DB 并逐行吐出。
 pub fn stream_sqlite_from_host(
   store : HostByteStore,
-  emit : (@v3.ImportBatch) -> Unit,
+  emit : (@v3.DanmakuBundle) -> Unit,
 ) -> Result[Unit, String] {
-  let source = HostRangeSource::{ store }
+  let source = HostRangeSource::{ store, }
   let limits : @sqlite.Limits = {
     max_rows: 5000000,
     max_payload_bytes: 1073741824,
     max_pages: 5000000,
     max_depth: 64,
   }
-  let cache : Result[@sqlite.CachedSource, String] = try {
-    Ok(@sqlite.CachedSource::new(source, block_size=4096, max_pages=64))
-  } catch {
+  let cache : Result[@sqlite.CachedSource, String] = Ok(
+    @sqlite.CachedSource::new(source, block_size=4096, max_pages=64),
+  ) catch {
     _ => Err("cache init failed")
   }
   let c = match cache {
@@ -69,7 +86,7 @@ pub fn stream_sqlite_from_host(
   }
   let len = (store.byte_length)()
   let slen = (store.byte_length)()
-  let db = try @sqlite.open_range_source(c, limits=limits) catch {
+  let db = @sqlite.open_range_source(c, limits~) catch {
     _ => return Err("open failed len=\{slen}")
   }
   let root = match @animeko_db.danmaku_root_page(db) {
@@ -89,15 +106,17 @@ pub fn stream_sqlite_from_host(
   }
 }
 
-///| 宿主存储组件请求编码：length 查询（op=0）。
+///|
+/// 宿主存储组件请求编码：length 查询（op=0）。
 pub fn encode_store_length_request() -> Bytes {
   let buf : Buffer = Buffer()
   buf.write_byte(0)
   buf.to_bytes()
 }
 
-///| 宿主存储组件请求编码：range 读（op=1 + u64_be(offset) + u32_be(len)）。
-pub fn encode_store_read_request(offset : Int64, count : Int) -> Bytes {
+///|
+/// 宿主存储组件请求编码：range 读（op=1 + u64_be(offset) + u32_be(len)）。
+pub fn encode_store_read_request(offset : Int64, count : Int32) -> Bytes {
   let buf : Buffer = Buffer()
   buf.write_byte(1)
   let x = offset.reinterpret_as_uint64()
@@ -107,17 +126,29 @@ pub fn encode_store_read_request(offset : Int64, count : Int) -> Bytes {
   }
   let n = count.reinterpret_as_uint()
   for i in 0..<4 {
-    buf.write_byte(((n >> ((3 - i) * 8)) & 0xFFU).reinterpret_as_int().to_byte())
+    buf.write_byte(
+      ((n >> ((3 - i) * 8)) & 0xFFU).reinterpret_as_int().to_byte(),
+    )
   }
   buf.to_bytes()
 }
 
-///| 取会话注册的宿主字节存储。
-pub fn host_byte_store(handle : UInt) -> HostByteStore? {
+///|
+/// 取会话注册的宿主字节存储。
+pub fn host_byte_store(handle : UInt32) -> HostByteStore? {
   host_byte_stores.val.get(handle)
 }
 
-///| 当前活跃会话 handle（ABI 会话串行；SET_STORE 时设置）。
-let current_stream_handle : Ref[UInt] = Ref(0U)
-pub fn set_current_stream_handle(h : UInt) -> Unit { current_stream_handle.val = h }
-pub fn current_handle() -> UInt { current_stream_handle.val }
+///|
+/// 当前活跃会话 handle（ABI 会话串行；SET_STORE 时设置）。
+let current_stream_handle : Ref[UInt32] = Ref(0U)
+
+///|
+pub fn set_current_stream_handle(h : UInt32) -> Unit {
+  current_stream_handle.val = h
+}
+
+///|
+pub fn current_handle() -> UInt32 {
+  current_stream_handle.val
+}

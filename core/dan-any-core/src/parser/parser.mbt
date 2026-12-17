@@ -6,23 +6,28 @@
 //   ③ 文件 + 指定解析器：parse_for(bytes, adapter_id, registry, idp) —— 解压后按指定 adapter 导入。
 //
 // 不改动任何 adapter：detect/import_bytes 签名不变；压缩元数据写进 ParsedInput/DetectResult，
-// 原始字节由调用方放进 ImportBatch.attachments（EXACT_BYTE）。
+// 原始字节由调用方放进 DanmakuBundle.attachments（EXACT_BYTE）。
 
 ///| 魔数/编码嗅探（按优先级：GZIP > ZLIB > BROTLI > DEFLATE > NONE）
-///| 注意：zlib(0x78) 与 deflate 无可靠魔数，deflate 靠"以上都不匹配 + 解压成功"确认。
+
+///|
+/// 注意：zlib(0x78) 与 deflate 无可靠魔数，deflate 靠"以上都不匹配 + 解压成功"确认。
 pub fn sniff_codec(bytes : Bytes) -> @parserproto.Codec {
   if bytes.length() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
     return @parserproto.CODEC_GZIP
   }
   // zlib: CMF=0x78（CM=8, CINFO=7），并满足 (CMF<<8|FLG) % 31 == 0
-  if bytes.length() >= 2 && bytes[0] == 0x78 && ((0x7800 | bytes[1].to_int()) % 31 == 0) {
+  if bytes.length() >= 2 &&
+    bytes[0] == 0x78 &&
+    (0x7800 | bytes[1].to_int()) % 31 == 0 {
     return @parserproto.CODEC_ZLIB
   }
   // brotli 无普适魔数；仅在 source hint（.br）或显式 codec_hint 下识别（见 decompress）。
   @parserproto.CODEC_NONE
 }
 
-///| 按 codec 解压。BROTLI 必须由调用方指定（无可靠魔数）。
+///|
+/// 按 codec 解压。BROTLI 必须由调用方指定（无可靠魔数）。
 pub fn decompress(
   bytes : Bytes,
   codec : @parserproto.Codec,
@@ -30,19 +35,19 @@ pub fn decompress(
   match codec {
     @parserproto.CODEC_NONE => Ok(bytes)
     @parserproto.CODEC_GZIP =>
-      try Ok(@gzip.gunzip(bytes)) catch {
+      Ok(@gzip.gunzip(bytes)) catch {
         _ => Err("gzip 解压失败")
       }
     @parserproto.CODEC_ZLIB =>
-      try Ok(@zlib.unzlib(bytes)) catch {
+      Ok(@zlib.unzlib(bytes)) catch {
         _ => Err("zlib 解压失败")
       }
     @parserproto.CODEC_DEFLATE =>
-      try Ok(@deflate.inflate(bytes)) catch {
+      Ok(@deflate.inflate(bytes)) catch {
         _ => Err("deflate 解压失败")
       }
     @parserproto.CODEC_BROTLI =>
-      try Ok(@brotli.unbrotli(bytes)) catch {
+      Ok(@brotli.unbrotli(bytes)) catch {
         _ => Err("brotli 解压失败")
       }
     @parserproto.CODEC_UNKNOWN => Err("未知 codec")
@@ -50,81 +55,101 @@ pub fn decompress(
   }
 }
 
-///| 从 source hint 推断 codec（文件名后缀 .gz/.z/.br/.zz 等）
-pub fn codec_from_hint(hint : @parserproto.SourceHint?) -> @parserproto.Codec {
-  let name = match hint {
-    Some(h) =>
-      match h.filename {
-        Some(f) => f
-        None => ""
-      }
-    None => ""
+///|
+/// 从文件名后缀推断 codec（.gz/.z/.br/.zz），无匹配返回 UNKNOWN。
+pub fn codec_from_filename(name : String?) -> @parserproto.Codec {
+  let filename = match name {
+    Some(f) => f
+    None => return @parserproto.CODEC_UNKNOWN
   }
-  if name.has_suffix(".br") {
+  if filename.has_suffix(".br") {
     @parserproto.CODEC_BROTLI
-  } else if name.has_suffix(".gz") {
+  } else if filename.has_suffix(".gz") {
     @parserproto.CODEC_GZIP
-  } else if name.has_suffix(".z") || name.has_suffix(".zz") {
+  } else if filename.has_suffix(".z") || filename.has_suffix(".zz") {
     @parserproto.CODEC_ZLIB
   } else {
     @parserproto.CODEC_UNKNOWN
   }
 }
 
-///| 决定最终 codec：显式 hint > source hint > 魔数（DEFLATE 不自动猜）
-pub fn resolve_codec(
+///|
+/// 从 source hint 推断 codec。
+pub fn codec_from_hint(hint : @parserproto.SourceHint?) -> @parserproto.Codec {
+  let name = match hint {
+    Some(h) => h.filename
+    None => None
+  }
+  codec_from_filename(name)
+}
+
+///| 共享 codec 嗅探：显式 codec hint > 文件名 hint > 魔数（DEFLATE 不自动猜）。
+
+///|
+/// Whole 导入与 FRAMES 流式共用，避免各自维护一份判定口径。
+pub fn resolve_codec_from_hint_and_bytes(
   bytes : Bytes,
   codec_hint : @parserproto.Codec?,
-  source_hint : @parserproto.SourceHint?,
+  filename : String?,
 ) -> @parserproto.Codec {
   match codec_hint {
-    Some(c) =>
-      if c != @parserproto.CODEC_UNKNOWN {
-        return c
-      }
+    Some(c) => if c != @parserproto.CODEC_UNKNOWN { return c }
     None => ()
   }
-  let h = codec_from_hint(source_hint)
+  let h = codec_from_filename(filename)
   if h != @parserproto.CODEC_UNKNOWN {
     return h
   }
   sniff_codec(bytes)
 }
 
-///| 候选排序：hint 匹配分降序，再置信度降序，同分按 adapter_id 字典序（确定性）。
-fn sort_candidates(
-  candidates : Array[@parserproto.FormatCandidate],
-  ranks : Map[String, Int],
-) -> Unit {
-  candidates.sort_by(
-    fn(a, b) {
-      let ra = ranks.get(a.adapter_id).unwrap_or(0)
-      let rb = ranks.get(b.adapter_id).unwrap_or(0)
-      if ra > rb {
-        return -1
-      }
-      if ra < rb {
-        return 1
-      }
-      if a.confidence > b.confidence {
-        return -1
-      }
-      if a.confidence < b.confidence {
-        return 1
-      }
-      if a.adapter_id < b.adapter_id {
-        return -1
-      }
-      if a.adapter_id > b.adapter_id {
-        return 1
-      }
-      0
-    },
-  )
+///|
+/// 决定最终 codec：显式 hint > source hint > 魔数（DEFLATE 不自动猜）
+pub fn resolve_codec(
+  bytes : Bytes,
+  codec_hint : @parserproto.Codec?,
+  source_hint : @parserproto.SourceHint?,
+) -> @parserproto.Codec {
+  let filename = match source_hint {
+    Some(h) => h.filename
+    None => None
+  }
+  resolve_codec_from_hint_and_bytes(bytes, codec_hint, filename)
 }
 
+///|
+/// 候选排序：hint 匹配分降序，再置信度降序，同分按 adapter_id 字典序（确定性）。
+fn sort_candidates(
+  candidates : Array[@parserproto.FormatCandidate],
+  ranks : Map[String, Int32],
+) -> Unit {
+  candidates.sort_by(fn(a, b) {
+    let ra = ranks.get(a.adapter_id).unwrap_or(0)
+    let rb = ranks.get(b.adapter_id).unwrap_or(0)
+    if ra > rb {
+      return -1
+    }
+    if ra < rb {
+      return 1
+    }
+    if a.confidence > b.confidence {
+      return -1
+    }
+    if a.confidence < b.confidence {
+      return 1
+    }
+    if a.adapter_id < b.adapter_id {
+      return -1
+    }
+    if a.adapter_id > b.adapter_id {
+      return 1
+    }
+    0
+  })
+}
 
-///| 文件名/URL/content_type 提示 → 候选排序的依据文本（统一小写）。
+///|
+/// 文件名/URL/content_type 提示 → 候选排序的依据文本（统一小写）。
 fn hint_text(hint : @parserproto.SourceHint?) -> String {
   match hint {
     Some(h) => {
@@ -146,17 +171,25 @@ fn hint_text(hint : @parserproto.SourceHint?) -> String {
   }
 }
 
-///| 文本提示 → 载体集合（扩展名 / MIME 形态）。
+///|
+/// 文本提示 → 载体集合（扩展名 / MIME 形态）。
 fn hint_carriers(name : String) -> Array[String] {
   let extension_carriers : Array[String] = []
   // 同时识别扩展名（.xml/.json）与 MIME 形态（application/xml、text/json、
   // application/x-sqlite3 等），否则浏览器 File.type 永远无法用于收窄。
   let carrier_tokens : Array[(String, String)] = [
-    (".xml", "xml"), ("xml", "xml"),
-    (".json", "json"), ("json", "json"),
-    (".ass", "ass"), ("ass", "ass"),
-    (".db", "sqlite"), (".sqlite", "sqlite"), ("sqlite", "sqlite"),
-    (".pb", "pb"), (".binpb", "binpb"), (".protobuf", "pb"),
+    (".xml", "xml"),
+    ("xml", "xml"),
+    (".json", "json"),
+    ("json", "json"),
+    (".ass", "ass"),
+    ("ass", "ass"),
+    (".db", "sqlite"),
+    (".sqlite", "sqlite"),
+    ("sqlite", "sqlite"),
+    (".pb", "pb"),
+    (".binpb", "binpb"),
+    (".protobuf", "pb"),
     // ".pb.bin" 是 protobuf 二进制的常见双后缀（danuni v2 导出物即此形态）。
     // 命中时与 ".pb" 一起并入候选载体集，binpb adapter 不会被排除。
     (".pb.bin", "binpb"),
@@ -168,8 +201,10 @@ fn hint_carriers(name : String) -> Array[String] {
     } else {
       // 仅当 token 作为 MIME 子类型/类型出现（被 / ; 空格 包围）才算命中，
       // 避免文件名 "bili-pb.xml" 里的 "pb" 把 carrier 误判为 pb。
-      name.contains("/\{token}") || name.contains("/\{token};") ||
-      name.contains(" \{token}/") || name.contains(";\{token}")
+      name.contains("/\{token}") ||
+      name.contains("/\{token};") ||
+      name.contains(" \{token}/") ||
+      name.contains(";\{token}")
     }
     if matched && !extension_carriers.contains(carrier) {
       extension_carriers.push(carrier)
@@ -178,10 +213,19 @@ fn hint_carriers(name : String) -> Array[String] {
   extension_carriers
 }
 
-///| 单个 adapter 的提示匹配分：完整 slug/format > 平台名 > 载体扩展名。
-fn hint_score(name : String, carriers : Array[String], info : @adapter_api.AdapterInfo) -> Int {
+///|
+/// 单个 adapter 的提示匹配分：完整 slug/format > 平台名 > 载体扩展名。
+fn hint_score(
+  name : String,
+  carriers : Array[String],
+  info : @adapter_api.AdapterInfo,
+) -> Int32 {
   let id = info.id.to_lower()
-  let slug = if id.has_prefix("dan_any.adapter.") { id[16:].to_owned() } else { id }
+  let slug = if id.has_prefix("dan_any.adapter.") {
+    id[16:].to_owned()
+  } else {
+    id
+  }
   let format = info.format_string().to_lower()
   let platform = info.platform.to_lower()
   let mut score = 0
@@ -202,14 +246,15 @@ fn hint_score(name : String, carriers : Array[String], info : @adapter_api.Adapt
   score
 }
 
-///| 提示 → adapter 排名表（仅包含命中项）。
+///|
+/// 提示 → adapter 排名表（仅包含命中项）。
 fn hint_ranks(
   hint : @parserproto.SourceHint?,
   registry : @adapter_api.Registry,
-) -> Map[String, Int] {
+) -> Map[String, Int32] {
   let name = hint_text(hint)
   let carriers = hint_carriers(name)
-  let ranks : Map[String, Int] = Map([])
+  let ranks : Map[String, Int32] = Map([])
   for info in registry.list() {
     let score = hint_score(name, carriers, info)
     if score > 0 {
@@ -220,7 +265,9 @@ fn hint_ranks(
 }
 
 ///| 文件名/URL/content_type 提示 → 候选 adapter id（按匹配分降序）。
-///| 只做收窄与排序，不作最终判定。
+
+///|
+/// 只做收窄与排序，不作最终判定。
 pub fn adapters_from_hint(
   hint : @parserproto.SourceHint?,
   registry : @adapter_api.Registry,
@@ -230,7 +277,7 @@ pub fn adapters_from_hint(
     return []
   }
   let carriers = hint_carriers(name)
-  let entries : Array[(String, Int, Int)] = []
+  let entries : Array[(String, Int32, Int32)] = []
   let mut index = 0
   for info in registry.list() {
     let score = hint_score(name, carriers, info)
@@ -258,19 +305,35 @@ pub fn adapters_from_hint(
 }
 
 ///| 文件头魔数/文本签名 → 允许的 carrier 集合（空表示不作收窄）。
+
 ///| XML/JSON/SQLite 有明确签名；PB 无统一魔数，仅在首字节为二进制/控制字符时提示。
-///| 纯文本但不像 XML/JSON（如测试夹具的 "MAGIC:..."）不收窄，避免误排除。
+
+///|
+/// 纯文本但不像 XML/JSON（如测试夹具的 "MAGIC:..."）不收窄，避免误排除。
 fn magic_carriers(bytes : Bytes) -> Array[String] {
-  if bytes.length() >= 16 && bytes[0] == b'S' && bytes[1] == b'Q' && bytes[2] == b'L' && bytes[3] == b'i' {
+  if bytes.length() >= 16 &&
+    bytes[0] == b'S' &&
+    bytes[1] == b'Q' &&
+    bytes[2] == b'L' &&
+    bytes[3] == b'i' {
     return ["sqlite"]
   }
-  let text_start = if bytes.length() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+  let text_start = if bytes.length() >= 3 &&
+    bytes[0] == 0xEF &&
+    bytes[1] == 0xBB &&
+    bytes[2] == 0xBF {
     3
   } else {
     0
   }
   let mut i = text_start
-  while i < bytes.length() && (bytes[i] == b' ' || bytes[i] == b'\n' || bytes[i] == b'\r' || bytes[i] == b'\t') {
+  while i < bytes.length() &&
+        (
+          bytes[i] == b' ' ||
+          bytes[i] == b'\n' ||
+          bytes[i] == b'\r' ||
+          bytes[i] == b'\t'
+        ) {
     i += 1
   }
   if i >= bytes.length() {
@@ -286,14 +349,26 @@ fn magic_carriers(bytes : Bytes) -> Array[String] {
   if c == b'[' {
     let mut j = i + 1
     while j < bytes.length() &&
-      (bytes[j] == b' ' || bytes[j] == b'\n' || bytes[j] == b'\r' || bytes[j] == b'\t') {
+          (
+            bytes[j] == b' ' ||
+            bytes[j] == b'\n' ||
+            bytes[j] == b'\r' ||
+            bytes[j] == b'\t'
+          ) {
       j += 1
     }
     if j < bytes.length() {
       let d = bytes[j]
       let di = d.to_int()
-      if d == b'"' || d == b'{' || d == b'[' || d == b']' || d == b'-' ||
-        (di >= 48 && di <= 57) || d == b't' || d == b'f' || d == b'n' {
+      if d == b'"' ||
+        d == b'{' ||
+        d == b'[' ||
+        d == b']' ||
+        d == b'-' ||
+        (di >= 48 && di <= 57) ||
+        d == b't' ||
+        d == b'f' ||
+        d == b'n' {
         return ["json"]
       }
     }
@@ -308,7 +383,8 @@ fn magic_carriers(bytes : Bytes) -> Array[String] {
   []
 }
 
-///| 交集合并：优先取允许集合内的 adapter；若文件头提示为空则不过滤。
+///|
+/// 交集合并：优先取允许集合内的 adapter；若文件头提示为空则不过滤。
 fn narrow_by_magic(
   ids : Array[String],
   bytes : Bytes,
@@ -321,17 +397,19 @@ fn narrow_by_magic(
   let out : Array[String] = []
   for id in ids {
     match registry.get(id) {
-      Some(a) =>
-        if carriers.contains(a.info().carrier) {
-          out.push(id)
-        }
+      Some(a) => if carriers.contains(a.info().carrier) { out.push(id) }
       None => ()
     }
   }
-  if out.length() == 0 { ids } else { out }
+  if out.length() == 0 {
+    ids
+  } else {
+    out
+  }
 }
 
-///| 解压后按给定 adapter 顺序检测；`sorted=true` 时按置信度/id 排序（模式①）。
+///|
+/// 解压后按给定 adapter 顺序检测；`sorted=true` 时按置信度/id 排序（模式①）。
 fn detect_candidates(
   bytes : Bytes,
   adapter_ids : Array[String],
@@ -441,7 +519,8 @@ fn detect_candidates(
   }
 }
 
-///| 模式①：仅文件，全量扫描所有已注册 adapter（耗时路径）。
+///|
+/// 模式①：仅文件，全量扫描所有已注册 adapter（耗时路径）。
 pub fn detect_all(
   bytes : Bytes,
   registry : @adapter_api.Registry,
@@ -451,7 +530,8 @@ pub fn detect_all(
   detect_candidates(bytes, ids, registry, options, true)
 }
 
-///| 组内 auto：只检测给定 adapter（保留给定顺序，便于调用方按优先级选择）。
+///|
+/// 组内 auto：只检测给定 adapter（保留给定顺序，便于调用方按优先级选择）。
 pub fn detect_group(
   bytes : Bytes,
   adapter_ids : Array[String],
@@ -461,7 +541,8 @@ pub fn detect_group(
   detect_candidates(bytes, adapter_ids, registry, options, false)
 }
 
-///| 模式②：文件 + 平台（platform_hint 必填）。
+///|
+/// 模式②：文件 + 平台（platform_hint 必填）。
 pub fn detect_for_platform(
   bytes : Bytes,
   platform : String,
@@ -475,7 +556,8 @@ pub fn detect_for_platform(
   detect_all(bytes, registry, opts)
 }
 
-///| 模式③：文件 + 指定解析器 → 解压 + 归一（ParsedInput）。
+///|
+/// 模式③：文件 + 指定解析器 → 解压 + 归一（ParsedInput）。
 pub fn parse_for(
   bytes : Bytes,
   adapter_id : String,
@@ -512,13 +594,16 @@ pub fn parse_for(
 }
 
 ///| 模式③ 完整导入：parse_for → adapter.import_bytes + 原始字节入附件。
+
 ///| 默认不做任何去重（文件里有什么就返回什么）；需要入库唯一性约束时显式调用
-///| import_parsed_with_stats / import_dedupe。
+
+///|
+/// import_parsed_with_stats / import_dedupe。
 pub fn import_parsed(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[@v3.ImportBatch, String] raise {
+) -> Result[@v3.DanmakuBundle, String] raise {
   let id = match parsed.chosen {
     Some(c) => c.adapter_id
     None => return Err("ParsedInput 缺少 chosen")
@@ -534,16 +619,18 @@ pub fn import_parsed(
     sha256: Bytes::from_array(@crypto.sha256(parsed.original_bytes)),
     data: parsed.original_bytes,
   })
-  Ok({ ..batch, attachments })
+  Ok({ ..batch, attachments, })
 }
 
 ///| 显式导入去重：在默认 faithful 导入上执行 import_dedupe。
-///| 返回去重的 batch 与统计（统计同时写入 batch.dedupe_report）。
+
+///|
+/// 返回去重的 batch 与统计（统计同时写入 batch.dedupe_report）。
 pub fn import_parsed_with_stats(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[(@v3.ImportBatch, @processing.ImportDedupeStats), String] raise {
+) -> Result[(@v3.DanmakuBundle, @processing.ImportDedupeStats), String] raise {
   let batch = match import_parsed(parsed, registry, idp) {
     Ok(b) => b
     Err(e) => return Err(e)

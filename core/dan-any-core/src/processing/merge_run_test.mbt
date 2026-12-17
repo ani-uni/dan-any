@@ -1,6 +1,6 @@
 // 分片合并测试：不同 budget 的输出与同步 merge 逐字节一致；冲突错误带 record id。
 
-fn encode_batch(batch : @v3.ImportBatch) -> Bytes {
+fn encode_batch(batch : @v3.DanmakuBundle) -> Bytes {
   let buf : Buffer = Buffer()
   try batch.write(buf) catch {
     _ => abort("编码失败")
@@ -34,8 +34,8 @@ fn drain(run : MergeRun, budget : Int) -> MergeStep {
   result
 }
 
-fn sync_bytes(batches : Array[@v3.ImportBatch]) -> Bytes {
-  let r : Result[(@v3.ImportBatch, MergeReport), MergeError] = try Ok(
+fn sync_bytes(batches : Array[@v3.DanmakuBundle]) -> Bytes {
+  let r : Result[(@v3.DanmakuBundle, MergeReport), MergeError] = try Ok(
     merge_import_batches(batches),
   ) catch {
     e => Err(e)

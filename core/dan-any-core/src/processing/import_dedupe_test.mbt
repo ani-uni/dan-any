@@ -57,7 +57,7 @@ fn d_mk_origin_no_pid(id : String, adapter : String, platform : String) -> @v3.O
 fn d_mk_batch(
   recs : Array[@v3.DanmakuRecord],
   origins : Array[@v3.OriginRecord],
-) -> @v3.ImportBatch {
+) -> @v3.DanmakuBundle {
   let links = []
   for i in 0..<recs.length() {
     let link : @v3.OriginLink = { record_id: recs[i].id, origins: [{ origin_id: origins[i].id, locator: None, raw: None }] }
@@ -72,6 +72,7 @@ fn d_mk_batch(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None
   }
 }
@@ -272,7 +273,7 @@ test "filter_by_keys：seen_content 不作用于有 platform_id 的记录" {
 }
 
 ///|
-test "dedupe_report 写入 ImportBatch：计数与 stats 一致" {
+test "dedupe_report 写入 DanmakuBundle：计数与 stats 一致" {
   let batch = d_mk_batch(
     [d_mk_rec("r1", "a"), d_mk_rec("r2", "a")],
     [

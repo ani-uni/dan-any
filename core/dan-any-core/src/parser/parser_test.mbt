@@ -1,6 +1,7 @@
 // 统一解析器测试（三模式 + 四种 codec + 错误路径）
 
-///| 测试用 adapter：识别以 "MAGIC:" 开头的文本，import 时把剩余文本作为内容
+///|
+/// 测试用 adapter：识别以 "MAGIC:" 开头的文本，import 时把剩余文本作为内容
 #derive(Eq)
 struct TestAdapter {
   id : String
@@ -10,18 +11,32 @@ struct TestAdapter {
 }
 
 ///|
-fn TestAdapter::new(id : String, platform : String, carrier : String, prefix : String) -> Self {
-  { id, platform, carrier, prefix }
+fn TestAdapter::new(
+  id : String,
+  platform : String,
+  carrier : String,
+  prefix : String,
+) -> Self {
+  { id, platform, carrier, prefix, }
 }
 
 ///|
 impl @adapter_api.DanmakuAdapter for TestAdapter with fn info(self) {
-  { id: self.id, version: "1", platform: self.platform, carrier: self.carrier, format_version: None, source: None }
+  {
+    id: self.id,
+    version: "1",
+    platform: self.platform,
+    carrier: self.carrier,
+    format_version: None,
+    source: None,
+  }
 }
 
 ///|
 impl @adapter_api.DanmakuAdapter for TestAdapter with fn detect(self, bytes) {
-  let s : Result[String, Error] = try Ok(@utf8.decode(bytes.clamped_view())) catch { e => Err(e) }
+  let s : Result[String, Error] = Ok(@utf8.decode(bytes.clamped_view())) catch {
+    e => Err(e)
+  }
   match s {
     Ok(v) => v.has_prefix(self.prefix)
     Err(_) => false
@@ -29,15 +44,19 @@ impl @adapter_api.DanmakuAdapter for TestAdapter with fn detect(self, bytes) {
 }
 
 ///|
-impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(self, bytes, idp) raise {
+impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(
+  self,
+  bytes,
+  idp,
+) raise {
   let s = @utf8.decode(bytes.clamped_view())
   let text = s[self.prefix.length():].to_owned()
   let data : @v3.Danmaku = {
-    time: Some({ position_ms: 1000U, duration_ms: None }),
+    time: Some({ position_ms: 1000U, duration_ms: None, }),
     author: None,
     classification: None,
     appearance: None,
-    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text), }),
     send_time: None,
   }
   let records : Array[@v3.DanmakuRecord] = [
@@ -56,11 +75,13 @@ impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(self, byte
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    header: None,
+    dedupe_report: None,
   }
 }
 
-///| 测试用重复 adapter：一次 import 产出两条同 digest、无 platform_id 的记录。
+///|
+/// 测试用重复 adapter：一次 import 产出两条同 digest、无 platform_id 的记录。
 struct DupAdapter {
   prefix : String
 }
@@ -85,7 +106,7 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn info(self) {
 
 ///|
 impl @adapter_api.DanmakuAdapter for DupAdapter with fn detect(self, bytes) {
-  let s : Result[String, Error] = try Ok(@utf8.decode(bytes.clamped_view())) catch {
+  let s : Result[String, Error] = Ok(@utf8.decode(bytes.clamped_view())) catch {
     e => Err(e)
   }
   match s {
@@ -95,15 +116,19 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn detect(self, bytes) {
 }
 
 ///|
-impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(self, bytes, idp) raise {
+impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(
+  self,
+  bytes,
+  idp,
+) raise {
   let s = @utf8.decode(bytes.clamped_view())
   let text = s[self.prefix.length():].to_owned()
   let data : @v3.Danmaku = {
-    time: Some({ position_ms: 1000U, duration_ms: None }),
+    time: Some({ position_ms: 1000U, duration_ms: None, }),
     author: None,
     classification: None,
     appearance: None,
-    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text), }),
     send_time: None,
   }
   let digest = @digest.semantic_digest(data)
@@ -130,10 +155,16 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(self, bytes
     imported_at_ms: None,
     extensions: [],
   }
-  let o2 : @v3.OriginRecord = { ..o1, id: "o2" }
+  let o2 : @v3.OriginRecord = { ..o1, id: "o2", }
   let links : Array[@v3.OriginLink] = [
-    { record_id: r1.id, origins: [{ origin_id: o1.id, locator: None, raw: None }] },
-    { record_id: r2.id, origins: [{ origin_id: o2.id, locator: None, raw: None }] },
+    {
+      record_id: r1.id,
+      origins: [{ origin_id: o1.id, locator: None, raw: None, }],
+    },
+    {
+      record_id: r2.id,
+      origins: [{ origin_id: o2.id, locator: None, raw: None, }],
+    },
   ]
   {
     records: [r1, r2],
@@ -144,7 +175,8 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(self, bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    header: None,
+    dedupe_report: None,
   }
 }
 
@@ -160,7 +192,9 @@ fn make_registry() -> @adapter_api.Registry {
     TestAdapter::new("dan_any.adapter.bili-xml", "bili", "xml", "MAGIC:BILI"),
   )
   reg.register(
-    TestAdapter::new("dan_any.adapter.iqiyi-xml", "iqiyi", "xml", "MAGIC:IQIXML"),
+    TestAdapter::new(
+      "dan_any.adapter.iqiyi-xml", "iqiyi", "xml", "MAGIC:IQIXML",
+    ),
   )
   reg.register(
     TestAdapter::new("dan_any.adapter.iqiyi-pb", "iqiyi", "pb", "MAGIC:IQIPB"),
@@ -181,18 +215,39 @@ fn idp() -> &@identity.RecordIdProvider {
 
 ///|
 test "codec 嗅探：gzip/zlib 魔数 + NONE" {
-  assert_eq(sniff_codec(Bytes::from_array([0x1f, 0x8b, 0x08])), @parserproto.CODEC_GZIP)
-  assert_eq(sniff_codec(Bytes::from_array([0x78, 0x9c])), @parserproto.CODEC_ZLIB)
+  assert_eq(
+    sniff_codec(Bytes::from_array([0x1f, 0x8b, 0x08])),
+    @parserproto.CODEC_GZIP,
+  )
+  assert_eq(
+    sniff_codec(Bytes::from_array([0x78, 0x9c])),
+    @parserproto.CODEC_ZLIB,
+  )
   assert_eq(sniff_codec(bytes_of("MAGIC:BILI hello")), @parserproto.CODEC_NONE)
 }
 
 ///|
 test "source hint 推断 codec：.br/.gz/.z" {
-  let h1 : @parserproto.SourceHint = { filename: Some("a.br"), url: None, content_type: None, content_encoding: None }
+  let h1 : @parserproto.SourceHint = {
+    filename: Some("a.br"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
   assert_eq(codec_from_hint(Some(h1)), @parserproto.CODEC_BROTLI)
-  let h2 : @parserproto.SourceHint = { filename: Some("a.z"), url: None, content_type: None, content_encoding: None }
+  let h2 : @parserproto.SourceHint = {
+    filename: Some("a.z"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
   assert_eq(codec_from_hint(Some(h2)), @parserproto.CODEC_ZLIB)
-  let h3 : @parserproto.SourceHint = { filename: Some("a.gz"), url: None, content_type: None, content_encoding: None }
+  let h3 : @parserproto.SourceHint = {
+    filename: Some("a.gz"),
+    url: None,
+    content_type: None,
+    content_encoding: None,
+  }
   assert_eq(codec_from_hint(Some(h3)), @parserproto.CODEC_GZIP)
 }
 
@@ -263,12 +318,18 @@ test "模式③ 指定解析器：gzip 压缩文件 → 解压 → import + 原�
     codec_hint: None,
     allow_slow: None,
   }
-  let parsed = parse_for(gz, "dan_any.adapter.bili-xml", make_registry(), options).unwrap()
+  let parsed = parse_for(
+    gz,
+    "dan_any.adapter.bili-xml",
+    make_registry(),
+    options,
+  ).unwrap()
   assert_eq(parsed.codec, @parserproto.CODEC_GZIP)
   assert_eq(parsed.normalized_bytes, raw)
   let batch = import_parsed(parsed, make_registry(), idp()).unwrap()
   assert_eq(batch.records.length(), 1)
-  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(text)
+  guard! batch.records[0].data.unwrap().content.unwrap().body
+    is @v3.DanmakuContent_Body::Text(text)
   assert_eq(text, " compressed hello")
   // 原始（压缩）字节内嵌附件
   assert_eq(batch.attachments.length(), 1)
@@ -292,7 +353,12 @@ test "模式③：brotli（iqiyi .br）经 source hint 解压" {
     codec_hint: None,
     allow_slow: None,
   }
-  let parsed = parse_for(br, "dan_any.adapter.iqiyi-pb", make_registry(), options).unwrap()
+  let parsed = parse_for(
+    br,
+    "dan_any.adapter.iqiyi-pb",
+    make_registry(),
+    options,
+  ).unwrap()
   assert_eq(parsed.codec, @parserproto.CODEC_BROTLI)
   assert_eq(parsed.normalized_bytes, raw)
 }
@@ -307,9 +373,19 @@ test "错误路径：未注册 adapter / detect 未命中 / 解压失败" {
     allow_slow: None,
   }
   // 未注册
-  assert_true(parse_for(bytes_of("x"), "nonexistent", make_registry(), options) is Err(_))
+  assert_true(
+    parse_for(bytes_of("x"), "nonexistent", make_registry(), options) is Err(_),
+  )
   // detect 未命中
-  assert_true(parse_for(bytes_of("OTHER"), "dan_any.adapter.bili-xml", make_registry(), options) is Err(_))
+  assert_true(
+    parse_for(
+      bytes_of("OTHER"),
+      "dan_any.adapter.bili-xml",
+      make_registry(),
+      options,
+    )
+    is Err(_),
+  )
   // 解压失败（错误 codec）
   let gz = @gzip.gzip(bytes_of("MAGIC:BILI x"))
   let bad_opts : @parserproto.DetectOptions = {
@@ -366,7 +442,11 @@ test "文件名 .pb.bin 提示可收窄到 binpb 载体" {
     allow_slow: Some(true),
   }
   let reg = make_registry()
-  reg.register(TestAdapter::new("dan_any.adapter.danuni-v2-pb", "danuni", "binpb", "MAGIC:BINPB"))
+  reg.register(
+    TestAdapter::new(
+      "dan_any.adapter.danuni-v2-pb", "danuni", "binpb", "MAGIC:BINPB",
+    ),
+  )
   let result = detect_all(bytes, reg, options)
   assert_eq(result.candidates.length(), 1)
   assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.danuni-v2-pb")
@@ -389,7 +469,9 @@ test "MIME content_type 提示可收窄到 json 载体" {
     allow_slow: Some(true),
   }
   let reg = make_registry()
-  reg.register(TestAdapter::new("dan_any.adapter.test-json", "test", "json", "MAGIC:JSON"))
+  reg.register(
+    TestAdapter::new("dan_any.adapter.test-json", "test", "json", "MAGIC:JSON"),
+  )
   let result = detect_all(bytes, reg, options)
   // application/json 命中 json carrier，但内容是 BILI → magic 不收窄（纯文本），
   // json adapter detect 不命中 → 0 候选；验证 MIME 确实被用于收窄（bili-xml 被排除）。
@@ -433,9 +515,13 @@ test "文件头 magic 收窄：JSON 文本只检测 json 载体" {
 
 ///|
 test "文件头 magic：[Script Info] 不按 JSON 收窄" {
-  let bytes = bytes_of("[Script Info]\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,x,,0,0,0,,x\n")
+  let bytes = bytes_of(
+    "[Script Info]\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,x,,0,0,0,,x\n",
+  )
   let reg = make_registry()
-  reg.register(TestAdapter::new("dan_any.adapter.ass", "generic", "ass", "[Script Info]"))
+  reg.register(
+    TestAdapter::new("dan_any.adapter.ass", "generic", "ass", "[Script Info]"),
+  )
   let options : @parserproto.DetectOptions = {
     source_hint: None,
     platform_hint: None,
@@ -448,7 +534,7 @@ test "文件头 magic：[Script Info] 不按 JSON 收窄" {
   assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.ass")
 }
 
-
+///|
 impl @adapter_api.StreamParsable for TestAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
@@ -458,7 +544,11 @@ test "detect_all 写统一进度：DETECT→DONE，total=尝试数、processed=�
   @progress.clear_run()
   let n = make_registry().list().length()
   let bytes = @utf8.encode("MAGIC:BILI hello")
-  let result = detect_all(bytes, make_registry(), @parserproto.DetectOptions::default())
+  let result = detect_all(
+    bytes,
+    make_registry(),
+    @parserproto.DetectOptions::default(),
+  )
   assert_true(result.candidates.length() > 0)
   let s = @progress.snapshot()
   assert_eq(s.operation.to_enum().0, 7U)
@@ -486,7 +576,11 @@ test "模式③ 默认不导入去重：重复记录原样保留；显式 dedupe
   ).unwrap()
   let batch = import_parsed(parsed, make_registry(), idp()).unwrap()
   assert_eq(batch.records.length(), 2)
-  let (deduped, stats) = import_parsed_with_stats(parsed, make_registry(), idp()).unwrap()
+  let (deduped, stats) = import_parsed_with_stats(
+    parsed,
+    make_registry(),
+    idp(),
+  ).unwrap()
   assert_eq(deduped.records.length(), 1)
   assert_eq(stats.content_key_removed, 1)
 }
@@ -494,8 +588,12 @@ test "模式③ 默认不导入去重：重复记录原样保留；显式 dedupe
 ///|
 test "detect: 文件名提示把同名候选排前" {
   let reg = @adapter_api.Registry::new()
-  reg.register(TestAdapter::new("dan_any.adapter.aaa-json", "aaa", "json", "MAGIC:JSON"))
-  reg.register(TestAdapter::new("dan_any.adapter.zzz-json", "zzz", "json", "MAGIC:JSON"))
+  reg.register(
+    TestAdapter::new("dan_any.adapter.aaa-json", "aaa", "json", "MAGIC:JSON"),
+  )
+  reg.register(
+    TestAdapter::new("dan_any.adapter.zzz-json", "zzz", "json", "MAGIC:JSON"),
+  )
   let bytes = @utf8.encode("MAGIC:JSON {}")
   let options : @parserproto.DetectOptions = {
     source_hint: Some({

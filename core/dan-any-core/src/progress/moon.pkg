@@ -1,5 +1,5 @@
 import {
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/abi/v1" @abiv1,
+  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
   "moonbitlang/core/env" @env,
 }
 

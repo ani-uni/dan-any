@@ -13,11 +13,11 @@ let wildcard_sink : Ref[((Int, Int) -> Unit)?] = Ref(None)
 
 ///| 一次运行的完整状态。字段都是 mut，便于原地上报。
 priv struct RunState {
-  operation : @abiv1.ProgressOperation
-  mut phase : @abiv1.ProgressPhase
-  phase_plan : Array[@abiv1.ProgressPhase]
+  operation : @v3.ProgressOperation
+  mut phase : @v3.ProgressPhase
+  phase_plan : Array[@v3.ProgressPhase]
   mut phase_index : UInt
-  mut unit : @abiv1.ProgressUnit
+  mut unit : @v3.ProgressUnit
   mut processed : UInt64
   mut total : UInt64
   mut component_id : String
@@ -132,18 +132,18 @@ pub fn report_current(processed : Int, total : Int) -> Unit {
 
 ///| 开始一次运行。已在跑时会被新运行替换（快照只保留最近一次运行）。
 pub fn begin_run(
-  operation : @abiv1.ProgressOperation,
+  operation : @v3.ProgressOperation,
   component_id : String,
   plugin_id : String,
   method_name : String,
-  unit : @abiv1.ProgressUnit,
+  unit : @v3.ProgressUnit,
   total : Int,
-  phase_plan : Array[@abiv1.ProgressPhase],
+  phase_plan : Array[@v3.ProgressPhase],
   job_index : UInt,
   resumable : Bool,
 ) -> Unit {
   let first = match phase_plan.length() {
-    0 => @abiv1.PROGRESS_PHASE_QUEUED
+    0 => @v3.PROGRESS_PHASE_QUEUED
     _ => phase_plan[0]
   }
   current_run.val = Some({
@@ -167,7 +167,7 @@ pub fn begin_run(
 }
 
 ///| 进入阶段：按 phase_plan 里的位置推进下标；不在计划里的阶段也接受（下标保持不变）。
-pub fn enter_phase(phase : @abiv1.ProgressPhase, message : String) -> Unit {
+pub fn enter_phase(phase : @v3.ProgressPhase, message : String) -> Unit {
   match current_run.val {
     Some(run) => {
       run.phase = phase
@@ -186,7 +186,7 @@ pub fn enter_phase(phase : @abiv1.ProgressPhase, message : String) -> Unit {
 }
 
 ///| 设置本轮的总量与口径（总量在解析完成前未知时，先报 processed）。
-pub fn set_total(unit : @abiv1.ProgressUnit, total : Int) -> Unit {
+pub fn set_total(unit : @v3.ProgressUnit, total : Int) -> Unit {
   match current_run.val {
     Some(run) => {
       run.unit = unit
@@ -199,7 +199,7 @@ pub fn set_total(unit : @abiv1.ProgressUnit, total : Int) -> Unit {
 
 ///| 设置记录数总量（包装层用，避免为枚举值 import abi proto）。
 pub fn set_records_total(total : Int) -> Unit {
-  set_total(@abiv1.PROGRESS_UNIT_RECORDS, total)
+  set_total(@v3.PROGRESS_UNIT_RECORDS, total)
 }
 
 ///| 推进计数器（不触发回调；回调由 report_advance 节流触发）。
@@ -220,7 +220,7 @@ pub fn finish_run() -> Unit {
       if run.total > 0UL && run.processed < run.total {
         run.processed = run.total
       }
-      run.phase = @abiv1.PROGRESS_PHASE_DONE
+      run.phase = @v3.PROGRESS_PHASE_DONE
       run.phase_index = if run.phase_plan.length() == 0 {
         0U
       } else {
@@ -238,7 +238,7 @@ pub fn finish_run() -> Unit {
 pub fn abort_run(message : String) -> Unit {
   match current_run.val {
     Some(run) => {
-      run.phase = @abiv1.PROGRESS_PHASE_ERROR
+      run.phase = @v3.PROGRESS_PHASE_ERROR
       run.message = message
       run.revision = next_revision()
       emit(run.processed, run.total)
@@ -255,15 +255,15 @@ pub fn clear_run() -> Unit {
 ///| 是否有运行在跑（快照里 operation 非 UNSPECIFIED 即有）。
 pub fn run_active() -> Bool {
   match current_run.val {
-    Some(run) => run.operation != @abiv1.PROGRESS_OPERATION_UNSPECIFIED
+    Some(run) => run.operation != @v3.PROGRESS_OPERATION_UNSPECIFIED
     None => false
   }
 }
 
 ///| 当前快照。没有运行过时返回全默认值（operation = UNSPECIFIED）。
-pub fn snapshot() -> @abiv1.ProgressState {
+pub fn snapshot() -> @v3.ProgressState {
   match current_run.val {
-    None => @abiv1.ProgressState::default()
+    None => @v3.ProgressState::default()
     Some(run) => {
       let now = now_ms()
       let elapsed = if now > run.started_ms { now - run.started_ms } else { 0UL }
@@ -299,26 +299,26 @@ pub fn begin_import(component_id : String, job_index : UInt) -> Bool {
   match current_run.val {
     Some(run) =>
       if (run.component_id == component_id &&
-        (run.operation == @abiv1.PROGRESS_OPERATION_STREAM ||
-          run.operation == @abiv1.PROGRESS_OPERATION_IMPORT)) {
-        enter_phase(@abiv1.PROGRESS_PHASE_PARSE, "")
-        set_total(@abiv1.PROGRESS_UNIT_RECORDS, 0)
+        (run.operation == @v3.PROGRESS_OPERATION_STREAM ||
+          run.operation == @v3.PROGRESS_OPERATION_IMPORT)) {
+        enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
+        set_total(@v3.PROGRESS_UNIT_RECORDS, 0)
         return true
       }
     None => ()
   }
   begin_run(
-    @abiv1.PROGRESS_OPERATION_IMPORT,
+    @v3.PROGRESS_OPERATION_IMPORT,
     component_id,
     "",
     "",
-    @abiv1.PROGRESS_UNIT_RECORDS,
+    @v3.PROGRESS_UNIT_RECORDS,
     0,
     [
-      @abiv1.PROGRESS_PHASE_DETECT,
-      @abiv1.PROGRESS_PHASE_DECODE,
-      @abiv1.PROGRESS_PHASE_PARSE,
-      @abiv1.PROGRESS_PHASE_MAP,
+      @v3.PROGRESS_PHASE_DETECT,
+      @v3.PROGRESS_PHASE_DECODE,
+      @v3.PROGRESS_PHASE_PARSE,
+      @v3.PROGRESS_PHASE_MAP,
     ],
     job_index,
     false,
@@ -329,72 +329,72 @@ pub fn begin_import(component_id : String, job_index : UInt) -> Bool {
 ///| 单次导出：序列化（记录循环在 report_advance 里推进）。
 pub fn begin_export(component_id : String, total : Int, resumable : Bool) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_EXPORT,
+    @v3.PROGRESS_OPERATION_EXPORT,
     component_id,
     "",
     "",
-    @abiv1.PROGRESS_UNIT_RECORDS,
+    @v3.PROGRESS_UNIT_RECORDS,
     total,
-    [@abiv1.PROGRESS_PHASE_SERIALIZE],
+    [@v3.PROGRESS_PHASE_SERIALIZE],
     0U,
     resumable,
   )
-  enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "")
+  enter_phase(@v3.PROGRESS_PHASE_SERIALIZE, "")
 }
 
 ///| 多批次合并：合并 → 序列化。total = 输入批次数。
 pub fn begin_merge(total : Int, resumable : Bool) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_MERGE,
+    @v3.PROGRESS_OPERATION_MERGE,
     "",
     "",
     "",
-    @abiv1.PROGRESS_UNIT_STEPS,
+    @v3.PROGRESS_UNIT_STEPS,
     total,
-    [@abiv1.PROGRESS_PHASE_MERGE, @abiv1.PROGRESS_PHASE_SERIALIZE],
+    [@v3.PROGRESS_PHASE_MERGE, @v3.PROGRESS_PHASE_SERIALIZE],
     0U,
     resumable,
   )
-  enter_phase(@abiv1.PROGRESS_PHASE_MERGE, "merge")
+  enter_phase(@v3.PROGRESS_PHASE_MERGE, "merge")
 }
 
 ///| 合并进入序列化阶段（全部批次已并入累加器）。
 pub fn merge_serialize() -> Unit {
-  enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "serialize")
+  enter_phase(@v3.PROGRESS_PHASE_SERIALIZE, "serialize")
 }
 
 ///| 插件方法：通用计算阶段。
 pub fn begin_plugin(plugin_id : String, method_name : String, total : Int) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_PLUGIN,
+    @v3.PROGRESS_OPERATION_PLUGIN,
     "",
     plugin_id,
     method_name,
-    @abiv1.PROGRESS_UNIT_RECORDS,
+    @v3.PROGRESS_UNIT_RECORDS,
     total,
-    [@abiv1.PROGRESS_PHASE_PROCESS],
+    [@v3.PROGRESS_PHASE_PROCESS],
     0U,
     false,
   )
-  enter_phase(@abiv1.PROGRESS_PHASE_PROCESS, "")
+  enter_phase(@v3.PROGRESS_PHASE_PROCESS, "")
 }
 
 ///| 流式会话：识别 → 解压 → 解析 → 映射 → 去重 → 序列化。
 pub fn begin_stream(adapter_id : String, job_index : UInt) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_STREAM,
+    @v3.PROGRESS_OPERATION_STREAM,
     adapter_id,
     "",
     "",
-    @abiv1.PROGRESS_UNIT_BYTES,
+    @v3.PROGRESS_UNIT_BYTES,
     0,
     [
-      @abiv1.PROGRESS_PHASE_DETECT,
-      @abiv1.PROGRESS_PHASE_DECODE,
-      @abiv1.PROGRESS_PHASE_PARSE,
-      @abiv1.PROGRESS_PHASE_MAP,
-      @abiv1.PROGRESS_PHASE_DEDUPE,
-      @abiv1.PROGRESS_PHASE_SERIALIZE,
+      @v3.PROGRESS_PHASE_DETECT,
+      @v3.PROGRESS_PHASE_DECODE,
+      @v3.PROGRESS_PHASE_PARSE,
+      @v3.PROGRESS_PHASE_MAP,
+      @v3.PROGRESS_PHASE_DEDUPE,
+      @v3.PROGRESS_PHASE_SERIALIZE,
     ],
     job_index,
     false,
@@ -409,57 +409,57 @@ pub fn begin_import_session(
   total_bytes : Int64,
 ) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_IMPORT,
+    @v3.PROGRESS_OPERATION_IMPORT,
     adapter_id,
     "",
     "",
-    @abiv1.PROGRESS_UNIT_BYTES,
+    @v3.PROGRESS_UNIT_BYTES,
     total_bytes.to_int(),
     [
-      @abiv1.PROGRESS_PHASE_DETECT,
-      @abiv1.PROGRESS_PHASE_DECODE,
-      @abiv1.PROGRESS_PHASE_PARSE,
-      @abiv1.PROGRESS_PHASE_MAP,
-      @abiv1.PROGRESS_PHASE_DEDUPE,
-      @abiv1.PROGRESS_PHASE_SERIALIZE,
+      @v3.PROGRESS_PHASE_DETECT,
+      @v3.PROGRESS_PHASE_DECODE,
+      @v3.PROGRESS_PHASE_PARSE,
+      @v3.PROGRESS_PHASE_MAP,
+      @v3.PROGRESS_PHASE_DEDUPE,
+      @v3.PROGRESS_PHASE_SERIALIZE,
     ],
     job_index,
     false,
   )
-  enter_phase(@abiv1.PROGRESS_PHASE_DETECT, "")
+  enter_phase(@v3.PROGRESS_PHASE_DETECT, "")
 }
 
 ///| 阶段进入的便捷入口（CLI 等不 import abi proto 的调用方使用）。
 pub fn enter_detect() -> Unit {
-  enter_phase(@abiv1.PROGRESS_PHASE_DETECT, "")
+  enter_phase(@v3.PROGRESS_PHASE_DETECT, "")
 }
 
 pub fn enter_parse() -> Unit {
-  enter_phase(@abiv1.PROGRESS_PHASE_PARSE, "")
+  enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
 }
 
 pub fn enter_dedupe() -> Unit {
-  enter_phase(@abiv1.PROGRESS_PHASE_DEDUPE, "")
+  enter_phase(@v3.PROGRESS_PHASE_DEDUPE, "")
 }
 
 pub fn enter_serialize() -> Unit {
-  enter_phase(@abiv1.PROGRESS_PHASE_SERIALIZE, "")
+  enter_phase(@v3.PROGRESS_PHASE_SERIALIZE, "")
 }
 
 ///| 阶段/操作的短标签（CLI 进度条用）。
-pub fn phase_label(phase : @abiv1.ProgressPhase) -> String {
+pub fn phase_label(phase : @v3.ProgressPhase) -> String {
   match phase {
-    @abiv1.PROGRESS_PHASE_QUEUED => "queued"
-    @abiv1.PROGRESS_PHASE_DETECT => "detect"
-    @abiv1.PROGRESS_PHASE_DECODE => "decode"
-    @abiv1.PROGRESS_PHASE_PARSE => "parse"
-    @abiv1.PROGRESS_PHASE_MAP => "map"
-    @abiv1.PROGRESS_PHASE_DEDUPE => "dedupe"
-    @abiv1.PROGRESS_PHASE_SERIALIZE => "serialize"
-    @abiv1.PROGRESS_PHASE_IO => "io"
-    @abiv1.PROGRESS_PHASE_PROCESS => "process"
-    @abiv1.PROGRESS_PHASE_DONE => "done"
-    @abiv1.PROGRESS_PHASE_ERROR => "error"
+    @v3.PROGRESS_PHASE_QUEUED => "queued"
+    @v3.PROGRESS_PHASE_DETECT => "detect"
+    @v3.PROGRESS_PHASE_DECODE => "decode"
+    @v3.PROGRESS_PHASE_PARSE => "parse"
+    @v3.PROGRESS_PHASE_MAP => "map"
+    @v3.PROGRESS_PHASE_DEDUPE => "dedupe"
+    @v3.PROGRESS_PHASE_SERIALIZE => "serialize"
+    @v3.PROGRESS_PHASE_IO => "io"
+    @v3.PROGRESS_PHASE_PROCESS => "process"
+    @v3.PROGRESS_PHASE_DONE => "done"
+    @v3.PROGRESS_PHASE_ERROR => "error"
     _ => ""
   }
 }
@@ -467,13 +467,13 @@ pub fn phase_label(phase : @abiv1.ProgressPhase) -> String {
 ///| 适配器检测：total = 实际会尝试的适配器数；processed = 已测试完的数量。
 pub fn begin_detect(total : Int) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_DETECT,
+    @v3.PROGRESS_OPERATION_DETECT,
     "",
     "",
     "",
-    @abiv1.PROGRESS_UNIT_STEPS,
+    @v3.PROGRESS_UNIT_STEPS,
     total,
-    [@abiv1.PROGRESS_PHASE_DETECT],
+    [@v3.PROGRESS_PHASE_DETECT],
     0U,
     false,
   )
@@ -485,7 +485,7 @@ pub fn detect_adapter(id : String) -> Unit {
     Some(run) => {
       run.component_id = id
       run.message = id
-      run.phase = @abiv1.PROGRESS_PHASE_DETECT
+      run.phase = @v3.PROGRESS_PHASE_DETECT
       run.revision = next_revision()
     }
     None => ()
@@ -496,7 +496,7 @@ pub fn detect_adapter(id : String) -> Unit {
 pub fn finish_run_exact() -> Unit {
   match current_run.val {
     Some(run) => {
-      run.phase = @abiv1.PROGRESS_PHASE_DONE
+      run.phase = @v3.PROGRESS_PHASE_DONE
       run.phase_index = if run.phase_plan.length() == 0 {
         0U
       } else {
@@ -512,17 +512,17 @@ pub fn finish_run_exact() -> Unit {
 ///| core/processing 工具：单步。
 pub fn begin_processing(name : String) -> Unit {
   begin_run(
-    @abiv1.PROGRESS_OPERATION_PARSE,
+    @v3.PROGRESS_OPERATION_PARSE,
     name,
     "",
     "",
-    @abiv1.PROGRESS_UNIT_STEPS,
+    @v3.PROGRESS_UNIT_STEPS,
     1,
-    [@abiv1.PROGRESS_PHASE_PROCESS],
+    [@v3.PROGRESS_PHASE_PROCESS],
     0U,
     false,
   )
-  enter_phase(@abiv1.PROGRESS_PHASE_PROCESS, "")
+  enter_phase(@v3.PROGRESS_PHASE_PROCESS, "")
 }
 
 // 批量计算（transformer export）进度：每次 export 以 begin_batch 设总数，
@@ -534,7 +534,7 @@ pub fn begin_batch(total : Int) -> Unit {
   if current_run.val is None {
     begin_export("", total, false)
   }
-  set_total(@abiv1.PROGRESS_UNIT_RECORDS, total)
+  set_total(@v3.PROGRESS_UNIT_RECORDS, total)
   match current_run.val {
     Some(run) => {
       run.processed = 0UL
@@ -565,10 +565,10 @@ pub fn report_advance() -> Unit {
 pub fn begin_import_batch(total : Int) -> Unit {
   match current_run.val {
     Some(run) =>
-      if run.operation == @abiv1.PROGRESS_OPERATION_IMPORT {
+      if run.operation == @v3.PROGRESS_OPERATION_IMPORT {
         run.import_batch_depth = run.import_batch_depth + 1
         if run.import_batch_depth == 1 {
-          set_total(@abiv1.PROGRESS_UNIT_RECORDS, total)
+          set_total(@v3.PROGRESS_UNIT_RECORDS, total)
           run.processed = 0UL
           run.revision = next_revision()
           report_current(0, total)
@@ -582,7 +582,7 @@ pub fn begin_import_batch(total : Int) -> Unit {
 pub fn finish_import_batch() -> Unit {
   match current_run.val {
     Some(run) =>
-      if run.operation == @abiv1.PROGRESS_OPERATION_IMPORT && run.import_batch_depth > 0 {
+      if run.operation == @v3.PROGRESS_OPERATION_IMPORT && run.import_batch_depth > 0 {
         run.import_batch_depth = run.import_batch_depth - 1
         if run.import_batch_depth == 0 && run.processed < run.total {
           run.processed = run.total

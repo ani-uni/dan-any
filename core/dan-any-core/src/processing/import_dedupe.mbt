@@ -14,7 +14,7 @@
 const DEDUPE_ALGO_ID : String = "dan_any.processing.import_dedupe"
 const DEDUPE_ALGO_VERSION : String = "1"
 
-///| 去重统计（诊断用；同步写入 ImportBatch.dedupe_report）。
+///| 去重统计（诊断用；同步写入 DanmakuBundle.dedupe_report）。
 pub(all) struct ImportDedupeStats {
   mut input_records : Int
   mut output_records : Int
@@ -151,7 +151,7 @@ fn content_key(
 
 ///| 提取批次全部去重键（按记录顺序，重复键只出现一次）。供宿主持久化到外部索引。
 ///| 有可靠 platform_id 的记录只吐严格键；content 键只给无严格键的记录兜底。
-pub fn extract_dedupe_keys(batch : @v3.ImportBatch) -> DedupeKeys {
+pub fn extract_dedupe_keys(batch : @v3.DanmakuBundle) -> DedupeKeys {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
   let strict : Array[String] = []
@@ -196,10 +196,10 @@ fn make_report(stats : ImportDedupeStats) -> @v3.ImportDedupeReport {
 ///| 公共去重核心：seen_strict/seen_content 为外部已存键（空集合 = 单批次去重）。
 ///| 返回 (约束后 batch, 新键, 统计)。重复记录以最后一条提交为准。
 fn dedupe_core(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   seen_strict : Map[String, Bool],
   seen_content : Map[String, Bool],
-) -> (@v3.ImportBatch, DedupeKeys, ImportDedupeStats) {
+) -> (@v3.DanmakuBundle, DedupeKeys, ImportDedupeStats) {
   let stats = ImportDedupeStats::{
     input_records: batch.records.length(),
     output_records: 0,
@@ -342,7 +342,7 @@ fn dedupe_core(
 }
 
 ///| 导入期去重主入口。输入 adapter.import_bytes 的产物，输出约束后的 batch。
-pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeStats) {
+pub fn import_dedupe(batch : @v3.DanmakuBundle) -> (@v3.DanmakuBundle, ImportDedupeStats) {
   let (out, _, stats) = dedupe_core(batch, Map([]), Map([]))
   (out, stats)
 }
@@ -350,16 +350,16 @@ pub fn import_dedupe(batch : @v3.ImportBatch) -> (@v3.ImportBatch, ImportDedupeS
 ///| 跨批次过滤：seen_strict/seen_content 为宿主已持久化的键映射（true = 已存在）。
 ///| 已存在的键在本批次中的所有记录都会被过滤；返回的 DedupeKeys 只含新键。
 pub fn filter_by_keys(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   seen_strict : Map[String, Bool],
   seen_content : Map[String, Bool],
-) -> (@v3.ImportBatch, DedupeKeys, ImportDedupeStats) {
+) -> (@v3.DanmakuBundle, DedupeKeys, ImportDedupeStats) {
   dedupe_core(batch, seen_strict, seen_content)
 }
 
-///| proto 桥：ImportBatch bytes → DedupeKeys bytes（供 core/processing 子路径）。
+///| proto 桥：DanmakuBundle bytes → DedupeKeys bytes（供 core/processing 子路径）。
 pub fn extract_dedupe_keys_bytes(batch_bytes : Bytes) -> Bytes {
-  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(batch_bytes)) catch {
+  let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(batch_bytes)) catch {
     _ => return Bytes::make(0, b'\x00')
   }
   let keys = extract_dedupe_keys(batch)
@@ -372,7 +372,7 @@ pub fn filter_by_keys_bytes(input_bytes : Bytes) -> Bytes {
   let input = try @v3.FilterByKeysInput::read(@lib.BytesReader::from_bytes(input_bytes)) catch {
     _ => return Bytes::make(0, b'\x00')
   }
-  let batch = match input.batch {
+  let batch = match input.bundle {
     Some(b) => b
     None => return Bytes::make(0, b'\x00')
   }
@@ -386,7 +386,7 @@ pub fn filter_by_keys_bytes(input_bytes : Bytes) -> Bytes {
   for k in seen.content { seen_content[k] = true }
   let (out, new_keys, _) = filter_by_keys(batch, seen_strict, seen_content)
   let result : @v3.FilterByKeysResult = {
-    batch: Some(out),
+    bundle: Some(out),
     new_keys: Some({ strict: new_keys.strict, content: new_keys.content, }),
     report: out.dedupe_report,
   }

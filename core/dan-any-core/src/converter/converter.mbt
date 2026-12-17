@@ -1,4 +1,4 @@
-// 直接转换器：输入字节 → 输入 adapter（自动/平台/指定/组内）→ ImportBatch → 指定输出 adapter。
+// 直接转换器：输入字节 → 输入 adapter（自动/平台/指定/组内）→ DanmakuBundle → 指定输出 adapter。
 //
 // 输入选择语义：
 // - Auto：全量检测后取排序首位（置信度降序、同分 adapter_id 升序）；
@@ -125,10 +125,10 @@ pub fn resolve_transformer(
   raise ConvertError::OutputAdapterNotFound(output_id)
 }
 
-///| 从 ImportBatch 的来源信息推断输出 transformer（CLI `export` 未指定 --adapter 时的 auto）。
+///| 从 DanmakuBundle 的来源信息推断输出 transformer（CLI `export` 未指定 --adapter 时的 auto）。
 ///| 优先用 OriginRecord.adapter_id；缺失时用 format（点转连字符）作 slug。
 pub fn infer_transformer(
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
   registry : @adapter_api.Registry,
 ) -> &@adapter_api.DanmakuTransformer raise ConvertError {
   for origin in batch.origins {
@@ -153,7 +153,7 @@ pub fn infer_transformer(
       }
     }
   }
-  raise ConvertError::OutputAdapterNotFound("auto（ImportBatch 无可用来源信息）")
+  raise ConvertError::OutputAdapterNotFound("auto（DanmakuBundle 无可用来源信息）")
 }
 
 ///| 直接转换：选择输入 adapter → 导入 → 指定输出 adapter 导出
@@ -187,7 +187,7 @@ pub fn convert(
     None => ()
   }
   let encoded = session.pull(0)
-  let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(encoded)) catch {
+  let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(encoded)) catch {
     e => raise ConvertError::InputDecodeFailed(e.to_string())
   }
   let transformer = resolve_transformer(output_adapter_id, registry)

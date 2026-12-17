@@ -1,9 +1,0 @@
-import {
-  // 显式别名不可省：默认别名 poc 会与当前包名冲突（黑盒测试里 @poc 指向当前包）
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3/poc" @pocproto,
-  "moonbitlang/protobuf" @lib,
-  "moonbitlang/protobuf/google/protobuf",
-  "moonbitlang/core/buffer",
-  "moonbitlang/x/crypto",
-}
-warnings = "-test_unqualified_package-unused_package"

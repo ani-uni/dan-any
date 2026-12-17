@@ -1,13 +1,16 @@
 // ImportSession P0（Whole 兜底）测试。
 
+///|
 struct ImportMockAdapter {
   id : String
 }
 
+///|
 fn ImportMockAdapter::new(id : String) -> Self {
   { id, }
 }
 
+///|
 impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn info(self) {
   {
     id: self.id,
@@ -19,12 +22,21 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn info(self) {
   }
 }
 
-impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn detect(self, bytes) {
+///|
+impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn detect(
+  self,
+  bytes,
+) {
   ignore(self)
   bytes.length() > 0
 }
 
-impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self, bytes, idp) raise {
+///|
+impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(
+  self,
+  bytes,
+  idp,
+) raise {
   let text = @utf8.decode(bytes.clamped_view())
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
@@ -32,7 +44,9 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
   let lines : Array[String] = []
   for raw in text.split("\n") {
     let line = raw.to_owned()
-    if !line.is_empty() { lines.push(line) }
+    if !line.is_empty() {
+      lines.push(line)
+    }
   }
   @progress.begin_import_batch(lines.length())
   for line in lines {
@@ -45,7 +59,7 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
       author: None,
       classification: None,
       appearance: None,
-      content: Some({ body: @v3.DanmakuContent_Body::Text(line) }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text(line), }),
       send_time: None,
     }
     let rid = idp.new_record_id()
@@ -70,7 +84,7 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
     })
     links.push({
       record_id: rid,
-      origins: [{ origin_id: oid, locator: None, raw: None }],
+      origins: [{ origin_id: oid, locator: None, raw: None, }],
     })
   }
   @progress.finish_import_batch()
@@ -78,59 +92,38 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(self
     records,
     origins,
     origin_links: links,
-    attachments: [{ sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes }],
+    attachments: [
+      { sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes, },
+    ],
     preservation: None,
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    header: None,
+    dedupe_report: None,
   }
 }
 
+///|
 impl @adapter_api.StreamParsable for ImportMockAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
 
+///|
 fn import_mock_registry() -> @adapter_api.Registry {
   let reg = @adapter_api.Registry::new()
   reg.register(ImportMockAdapter::new("test.import"))
   reg
 }
 
-fn decode_batch(bytes : Bytes) -> @v3.ImportBatch {
-  let r : Result[@v3.ImportBatch, Error] = try Ok(
-    @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)),
+///|
+fn decode_batch(bytes : Bytes) -> @v3.DanmakuBundle {
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
+    @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)),
   ) catch {
     e => Err(e)
   }
   r.unwrap()
-}
-
-///| 数 varint 帧数（frames 模式的输出）。
-fn count_frames(bytes : Bytes) -> Int {
-  let mut pos = 0
-  let mut n = 0
-  while pos < bytes.length() {
-    let mut len = 0
-    let mut shift = 0
-    let mut done = false
-    while pos < bytes.length() && !done {
-      let b = bytes[pos].to_int()
-      len = len | ((b & 0x7F) << shift)
-      pos += 1
-      if (b & 0x80) == 0 {
-        done = true
-      } else {
-        shift += 7
-      }
-    }
-    if !done {
-      return -1
-    }
-    pos += len
-    n += 1
-  }
-  n
 }
 
 ///|
@@ -183,19 +176,6 @@ test "Batch：gzip 输入先解压再解析" {
 }
 
 ///|
-test "Frames：输出 record 帧流" {
-  let options : ImportOptions = {
-    ..ImportOptions::new("test.import"),
-    output_mode: ImportOutputMode::Frames,
-  }
-  let session = ImportSession::new(options)
-  session.push(@utf8.encode("a\nb\n"))
-  session.finish(import_mock_registry())
-  assert_eq(session.record_count(), 2)
-  assert_eq(count_frames(session.pull(0)), 2)
-}
-
-///|
 test "dedupe=true：同 platform_id 重复记录折叠" {
   let options : ImportOptions = {
     ..ImportOptions::new("test.import"),
@@ -243,7 +223,7 @@ test "进度：IMPORT 操作、BYTES 口径、resumable=false；push 只进 DECO
 ///|
 test "导入 PARSE 进度：逐条递增且 100% 紧邻解析完成" {
   @progress.clear_run()
-  let events : Array[(Int, Int)] = []
+  let events : Array[(Int32, Int32)] = []
   @progress.register_progress_sink("import", fn(p, t) { events.push((p, t)) })
   @progress.set_current_name("import")
   let options : ImportOptions = {

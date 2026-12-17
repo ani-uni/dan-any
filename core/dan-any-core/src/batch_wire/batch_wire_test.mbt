@@ -1,9 +1,10 @@
-// ImportBatch 字节级摘要/投影测试：计数、position 范围、三层 mask、未知字段保留、
-// 空 mask 逐字节不变、截断输入报错。
+// DanmakuBundle 字节级摘要/投影测试：计数、position 范围、三层 include、未知字段保留、
+// 空 mask 逐字节不变、截断输入报错、header/preservation/dedupe_report 按新字段号计数。
 
-fn rec(id : String, pos : UInt?) -> @v3.DanmakuRecord {
+///|
+fn rec(id : String, pos : UInt32?) -> @v3.DanmakuRecord {
   let time : @v3.DanmakuTime? = match pos {
-    Some(p) => Some({ position_ms: p, duration_ms: None })
+    Some(p) => Some({ position_ms: p, duration_ms: None, })
     None => None
   }
   let data : @v3.Danmaku = {
@@ -14,10 +15,11 @@ fn rec(id : String, pos : UInt?) -> @v3.DanmakuRecord {
     content: None,
     send_time: None,
   }
-  { id, data: Some(data), content_digest: None }
+  { id, data: Some(data), content_digest: None, }
 }
 
-fn sample() -> @v3.ImportBatch {
+///|
+fn sample() -> @v3.DanmakuBundle {
   {
     records: [
       rec("1", Some(1000U)),
@@ -41,9 +43,10 @@ fn sample() -> @v3.ImportBatch {
       },
     ],
     origin_links: [],
-    attachments: [{ sha256: Bytes::make(32, 0xAA), data: b"x" }],
+    attachments: [{ sha256: Bytes::make(32, 0xAA), data: b"x", }],
+    header: None,
     preservation: Some({
-      field_losses: [{ field_path: "a", reason: "b" }],
+      field_losses: [{ field_path: "a", reason: "b", }],
       note: None,
     }),
     weight_signals: [],
@@ -53,33 +56,37 @@ fn sample() -> @v3.ImportBatch {
   }
 }
 
-fn encode(batch : @v3.ImportBatch) -> Bytes {
+///|
+fn encode(batch : @v3.DanmakuBundle) -> Bytes {
   let buf = Buffer()
-  try batch.write(buf) catch {
-    _ => abort("ImportBatch 编码失败")
+  batch.write(buf) catch {
+    _ => abort("DanmakuBundle 编码失败")
   }
   buf.to_bytes()
 }
 
+///|
 fn summarize_ok(bytes : Bytes) -> BatchStats {
-  match summarize(bytes, []) {
+  match summarize(bytes, SummaryInclude::default()) {
     Ok(v) => v
     Err(e) => abort("summarize 失败: \{e}")
   }
 }
 
-fn summarize_inc(bytes : Bytes, include_items : Array[String]) -> BatchStats {
-  match summarize(bytes, include_items) {
+///|
+fn summarize_inc(bytes : Bytes, includes : SummaryInclude) -> BatchStats {
+  match summarize(bytes, includes) {
     Ok(v) => v
     Err(e) => abort("summarize 失败: \{e}")
   }
 }
 
+///|
 fn project_ok(
   bytes : Bytes,
-  top : Array[UInt],
-  records : Array[UInt],
-  origins : Array[UInt],
+  top : Array[UInt32],
+  records : Array[UInt32],
+  origins : Array[UInt32],
 ) -> Bytes {
   match project(bytes, top, records, origins, []) {
     Ok(v) => v
@@ -87,6 +94,7 @@ fn project_ok(
   }
 }
 
+///|
 fn same_bytes(a : Bytes, b : Bytes) -> Bool {
   if a.length() != b.length() {
     return false
@@ -108,8 +116,9 @@ test "batch summary：默认只做顶层计数，不扫 position" {
   assert_eq(stats.origins, 1)
   assert_eq(stats.origin_links, 0)
   assert_eq(stats.attachments, 1)
+  assert_true(stats.has_header == false)
   assert_true(stats.has_preservation)
-  assert_true(!stats.has_dedupe_report)
+  assert_true(stats.has_dedupe_report == false)
   assert_true(stats.min_position_ms == None)
   assert_true(stats.max_position_ms == None)
   assert_eq(stats.records_without_position, 0)
@@ -117,7 +126,11 @@ test "batch summary：默认只做顶层计数，不扫 position" {
 
 ///|
 test "batch summary：include position 才计算范围" {
-  let stats = summarize_inc(encode(sample()), ["position"])
+  let stats = summarize_inc(encode(sample()), SummaryInclude::{
+    position: true,
+    advanced: false,
+    authors: false,
+  })
   assert_true(stats.min_position_ms == Some(500U))
   assert_true(stats.max_position_ms == Some(2000U))
   assert_eq(stats.records_without_position, 1)
@@ -138,14 +151,19 @@ test "batch project：只保留 records" {
   assert_eq(stats.records, 4)
   assert_eq(stats.origins, 0)
   assert_eq(stats.attachments, 0)
-  assert_true(!stats.has_preservation)
+  assert_true(stats.has_header == false)
+  assert_true(stats.has_preservation == false)
 }
 
 ///|
 test "batch project：record 只保留 id 后丢 position" {
   let input = encode(sample())
   let projected = project_ok(input, [1U], [1U], [])
-  let stats = summarize_inc(projected, ["position"])
+  let stats = summarize_inc(projected, SummaryInclude::{
+    position: true,
+    advanced: false,
+    authors: false,
+  })
   assert_eq(stats.records, 4)
   assert_eq(stats.records_without_position, 4)
   assert_true(stats.min_position_ms == None)
@@ -182,62 +200,124 @@ test "batch project：未知顶层字段在空 mask 下保留" {
 ///|
 test "batch summary：截断输入报错" {
   let bad = Bytes::from_array([b'\x0A', b'\x05', b'\x01'])
-  let r = summarize(bad, [])
+  let r = summarize(bad, SummaryInclude::default())
   assert_true(r is Err(_))
 }
 
 ///|
 test "batch summary：advanced/authors 只在 include 时扫描" {
-  let mk = fn(id : String, body : @v3.DanmakuContent_Body, author : @v3.Author?) -> @v3.DanmakuRecord {
-    { id, data: Some({ time: None, author, classification: None, appearance: None, content: Some({ body, }), send_time: None }), content_digest: None }
+  let mk = fn(
+    id : String,
+    body : @v3.DanmakuContent_Body,
+    author : @v3.Author?,
+  ) -> @v3.DanmakuRecord {
+    {
+      id,
+      data: Some({
+        time: None,
+        author,
+        classification: None,
+        appearance: None,
+        content: Some({ body, }),
+        send_time: None,
+      }),
+      content_digest: None,
+    }
   }
-  let aid : @v3.Identifier = { domain: "bili", id: "u1" }
-  let batch : @v3.ImportBatch = {
+  let aid : @v3.Identifier = { domain: "bili", id: "u1", }
+  let batch : @v3.DanmakuBundle = {
     records: [
-      mk("1", @v3.DanmakuContent_Body::Native(b"x"), Some(@v3.Author::{ id: Some(aid) })),
-      mk("2", @v3.DanmakuContent_Body::Native(b"y"), Some(@v3.Author::{ id: Some(aid) })),
+      mk(
+        "1",
+        @v3.DanmakuContent_Body::Native(b"x"),
+        Some(@v3.Author::{ id: Some(aid), }),
+      ),
+      mk(
+        "2",
+        @v3.DanmakuContent_Body::Native(b"y"),
+        Some(@v3.Author::{ id: Some(aid), }),
+      ),
       mk("3", @v3.DanmakuContent_Body::Text("plain"), None),
     ],
-    origins: [], origin_links: [], attachments: [], preservation: None,
-    weight_signals: [], relations: [], merge_groups: [], dedupe_report: None,
+    header: None,
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
   }
   let bytes = encode(batch)
-  let plain = match summarize(bytes, []) {
-    Ok(v) => v
-    Err(e) => abort("summarize 失败: \{e}")
-  }
+  let plain = summarize_ok(bytes)
   assert_eq(plain.advanced_records, 0)
   assert_eq(plain.records_with_author, 0)
-  let full = match summarize(bytes, ["advanced", "authors"]) {
-    Ok(v) => v
-    Err(e) => abort("summarize 失败: \{e}")
-  }
+  let full = summarize_inc(bytes, SummaryInclude::{
+    position: false,
+    advanced: true,
+    authors: true,
+  })
   assert_eq(full.advanced_records, 2)
   assert_eq(full.records_with_author, 2)
   assert_eq(full.distinct_authors, 1)
 }
 
 ///|
+test "batch summary：header/preservation/dedupe_report 按新字段号计数" {
+  let batch : @v3.DanmakuBundle = {
+    records: [],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    header: Some({ format_version: 1U, title: None, media: [], }),
+    preservation: Some({ field_losses: [], note: None, }),
+    weight_signals: [
+      {
+        target_record_id: "r1",
+        value: 1.0,
+        algorithm_id: "a",
+        algorithm_version: "1",
+        computed_at_ms: None,
+      },
+    ],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: Some(@v3.ImportDedupeReport::default()),
+  }
+  let stats = summarize_ok(encode(batch))
+  assert_true(stats.has_header)
+  assert_true(stats.has_preservation)
+  assert_true(stats.has_dedupe_report)
+  assert_eq(stats.weight_signals, 1)
+}
+
+///|
 test "batch project：linkFields 只保留 record_id，丢掉 byte locator" {
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [],
     origins: [],
     origin_links: [
       {
         record_id: "r1",
-        origins: [{ origin_id: "o1", locator: None, raw: None }],
+        origins: [{ origin_id: "o1", locator: None, raw: None, }],
       },
     ],
-    attachments: [], preservation: None, weight_signals: [], relations: [],
-    merge_groups: [], dedupe_report: None,
+    attachments: [],
+    header: None,
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
   }
   let input = encode(batch)
   let projected = match project(input, [3U], [], [], [1U]) {
     Ok(v) => v
     Err(e) => abort("project 失败: \{e}")
   }
-  let r : Result[@v3.ImportBatch, Error] = try Ok(
-    @v3.ImportBatch::read(@lib.BytesReader::from_bytes(projected)),
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
+    @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(projected)),
   ) catch {
     e => Err(e)
   }
@@ -291,15 +371,15 @@ test "splitBatch：非法 recordsPerChunk 报错" {
 }
 
 ///|
-fn decode_batch(bytes : Bytes) -> @v3.ImportBatch {
-  let r : Result[@v3.ImportBatch, Error] = try Ok(
-    @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)),
+fn decode_batch(bytes : Bytes) -> @v3.DanmakuBundle {
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
+    @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)),
   ) catch {
     e => Err(e)
   }
   match r {
     Ok(v) => v
-    Err(_) => abort("ImportBatch 解码失败")
+    Err(_) => abort("DanmakuBundle 解码失败")
   }
 }
 
@@ -309,24 +389,48 @@ test "splitBatch fullMetadata：links 保留，origins/attachments 按引用过�
   let sha1 = Bytes::make(32, 0x02)
   let origin = fn(id : String) -> @v3.OriginRecord {
     {
-      id, platform: "test", format: "test.json",
-      source_media: None, source_danmaku: None, source_author: None,
-      adapter_id: "dan_any.adapter.test", adapter_version: "1",
-      fidelity: None, imported_at_ms: None, extensions: [],
+      id,
+      platform: "test",
+      format: "test.json",
+      source_media: None,
+      source_danmaku: None,
+      source_author: None,
+      adapter_id: "dan_any.adapter.test",
+      adapter_version: "1",
+      fidelity: None,
+      imported_at_ms: None,
+      extensions: [],
     }
   }
-  let link = fn(record_id : String, origin_id : String, sha : Bytes) -> @v3.OriginLink {
-    { record_id, origins: [{ origin_id, locator: None, raw: Some({ sha256: sha, size_bytes: None }) }] }
+  let link = fn(
+    record_id : String,
+    origin_id : String,
+    sha : Bytes,
+  ) -> @v3.OriginLink {
+    {
+      record_id,
+      origins: [
+        {
+          origin_id,
+          locator: None,
+          raw: Some({ sha256: sha, size_bytes: None, }),
+        },
+      ],
+    }
   }
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec("r0", Some(100U)), rec("r1", Some(200U))],
     origins: [origin("o0"), origin("o1")],
     origin_links: [link("r0", "o0", sha0), link("r1", "o1", sha1)],
     attachments: [
-      { sha256: sha0, data: b"a0" },
-      { sha256: sha1, data: b"a1" },
+      { sha256: sha0, data: b"a0", },
+      { sha256: sha1, data: b"a1", },
     ],
-    preservation: None, weight_signals: [], relations: [], merge_groups: [],
+    header: None,
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
     dedupe_report: None,
   }
   let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
@@ -354,26 +458,41 @@ test "splitBatch fullMetadata：links 保留，origins/attachments 按引用过�
 
 ///|
 test "splitBatch fullMetadata：weights/relations/merge_groups 按 record 引用过滤" {
-  let batch : @v3.ImportBatch = {
+  let batch : @v3.DanmakuBundle = {
     records: [rec("r0", Some(100U)), rec("r1", Some(200U))],
-    origins: [], origin_links: [], attachments: [], preservation: None,
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    header: None,
+    preservation: None,
     weight_signals: [
       {
-        target_record_id: "r0", value: 1.0, algorithm_id: "a",
-        algorithm_version: "1", computed_at_ms: None,
+        target_record_id: "r0",
+        value: 1.0,
+        algorithm_id: "a",
+        algorithm_version: "1",
+        computed_at_ms: None,
       },
     ],
     relations: [
       {
-        source_id: "r0", target_id: "r1", kind: @v3.RELATION_DUPLICATE,
-        algorithm_id: None, algorithm_version: None, confidence: None,
+        source_id: "r0",
+        target_id: "r1",
+        kind: @v3.RELATION_DUPLICATE,
+        algorithm_id: None,
+        algorithm_version: None,
+        confidence: None,
         created_at_ms: None,
       },
     ],
     merge_groups: [
       {
-        merged_record_id: "r0", member_ids: ["r1"], senders: [],
-        member_count: 2U, duration_ms: 0U, algorithm_id: "m",
+        merged_record_id: "r0",
+        member_ids: ["r1"],
+        senders: [],
+        member_count: 2U,
+        duration_ms: 0U,
+        algorithm_id: "m",
         algorithm_version: "1",
       },
     ],
@@ -392,4 +511,31 @@ test "splitBatch fullMetadata：weights/relations/merge_groups 按 record 引用
   assert_eq(c1.relations.length(), 1)
   assert_eq(c0.merge_groups.length(), 1)
   assert_eq(c1.merge_groups.length(), 1)
+}
+
+///|
+test "splitBatch fullMetadata：header/preservation/dedupe_report 每片整段保留" {
+  let batch : @v3.DanmakuBundle = {
+    records: [rec("r0", Some(100U)), rec("r1", Some(200U))],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    header: Some({ format_version: 1U, title: Some("t"), media: [], }),
+    preservation: Some({ field_losses: [], note: None, }),
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: Some(@v3.ImportDedupeReport::default()),
+  }
+  let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
+    Ok(v) => v
+    Err(e) => abort("split 失败: \{e}")
+  }
+  assert_eq(chunks.length(), 2)
+  for c in chunks {
+    let stats = summarize_ok(c)
+    assert_true(stats.has_header)
+    assert_true(stats.has_preservation)
+    assert_true(stats.has_dedupe_report)
+  }
 }

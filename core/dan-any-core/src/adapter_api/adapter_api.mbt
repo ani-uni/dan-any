@@ -1,9 +1,9 @@
 // Adapter / Transformer API（计划 §6.3、§6.4、§9 P3 前三项）。
 //
 // 约束：
-// - Adapter 只接收原始 Bytes，输出 ImportBatch；不写数据库、不合并记录。
+// - Adapter 只接收原始 Bytes，输出 DanmakuBundle；不写数据库、不合并记录。
 // - 格式检测（detect）只是优化提示，不能替代真正解析。
-// - 导入结果必须包含保真信息（ImportBatch.preservation + OriginRecord.fidelity）。
+// - 导入结果必须包含保真信息（DanmakuBundle.preservation + OriginRecord.fidelity）。
 // - 原始字节与 decode 同时发生（runtime 会丢弃未知字段，Raw 层兜底）。
 // - 注册表只做显式注册，不扫描自动加载。
 
@@ -50,8 +50,8 @@ pub(open) trait DanmakuAdapter : StreamParsable {
   fn info(self : Self) -> AdapterInfo
   ///| 格式检测（提示性；实现仍须对解析失败返回 MalformedInput）
   fn detect(self : Self, bytes : Bytes) -> Bool
-  ///| 原始字节 → ImportBatch。record id 由 Provider 提供（计划 §5.3）。
-  fn import_bytes(self : Self, bytes : Bytes, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch raise
+  ///| 原始字节 → DanmakuBundle。record id 由 Provider 提供（计划 §5.3）。
+  fn import_bytes(self : Self, bytes : Bytes, idp : &@identity.RecordIdProvider) -> @v3.DanmakuBundle raise
 }
 
 ///|
@@ -59,9 +59,9 @@ pub(open) trait DanmakuAdapter : StreamParsable {
 pub(open) trait DanmakuTransformer {
   ///| 元信息
   fn info(self : Self) -> AdapterInfo
-  ///| ImportBatch（records/origins/links/signals）→ 目标格式字节。
+  ///| DanmakuBundle（records/origins/links/signals）→ 目标格式字节。
   ///| 不支持的效果由实现报告（损失报告/异常），不静默丢失。
-  fn export_bytes(self : Self, batch : @v3.ImportBatch) -> Bytes raise
+  fn export_bytes(self : Self, batch : @v3.DanmakuBundle) -> Bytes raise
 }
 
 ///| 分片导出的一步：Running 表示还没跑完（processed/total 供进度显示），Done 表示已产出完整结果。
@@ -166,7 +166,7 @@ pub fn ChunkAccumulatingStream::push(self : Self, chunk : Bytes) -> Unit {
   self.normalized.write_bytesview(chunk[:])
 }
 
-///| EOF：返回 ImportBatch。
-pub fn ChunkAccumulatingStream::finish(self : Self, idp : &@identity.RecordIdProvider) -> @v3.ImportBatch raise {
+///| EOF：返回 DanmakuBundle。
+pub fn ChunkAccumulatingStream::finish(self : Self, idp : &@identity.RecordIdProvider) -> @v3.DanmakuBundle raise {
   self.adapter.import_bytes(self.normalized.to_bytes(), idp)
 }

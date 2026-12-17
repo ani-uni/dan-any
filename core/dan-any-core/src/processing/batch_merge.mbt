@@ -1,4 +1,4 @@
-// 多 ImportBatch 字段级合并（core 唯一实现）。
+// 多 DanmakuBundle 字段级合并（core 唯一实现）。
 //
 // 语义（用户 2026-12-07 定案）：
 // - 默认保留全部记录、不重映射 id；输出顺序 = 批次输入顺序 + 批内顺序。
@@ -91,7 +91,7 @@ fn MergeAccumulator::new() -> MergeAccumulator {
 ///| 并入一个批次（顺序敏感：必须在 finish 前按输入顺序调用）。
 fn MergeAccumulator::add_batch(
   self : MergeAccumulator,
-  batch : @v3.ImportBatch,
+  batch : @v3.DanmakuBundle,
 ) -> Unit raise MergeError {
   self.input_batches += 1
   // ---- records：顺序拼接 + id→digest 对撞检测 ----
@@ -191,7 +191,7 @@ fn MergeAccumulator::add_batch(
 fn MergeAccumulator::finish(
   self : MergeAccumulator,
   dedupe : Bool,
-) -> (@v3.ImportBatch, MergeReport) {
+) -> (@v3.DanmakuBundle, MergeReport) {
   // ---- origins 按 id 分组：单条保留原样，多条调 merge_origin_group ----
   let origin_groups : Map[String, Array[@v3.OriginRecord]] = Map([])
   let origin_order : Array[String] = []
@@ -240,7 +240,7 @@ fn MergeAccumulator::finish(
     None
   }
 
-  let merged : @v3.ImportBatch = {
+  let merged : @v3.DanmakuBundle = {
     records: self.records_out,
     origins: origins_out,
     origin_links: origin_links_out,
@@ -249,6 +249,7 @@ fn MergeAccumulator::finish(
     weight_signals: self.weights_out,
     relations: self.relations_out,
     merge_groups: self.groups_out,
+    header: None,
     dedupe_report: None,
   }
 
@@ -275,11 +276,11 @@ fn MergeAccumulator::finish(
   (out, report)
 }
 
-///| 合并任意多个 ImportBatch。见文件头语义说明。
+///| 合并任意多个 DanmakuBundle。见文件头语义说明。
 pub fn merge_import_batches(
-  batches : Array[@v3.ImportBatch],
+  batches : Array[@v3.DanmakuBundle],
   dedupe~ : Bool = false,
-) -> (@v3.ImportBatch, MergeReport) raise MergeError {
+) -> (@v3.DanmakuBundle, MergeReport) raise MergeError {
   let acc = MergeAccumulator::new()
   for batch in batches {
     acc.add_batch(batch)

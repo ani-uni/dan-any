@@ -35,7 +35,7 @@ fn merge_error_message(e : MergeError) -> String {
   }
 }
 
-fn encode_merged(batch : @v3.ImportBatch) -> Result[Bytes, String] {
+fn encode_merged(batch : @v3.DanmakuBundle) -> Result[Bytes, String] {
   let buf : Buffer = Buffer()
   let r : Result[Unit, Error] = try {
     batch.write(buf)
@@ -45,7 +45,7 @@ fn encode_merged(batch : @v3.ImportBatch) -> Result[Bytes, String] {
   }
   match r {
     Ok(_) => Ok(buf.to_bytes())
-    Err(e) => Err("ImportBatch 编码失败: \{e}")
+    Err(e) => Err("DanmakuBundle 编码失败: \{e}")
   }
 }
 
@@ -58,8 +58,8 @@ pub fn MergeRun::step(self : MergeRun, budget : Int) -> MergeStep {
   let mut handled = 0
   while handled < limit && self.next < self.inputs.length() {
     let bytes = self.inputs[self.next]
-    let batch = try @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes)) catch {
-      e => return Failed("ImportBatch 解码失败: \{e}")
+    let batch = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {
+      e => return Failed("DanmakuBundle 解码失败: \{e}")
     }
     let added : Result[Unit, MergeError] = try Ok(self.acc.add_batch(batch)) catch {
       e => Err(e)

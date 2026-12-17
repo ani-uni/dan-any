@@ -1,11 +1,11 @@
-// 多 ImportBatch 合并测试：顺序保留、对撞检测、同 digest 合并、attachments 去重、
+// 多 DanmakuBundle 合并测试：顺序保留、对撞检测、同 digest 合并、attachments 去重、
 // dedupe 开关，以及 preservation/relations/weights/merge_groups/空输入。
 //
 // 说明：brief 中的 helper 为示意；此处按真实 builder（mk_record/mk_origin/mk_link）实现，
 // 保持每个 test 的断言意图不变（例如 dedupe 用例需要 origin 携带 platform_id 才能触发严格去重）。
 
 ///| 构造唯一名批：仅记录，不含来源。
-fn mk_batch(recs : Array[@v3.DanmakuRecord]) -> @v3.ImportBatch {
+fn mk_batch(recs : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
   mb_batch(recs, [], [], [])
 }
 
@@ -15,7 +15,7 @@ fn mb_batch(
   origins : Array[@v3.OriginRecord],
   links : Array[@v3.OriginLink],
   atts : Array[@v3.BlobAttachment],
-) -> @v3.ImportBatch {
+) -> @v3.DanmakuBundle {
   {
     records: recs,
     origins,
@@ -25,6 +25,7 @@ fn mb_batch(
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None,
   }
 }
@@ -40,19 +41,19 @@ fn rec_with_digest(id : String, tag : String) -> @v3.DanmakuRecord {
 }
 
 ///| 单记录 + 单来源关联的批。
-fn batch_with_origin(r : @v3.DanmakuRecord, oid : String) -> @v3.ImportBatch {
+fn batch_with_origin(r : @v3.DanmakuRecord, oid : String) -> @v3.DanmakuBundle {
   let origin = mk_origin(oid, "test", "dan_any.adapter.test", @v3.FIDELITY_EXACT_SEMANTIC, [])
   let link = mk_link(r.id, oid, 0U)
   mb_batch([r], [origin], [link], [])
 }
 
 ///| 只含一个内嵌附件的批。
-fn batch_with_attachment(data : Bytes) -> @v3.ImportBatch {
+fn batch_with_attachment(data : Bytes) -> @v3.DanmakuBundle {
   mb_batch([], [], [], [{ sha256: Bytes::from_array(@crypto.sha256(data)), data }])
 }
 
 ///| 单记录 + 携带 platform_id 的来源（用于触发 import_dedupe 的严格去重）。
-fn batch_with_pid(id : String, pid : String) -> @v3.ImportBatch {
+fn batch_with_pid(id : String, pid : String) -> @v3.DanmakuBundle {
   let r = rec(id)
   let oid = "orig-\{id}"
   let origin = mk_origin(
@@ -67,14 +68,14 @@ fn batch_with_pid(id : String, pid : String) -> @v3.ImportBatch {
 }
 
 ///| 断言成功返回合并结果；失败则 abort（便于 test 中直接解构）。
-fn merge_ok(batches : Array[@v3.ImportBatch]) -> (@v3.ImportBatch, MergeReport) {
+fn merge_ok(batches : Array[@v3.DanmakuBundle]) -> (@v3.DanmakuBundle, MergeReport) {
   try merge_import_batches(batches) catch {
     _ => abort("unexpected merge error")
   }
 }
 
 ///|
-fn merge_ok_dedupe(batches : Array[@v3.ImportBatch]) -> (@v3.ImportBatch, MergeReport) {
+fn merge_ok_dedupe(batches : Array[@v3.DanmakuBundle]) -> (@v3.DanmakuBundle, MergeReport) {
   try merge_import_batches(batches, dedupe=true) catch {
     _ => abort("unexpected merge error")
   }
@@ -92,7 +93,7 @@ test "merge: 合并保留全部记录并按顺序拼接" {
 test "merge: 相同 record.id + 不同 digest 报错" {
   let a = mk_batch([rec_with_digest("same", "aa")])
   let b = mk_batch([rec_with_digest("same", "bb")])
-  let r : Result[(@v3.ImportBatch, MergeReport), MergeError] = try Ok(
+  let r : Result[(@v3.DanmakuBundle, MergeReport), MergeError] = try Ok(
     merge_import_batches([a, b]),
   ) catch {
     e => Err(e)
@@ -142,7 +143,7 @@ test "merge: 空输入返回空 batch" {
 ///|
 test "merge: preservation 拼接去重、relations 去重、weights/merge_groups 拼接" {
   let rel = make_relation("s1", "t1", @v3.RELATION_DUPLICATE, "algo", "1", None, None)
-  let a : @v3.ImportBatch = {
+  let a : @v3.DanmakuBundle = {
     records: [],
     origins: [],
     origin_links: [],
@@ -172,9 +173,10 @@ test "merge: preservation 拼接去重、relations 去重、weights/merge_groups
         algorithm_version: "1",
       },
     ],
+    header: None,
     dedupe_report: None,
   }
-  let b : @v3.ImportBatch = {
+  let b : @v3.DanmakuBundle = {
     records: [],
     origins: [],
     origin_links: [],
@@ -204,6 +206,7 @@ test "merge: preservation 拼接去重、relations 去重、weights/merge_groups
         algorithm_version: "1",
       },
     ],
+    header: None,
     dedupe_report: None,
   }
   let (out, report) = merge_ok([a, b])

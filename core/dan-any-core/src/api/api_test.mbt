@@ -35,13 +35,24 @@ impl @adapter_api.DanmakuAdapter for ApiIdAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
-) -> @v3.ImportBatch raise {
+) -> @v3.DanmakuBundle raise {
   ignore(self)
   ignore(bytes)
   let records : Array[@v3.DanmakuRecord] = [
-    { id: idp.new_record_id(), data: None, content_digest: None },
+    { id: idp.new_record_id(), data: None, content_digest: None, },
   ]
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None }
+  {
+    records,
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
 }
 
 ///|
@@ -58,8 +69,8 @@ fn api_id_registry() -> @adapter_api.Registry {
 
 ///|
 fn first_record_id(batch_bytes : Bytes) -> String {
-  let r : Result[@v3.ImportBatch, Error] = try Ok(
-    @v3.ImportBatch::read(@lib.BytesReader::from_bytes(batch_bytes)),
+  let r : Result[@v3.DanmakuBundle, Error] = Ok(
+    @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(batch_bytes)),
   ) catch {
     e => Err(e)
   }
@@ -71,7 +82,11 @@ test "created_at_ms 不参与 record id 生成" {
   let reg = api_id_registry()
   let input = b"same-file"
   let seed = @identity.seed_from_bytes(input)
-  let opts_a : ImportOptions = { ..ImportOptions::new("test.api"), seed, created_at_ms: 1000L }
+  let opts_a : ImportOptions = {
+    ..ImportOptions::new("test.api"),
+    seed,
+    created_at_ms: 1000L,
+  }
   let opts_b : ImportOptions = {
     ..ImportOptions::new("test.api"),
     seed,
@@ -82,13 +97,13 @@ test "created_at_ms 不参与 record id 生成" {
     seed: seed + 1L,
     created_at_ms: 1000L,
   }
-  let ra : Result[Bytes, CoreError] = try Ok(import_bytes(input, opts_a, reg)) catch {
+  let ra : Result[Bytes, CoreError] = Ok(import_bytes(input, opts_a, reg)) catch {
     e => Err(e)
   }
-  let rb : Result[Bytes, CoreError] = try Ok(import_bytes(input, opts_b, reg)) catch {
+  let rb : Result[Bytes, CoreError] = Ok(import_bytes(input, opts_b, reg)) catch {
     e => Err(e)
   }
-  let rc : Result[Bytes, CoreError] = try Ok(import_bytes(input, opts_c, reg)) catch {
+  let rc : Result[Bytes, CoreError] = Ok(import_bytes(input, opts_c, reg)) catch {
     e => Err(e)
   }
   let id_a = first_record_id(ra.unwrap())
@@ -99,22 +114,24 @@ test "created_at_ms 不参与 record id 生成" {
 }
 
 ///|
-fn encode_batch_for_merge(batch : @v3.ImportBatch) -> Bytes {
+fn encode_batch_for_merge(batch : @v3.DanmakuBundle) -> Bytes {
   let buf : @buffer.Buffer = Buffer()
-  try batch.write(buf) catch { _ => abort("ImportBatch 编码失败") }
+  batch.write(buf) catch {
+    _ => abort("DanmakuBundle 编码失败")
+  }
   buf.to_bytes()
 }
 
 ///|
-fn decode_batch_for_merge(bytes : Bytes) -> @v3.ImportBatch raise {
-  @v3.ImportBatch::read(@lib.BytesReader::from_bytes(bytes))
+fn decode_batch_for_merge(bytes : Bytes) -> @v3.DanmakuBundle raise {
+  @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes))
 }
 
 ///|
-fn merge_test_batch(ids : Array[String]) -> @v3.ImportBatch {
+fn merge_test_batch(ids : Array[String]) -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for id in ids {
-    records.push({ id, data: None, content_digest: None })
+    records.push({ id, data: None, content_digest: None, })
   }
   {
     records,
@@ -125,18 +142,20 @@ fn merge_test_batch(ids : Array[String]) -> @v3.ImportBatch {
     weight_signals: [],
     relations: [],
     merge_groups: [],
+    header: None,
     dedupe_report: None,
   }
 }
 
-///| 两条 batch 字节经 api.merge_batches 合并后，记录数应为两者之和。
-test "merge_batches 合并两条 batch 字节" {
+///|
+/// 两条 batch 字节经 api.merge_bundles 合并后，记录数应为两者之和。
+test "merge_bundles 合并两条 batch 字节" {
   let a = encode_batch_for_merge(merge_test_batch(["r1", "r2"]))
   let b = encode_batch_for_merge(merge_test_batch(["r3"]))
-  let merged_bytes : Result[Bytes, CoreError] = try Ok(merge_batches([a, b])) catch {
+  let merged_bytes : Result[Bytes, CoreError] = Ok(merge_bundles([a, b])) catch {
     e => Err(e)
   }
-  let decoded : Result[@v3.ImportBatch, Error] = try Ok(
+  let decoded : Result[@v3.DanmakuBundle, Error] = Ok(
     decode_batch_for_merge(merged_bytes.unwrap()),
   ) catch {
     e => Err(e)
