@@ -42,7 +42,10 @@ test("lanerc-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 逐�
   expect(bWasm).toEqual(bJs);
 
   const bundle = fromBinary(DanmakuBundleSchema, bJs);
-  expect(bundle.records.length).toBe(3);
+  expect(bundle.records.length).toBe(4);
+  expect(bundle.records[0]!.id).toBe("old:1");
+  expect(bundle.records[3]!.id).toBe("new:1");
+  expect(new Set(bundle.records.map(r => r.id)).size).toBe(4);
   expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("2302:1");
 
   const expJs = jsClient.export(bJs, "lanerc-json");

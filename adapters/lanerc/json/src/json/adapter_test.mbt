@@ -172,11 +172,11 @@ test "meta：AdapterInfo 与流式入口" {
     1764312000000L,
   )
   let batch = stream.finish(idp)
-  assert_eq(batch.records.length(), 3)
+  assert_eq(batch.records.length(), 4)
 }
 
 ///|
-test "old/new 合并与 id 去重（保留首个）；字段映射与扩展" {
+test "old/new 独立 ID 空间：跨桶同 id 不去重；字段映射与扩展" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::with_media_id(
     "media-42",
   )
@@ -185,10 +185,11 @@ test "old/new 合并与 id 去重（保留首个）；字段映射与扩展" {
   )
   let bytes = @utf8.encode(sample_lanerc())
   let batch = adapter.import_bytes(bytes, idp)
-  assert_eq(batch.records.length(), 3)
-  assert_eq(batch.records[0].id, "101")
-  assert_eq(batch.records[1].id, "102")
-  assert_eq(batch.records[2].id, "n-1")
+  assert_eq(batch.records.length(), 4)
+  assert_eq(batch.records[0].id, "old:101")
+  assert_eq(batch.records[1].id, "old:102")
+  assert_eq(batch.records[2].id, "new:n-1")
+  assert_eq(batch.records[3].id, "new:101")
   let d0 = batch.records[0].data.unwrap()
   assert_eq(d0.time.unwrap().position_ms, 12340U)
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
@@ -212,12 +213,14 @@ test "old/new 合并与 id 去重（保留首个）；字段映射与扩展" {
   let f2 = d2.appearance.unwrap().font.unwrap()
   assert_eq(f2.color_argb.unwrap(), 0xFF0000FFU)
   assert_eq(f2.opacity, None)
+  guard! batch.records[3].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t3)
+  assert_eq(t3, "dup")
   // 所有记录通过验证
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
   // 来源与扩展
-  assert_eq(batch.origins.length(), 3)
+  assert_eq(batch.origins.length(), 4)
   let o0 = batch.origins[0]
   assert_eq(o0.platform, "lanerc")
   assert_eq(o0.format, "lanerc.json")
@@ -226,12 +229,12 @@ test "old/new 合并与 id 去重（保留首个）；字段映射与扩展" {
     @identity.origin_id_v1(
       "lanerc",
       media_id="media-42",
-      danmaku_id="101",
+      danmaku_id="old:101",
       author_id="anonymous",
     ),
   )
   assert_eq(o0.source_media.unwrap(), { platform: "lanerc", media_id: "media-42" })
-  assert_eq(o0.source_danmaku.unwrap(), { domain: "lanerc", id: "101" })
+  assert_eq(o0.source_danmaku.unwrap(), { domain: "lanerc", id: "old:101" })
   assert_eq(o0.source_author.unwrap(), { domain: "lanerc", id: "anonymous" })
   let extra0 = extra_of_origin(o0)
   assert_eq(extra0.get("bucket"), Some(@jsonlib.Json::string("old")))
@@ -243,7 +246,19 @@ test "old/new 合并与 id 去重（保留首个）；字段映射与扩展" {
     .filter(e => e.payload_type == "dan_any.platform_id")
     .collect()
   assert_eq(platform_exts.length(), 1)
-  assert_eq(@utf8.decode(platform_exts[0].data.clamped_view()), "101")
+  assert_eq(@utf8.decode(platform_exts[0].data.clamped_view()), "old:101")
+  // 跨桶同 id 的 new 条目是独立身份
+  let o3 = batch.origins[3]
+  assert_eq(o3.source_danmaku.unwrap(), { domain: "lanerc", id: "new:101" })
+  assert_eq(
+    o3.id,
+    @identity.origin_id_v1(
+      "lanerc",
+      media_id="media-42",
+      danmaku_id="new:101",
+      author_id="anonymous",
+    ),
+  )
   // Ordinal 定位
   guard! batch.origin_links[2].origins[0].locator is Some(loc)
   guard! loc.locator is @v3.RecordLocator_Locator::Ordinal(ord)
@@ -309,7 +324,7 @@ test "second 非法/负跳过、空 content 跳过、content 去除首尾空白"
   )
   let batch = adapter.import_bytes(@utf8.encode(sample_invalid_items()), idp)
   assert_eq(batch.records.length(), 1)
-  assert_eq(batch.records[0].id, "ok")
+  assert_eq(batch.records[0].id, "old:ok")
   let d = batch.records[0].data.unwrap()
   assert_eq(d.time.unwrap().position_ms, 1250U)
   guard! d.content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
@@ -383,10 +398,116 @@ test "import_bytes_with_config 注入 media_id" {
     @identity.origin_id_v1(
       "lanerc",
       media_id="m-42",
-      danmaku_id="101",
+      danmaku_id="old:101",
       author_id="anonymous",
     ),
   )
+}
+
+///|
+test "同桶重复 id 跳过并记 FieldLoss；跨桶同 id 保留" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let text = "{\"old_barrages\":[{\"id\":1,\"second\":1,\"content\":\"first\",\"position\":0,\"bcolor\":\"#ffffffff\"},{\"id\":1,\"second\":2,\"content\":\"dup\",\"position\":0,\"bcolor\":\"#ffffffff\"}],\"new_barrages\":[{\"id\":1,\"second\":3,\"content\":\"new\",\"position\":0,\"bcolor\":\"#ffffffff\"}]}"
+  let batch = adapter.import_bytes(@utf8.encode(text), idp)
+  assert_eq(batch.records.length(), 2)
+  assert_eq(batch.records[0].id, "old:1")
+  assert_eq(batch.records[1].id, "new:1")
+  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
+  assert_eq(t0, "first")
+  guard! batch.records[1].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
+  assert_eq(t1, "new")
+  let losses = batch.preservation.unwrap().field_losses
+  assert_true(losses.iter().any(l => l.field_path == "old_barrages[1].id"))
+  for r in batch.records {
+    assert_eq(@validation.validate_record(r).length(), 0)
+  }
+  // 首条同 id 校验失败不占位，后续同 id 仍可导入
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let invalid_first = adapter.import_bytes(
+    @utf8.encode(
+      "{\"old_barrages\":[{\"id\":1,\"second\":-1,\"content\":\"bad\"},{\"id\":1,\"second\":2,\"content\":\"good\"}]}",
+    ),
+    idp2,
+  )
+  assert_eq(invalid_first.records.length(), 1)
+  assert_eq(invalid_first.records[0].id, "old:1")
+  guard! invalid_first.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(good)
+  assert_eq(good, "good")
+}
+
+///|
+test "非规范数字 id（101.0/1e2）导出重导入身份稳定" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let input = "{\"old_barrages\":[{\"id\":101.0,\"second\":1,\"content\":\"x\"},{\"id\":1e2,\"second\":2,\"content\":\"y\"}]}"
+  let batch1 = adapter.import_bytes(@utf8.encode(input), idp)
+  assert_eq(batch1.records[0].id, "old:101.0")
+  assert_eq(batch1.records[1].id, "old:1e2")
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let out = transformer.export_bytes(batch1)
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let batch2 = adapter.import_bytes(out, idp2)
+  assert_eq(batch2.records.length(), 2)
+  assert_eq(batch2.records[0].id, "old:101.0")
+  assert_eq(batch2.records[1].id, "old:1e2")
+  assert_eq(batch2.origins[0].id, batch1.origins[0].id)
+  assert_eq(batch2.origins[1].id, batch1.origins[1].id)
+}
+
+///|
+test "缺失 id：前置跳过不影响 origin 回退、导出写 null、重导入不伪造平台身份" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let input = "{\"old_barrages\":[{\"id\":1,\"second\":-1,\"content\":\"bad\"},{\"second\":1,\"content\":\"x\"}]}"
+  let batch1 = adapter.import_bytes(@utf8.encode(input), idp)
+  assert_eq(batch1.records.length(), 1)
+  let rid = batch1.records[0].id
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let out = transformer.export_bytes(batch1)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("old_barrages") is Some(@jsonlib.Json::Array(old_arr))
+  assert_eq(old_arr.length(), 1)
+  guard! old_arr[0] is @jsonlib.Json::Object(old0)
+  assert_true(old0.get("id") is Some(@jsonlib.Json::Null))
+  guard! old0.get("second") is Some(@jsonlib.Json::Number(sec, ..))
+  assert_eq(sec, 1.0)
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let batch2 = adapter.import_bytes(out, idp2)
+  assert_eq(batch2.records.length(), 1)
+  assert_eq(batch2.records[0].id, rid)
+  assert_eq(batch2.origins[0].id, batch1.origins[0].id)
+  assert_true(batch2.origins[0].source_danmaku is None)
+  assert_true(
+    batch2.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  // 空字符串 id 也归一化为 null
+  let idp3 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let empty_id = adapter.import_bytes(
+    @utf8.encode("{\"old_barrages\":[{\"id\":\"\",\"second\":1,\"content\":\"y\"}]}"),
+    idp3,
+  )
+  let out_empty = transformer.export_bytes(empty_id)
+  let root_e = @jsonlib.parse(@utf8.decode(out_empty.clamped_view()))
+  guard! root_e is @jsonlib.Json::Object(me)
+  guard! me.get("old_barrages") is Some(@jsonlib.Json::Array(arr_e))
+  guard! arr_e[0] is @jsonlib.Json::Object(obj_e)
+  assert_true(obj_e.get("id") is Some(@jsonlib.Json::Null))
+  // 非法类型 id（bool/object 等）同样归一化为 null
+  let idp4 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let bad_id = adapter.import_bytes(
+    @utf8.encode("{\"old_barrages\":[{\"id\":true,\"second\":1,\"content\":\"z\"}]}"),
+    idp4,
+  )
+  let out_bad = transformer.export_bytes(bad_id)
+  let root_b = @jsonlib.parse(@utf8.decode(out_bad.clamped_view()))
+  guard! root_b is @jsonlib.Json::Object(mb)
+  guard! mb.get("old_barrages") is Some(@jsonlib.Json::Array(arr_b))
+  guard! arr_b[0] is @jsonlib.Json::Object(obj_b)
+  assert_true(obj_b.get("id") is Some(@jsonlib.Json::Null))
 }
 
 ///|
@@ -412,7 +533,7 @@ test "原生往返：bucket/bcolor/position/id 还原，记录与 digest 一致"
   guard! m.get("old_barrages") is Some(@jsonlib.Json::Array(old_arr))
   guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(new_arr))
   assert_eq(old_arr.length(), 2)
-  assert_eq(new_arr.length(), 1)
+  assert_eq(new_arr.length(), 2)
   guard! old_arr[0] is @jsonlib.Json::Object(old0)
   assert_true(old0.get("dan_any") is None)
   assert_eq(old0.get("id"), Some(@jsonlib.Json::number(101.0)))
@@ -425,10 +546,12 @@ test "原生往返：bucket/bcolor/position/id 还原，记录与 digest 一致"
   assert_eq(new0.get("id"), Some(@jsonlib.Json::string("n-1")))
   assert_eq(new0.get("bcolor"), Some(@jsonlib.Json::number(255.0)))
   assert_eq(new0.get("position"), Some(@jsonlib.Json::number(0.0)))
+  guard! new_arr[1] is @jsonlib.Json::Object(new1)
+  assert_eq(new1.get("id"), Some(@jsonlib.Json::number(101.0)))
   // 重导入
   let batch2 = adapter.import_bytes(out, idp)
-  assert_eq(batch2.records.length(), 3)
-  for i in 0..<3 {
+  assert_eq(batch2.records.length(), 4)
+  for i in 0..<4 {
     assert_eq(batch2.records[i].id, batch1.records[i].id)
     assert_eq(batch2.records[i].data.unwrap(), batch1.records[i].data.unwrap())
     assert_eq(
@@ -452,7 +575,7 @@ test "跨格式 Embed：进入 new_barrages 并内嵌无损还原；bcolor 支�
   guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(new_arr))
   assert_eq(new_arr.length(), 2)
   guard! new_arr[0] is @jsonlib.Json::Object(item0)
-  assert_eq(item0.get("id"), Some(@jsonlib.Json::string("foreign-1")))
+  assert_true(item0.get("id") is Some(@jsonlib.Json::Null))
   assert_eq(item0.get("position"), Some(@jsonlib.Json::number(1.0)))
   assert_eq(item0.get("bcolor"), Some(@jsonlib.Json::string("#FF0000")))
   guard! item0.get("second") is Some(@jsonlib.Json::Number(sec0, ..))
@@ -488,6 +611,188 @@ test "跨格式 Embed：进入 new_barrages 并内嵌无损还原；bcolor 支�
   assert_true(
     batch2.origins[0].fidelity.unwrap().note.unwrap().contains("内嵌无损还原"),
   )
+  // 恢复记录二次导出仍携带 dan_any 载体，不退化为原生 lanerc 记录
+  let out2 = transformer.export_bytes(batch2)
+  let root2 = @jsonlib.parse(@utf8.decode(out2.clamped_view()))
+  guard! root2 is @jsonlib.Json::Object(m2)
+  guard! m2.get("new_barrages") is Some(@jsonlib.Json::Array(arr2))
+  guard! arr2[0] is @jsonlib.Json::Object(item2)
+  assert_true(item2.get("id") is Some(@jsonlib.Json::Null))
+  guard! item2.get("dan_any") is Some(@jsonlib.Json::String(embedded2))
+  assert_true(embedded2 != "lossy")
+  let batch3 = adapter.import_bytes(out2, idp)
+  assert_eq(batch3.records.length(), batch2.records.length())
+  for i in 0..<batch2.records.length() {
+    assert_eq(batch3.records[i].id, batch2.records[i].id)
+    assert_eq(
+      batch3.records[i].content_digest.unwrap(),
+      batch2.records[i].content_digest.unwrap(),
+    )
+  }
+}
+
+///|
+test "旧版恢复记录（外层 id 非空）导出强制 id:null 且不回放 lanerc.extra" {
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let base_out = transformer.export_bytes(foreign_batch())
+  let base_root = @jsonlib.parse(@utf8.decode(base_out.clamped_view()))
+  guard! base_root is @jsonlib.Json::Object(bm)
+  guard! bm.get("new_barrages") is Some(@jsonlib.Json::Array(barr))
+  guard! barr[0] is @jsonlib.Json::Object(bitem)
+  guard! bitem.get("dan_any") is Some(@jsonlib.Json::String(embedded))
+  let legacy = "{\"new_barrages\":[{\"id\":\"foreign-1\",\"second\":65,\"content\":\"跨格式一\",\"position\":0,\"bcolor\":\"#00FF00\",\"dan_any\":\"" + embedded + "\"}]}"
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let legacy_batch = adapter.import_bytes(@utf8.encode(legacy), idp)
+  assert_eq(legacy_batch.records.length(), 1)
+  assert_eq(legacy_batch.records[0].id, "foreign-1")
+  assert_true(legacy_batch.origins[0].source_danmaku is None)
+  assert_true(
+    legacy_batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  let out = transformer.export_bytes(legacy_batch)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(arr))
+  guard! arr[0] is @jsonlib.Json::Object(item)
+  assert_true(item.get("id") is Some(@jsonlib.Json::Null))
+  assert_eq(item.get("position"), Some(@jsonlib.Json::number(1.0)))
+  assert_eq(item.get("bcolor"), Some(@jsonlib.Json::string("#FF0000")))
+  assert_true(item.get("dan_any") is Some(@jsonlib.Json::String(_)))
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let back = adapter.import_bytes(out, idp2)
+  assert_eq(back.records.length(), 1)
+  assert_eq(back.records[0].id, "foreign-1")
+  assert_eq(back.origins[0].id, legacy_batch.origins[0].id)
+  assert_true(back.origins[0].source_danmaku is None)
+  assert_true(
+    back.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  // 旧已持久化 bundle（无 restored_carrier 标记，仅 fidelity note）按同样规则识别
+  let stripped_exts = legacy_batch.origins[0]
+    .extensions
+    .iter()
+    .filter(e => e.payload_type != "lanerc.restored_carrier")
+    .collect()
+  let old_bundle : @v3.DanmakuBundle = {
+    ..legacy_batch,
+    origins: [{ ..legacy_batch.origins[0], extensions: stripped_exts }],
+  }
+  assert_eq(transformer.export_bytes(old_bundle), out)
+  // 旧 old_barrages 恢复记录默认导出到 new_barrages
+  let legacy_old = "{\"old_barrages\":[{\"id\":\"foreign-1\",\"second\":65,\"content\":\"跨格式一\",\"position\":0,\"bcolor\":\"#00FF00\",\"dan_any\":\"" + embedded + "\"}]}"
+  let idp3 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let old_batch = adapter.import_bytes(@utf8.encode(legacy_old), idp3)
+  let out_old = transformer.export_bytes(old_batch)
+  let root_ol = @jsonlib.parse(@utf8.decode(out_old.clamped_view()))
+  guard! root_ol is @jsonlib.Json::Object(mol)
+  guard! mol.get("old_barrages") is Some(@jsonlib.Json::Array(old_arr_ol))
+  guard! mol.get("new_barrages") is Some(@jsonlib.Json::Array(new_arr_ol))
+  assert_true(old_arr_ol.is_empty())
+  assert_eq(new_arr_ol.length(), 1)
+}
+
+///|
+test "内嵌恢复记录 id 重复时跳过并记 FieldLoss" {
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let out = transformer.export_bytes(foreign_batch())
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(arr))
+  assert_eq(arr.length(), 2)
+  let item_str = arr[0].stringify()
+  let dup = "{\"new_barrages\":[" + item_str + "," + item_str + "]}"
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let batch = adapter.import_bytes(@utf8.encode(dup), idp)
+  assert_eq(batch.records.length(), 1)
+  assert_eq(batch.records[0].id, "foreign-1")
+  let losses = batch.preservation.unwrap().field_losses
+  assert_true(
+    losses.iter().any(l => l.field_path == "new_barrages[1].dan_any"),
+  )
+}
+
+///|
+test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与顺序无关）" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let base = adapter.import_bytes(
+    @utf8.encode(
+      "{\"old_barrages\":[{\"id\":101,\"second\":1,\"content\":\"A\",\"position\":0,\"bcolor\":\"#ffffffff\"}]}",
+    ),
+    idp,
+  )
+  let native = base.origins[0]
+  let restored : @v3.OriginRecord = {
+    ..native,
+    id: "restored-origin",
+    extensions: [
+      {
+        platform: "lanerc",
+        payload_type: "lanerc.extra",
+        version: 1U,
+        data: @utf8.encode("{\"bucket\":\"new\",\"position\":0,\"bcolor\":\"#ffffffff\",\"id\":\"x\"}"),
+      },
+      {
+        platform: "lanerc",
+        payload_type: "lanerc.restored_carrier",
+        version: 1U,
+        data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
+      },
+    ],
+  }
+  let att_restored : @v3.OriginAttachment = {
+    origin_id: restored.id,
+    locator: None,
+    raw: None,
+  }
+  let att_native : @v3.OriginAttachment = {
+    origin_id: native.id,
+    locator: None,
+    raw: None,
+  }
+  let records = base.records
+  let foreign_origin : @v3.OriginRecord = {
+    ..native,
+    id: "other-origin",
+    platform: "bili",
+    format: "bili.json",
+    source_danmaku: None,
+    extensions: [],
+  }
+  let att_other : @v3.OriginAttachment = {
+    origin_id: foreign_origin.id,
+    locator: None,
+    raw: None,
+  }
+  let rid = records[0].id
+  let batch_rf : @v3.DanmakuBundle = {
+    ..base,
+    origins: [foreign_origin, restored, native],
+    origin_links: [
+      { record_id: rid, origins: [att_other, att_restored, att_native] },
+    ],
+  }
+  let batch_nf : @v3.DanmakuBundle = {
+    ..base,
+    origins: [native, restored, foreign_origin],
+    origin_links: [
+      { record_id: rid, origins: [att_native, att_restored, att_other] },
+    ],
+  }
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let out_rf = transformer.export_bytes(batch_rf)
+  let out_nf = transformer.export_bytes(batch_nf)
+  assert_eq(out_rf, out_nf)
+  let root = @jsonlib.parse(@utf8.decode(out_rf.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("old_barrages") is Some(@jsonlib.Json::Array(old_arr))
+  guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(new_arr))
+  assert_eq(old_arr.length(), 1)
+  assert_true(new_arr.is_empty())
+  guard! old_arr[0] is @jsonlib.Json::Object(item)
+  assert_true(item.get("dan_any") is None)
 }
 
 ///|

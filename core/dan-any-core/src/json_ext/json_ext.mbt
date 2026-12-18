@@ -3,7 +3,7 @@
 // 收拢前 `jobj` 在 9 个包里各写一遍、`read_ext_object` 在 6 个包里各写一遍，
 // 内容逐字节相同。放在 core 供各适配器包复用。
 
-///| 标准扩展：平台原始弹幕 ID。
+///| 标准扩展：平台原始弹幕 ID（平台 ID 空间不唯一时可为平台作用域限定形式）。
 ///| data 为 ID 的 UTF-8 字节（非 JSON），由各适配器在导入时写入，
 ///| core/parser 与 detaolu 只读这一个标准载荷，不碰平台私有 schema。
 pub const PLATFORM_ID_EXT_TYPE : String = "dan_any.platform_id"

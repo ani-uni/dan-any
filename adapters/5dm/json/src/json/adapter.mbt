@@ -13,6 +13,9 @@ const FIVEDM_ADAPTER_VERSION : String = "0.1.0"
 pub const FIVEDM_EXT_EXTRA : String = "5dm.extra"
 
 ///|
+const FIVEDM_EXT_RESTORED : String = "5dm.restored_carrier"
+
+///|
 /// 5dm 弹幕 JSON 适配器
 #derive(Eq)
 pub struct FiveDmJsonAdapter {
@@ -433,6 +436,78 @@ fn parse_type_value(jv : @jsonlib.Json?) -> @v3.Placement? {
 }
 
 ///|
+fn canonical_decimal_text(s : String) -> String? {
+  let n = s.length()
+  if n == 0 {
+    return None
+  }
+  let mut i = 0
+  let mut int_digits = 0
+  let mut frac_digits = 0
+  let mut seen_dot = false
+  let digits = StringBuilder()
+  while i < n {
+    let c = match s.get_char(i) {
+      Some(c) => c
+      None => return None
+    }
+    if c >= '0' && c <= '9' {
+      digits.write_char(c)
+      if seen_dot {
+        frac_digits += 1
+      } else {
+        int_digits += 1
+      }
+    } else if c == '.' && !seen_dot && int_digits > 0 {
+      seen_dot = true
+    } else {
+      return None
+    }
+    i += 1
+  }
+  if int_digits == 0 || (seen_dot && frac_digits == 0) {
+    return None
+  }
+  let all = digits.to_string()
+  let mut start_idx = 0
+  while start_idx < all.length() - 1 && all.get_char(start_idx) == Some('0') {
+    start_idx += 1
+  }
+  let mut end_idx = all.length()
+  while end_idx > start_idx + 1 && all.get_char(end_idx - 1) == Some('0') {
+    end_idx -= 1
+  }
+  if end_idx == start_idx + 1 && all.get_char(start_idx) == Some('0') {
+    return Some("0")
+  }
+  let exp = (all.length() - end_idx - frac_digits).to_int64()
+  Some("\{all[start_idx:end_idx]}e\{exp.to_string()}")
+}
+///|
+fn parse_meta_record_id(
+  mm : Map[String, @jsonlib.Json],
+  tag : String,
+) -> String? raise {
+  match mm.get("id") {
+    Some(@jsonlib.Json::Null) => None
+    Some(@jsonlib.Json::String(s)) => if s == "" { None } else { Some(s) }
+    Some(@jsonlib.Json::Number(n, repr~)) =>
+      match repr {
+        Some(r) => if r == "" { None } else { Some(r.to_string()) }
+        None => Some(n.to_string())
+      }
+    Some(_) =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "\{tag}.id 类型非法",
+      )
+    None =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "\{tag} 缺少官方 id",
+      )
+  }
+}
+
+///|
 fn build_extra_payload(parsed : FiveDmParsedItem) -> @v3.ExtensionPayload {
   let type_json = match parsed.type_ {
     Some(v) => v
@@ -514,16 +589,37 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
       "5dm 响应 code 非 0（要求 code=0 / \"0\"）",
     )
   }
-  let items = match root_map.get("data") {
-    Some(@jsonlib.Json::Array(arr)) => arr
-    _ =>
-      match root_map.get("records") {
-        Some(@jsonlib.Json::Array(arr)) => arr
-        _ =>
+  let records_arr : Array[@jsonlib.Json]? = match root_map.get("records") {
+    Some(@jsonlib.Json::Array(arr)) => Some(arr)
+    Some(@jsonlib.Json::Null) | None => None
+    Some(_) =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "5dm records 非数组",
+      )
+  }
+  let (items, meta_records) = match root_map.get("data") {
+    Some(@jsonlib.Json::Array(arr)) => (arr, records_arr)
+    Some(@jsonlib.Json::Null) | None =>
+      match records_arr {
+        Some(arr) => (arr, None)
+        None =>
           raise @adapter_api.AdapterError::MalformedInput(
             "5dm JSON 缺少 data/records 数组",
           )
       }
+    Some(_) =>
+      raise @adapter_api.AdapterError::MalformedInput(
+        "5dm data 非数组",
+      )
+  }
+  match meta_records {
+    Some(meta) =>
+      if meta.length() != items.length() {
+        raise @adapter_api.AdapterError::MalformedInput(
+          "5dm records 与 data 长度不一致（\{meta.length()} vs \{items.length()}）",
+        )
+      }
+    None => ()
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
@@ -531,7 +627,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
   notes.push(
-    "5dm 弹幕 JSON：data/records 兼容数组五元组与对象条目，时间按十进制秒精确解析",
+    "5dm 弹幕 JSON：官方 data 五元组与 records 元数据按序号配对（records 提供官方 id），同时兼容 data-only/records-only 与对象条目",
   )
   notes.push(
     "格式无发送时间/字号/weight 字段：不伪造 send_time/size_px/weight_signals",
@@ -540,12 +636,26 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
     notes.push("检测到 dan_any 产物标记（根级 dan_any 键）：不改变导入行为")
   }
   let source_media = source_media_of(self.media_id)
+  let emitted_ids : Map[String, Bool] = Map([])
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
     let loss_before = losses.length()
+    // 先校验 records[i] 的对象形态与 ID 字段，再解析 data[i]（避免坏 data 跳过后漏检 records）
+    let meta_entry : (String?, Map[String, @jsonlib.Json])? = match meta_records {
+      Some(arr) =>
+        match arr[index] {
+          @jsonlib.Json::Object(mm) =>
+            Some((parse_meta_record_id(mm, "5dm records[\{index}]"), mm))
+          _ =>
+            raise @adapter_api.AdapterError::MalformedInput(
+              "5dm records[\{index}] 非对象",
+            )
+        }
+      None => None
+    }
     let parsed = match parse_five_dm_item(item, tag) {
       Some(p) => p
       None => {
@@ -556,6 +666,68 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
         index += 1
         continue
       }
+    }
+    // 官方响应：data[i] 与 records[i] 同序对应，records[i].id 是该条官方弹幕 ID
+    let parsed = match meta_entry {
+      Some((meta_id, mm)) => {
+        // data 字段本身非法时交给后续条级 FieldLoss 跳过；仅对双方均可解析的值比较对齐
+        let data_time_ok = match json_text_opt(parsed.time) {
+          Some(a) =>
+            match @time.decimal_seconds_to_ms(a) {
+              None => true
+              Some(_) =>
+                match json_text_opt(mm.get("time")) {
+                  Some(b) =>
+                    match @time.decimal_seconds_to_ms(b) {
+                      None => false
+                      Some(_) =>
+                        match (canonical_decimal_text(a), canonical_decimal_text(b)) {
+                          (Some(ca), Some(cb)) => ca == cb
+                          _ => false
+                        }
+                    }
+                  None => false
+                }
+            }
+          None => true
+        }
+        let data_text_ok = match parsed.text {
+          Some(a) =>
+            match mm.get("text") {
+              Some(@jsonlib.Json::String(b)) => a == b
+              _ => false
+            }
+          None => true
+        }
+        if !data_time_ok || !data_text_ok {
+          raise @adapter_api.AdapterError::MalformedInput(
+            "5dm records[\{index}] 与 data[\{index}] 的 time/text 不一致",
+          )
+        }
+        match meta_id {
+          Some(id) => {
+            if parsed.id != "" && parsed.id != id {
+              raise @adapter_api.AdapterError::MalformedInput(
+                "5dm records[\{index}].id 与 data[\{index}].id 冲突",
+              )
+            }
+            if parsed.id == "" {
+              { ..parsed, id }
+            } else {
+              parsed
+            }
+          }
+          None =>
+            if parsed.id != "" {
+              raise @adapter_api.AdapterError::MalformedInput(
+                "5dm records[\{index}].id 为空但 data[\{index}] 自带 id",
+              )
+            } else {
+              parsed
+            }
+        }
+      }
+      None => parsed
     }
     // ---- 反向转换器：内嵌载体 ----
     let dan_any_str = match parsed.dan_any {
@@ -570,30 +742,36 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
       @dan_any.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("5dm \{tag} \{reason}")
       @dan_any.DanAnyDecodeResult::Restored(restored) => {
-        let origin_id = five_dm_origin_id(
-          self.media_id,
-          parsed.id,
-          parsed.user,
-          index,
-        )
-        let source_danmaku : @v3.Identifier? = if parsed.id != "" {
-          Some({ domain: FIVEDM_PLATFORM, id: parsed.id })
-        } else {
-          None
+        if emitted_ids.contains(restored.id) {
+          losses.push({
+            field_path: "\{tag}.dan_any",
+            reason: "内嵌恢复记录 id 与已导入记录重复（\{restored.id}），已跳过该条",
+          })
+          index += 1
+          continue
         }
-        let source_author : @v3.Identifier? = if valid_user_text(parsed.user) {
-          Some({ domain: FIVEDM_PLATFORM, id: parsed.user })
-        } else {
-          None
-        }
+        emitted_ids[restored.id] = true
         records.push(restored)
+        let origin_id = @identity.origin_id_v1(
+          FIVEDM_PLATFORM,
+          media_id=self.media_id,
+          danmaku_id="restored:\{restored.id}",
+          author_id="anonymous",
+        )
+        let restored_exts = [build_extra_payload(parsed)]
+        restored_exts.push({
+          platform: FIVEDM_PLATFORM,
+          payload_type: FIVEDM_EXT_RESTORED,
+          version: 1U,
+          data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
+        })
         origins.push({
           id: origin_id,
           platform: FIVEDM_PLATFORM,
           format: "5dm.json",
           source_media,
-          source_danmaku,
-          source_author,
+          source_danmaku: None,
+          source_author: None,
           adapter_id: FIVEDM_JSON_ID,
           adapter_version: FIVEDM_ADAPTER_VERSION,
           fidelity: Some({
@@ -602,7 +780,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
             note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
           }),
           imported_at_ms: None,
-          extensions: build_item_extensions(parsed),
+          extensions: restored_exts,
         })
         links.push({
           record_id: restored.id,
@@ -724,6 +902,16 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time: None,
     }
+    if emitted_ids.contains(record_id) {
+      losses.push({
+        field_path: "\{tag}.id",
+        reason: "记录 id 与已导入记录重复（\{record_id}），已跳过该条",
+      })
+      index += 1
+      continue
+    }
+    emitted_ids[record_id] = true
+    let emitted_index = records.length()
     records.push({
       id: record_id,
       data: Some(data_sem),
@@ -733,7 +921,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
       self.media_id,
       parsed.id,
       parsed.user,
-      index,
+      emitted_index,
     )
     let source_danmaku : @v3.Identifier? = if parsed.id != "" {
       Some({ domain: FIVEDM_PLATFORM, id: parsed.id })

@@ -151,23 +151,69 @@ pub fn LanercJsonExportSession::new(
 }
 
 ///|
+fn read_lanerc_extra(o : @v3.OriginRecord) -> Map[String, @jsonlib.Json] {
+  let mut found : Map[String, @jsonlib.Json] = Map([])
+  for e in o.extensions {
+    if e.payload_type == LANERC_EXT_EXTRA {
+      let r : Result[Unit, Error] = try {
+        match @jsonlib.parse(
+          @utf8.decode(e.data.clamped_view()),
+          preserve_number_repr=true,
+        ) {
+          @jsonlib.Json::Object(m) => found = m
+          _ => ()
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      ignore(r)
+    }
+  }
+  found
+}
+
+///|
+fn origin_is_restored_carrier(o : @v3.OriginRecord) -> Bool {
+  let has_marker = o.extensions.iter().any(e => e.payload_type == LANERC_EXT_RESTORED)
+  let has_note = match o.fidelity {
+    Some(f) =>
+      match f.note {
+        Some(n) => n.contains("内嵌无损还原")
+        None => false
+      }
+    None => false
+  }
+  has_marker || has_note
+}
+
+///|
+fn lanerc_origin_rank(o : @v3.OriginRecord) -> Int {
+  if o.platform == LANERC_PLATFORM && o.format == LANERC_FORMAT {
+    if origin_is_restored_carrier(o) {
+      1
+    } else {
+      2
+    }
+  } else {
+    0
+  }
+}
+
+///|
 fn LanercJsonExportSession::new_with_state(
   t : LanercJsonTransformer,
   batch : @v3.DanmakuBundle,
 ) -> LanercJsonExportSession raise {
-  // record_id → origin（若存在 lanerc 来源则优先采用）
+  // record_id → origin（原生 lanerc > restored lanerc > 非 lanerc；同级保留先出现者）
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
   for link in batch.origin_links {
     for att in link.origins {
       for o in batch.origins {
         if o.id == att.origin_id {
-          let is_lanerc = o.platform == LANERC_PLATFORM &&
-            o.format == LANERC_FORMAT
           match origin_by_record.get(link.record_id) {
             Some(existing) =>
-              if !(existing.platform == LANERC_PLATFORM &&
-                existing.format == LANERC_FORMAT) &&
-                is_lanerc {
+              if lanerc_origin_rank(o) > lanerc_origin_rank(existing) {
                 origin_by_record[link.record_id] = o
               }
             None => origin_by_record[link.record_id] = o
@@ -248,16 +294,21 @@ fn LanercJsonExportSession::new_with_state(
           o.platform == LANERC_PLATFORM && o.format == LANERC_FORMAT
         None => false
       }
+      let is_restored_origin = match origin {
+        Some(o) => origin_is_restored_carrier(o)
+        None => false
+      }
       let mut bucket = "new"
       let mut position_json = @jsonlib.Json::number(
         lanerc_placement_position(d).to_double(),
       )
       let mut bcolor_json = lanerc_cross_bcolor(d)
-      let mut id_json = @jsonlib.Json::string(r.id)
+      let mut id_json = @jsonlib.Json::null()
       let mut dan_any_json : @jsonlib.Json? = None
-      if has_lanerc_origin {
+      let is_native_lanerc = has_lanerc_origin && !is_restored_origin
+      if is_native_lanerc {
         let extra = match origin {
-          Some(o) => @json_ext.read_ext_object(o, LANERC_EXT_EXTRA)
+          Some(o) => read_lanerc_extra(o)
           None => Map([])
         }
         match extra.get("bucket") {
@@ -278,10 +329,21 @@ fn LanercJsonExportSession::new_with_state(
           Some(v) => bcolor_json = v
         }
         match extra.get("id") {
-          Some(@jsonlib.Json::Null) | None => ()
-          Some(v) => id_json = v
+          Some(@jsonlib.Json::Null) | None => id_json = @jsonlib.Json::null()
+          Some(v) =>
+            match v {
+              @jsonlib.Json::String(s) =>
+                id_json = if s == "" {
+                  @jsonlib.Json::null()
+                } else {
+                  @jsonlib.Json::string(s)
+                }
+              @jsonlib.Json::Number(_, ..) => id_json = v
+              _ => id_json = @jsonlib.Json::null()
+            }
         }
-      } else if t.embed != LanercEmbedMode::Pure {
+      }
+      if !is_native_lanerc && t.embed != LanercEmbedMode::Pure {
         dan_any_json = match t.embed {
           LanercEmbedMode::Embed =>
             Some(@jsonlib.Json::string(@dan_any.encode_embedded(r)))

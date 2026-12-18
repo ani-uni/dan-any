@@ -24,6 +24,18 @@ const PURE_DPLAYER = JSON.stringify({
   data: [[1.5, 0, 16777215, "author", "hello dplayer"]],
 });
 
+const OFFICIAL = JSON.stringify({
+  code: 0,
+  records: [
+    { id: 101, time: 1.5, text: "A" },
+    { id: 102, time: 2.5, text: "B" },
+  ],
+  data: [
+    [1.5, 0, 16777215, "0", "A"],
+    [2.5, 1, 104601, "339666", "B"],
+  ],
+});
+
 const dec = new TextDecoder();
 
 test("5dm-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 逐字节一致，且不误判纯 dplayer", async () => {
@@ -51,6 +63,14 @@ test("5dm-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 逐字�
   expect(bundle.records.length).toBe(4);
   expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("56062:1:7");
 
+  // 官方 records+data 按序配对，records[i].id 绑定到记录/来源
+  const bOffJs = await jsClient.importBytes(OFFICIAL, "5dm-json", { config: impCfg });
+  const bOffWasm = await wasmClient.importBytes(OFFICIAL, "5dm-json", { config: impCfg });
+  expect(bOffWasm).toEqual(bOffJs);
+  const off = fromBinary(DanmakuBundleSchema, bOffJs);
+  expect(off.records.map(r => r.id)).toEqual(["101", "102"]);
+  expect(off.origins[0]!.sourceDanmaku?.id).toBe("101");
+
   const expJs = jsClient.export(bJs, "5dm-json");
   const expWasm = wasmClient.export(bWasm, "5dm-json");
   expect(expWasm).toEqual(expJs);
@@ -66,6 +86,7 @@ test("5dm-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 逐字�
   expect(pureWasm).toEqual(pureJs);
   const parsedPure = JSON.parse(dec.decode(pureJs));
   expect(parsedPure.dan_any).toBeUndefined();
+  expect(parsedPure.records.length).toBe(4);
   expect(parsedPure.data.length).toBe(4);
   expect(wasmFiveDm.exportBytes(bWasm, { embedMode: wasmFiveDm.ExportEmbedMode.NONE })).toEqual(pureJs);
 });

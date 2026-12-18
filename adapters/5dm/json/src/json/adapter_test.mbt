@@ -171,6 +171,481 @@ test "detect：5dm 形态命中，纯数值 DPlayer / ddplay / XML / 非 0 code 
 }
 
 ///|
+test "官方响应：records 与 data 按序号配对提供官方 ID 和列表元数据" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::with_media_id(
+    "56062:1:1",
+  )
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764400000000L,
+  )
+  let text = "{\"code\":0,\"records\":[{\"id\":1311268,\"time\":3.182,\"text\":\"／\"},{\"id\":1351927,\"time\":7.089,\"text\":\"何异味\"}],\"data\":[[3.182,0,16777215,\"0\",\"／\"],[7.089,1,104601,\"339666\",\"何异味\"]]}"
+  let batch = adapter.import_bytes(@utf8.encode(text), idp)
+  assert_eq(batch.records.length(), 2)
+  assert_eq(batch.records[0].id, "1311268")
+  assert_eq(batch.records[1].id, "1351927")
+  assert_eq(
+    batch.origins[0].source_danmaku.unwrap(),
+    { domain: "5dm", id: "1311268" },
+  )
+  assert_eq(
+    batch.origins[0].id,
+    @identity.origin_id_v1(
+      "5dm",
+      media_id="56062:1:1",
+      danmaku_id="1311268",
+      author_id="anonymous",
+    ),
+  )
+  let pid_ext = batch.origins[0]
+    .extensions
+    .iter()
+    .filter(e => e.payload_type == "dan_any.platform_id")
+    .collect()
+  assert_eq(pid_ext.length(), 1)
+  assert_eq(@utf8.decode(pid_ext[0].data.clamped_view()), "1311268")
+  let d1 = batch.records[1].data.unwrap()
+  assert_eq(d1.time.unwrap().position_ms, 7089U)
+  assert_eq(d1.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
+  assert_eq(
+    d1.appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFF019899U,
+  )
+  assert_eq(d1.author.unwrap().id.unwrap(), { domain: "5dm", id: "339666" })
+  for r in batch.records {
+    assert_eq(@validation.validate_record(r).length(), 0)
+  }
+  // 导出保留官方 records+data 同序配对与数字 ID
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out = transformer.export_bytes(batch)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("records") is Some(@jsonlib.Json::Array(meta))
+  guard! m.get("data") is Some(@jsonlib.Json::Array(rows))
+  assert_eq(meta.length(), 2)
+  assert_eq(rows.length(), 2)
+  guard! meta[0] is @jsonlib.Json::Object(m0)
+  assert_eq(m0.get("id"), Some(@jsonlib.Json::number(1311268.0)))
+  guard! meta[1] is @jsonlib.Json::Object(m1)
+  assert_eq(m1.get("id"), Some(@jsonlib.Json::number(1351927.0)))
+  // 重导入：官方 ID 还原一致
+  let back = adapter.import_bytes(out, idp)
+  assert_eq(back.records.length(), 2)
+  assert_eq(back.records[0].id, "1311268")
+  assert_eq(back.records[1].id, "1351927")
+}
+
+///|
+fn assert_5dm_malformed(text : String) -> Unit raise {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764400000000L,
+  )
+  let raised = Ref(false)
+  let r : Result[Unit, Error] = try {
+    ignore(adapter.import_bytes(@utf8.encode(text), idp))
+    Ok(())
+  } catch {
+    e => {
+      if e is @adapter_api.AdapterError::MalformedInput(_) {
+        raised.val = true
+      }
+      Ok(())
+    }
+  }
+  let _ = r
+  assert_true(raised.val)
+}
+
+///|
+test "多 origin 归因：原生 5dm 优先于 restored 与非 5dm（与顺序无关）" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let base = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":101,\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"0\",\"A\"]]}",
+    ),
+    idp,
+  )
+  let native = base.origins[0]
+  let restored : @v3.OriginRecord = {
+    ..native,
+    id: "restored-origin",
+    source_danmaku: None,
+    extensions: [
+      {
+        platform: "5dm",
+        payload_type: "5dm.extra",
+        version: 1U,
+        data: @utf8.encode("{\"shape\":\"array\",\"type\":0,\"color\":16777215,\"user\":\"0\"}"),
+      },
+      {
+        platform: "5dm",
+        payload_type: "5dm.restored_carrier",
+        version: 1U,
+        data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
+      },
+    ],
+  }
+  let att_restored : @v3.OriginAttachment = {
+    origin_id: restored.id,
+    locator: None,
+    raw: None,
+  }
+  let att_native : @v3.OriginAttachment = {
+    origin_id: native.id,
+    locator: None,
+    raw: None,
+  }
+  let foreign_origin : @v3.OriginRecord = {
+    ..native,
+    id: "other-origin",
+    platform: "bili",
+    format: "bili.json",
+    source_danmaku: None,
+    extensions: [],
+  }
+  let att_other : @v3.OriginAttachment = {
+    origin_id: foreign_origin.id,
+    locator: None,
+    raw: None,
+  }
+  let rid = base.records[0].id
+  let batch_rf : @v3.DanmakuBundle = {
+    ..base,
+    origins: [foreign_origin, restored, native],
+    origin_links: [
+      { record_id: rid, origins: [att_other, att_restored, att_native] },
+    ],
+  }
+  let batch_nf : @v3.DanmakuBundle = {
+    ..base,
+    origins: [native, restored, foreign_origin],
+    origin_links: [
+      { record_id: rid, origins: [att_native, att_restored, att_other] },
+    ],
+  }
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out_rf = transformer.export_bytes(batch_rf)
+  let out_nf = transformer.export_bytes(batch_nf)
+  assert_eq(out_rf, out_nf)
+  let root = @jsonlib.parse(@utf8.decode(out_rf.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("records") is Some(@jsonlib.Json::Array(meta))
+  guard! meta[0] is @jsonlib.Json::Object(m0)
+  assert_eq(m0.get("id"), Some(@jsonlib.Json::number(101.0)))
+  guard! m.get("data") is Some(@jsonlib.Json::Array(rows))
+  guard! rows[0] is @jsonlib.Json::Array(row)
+  assert_eq(row.length(), 5)
+}
+
+///|
+test "官方 records/data 校验：长度、对齐、records 形态与缺失 id 均报 MalformedInput" {
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":1,\"text\":\"A\"}],\"data\":[]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"],[2,0,16777215,\"u\",\"B\"]]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":111,\"time\":1,\"text\":\"A\"}],\"data\":[[2,0,16777215,\"u\",\"B\"]]}",
+  )
+  assert_5dm_malformed("{\"code\":0,\"records\":{},\"data\":[]}")
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[1],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+  )
+  // records 条目畸形 + data 条目不可解析：仍须先报 records 错误
+  assert_5dm_malformed("{\"code\":0,\"records\":[1],\"data\":[1]}")
+  // 对象 data 自带 id 与 records.id 冲突（含 records.id 为 null 的场景）
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":111,\"time\":1,\"text\":\"A\"}],\"data\":[{\"id\":\"222\",\"time\":1,\"text\":\"A\"}]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":null,\"time\":1,\"text\":\"A\"}],\"data\":[{\"id\":\"222\",\"time\":1,\"text\":\"A\"}]}",
+  )
+  // records[i] 只支持 id（不再回退 cid）；data 非数组也报错
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"cid\":\"5\",\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+  )
+  assert_5dm_malformed("{\"code\":0,\"records\":[],\"data\":{}}")
+  assert_5dm_malformed("{\"code\":0,\"records\":[],\"data\":\"bad\"}")
+  // 十进制精确值不同（虽四舍五入到毫秒相同）仍视为对齐冲突
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":1.0001,\"text\":\"A\"}],\"data\":[[1.0004,0,16777215,\"u\",\"A\"]]}",
+  )
+  // 坏 time/text 交给条级 FieldLoss 跳过，不因对齐校验升级为整文件失败
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let neg = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":1,\"time\":-1,\"text\":\"A\"}],\"data\":[[-1,0,16777215,\"u\",\"A\"]]}",
+    ),
+    idp,
+  )
+  assert_eq(neg.records.length(), 0)
+  assert_true(
+    neg.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[0][0]"),
+  )
+  let bad_text = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":1,\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",123]]}",
+    ),
+    idp,
+  )
+  assert_eq(bad_text.records.length(), 0)
+  assert_true(
+    bad_text.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[0][4]"),
+  )
+  // 等价十进制写法（1.0 vs 1、01 vs 1）视为对齐
+  let equiv = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":1,\"time\":1.0,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+    ),
+    idp,
+  )
+  assert_eq(equiv.records.length(), 1)
+  assert_eq(equiv.records[0].id, "1")
+  let leading_zero = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":1,\"time\":\"01\",\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+    ),
+    idp,
+  )
+  assert_eq(leading_zero.records.length(), 1)
+  assert_eq(leading_zero.records[0].id, "1")
+  // 数量级不同（有效数字相同）必须报对齐冲突
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":1.5,\"text\":\"A\"}],\"data\":[[0.15,0,16777215,\"u\",\"A\"]]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":0.5,\"text\":\"A\"}],\"data\":[[5,0,16777215,\"u\",\"A\"]]}",
+  )
+  assert_5dm_malformed(
+    "{\"code\":0,\"records\":[{\"id\":1,\"time\":1,\"text\":\"A\"}],\"data\":[[0.1,0,16777215,\"u\",\"A\"]]}",
+  )
+  // 非法指数写法两侧均不可解析：对齐跳过，由条级时间校验记录 FieldLoss
+  let exp_bad = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":1,\"time\":\"1e\",\"text\":\"A\"}],\"data\":[[\"1e\",0,16777215,\"u\",\"A\"]]}",
+    ),
+    idp,
+  )
+  assert_eq(exp_bad.records.length(), 0)
+  assert_true(
+    exp_bad.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[0][0]"),
+  )
+}
+
+///|
+test "无官方 ID 的原生/跨格式记录导出 records id=null，重导入不伪造平台 ID" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let text = "{\"code\":0,\"data\":[[1,0,16777215,\"u\",\"A\"]]}"
+  let batch1 = adapter.import_bytes(@utf8.encode(text), idp)
+  assert_eq(batch1.records.length(), 1)
+  assert_true(batch1.origins[0].source_danmaku is None)
+  assert_true(
+    batch1.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out = transformer.export_bytes(batch1)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("records") is Some(@jsonlib.Json::Array(meta))
+  guard! meta[0] is @jsonlib.Json::Object(m0)
+  assert_true(m0.get("id") is Some(@jsonlib.Json::Null))
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let batch2 = adapter.import_bytes(out, idp2)
+  assert_eq(batch2.records.length(), 1)
+  assert_eq(batch2.origins[0].id, batch1.origins[0].id)
+  assert_true(batch2.origins[0].source_danmaku is None)
+  assert_true(
+    batch2.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  // 显式 records.id:null 的官方形态输入应接受且不建立平台身份
+  let null_meta = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":null,\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+    ),
+    idp2,
+  )
+  assert_eq(null_meta.records.length(), 1)
+  assert_true(null_meta.origins[0].source_danmaku is None)
+  assert_true(
+    null_meta.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  // 跨格式记录导出同样不得把原记录 ID 当官方 5dm ID；二次导出须继续带 dan_any 载体
+  let out_foreign = transformer.export_bytes(foreign_batch())
+  let root_f = @jsonlib.parse(@utf8.decode(out_foreign.clamped_view()))
+  guard! root_f is @jsonlib.Json::Object(mf)
+  guard! mf.get("records") is Some(@jsonlib.Json::Array(meta_f))
+  guard! meta_f[0] is @jsonlib.Json::Object(mf0)
+  assert_true(mf0.get("id") is Some(@jsonlib.Json::Null))
+  let back_f = adapter.import_bytes(out_foreign, idp2)
+  assert_eq(back_f.records.length(), 1)
+  assert_eq(back_f.records[0].id, "foreign-1")
+  assert_true(back_f.origins[0].source_danmaku is None)
+  assert_true(
+    back_f.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  let out_foreign2 = transformer.export_bytes(back_f)
+  let root_f2 = @jsonlib.parse(@utf8.decode(out_foreign2.clamped_view()))
+  guard! root_f2 is @jsonlib.Json::Object(mf2)
+  guard! mf2.get("records") is Some(@jsonlib.Json::Array(meta_f2))
+  guard! meta_f2[0] is @jsonlib.Json::Object(mf20)
+  assert_true(mf20.get("id") is Some(@jsonlib.Json::Null))
+  guard! mf2.get("data") is Some(@jsonlib.Json::Array(rows_f2))
+  guard! rows_f2[0] is @jsonlib.Json::Array(row_f2)
+  assert_eq(row_f2.length(), 6)
+  let back_f2 = adapter.import_bytes(out_foreign2, idp2)
+  assert_eq(back_f2.records.length(), 1)
+  assert_eq(back_f2.records[0].id, "foreign-1")
+  assert_eq(
+    back_f2.records[0].content_digest.unwrap(),
+    back_f.records[0].content_digest.unwrap(),
+  )
+  // 旧 bundle（无 restored_carrier 标记）仍识别为恢复来源
+  let stripped_exts = back_f.origins[0]
+    .extensions
+    .iter()
+    .filter(e => e.payload_type != "5dm.restored_carrier")
+    .collect()
+  let old_bundle : @v3.DanmakuBundle = {
+    ..back_f,
+    origins: [{ ..back_f.origins[0], extensions: stripped_exts }],
+  }
+  assert_eq(transformer.export_bytes(old_bundle), out_foreign2)
+  // 旧外层 user 与当前记录作者不一致时输出规范 user（而非盲目回放 extra）
+  let fixed_exts = back_f.origins[0]
+    .extensions
+    .map(e =>
+      if e.payload_type == "5dm.extra" {
+        {
+          ..e,
+          data: @utf8.encode(
+            "{\"shape\":\"array\",\"type\":1,\"color\":65280,\"user\":\"0\"}",
+          ),
+        }
+      } else {
+        e
+      }
+    )
+  let mismatch_bundle : @v3.DanmakuBundle = {
+    ..back_f,
+    origins: [{ ..back_f.origins[0], extensions: fixed_exts }],
+  }
+  let out_mismatch = transformer.export_bytes(mismatch_bundle)
+  let root_mm = @jsonlib.parse(@utf8.decode(out_mismatch.clamped_view()))
+  guard! root_mm is @jsonlib.Json::Object(mmm)
+  guard! mmm.get("data") is Some(@jsonlib.Json::Array(rows_mm))
+  guard! rows_mm[0] is @jsonlib.Json::Array(row_mm)
+  guard! row_mm[3] is @jsonlib.Json::String(user_mm)
+  assert_eq(user_mm, "mid-x")
+}
+
+///|
+test "恢复记录忽略外层不可信 id/user；重复记录 ID 跳过" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out_f = transformer.export_bytes(foreign_batch())
+  let root_f = @jsonlib.parse(@utf8.decode(out_f.clamped_view()))
+  guard! root_f is @jsonlib.Json::Object(mf)
+  guard! mf.get("data") is Some(@jsonlib.Json::Array(rows_f))
+  guard! rows_f[0] is @jsonlib.Json::Array(row_f)
+  guard! row_f[5] is @jsonlib.Json::String(emb)
+  let legacy = "{\"code\":0,\"records\":[{\"id\":999,\"time\":5,\"text\":\"<bas>x</bas>\"}],\"data\":[[5,1,65280,\"u\",\"<bas>x</bas>\",\"" + emb + "\"]]}"
+  let idp = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let lb = adapter.import_bytes(@utf8.encode(legacy), idp)
+  assert_eq(lb.records.length(), 1)
+  assert_eq(lb.records[0].id, "foreign-1")
+  assert_true(lb.origins[0].source_danmaku is None)
+  assert_true(lb.origins[0].source_author is None)
+  assert_true(
+    lb.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+  )
+  assert_eq(
+    lb.origins[0].id,
+    @identity.origin_id_v1(
+      "5dm",
+      media_id="",
+      danmaku_id="restored:foreign-1",
+      author_id="anonymous",
+    ),
+  )
+  // 重复恢复记录 id：第二条跳过并记 FieldLoss
+  let dup = "{\"code\":0,\"data\":[[5,1,65280,\"u\",\"<bas>x</bas>\",\"" + emb + "\"],[5,1,65280,\"u\",\"<bas>x</bas>\",\"" + emb + "\"]]}"
+  let idp2 = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let db = adapter.import_bytes(@utf8.encode(dup), idp2)
+  assert_eq(db.records.length(), 1)
+  assert_true(
+    db.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[1].dan_any"),
+  )
+  // 重复原生记录 id：第二条跳过并记 FieldLoss
+  let dup_native = "{\"code\":0,\"records\":[{\"id\":101,\"time\":1,\"text\":\"A\"},{\"id\":101,\"time\":2,\"text\":\"B\"}],\"data\":[[1,0,16777215,\"u\",\"A\"],[2,0,16777215,\"u\",\"B\"]]}"
+  let idp3 = @identity.DeterministicRecordIdProvider::new(1764400000000L)
+  let nb = adapter.import_bytes(@utf8.encode(dup_native), idp3)
+  assert_eq(nb.records.length(), 1)
+  assert_eq(nb.records[0].id, "101")
+  assert_true(
+    nb.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[1].id"),
+  )
+}
+
+///|
+test "导出 records id：仅规范非负整数输出数字，其它输出字符串" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764400000000L,
+  )
+  let text = "{\"code\":0,\"data\":[{\"id\":\"001\",\"time\":1,\"text\":\"a\"},{\"id\":\"+1\",\"time\":2,\"text\":\"b\"},{\"id\":\" 1 \",\"time\":3,\"text\":\"c\"},{\"id\":\"-1\",\"time\":4,\"text\":\"d\"},{\"id\":\"9999999999999999\",\"time\":5,\"text\":\"e\"},{\"id\":\"123\",\"time\":6,\"text\":\"f\"},{\"id\":\"0\",\"time\":7,\"text\":\"g\"}]}"
+  let batch = adapter.import_bytes(@utf8.encode(text), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out = transformer.export_bytes(batch)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("records") is Some(@jsonlib.Json::Array(meta))
+  assert_eq(meta.length(), 7)
+  for i in 0..<5 {
+    guard! meta[i] is @jsonlib.Json::Object(obj)
+    assert_true(obj.get("id") is Some(@jsonlib.Json::String(_)))
+  }
+  guard! meta[5] is @jsonlib.Json::Object(obj5)
+  guard! obj5.get("id") is Some(@jsonlib.Json::Number(n5, ..))
+  assert_eq(n5, 123.0)
+  guard! meta[6] is @jsonlib.Json::Object(obj6)
+  guard! obj6.get("id") is Some(@jsonlib.Json::Number(n6, ..))
+  assert_eq(n6, 0.0)
+  // 导出 JSON 必须可被严格解析（原实现 001/+1 会产生非法 JSON）
+  let reparsed = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! reparsed is @jsonlib.Json::Object(_)
+  let back = adapter.import_bytes(out, idp)
+  assert_eq(back.records.length(), 7)
+  assert_eq(back.records[0].id, "001")
+  assert_eq(back.records[1].id, "+1")
+  assert_eq(back.records[2].id, " 1 ")
+  assert_eq(back.records[3].id, "-1")
+  assert_eq(back.records[4].id, "9999999999999999")
+  assert_eq(back.records[5].id, "123")
+  assert_eq(back.records[6].id, "0")
+  // 15 位规范整数仍输出 JSON 数字
+  let boundary = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"data\":[{\"id\":\"123456789012345\",\"time\":1,\"text\":\"x\"}]}",
+    ),
+    idp,
+  )
+  let out_b = transformer.export_bytes(boundary)
+  let root_b = @jsonlib.parse(@utf8.decode(out_b.clamped_view()))
+  guard! root_b is @jsonlib.Json::Object(mb)
+  guard! mb.get("records") is Some(@jsonlib.Json::Array(meta_b))
+  guard! meta_b[0] is @jsonlib.Json::Object(mb0)
+  guard! mb0.get("id") is Some(@jsonlib.Json::Number(nb, ..))
+  assert_eq(nb, 123456789012345.0)
+}
+
+///|
 test "混合数组/对象导入：字段映射、来源、扩展、定位与校验" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(

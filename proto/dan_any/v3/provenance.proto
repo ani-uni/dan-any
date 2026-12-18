@@ -48,7 +48,7 @@ message OriginRecord {
   string platform = 2;              // 来源平台
   string format = 3;                // 原始格式，如 "bilibili.xml"
   MediaIdentifier source_media = 4; // 来源媒体（可选）
-  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（可选，domain=平台）
+  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（可选，domain=平台；平台 ID 空间不唯一时适配器可用平台作用域限定形式，如 lanerc 的 <bucket>:<id>）
   Identifier source_author = 6;     // 平台原始作者 ID（可选）
   string adapter_id = 7;
   string adapter_version = 8;

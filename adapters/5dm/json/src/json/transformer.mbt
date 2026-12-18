@@ -127,25 +127,104 @@ fn export_user(
   ext_map : Map[String, @jsonlib.Json],
   d : @v3.Danmaku,
 ) -> String {
-  match ext_map.get("user") {
-    Some(@jsonlib.Json::String(s)) => s
-    _ =>
-      match d.author {
-        Some(a) =>
-          match a.id {
-            Some(id) => if id.id != "" { id.id } else { "0" }
-            None => "0"
-          }
-        None => "0"
+  let canonical_id : String? = match d.author {
+    Some(a) =>
+      match a.id {
+        Some(id) => if valid_user_text(id.id) { Some(id.id) } else { None }
+        None => None
       }
+    None => None
   }
+  let canonical = match canonical_id {
+    Some(id) => id
+    None => "0"
+  }
+  match ext_map.get("user") {
+    Some(@jsonlib.Json::String(s)) => {
+      let extra_id : String? = if valid_user_text(s) { Some(s) } else { None }
+      match (extra_id, canonical_id) {
+        (None, None) => s
+        (Some(a), Some(b)) => if a == b { s } else { canonical }
+        _ => canonical
+      }
+    }
+    _ => canonical
+  }
+}
+
+///|
+fn is_canonical_uint_text(id : String) -> Bool {
+  let n = id.length()
+  if n == 0 || n > 15 {
+    return false
+  }
+  if n > 1 && id.get_char(0) == Some('0') {
+    return false
+  }
+  for i in 0..<n {
+    match id.get_char(i) {
+      Some(c) if c >= '0' && c <= '9' => ()
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
+fn export_record_id_json(id : String) -> @jsonlib.Json {
+  if is_canonical_uint_text(id) {
+    match @json_ext.parse_int64_str(id) {
+      Some(v) if v >= 0L && v.to_string() == id =>
+        @jsonlib.Json::number(v.to_double(), repr=id)
+      _ => @jsonlib.Json::string(id)
+    }
+  } else {
+    @jsonlib.Json::string(id)
+  }
+}
+
+///|
+fn origin_is_restored_carrier(o : @v3.OriginRecord) -> Bool {
+  let has_marker = o.extensions.iter().any(e => e.payload_type == FIVEDM_EXT_RESTORED)
+  let has_note = match o.fidelity {
+    Some(f) =>
+      match f.note {
+        Some(n) => n.contains("内嵌无损还原")
+        None => false
+      }
+    None => false
+  }
+  has_marker || has_note
 }
 
 ///|
 fn is_native_origin(origin : @v3.OriginRecord?) -> Bool {
   match origin {
-    Some(o) => o.platform == FIVEDM_PLATFORM && o.format == "5dm.json"
+    Some(o) =>
+      o.platform == FIVEDM_PLATFORM &&
+      o.format == "5dm.json" &&
+      !origin_is_restored_carrier(o)
     None => false
+  }
+}
+
+///|
+fn official_5dm_source_id(origin : @v3.OriginRecord?) -> String? {
+  if !is_native_origin(origin) {
+    return None
+  }
+  match origin {
+    Some(o) =>
+      match o.source_danmaku {
+        Some(sd) =>
+          if sd.domain == FIVEDM_PLATFORM && sd.id != "" {
+            Some(sd.id)
+          } else {
+            None
+          }
+        None => None
+      }
+    None => None
   }
 }
 
@@ -157,8 +236,22 @@ pub struct FiveDmJsonExportSession {
   origin_by_record : Map[String, @v3.OriginRecord]
   mut media_id : String
   rows : Array[@jsonlib.Json]
+  records_rows : Array[@jsonlib.Json]
   mut cursor : Int
   total : Int
+}
+
+///|
+fn fivedm_origin_rank(o : @v3.OriginRecord) -> Int {
+  if o.platform == FIVEDM_PLATFORM && o.format == "5dm.json" {
+    if origin_is_restored_carrier(o) {
+      1
+    } else {
+      2
+    }
+  } else {
+    0
+  }
 }
 
 ///|
@@ -171,7 +264,13 @@ pub fn FiveDmJsonExportSession::new(
     for att in link.origins {
       for o in batch.origins {
         if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
+          match origin_by_record.get(link.record_id) {
+            Some(existing) =>
+              if fivedm_origin_rank(o) > fivedm_origin_rank(existing) {
+                origin_by_record[link.record_id] = o
+              }
+            None => origin_by_record[link.record_id] = o
+          }
         }
       }
     }
@@ -182,6 +281,7 @@ pub fn FiveDmJsonExportSession::new(
     origin_by_record,
     media_id: "",
     rows: [],
+    records_rows: [],
     cursor: 0,
     total: batch.records.length(),
   }
@@ -255,8 +355,9 @@ pub fn FiveDmJsonExportSession::step(
         FiveDmEmbedMode::Pure => None
       }
     }
+    let time_json = json_seconds(position_ms)
     let row : Array[@jsonlib.Json] = [
-      json_seconds(position_ms),
+      time_json,
       export_type_json(ext_map, placement),
       export_color_json(ext_map, color_argb),
       @jsonlib.Json::string(export_user(ext_map, d)),
@@ -267,6 +368,17 @@ pub fn FiveDmJsonExportSession::step(
       None => ()
     }
     self.rows.push(@jsonlib.Json::array(row))
+    let record_id_json = match official_5dm_source_id(origin) {
+      Some(id) => export_record_id_json(id)
+      None => @jsonlib.Json::null()
+    }
+    self.records_rows.push(
+      @json_ext.jobj([
+        ("id", record_id_json),
+        ("time", time_json),
+        ("text", @jsonlib.Json::string(content)),
+      ]),
+    )
   }
   if self.cursor < self.total {
     return @adapter_api.ExportStep::Running(self.cursor, self.total)
@@ -285,6 +397,7 @@ pub fn FiveDmJsonExportSession::step(
     root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
   root_pairs.push(("code", @jsonlib.Json::number(0.0)))
+  root_pairs.push(("records", @jsonlib.Json::array(self.records_rows)))
   root_pairs.push(("data", @jsonlib.Json::array(self.rows)))
   let root = @json_ext.jobj(root_pairs)
   @adapter_api.ExportStep::Done(utf8(root.stringify()))
