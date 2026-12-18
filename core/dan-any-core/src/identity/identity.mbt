@@ -176,3 +176,39 @@ pub fn seed_from_bytes(bytes : Bytes) -> Int64 {
   }
   v.reinterpret_as_int64()
 }
+
+///| 构造平台作用域限定弹幕 ID（`<scope>:<raw_id>`；`raw_id` 为空返回空串，`scope` 为空返回 `raw_id`）。
+pub fn scoped_danmaku_id(scope : String, raw_id : String) -> String {
+  if raw_id == "" {
+    ""
+  } else if scope == "" {
+    raw_id
+  } else {
+    "\{scope}:\{raw_id}"
+  }
+}
+
+///| 无官方弹幕 ID 时的稳定 origin 退化材料追踪器：按语义内容摘要（sha256 hex）+ 出现次序生成
+///| `digest:<hex>:<occ>`，不受坏条跳过或容器重排影响，保证导出→重导入往返稳定。
+pub struct DigestOriginTracker {
+  counts : Map[String, Int]
+}
+
+///|
+pub fn DigestOriginTracker::new() -> Self {
+  { counts: Map([]) }
+}
+
+///|
+pub fn DigestOriginTracker::next_fallback_danmaku_id(
+  self : Self,
+  digest : @v3.Digest,
+) -> String {
+  let hex = @crypto.bytes_to_hex_string(digest.value)
+  let occ = match self.counts.get(hex) {
+    Some(n) => n
+    None => 0
+  }
+  self.counts[hex] = occ + 1
+  "digest:\{hex}:\{occ}"
+}

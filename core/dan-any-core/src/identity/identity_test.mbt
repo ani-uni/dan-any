@@ -100,6 +100,24 @@ test "OriginID：身份材料变化产生不同 ID" {
 }
 
 ///|
+test "scoped_danmaku_id：作用域拼接与空值处理" {
+  assert_eq(scoped_danmaku_id("old", "100"), "old:100")
+  assert_eq(scoped_danmaku_id("new", "100"), "new:100")
+  assert_eq(scoped_danmaku_id("", "100"), "100")
+  assert_eq(scoped_danmaku_id("old", ""), "")
+}
+
+///|
+test "DigestOriginTracker：同摘要按出现次序递增、不同摘要互不干扰" {
+  let tracker = DigestOriginTracker::new()
+  let d1 : @v3.Digest = { algorithm: "sha256", value: Bytes::from_array([b'\xab', b'\xcd']) }
+  let d2 : @v3.Digest = { algorithm: "sha256", value: Bytes::from_array([b'\x01', b'\x02']) }
+  assert_eq(tracker.next_fallback_danmaku_id(d1), "digest:abcd:0")
+  assert_eq(tracker.next_fallback_danmaku_id(d2), "digest:0102:0")
+  assert_eq(tracker.next_fallback_danmaku_id(d1), "digest:abcd:1")
+}
+
+///|
 test "seed_from_bytes：同字节同种子，异字节异种子" {
   let s1 = seed_from_bytes(b"abc")
   let s2 = seed_from_bytes(b"abc")

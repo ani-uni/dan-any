@@ -52,3 +52,37 @@ test "时间：uint32 位置范围检查" {
   assert_true(!fits_position_ms(4294967296L))
   assert_true(!fits_position_ms(-1L))
 }
+
+///|
+test "format_seconds_text：毫秒最短十进制秒表示" {
+  assert_eq(format_seconds_text(0U), "0")
+  assert_eq(format_seconds_text(1000U), "1")
+  assert_eq(format_seconds_text(65000U), "65")
+  assert_eq(format_seconds_text(65500U), "65.5")
+  assert_eq(format_seconds_text(65050U), "65.05")
+  assert_eq(format_seconds_text(65012U), "65.012")
+  assert_eq(format_seconds_text(1U), "0.001")
+}
+
+///|
+test "canonical_decimal_text：精确十进制规范化与非法输入拒绝" {
+  assert_eq(canonical_decimal_text("0"), Some("0"))
+  assert_eq(canonical_decimal_text("0.00"), Some("0"))
+  assert_eq(canonical_decimal_text("000"), Some("0"))
+  assert_eq(canonical_decimal_text("1"), canonical_decimal_text("1.0"))
+  assert_eq(canonical_decimal_text("1.0"), canonical_decimal_text("01.00"))
+  assert_eq(canonical_decimal_text("100"), canonical_decimal_text("0100.00"))
+  assert_eq(canonical_decimal_text("12.3"), canonical_decimal_text("12.300"))
+  assert_eq(canonical_decimal_text("0.0010"), Some("1e-3"))
+  assert_not_eq(canonical_decimal_text("1.0001"), canonical_decimal_text("1.0004"))
+  assert_eq(
+    canonical_decimal_text("1234567890123456.00"),
+    canonical_decimal_text("1234567890123456"),
+  )
+  assert_eq(canonical_decimal_text(""), None)
+  assert_eq(canonical_decimal_text(".5"), None)
+  assert_eq(canonical_decimal_text("1."), None)
+  assert_eq(canonical_decimal_text("-1"), None)
+  assert_eq(canonical_decimal_text("1e2"), None)
+  assert_eq(canonical_decimal_text(" 1"), None)
+}

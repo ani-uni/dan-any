@@ -192,3 +192,48 @@ pub fn format_hex_color(color : UInt32) -> String {
   }
   out
 }
+
+///| JSON 标量（Number/String）→ 原文字符串；Number 优先取 `repr`（需 `preserve_number_repr=true`）。
+pub fn json_scalar_text(jv : @json.Json?) -> String? {
+  match jv {
+    Some(@json.Json::Number(n, repr~)) =>
+      match repr {
+        Some(r) => Some(r.to_string())
+        None => Some(n.to_string())
+      }
+    Some(@json.Json::String(s)) => Some(s)
+    _ => None
+  }
+}
+
+///| JSON 标量（Number/String）→ Int64；Number 优先按 `repr` 精确解析（支持 64 位整数不失精度），
+///| 其余在安全整数范围内检查是否整值。
+pub fn json_to_int64(jv : @json.Json?) -> Int64? {
+  match jv {
+    Some(@json.Json::Number(n, repr~)) =>
+      match repr {
+        Some(r) =>
+          match parse_int64_str(r.to_string()) {
+            Some(v) => Some(v)
+            None =>
+              if n >= -9007199254740991.0 &&
+                n <= 9007199254740991.0 &&
+                n == n.to_int64().to_double() {
+                Some(n.to_int64())
+              } else {
+                None
+              }
+          }
+        None =>
+          if n >= -9007199254740991.0 &&
+            n <= 9007199254740991.0 &&
+            n == n.to_int64().to_double() {
+            Some(n.to_int64())
+          } else {
+            None
+          }
+      }
+    Some(@json.Json::String(s)) => parse_int64_str(s)
+    _ => None
+  }
+}

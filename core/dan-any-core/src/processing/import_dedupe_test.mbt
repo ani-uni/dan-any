@@ -293,3 +293,52 @@ test "dedupe_report 写入 DanmakuBundle：计数与 stats 一致" {
     None => assert_eq(1, 0)
   }
 }
+
+///|
+test "import_dedupe：Restored 来源无 platform_id，仅走内容摘要兜底且不误撞原生记录" {
+  let r1 = d_mk_rec("ext-1", "same-text")
+  let r2 = d_mk_rec("ext-2", "other-text")
+  let (o1, l1) = @dan_any.build_restored_origin(
+    platform="lanerc",
+    format="lanerc.json",
+    adapter_id="dan_any.adapter.lanerc-json",
+    adapter_version="0.1.0",
+    restored=r1,
+    ordinal=0,
+  )
+  let (o2, l2) = @dan_any.build_restored_origin(
+    platform="lanerc",
+    format="lanerc.json",
+    adapter_id="dan_any.adapter.lanerc-json",
+    adapter_version="0.1.0",
+    restored=r2,
+    ordinal=1,
+  )
+  let native_rec = d_mk_rec("new:1", "same-text")
+  let native_o = d_mk_origin_with_pid(
+    "o-native",
+    "dan_any.adapter.lanerc-json",
+    "lanerc",
+    "new:1",
+  )
+  let native_l : @v3.OriginLink = {
+    record_id: "new:1",
+    origins: [{ origin_id: "o-native", locator: None, raw: None }],
+  }
+  let batch : @v3.DanmakuBundle = {
+    records: [r1, r2, native_rec],
+    origins: [o1, o2, native_o],
+    origin_links: [l1, l2, native_l],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+  let (out, stats) = import_dedupe(batch)
+  assert_eq(out.records.length(), 3)
+  assert_eq(stats.platform_id_removed, 0)
+  assert_eq(stats.content_key_removed, 0)
+}
