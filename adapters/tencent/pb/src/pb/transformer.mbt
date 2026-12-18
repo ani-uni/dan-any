@@ -28,16 +28,18 @@ pub const TENCENT_PB_TRANSFORMER_ID : String = "dan_any.transformer.tencent-pb"
 #derive(Eq, Debug)
 pub struct TencentPbTransformer {
   /// 无 tencent 来源记录的语义转换模式
-  embed : @sem.TencentEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn TencentPbTransformer::new() -> Self {
-  { embed: @sem.TencentEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-pub fn TencentPbTransformer::with_options(embed : @sem.TencentEmbedMode) -> Self {
+pub fn TencentPbTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -133,18 +135,11 @@ pub fn TencentPbExportSession::new(t : TencentPbTransformer, batch : @v3.Danmaku
 ///|
 pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : @v3.DanmakuBundle) -> TencentPbExportSession raise {
 
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.TENCENT_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.TENCENT_PLATFORM,
+    "tencent.pb",
+  )
   let mut media_id = ""
   let comments : Array[@tp.DMComment] = []
   let mut first = true
@@ -153,7 +148,7 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
   let finish = fn() -> Bytes raise {
 
   // ---- 产物客户端信息（只写首条）----
-  if comments.length() > 0 && t.embed != @sem.TencentEmbedMode::Pure {
+  if comments.length() > 0 && t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let info = @sem.client_info(
       TENCENT_PB_TRANSFORMER_ID,
       TENCENT_PB_ADAPTER_VERSION,
@@ -187,7 +182,14 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
       Some(d) => d
       None => continue
     }
-    let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
+    let origin : @v3.OriginRecord? = match selected.get(r.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.TENCENT_PLATFORM, "tencent.pb") {
+          @dan_any.OriginKind::Foreign => None
+          _ => Some(o)
+        }
+      None => None
+    }
     match origin {
       Some(o) =>
         match o.source_media {
@@ -502,26 +504,16 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
       None => []
     }
     // ---- 反向转换器载体 ----
-    let has_tencent_origin = match origin {
-      Some(o) =>
-        o.platform == @sem.TENCENT_PLATFORM &&
-        o.format == "tencent.pb" &&
-        !o.extensions.any(e => e.payload_type == @sem.TENCENT_EXT_RESTORED)
-      None => false
-    }
-    let dan_any_ext : String = if t.embed == @sem.TencentEmbedMode::Pure {
-      ""
-    } else if has_tencent_origin {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => @sem.TENCENT_LOSSY_FLAG
-        _ => ""
-      }
-    } else {
-      match t.embed {
-        @sem.TencentEmbedMode::Embed => @sem.encode_dan_any(r)
-        @sem.TencentEmbedMode::Lossy => @sem.TENCENT_LOSSY_FLAG
-        @sem.TencentEmbedMode::Pure => ""
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.TENCENT_PLATFORM,
+      "tencent.pb",
+    )
+    let dan_any_ext : String = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Embed => @sem.encode_dan_any(r)
+      @dan_any.CarrierAction::Lossy => @sem.TENCENT_LOSSY_FLAG
+      @dan_any.CarrierAction::Omit => ""
     }
     // ---- 组装 DMComment ----
     let c : @tp.DMComment = {
@@ -838,12 +830,7 @@ pub fn TencentPbExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      TencentPbTransformer::with_options(@sem.TencentEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      TencentPbTransformer::with_options(@sem.TencentEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      TencentPbTransformer::with_options(@sem.TencentEmbedMode::Pure)
+    Some(p) => TencentPbTransformer::with_options(p)
     None => t
   }
   TencentPbExportSession::new(effective, batch)

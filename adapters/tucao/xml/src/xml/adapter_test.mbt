@@ -144,10 +144,15 @@ fn tags_of(rec : @v3.DanmakuRecord) -> Array[@v3.Tag] {
 
 ///|
 fn origin_of(batch : @v3.DanmakuBundle, record_id : String) -> @v3.OriginRecord {
-  for o in batch.origins {
-    match o.source_danmaku {
-      Some(sd) => if sd.id == record_id { return o }
-      None => ()
+  for l in batch.origin_links {
+    if l.record_id == record_id {
+      for att in l.origins {
+        for o in batch.origins {
+          if o.id == att.origin_id {
+            return o
+          }
+        }
+      }
     }
   }
   abort("origin not found: \{record_id}")
@@ -247,12 +252,7 @@ test "导入真实响应：来源 / 扩展 / 保真等级" {
   let o = origin_of(batch, r0.id)
   assert_eq(o.platform, "tucao")
   assert_eq(o.format, "tucao.xml")
-  assert_true(
-    match o.source_danmaku {
-      Some(sd) => sd.domain == "tucao" && sd.id == r0.id
-      None => false
-    },
-  )
+  assert_true(o.source_danmaku is None)
   assert_eq(o.source_author, None)
   match o.source_media {
     Some(m) => {

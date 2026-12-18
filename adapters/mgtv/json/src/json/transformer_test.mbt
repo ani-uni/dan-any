@@ -349,7 +349,7 @@ test "反向转换器：Lossy 模式 → 产物带 lossy 标记，重导入被�
     dedupe_report: None
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
-    MgtvJsonTransformer::with_options(@sem.MgtvEmbedMode::Lossy),
+    MgtvJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy),
     orphan,
   )
   let text = @utf8.decode(out.clamped_view())

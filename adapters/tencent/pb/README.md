@@ -45,7 +45,7 @@
 | `TENCENT_EXT_OPERATION` | `tencent.operation` | `activity_type/dm_type/effect_id/data_hex`：`Any` 原始字节 |
 | `TENCENT_EXT_EXTRA_DATA` | `tencent.extra_data` | `entries[]`：`key` + `type_url` + `value_hex`（map<int32, Any>） |
 | `TENCENT_EXT_DOC` | `tencent.doc` | 分片索引元数据；`lead_dm_hex`、`emoji_animate_list`、`global_dm`（原始 message 字节 hex） |
-| `TENCENT_EXT_RESTORED` | `tencent.restored_carrier` | `carrier=dan_any_ext`，标记语义来自内嵌载体 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier=dan_any_ext`，标记语义来自内嵌载体 |
 
 私有 PB 字段（远在官方最大号 56 之外，官方客户端按 proto3 未知字段忽略）：
 

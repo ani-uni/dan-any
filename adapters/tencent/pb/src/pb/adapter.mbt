@@ -267,6 +267,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(seg.comment_list.length())
   for c in seg.comment_list {
@@ -289,52 +290,19 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Restored(r) => {
         let id_str = c.ddw_comment_id.to_string()
         let author_id = pb_author_id(c)
-        let origin_id = @identity.origin_id_v1(
-          @sem.TENCENT_PLATFORM,
-          media_id=self.media_id,
-          danmaku_id=id_str,
-          author_id=author_id,
-        )
         let extensions = pb_build_extensions(c, id_str != "", author_id != "anonymous")
-        extensions.push(
-          ext(
-            @sem.TENCENT_PLATFORM,
-            @sem.TENCENT_EXT_RESTORED,
-            @json_ext.jobj([("carrier", jstr("dan_any_ext"))]).stringify(),
-          ),
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.TENCENT_PLATFORM,
+          format="tencent.pb",
+          adapter_id=TENCENT_PB_ID,
+          adapter_version=TENCENT_PB_ADAPTER_VERSION,
+          restored=r,
+          media_id=self.media_id,
+          ordinal=index,
+          extra_extensions=extensions,
         )
-        if id_str != "0" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.TENCENT_PLATFORM,
-          format: "tencent.pb",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @sem.TENCENT_PLATFORM, id: id_str, }),
-          source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
-          adapter_id: TENCENT_PB_ID,
-          adapter_version: TENCENT_PB_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: r.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         records.push(r)
         index += 1
         continue
@@ -342,7 +310,16 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Empty => ()
     }
     // ---- 原生路径 ----
-    match pb_import_native(c, tag, index, idp, self.media_id, source_media, losses) {
+    match pb_import_native(
+      c,
+      tag,
+      index,
+      idp,
+      origin_tracker,
+      self.media_id,
+      source_media,
+      losses,
+    ) {
       Some(x) => {
         records.push(x.record)
         origins.push(x.origin)
@@ -388,6 +365,7 @@ fn pb_import_native(
   tag : String,
   index : Int,
   idp : &@identity.RecordIdProvider,
+  origin_tracker : @identity.DigestOriginTracker,
   media_id : String,
   source_media : @v3.MediaIdentifier,
   losses : Array[@v3.FieldLoss],
@@ -407,12 +385,6 @@ fn pb_import_native(
     id_str
   }
   let author_id = pb_author_id(c)
-  let origin_id = @identity.origin_id_v1(
-    @sem.TENCENT_PLATFORM,
-    media_id=media_id,
-    danmaku_id=id_str,
-    author_id=author_id,
-  )
   // ---- 时间（毫秒）----
   let position_ms : UInt32? = match @sem.ms_to_position_ms(
     c.dw_time_point.to_int64(),
@@ -504,10 +476,21 @@ fn pb_import_native(
     content: Some({ body: @v3.DanmakuContent_Body::Text(c.s_content) }),
     send_time,
   }
+  let content_digest = @digest.semantic_digest(data_sem)
+  let origin_id = @identity.origin_id_v1(
+    @sem.TENCENT_PLATFORM,
+    media_id=media_id,
+    danmaku_id=if id_str != "0" {
+      id_str
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    },
+    author_id=author_id,
+  )
   let record : @v3.DanmakuRecord = {
     id: record_id,
     data: Some(data_sem),
-    content_digest: Some(@digest.semantic_digest(data_sem)),
+    content_digest: Some(content_digest),
   }
   let extensions = pb_build_extensions(c, id_str != "0", author_id != "anonymous")
   if id_str != "0" {
@@ -525,7 +508,11 @@ fn pb_import_native(
     platform: @sem.TENCENT_PLATFORM,
     format: "tencent.pb",
     source_media: Some(source_media),
-    source_danmaku: Some({ domain: @sem.TENCENT_PLATFORM, id: id_str, }),
+    source_danmaku: if id_str != "0" {
+      Some({ domain: @sem.TENCENT_PLATFORM, id: id_str })
+    } else {
+      None
+    },
     source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
     adapter_id: TENCENT_PB_ID,
     adapter_version: TENCENT_PB_ADAPTER_VERSION,

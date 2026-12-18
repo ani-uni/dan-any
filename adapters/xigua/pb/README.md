@@ -37,7 +37,7 @@ detect 依据：顶层同时有字段 1（wire 2，repeated Danmaku）与字段 
 |---|---|---|
 | `xigua.raw` | 整条 PB message 的字段号→wire→值串（含未知字段的十六进制原值） | 每条记录 |
 | `xigua.doc` | 信封元数据 `next_offset_time`、`has_more` | 原生导入 |
-| `xigua.restored_carrier` | 标记标准语义来自私有字段 1000 内嵌载体 | 内嵌还原路径 |
+| `dan_any.restored_carrier` | 标记标准语义来自私有字段 1000 内嵌载体 | 内嵌还原路径 |
 
 `adapters/xigua/common` 还声明 `xigua.signals` / `xigua.author` / `xigua.skipped`，本适配器不写出这些载荷。
 
@@ -45,5 +45,5 @@ detect 依据：顶层同时有字段 1（wire 2，repeated Danmaku）与字段 
 
 - 原生来源（platform=`xigua`、format=`xigua.pb`、带 `xigua.raw` 且非还原标记）：按标准字段重建 `Danmaku` 原值回放；未知字段按 proto3 规则重新序列化时省略，原始字节仍在 `DanmakuBundle.attachments`。
 - 跨格式、无来源或内嵌还原记录：字段 1000 `dan_any` 写 `hex(DanmakuRecord)`，重导入无损还原。
-- `XiguaPbExportPolicy::Lossy`（或升级有损标记）：字段 1001 `dan_any_lossy` 写 `lossy`，重导入以 `LossyReimportRejected` 拒绝。
+- `ExportEmbedPolicy::Lossy`（或升级有损标记）：字段 1001 `dan_any_lossy` 写 `lossy`，重导入以 `LossyReimportRejected` 拒绝。
 - `base_resp.status_code != 0`、解码失败或空信封以 `MalformedInput` 拒绝；空文本/越界时间等记 FieldLoss，语义保真相应降为 `PARTIAL`，整批字节仍为 `EXACT_BYTE`。

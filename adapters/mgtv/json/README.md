@@ -47,7 +47,7 @@ Transformer：`dan_any.transformer.mgtv-json`（同为 `mgtv.json`）。
 | `MGTV_EXT_RENDER` | `mgtv.render` | `hovering_seconds`（来自 `v2_hovering`）、`duration`、`alpha`、`barrage_text_size` |
 | `MGTV_EXT_AD_LAYOUT` | `mgtv.ad_layout` | 广告弹幕坐标/版式/首屏控制九个键 |
 | `MGTV_EXT_DOC` | `mgtv.doc` | 信封级 `status`/`msg`/`seq`/`next`/`interval`/`total` + 抽取来源标识 |
-| `MGTV_EXT_RESTORED` | `mgtv.restored_carrier` | 标记语义来自 `dan_any` 内嵌（内嵌还原时仍需回放载体，否则二次导出丢 TAG_ADVANCED） |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | 标记语义来自 `dan_any` 内嵌（内嵌还原时仍需回放载体，否则二次导出丢 TAG_ADVANCED） |
 | `MGTV_DAN_ANY_FIELD` | `dan_any` | 每条 item 的反向载体字段名 |
 | `MGTV_UPGRADE_TIP_TYPE` | `dan_any.upgrade.tip` | v1/v2 升级产物有损判定 |
 
@@ -55,7 +55,7 @@ Transformer：`dan_any.transformer.mgtv-json`（同为 `mgtv.json`）。
 
 Transformer 输出与 `cdn/opbarrage` 同构的 JSON：`{"status":0,"msg":"","seq":"","data":{"next":...,"interval":60,"total":N,"items":[...]},"dan_any":{客户端信息}}`，根级 `dan_any` 是产物客户端标记（`client`/`impl`/`version`/`transformer`/`transformer_version`/`data`）。三条路由：
 
-- 原生还原：`platform=mgtv`、`format=mgtv.json` 且无 `mgtv.restored_carrier` → 原生字段优先回放（raw 与各专用载荷逐字段核对），不写 per-item `dan_any`；升级产物有损强制 `"lossy"`。
+- 原生还原：`platform=mgtv`、`format=mgtv.json` 且无 `dan_any.restored_carrier` → 原生字段优先回放（raw 与各专用载荷逐字段核对），不写 per-item `dan_any`；升级产物有损强制 `"lossy"`。
 - 跨格式嵌入：无来源/内嵌还原/其它格式来源 → 默认 `Embed` 写 `dan_any=hex(DanmakuRecord)`；还原标记的记录每次导出强制重嵌。
 - 有损：`Lossy` 模式写 `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。
 

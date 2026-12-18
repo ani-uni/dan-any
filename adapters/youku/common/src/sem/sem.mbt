@@ -394,10 +394,6 @@ pub const YOUKU_EXT_PROP : String = "youku.prop"
 /// envelope 级文档元数据（code/cost/scm/extendData/count/api/ret/traceId 等）
 pub const YOUKU_EXT_DOC : String = "youku.doc"
 
-///|
-/// 标记：该 origin 的标准语义来自 `dan_any` 内嵌载体（导出侧据此继续写载体）
-pub const YOUKU_EXT_RESTORED : String = "youku.restored_carrier"
-
 // ---------------------------------------------------------------------------
 // 反向转换器载体（命名空间 dan_any，core 唯一归属的实现薄转发）
 // ---------------------------------------------------------------------------
@@ -413,15 +409,6 @@ pub const YOUKU_LOSSY_FLAG : String = @dan_any.LOSSY
 ///|
 /// v1/v2 升级标记扩展（OriginRecord.extensions）
 pub const YOUKU_UPGRADE_TIP_TYPE : String = @dan_any.UPGRADE_TIP_TYPE
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum YoukuEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
 
 ///|
 /// 内嵌解析结果（转发 core dan_any 同名类型）

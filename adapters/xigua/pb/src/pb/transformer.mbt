@@ -6,14 +6,6 @@
 // 3. 升级有损/Lossy → dan_any_lossy(1001)="lossy"，重导入拒绝。
 
 ///|
-#derive(Eq)
-pub(all) enum XiguaPbExportPolicy {
-  Default
-  Lossy
-  Pure
-}
-
-///|
 fn position_i64(rec : @v3.DanmakuRecord) -> Int64 {
   match rec.data {
     Some(d) =>
@@ -73,15 +65,6 @@ fn record_id_i64(rec : @v3.DanmakuRecord) -> Int64 {
   }
 }
 
-///|
-/// 从 origin 的 xigua.raw 读回字段号→值串（不解析，仅保留说明；标准字段按 rec 重建）。
-fn has_raw(origin : @v3.OriginRecord?) -> Bool {
-  match origin {
-    Some(o) => o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RAW)
-    None => false
-  }
-}
-
 
 ///|
 /// 标准 gradient.stops → xigua 的 0xRRGGBB 串数组（供跨格式导出）
@@ -110,7 +93,11 @@ fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[String] {
 }
 ///|
 /// 单条记录 → PB Danmaku
-fn danmaku_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaPbExportPolicy) -> @xpb.Danmaku {
+fn danmaku_of(
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  policy : @adapter_api.ExportEmbedPolicy,
+) -> @xpb.Danmaku {
   let d : @xpb.Danmaku = Default::default()
   d.danmaku_id = record_id_i64(rec)
   d.text = @text.record_text(rec)
@@ -120,18 +107,15 @@ fn danmaku_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : Xigu
   let ui : @xpb.UserInfo = Default::default()
   ui.user_id = author_i64(rec)
   d.user_info = Some(ui)
-  if policy == XiguaPbExportPolicy::Pure {
-    ()
-  } else if policy == XiguaPbExportPolicy::Lossy {
-    d.dan_any_lossy = @sem.XIGUA_LOSSY_FLAG
-  } else {
-    let cross_format = match origin {
-      None => true
-      Some(o) =>
-        o.platform != @sem.XIGUA_PLATFORM || o.format != "xigua.pb" ||
-        o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RESTORED)
-    }
-    if cross_format || !has_raw(origin) {
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.XIGUA_PLATFORM,
+    "xigua.pb",
+  )
+  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+    @dan_any.CarrierAction::Omit => ()
+    @dan_any.CarrierAction::Lossy => d.dan_any_lossy = @sem.XIGUA_LOSSY_FLAG
+    @dan_any.CarrierAction::Embed => {
       d.dan_any = try {
         @sem.encode_dan_any(rec)
       } catch {
@@ -156,14 +140,22 @@ fn has_lossy_flag(bytes : Bytes) -> Bool {
 }
 
 ///|
-///|
 /// xigua pb 弹幕导出转换器。
 #derive(Eq)
-pub struct XiguaPbTransformer {}
+pub struct XiguaPbTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn XiguaPbTransformer::new() -> Self {
-  XiguaPbTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn XiguaPbTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -188,24 +180,15 @@ pub struct XiguaPbExportSession {
 pub fn XiguaPbExportSession::new_with_state(
   t : XiguaPbTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaPbExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> XiguaPbExportSession raise {
 
   ignore(t)
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first =>
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.XIGUA_PLATFORM,
+    "xigua.pb",
+  )
   let page : @xpb.DanmakuPageListResponse = Default::default()
   let items : Array[@xpb.Danmaku] = []
   let total = batch.records.length()
@@ -241,10 +224,7 @@ pub fn XiguaPbExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin = match link_map.get(rec.id) {
-      Some(id) => origin_by_id.get(id)
-      None => None
-    }
+    let origin : @v3.OriginRecord? = selected.get(rec.id)
     items.push(danmaku_of(rec, origin, policy))
     }
     if cursor < total {
@@ -265,21 +245,21 @@ pub fn XiguaPbExportSession::step(
 
 ///|
 pub fn XiguaPbExportSession::new(t : XiguaPbTransformer, batch : @v3.DanmakuBundle) -> XiguaPbExportSession raise {
-  XiguaPbExportSession::new_with_state(t, batch, XiguaPbExportPolicy::Default)
+  XiguaPbExportSession::new_with_state(t, batch, t.embed)
 }
 
 pub impl @adapter_api.DanmakuTransformer for XiguaPbTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  XiguaPbTransformer::export_with_policy(self, batch, XiguaPbExportPolicy::Default)
+  XiguaPbTransformer::export_with_policy(self, batch, self.embed)
 }
 
 ///|
 pub fn XiguaPbTransformer::export_with_policy(
   self : XiguaPbTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaPbExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
 }
@@ -288,7 +268,7 @@ pub fn XiguaPbTransformer::export_with_policy(
 fn export_with_policy(
   t : XiguaPbTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaPbExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   let session = XiguaPbExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
@@ -307,9 +287,8 @@ pub fn XiguaPbExportSession::new_with_config(
     config,
   )
   let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => XiguaPbExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => XiguaPbExportPolicy::Pure
-    _ => XiguaPbExportPolicy::Default
+    Some(p) => p
+    None => t.embed
   }
   XiguaPbExportSession::new_with_state(t, batch, policy)
 }

@@ -5,35 +5,7 @@
 // 3. 升级有损/Lossy 策略 → dan_any="lossy"，重导入 LossyReimportRejected
 
 ///|
-#derive(Eq)
-pub(all) enum XiguaExportPolicy {
-  Default
-  Lossy
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_RESTORED)
-      let native = o.platform == @sem.XIGUA_PLATFORM && o.format == "xigua.json" && !restored
-      { is_native: native, lossy: @sem.is_upgrade_lossy(o) }
-    }
-  }
-}
-
-///|
 /// 数组键值对 → Map（保序覆盖）
-
-///|
 fn overlay_pair(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonlib.Json) -> Array[(String, @jsonlib.Json)] {
   let out : Array[(String, @jsonlib.Json)] = []
   for p in pairs {
@@ -124,11 +96,31 @@ fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[@jsonlib.Json] {
   out
 }
 ///|
+/// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
+fn official_danmaku_id(origin : @v3.OriginRecord?) -> String {
+  match origin {
+    Some(o) =>
+      match @dan_any.classify_origin(o, @sem.XIGUA_PLATFORM, "xigua.json") {
+        @dan_any.OriginKind::Native =>
+          match o.source_danmaku {
+            Some(sd) if sd.id != "" => sd.id
+            _ => ""
+          }
+        _ => ""
+      }
+    None => ""
+  }
+}
+
+///|
 /// 跨格式/无来源默认 item（官方 26 键中核心键 + 常用空值键）
-fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
+fn default_pairs(
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> Array[(String, @jsonlib.Json)] {
   let uid = author_id_text(rec)
   [
-    ("danmaku_id", @jsonlib.Json::string(rec.id)),
+    ("danmaku_id", @jsonlib.Json::string(official_danmaku_id(origin))),
     ("item_id", @jsonlib.Json::string("")),
     ("text", @jsonlib.Json::string(@text.record_text(rec))),
     ("offset_time", @jsonlib.Json::string(position_text(rec))),
@@ -151,85 +143,189 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
 
 ///|
 /// 单条记录 → JSON item
-fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaExportPolicy) -> @jsonlib.Json {
-  let route = route_of(origin)
+fn item_of(
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  policy : @adapter_api.ExportEmbedPolicy,
+) -> @jsonlib.Json {
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.XIGUA_PLATFORM,
+    "xigua.json",
+  )
+  let action = @dan_any.resolve_carrier_action(origin, kind, policy)
   let raw = match origin {
     Some(o) => raw_item_of(o.extensions)
     None => Map([])
   }
-  if policy == XiguaExportPolicy::Lossy || route.lossy {
-    let mut pairs = if raw.length() > 0 {
-      payload_of(origin.unwrap().extensions, @sem.XIGUA_EXT_RAW)
-    } else {
-      default_pairs(rec)
+  if kind is @dan_any.OriginKind::Native {
+    if action is @dan_any.CarrierAction::Lossy {
+      let mut pairs = if raw.length() > 0 {
+        match origin {
+          Some(o) => payload_of(o.extensions, @sem.XIGUA_EXT_RAW)
+          None => default_pairs(rec, origin)
+        }
+      } else {
+        default_pairs(rec, origin)
+      }
+      pairs = overlay_pair(
+        pairs,
+        @sem.XIGUA_DAN_ANY_FIELD,
+        @jsonlib.Json::string(@sem.XIGUA_LOSSY_FLAG),
+      )
+      return jobj(pairs)
     }
-    if policy != XiguaExportPolicy::Pure {
-      pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.XIGUA_LOSSY_FLAG))
-    }
-    return jobj(pairs)
-  }
-  if route.is_native && raw.length() > 0 {
-    let mut pairs = payload_of(origin.unwrap().extensions, @sem.XIGUA_EXT_RAW)
-    if !raw_replay_ok(rec, raw) {
-      pairs = overlay_pair(pairs, "text", @jsonlib.Json::string(@text.record_text(rec)))
-      pairs = overlay_pair(pairs, "offset_time", @jsonlib.Json::string(position_text(rec)))
-      pairs = overlay_pair(pairs, "text_color", @jsonlib.Json::string(color_text(rec)))
-      pairs = overlay_pair(pairs, "danmaku_id", @jsonlib.Json::string(rec.id))
-      let uid = author_id_text(rec)
-      let mut ui_pairs : Array[(String, @jsonlib.Json)] = []
-      for p in pairs {
-        if p.0 == "user_info" {
-          match p.1 {
-            @jsonlib.Json::Object(m) => {
-              for key in m.keys() {
-                match m.get(key) {
-                  Some(v) => ui_pairs.push((key, v))
-                  None => ()
+    if raw.length() > 0 {
+      let mut pairs = match origin {
+        Some(o) => payload_of(o.extensions, @sem.XIGUA_EXT_RAW)
+        None => default_pairs(rec, origin)
+      }
+      if !raw_replay_ok(rec, raw) {
+        pairs = overlay_pair(pairs, "text", @jsonlib.Json::string(@text.record_text(rec)))
+        pairs = overlay_pair(pairs, "offset_time", @jsonlib.Json::string(position_text(rec)))
+        pairs = overlay_pair(pairs, "text_color", @jsonlib.Json::string(color_text(rec)))
+        pairs = overlay_pair(
+          pairs,
+          "danmaku_id",
+          @jsonlib.Json::string(official_danmaku_id(origin)),
+        )
+        let uid = author_id_text(rec)
+        let mut ui_pairs : Array[(String, @jsonlib.Json)] = []
+        for p in pairs {
+          if p.0 == "user_info" {
+            match p.1 {
+              @jsonlib.Json::Object(m) => {
+                for key in m.keys() {
+                  match m.get(key) {
+                    Some(v) => ui_pairs.push((key, v))
+                    None => ()
+                  }
                 }
               }
+              _ => ()
             }
-            _ => ()
           }
         }
+        if ui_pairs.length() > 0 {
+          ui_pairs = overlay_pair(ui_pairs, "user_id", @jsonlib.Json::string(uid))
+          pairs = overlay_pair(pairs, "user_info", jobj(ui_pairs))
+        }
       }
-      if ui_pairs.length() > 0 {
-        ui_pairs = overlay_pair(ui_pairs, "user_id", @jsonlib.Json::string(uid))
-        pairs = overlay_pair(pairs, "user_info", jobj(ui_pairs))
-      }
+      return jobj(pairs)
     }
-    return jobj(pairs)
+    return jobj(default_pairs(rec, origin))
   }
-  let mut pairs = default_pairs(rec)
-  if policy != XiguaExportPolicy::Pure {
-    let embedded = try {
-      @sem.encode_dan_any(rec)
-    } catch {
-      _ => @sem.XIGUA_LOSSY_FLAG
+  let mut pairs = default_pairs(rec, origin)
+  match action {
+    @dan_any.CarrierAction::Embed => {
+      let embedded = try {
+        @sem.encode_dan_any(rec)
+      } catch {
+        _ => @sem.XIGUA_LOSSY_FLAG
+      }
+      pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(embedded))
     }
-    pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(embedded))
+    @dan_any.CarrierAction::Lossy =>
+      pairs = overlay_pair(
+        pairs,
+        @sem.XIGUA_DAN_ANY_FIELD,
+        @jsonlib.Json::string(@sem.XIGUA_LOSSY_FLAG),
+      )
+    @dan_any.CarrierAction::Omit => ()
   }
   jobj(pairs)
 }
 
 ///|
-/// 从 batch 取文档扩展（根键序 + 非条目字段）
-fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
+fn doc_of_extensions(
+  exts : Array[@v3.ExtensionPayload],
+) -> Map[String, @jsonlib.Json]? {
+  for e in exts {
+    if e.payload_type == @sem.XIGUA_EXT_DOC {
+      let r : Result[@jsonlib.Json, Error] = try {
+        Ok(@jsonlib.parse(@utf8.decode(e.data.clamped_view()), preserve_number_repr=true))
+      } catch {
+        _ => Err(Failure("bad doc"))
+      }
+      match r {
+        Ok(@jsonlib.Json::Object(m)) => return Some(m)
+        _ => ()
+      }
+    }
+  }
+  None
+}
+
+///|
+/// 主来源文档扩展（按记录顺序，未挂接来源兜底）
+fn doc_from_batch(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Map[String, @jsonlib.Json] {
+  for rec in batch.records {
+    match selected.get(rec.id) {
+      Some(o) =>
+        match doc_of_extensions(o.extensions) {
+          Some(m) => return m
+          None => ()
+        }
+      None => ()
+    }
+  }
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
   for o in batch.origins {
-    for e in o.extensions {
-      if e.payload_type == @sem.XIGUA_EXT_DOC {
-        let r : Result[@jsonlib.Json, Error] = try {
-          Ok(@jsonlib.parse(@utf8.decode(e.data.clamped_view()), preserve_number_repr=true))
-        } catch {
-          _ => Err(Failure("bad doc"))
-        }
-        match r {
-          Ok(@jsonlib.Json::Object(m)) => return m
-          _ => ()
-        }
+    if !attached.contains(o.id) {
+      match doc_of_extensions(o.extensions) {
+        Some(m) => return m
+        None => ()
       }
     }
   }
   Map([])
+}
+
+///|
+/// 主来源跳过条目（按记录顺序，未挂接来源兜底）
+fn skipped_from_batch(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[(Int, @jsonlib.Json)] {
+  let out : Array[(Int, @jsonlib.Json)] = []
+  let seen : Map[String, Bool] = Map([])
+  for rec in batch.records {
+    match selected.get(rec.id) {
+      Some(o) =>
+        if !seen.contains(o.id) {
+          seen[o.id] = true
+          for s in read_skipped(o.extensions) {
+            out.push(s)
+          }
+        }
+      None => ()
+    }
+  }
+  if out.length() > 0 {
+    return out
+  }
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  for o in batch.origins {
+    if !attached.contains(o.id) {
+      for s in read_skipped(o.extensions) {
+        out.push(s)
+      }
+    }
+  }
+  out
 }
 
 ///|
@@ -243,14 +339,22 @@ fn doc_envelope(doc : Map[String, @jsonlib.Json]) -> String {
 }
 
 ///|
-///|
 /// xigua json 弹幕导出转换器。
 #derive(Eq)
-pub struct XiguaJsonTransformer {}
+pub struct XiguaJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn XiguaJsonTransformer::new() -> Self {
-  XiguaJsonTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn XiguaJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -275,52 +379,62 @@ pub struct XiguaJsonExportSession {
 pub fn XiguaJsonExportSession::new_with_state(
   t : XiguaJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> XiguaJsonExportSession raise {
 
   let _ = t
-  // 媒体标识取来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.XIGUA_PLATFORM,
+    "xigua.json",
+  )
+  // 媒体标识取主来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
   let mut media_id = ""
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) => if media_id == "" { media_id = m.media_id }
+  for rec in batch.records {
+    match selected.get(rec.id) {
+      Some(o) =>
+        if media_id == "" {
+          match o.source_media {
+            Some(m) => media_id = m.media_id
+            None => ()
+          }
+        }
       None => ()
     }
   }
-  let doc = doc_from_batch(batch)
+  let doc = doc_from_batch(batch, selected)
   let env_kind = doc_envelope(doc)
-  // link/origin/locator 映射
-  let link_map : Map[String, String] = Map([])
   let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
+    let target_id = match selected.get(l.record_id) {
+      Some(o) => Some(o.id)
+      None =>
+        match l.origins {
+          [] => None
+          first => Some(first[0].origin_id)
         }
-        match first[0].locator {
-          Some(r) =>
-            match r.locator {
-              @v3.RecordLocator_Locator::Ordinal(u) =>
-                if !ordinal_map.contains(l.record_id) {
-                  ordinal_map[l.record_id] = u.reinterpret_as_int()
+    }
+    match target_id {
+      Some(oid) =>
+        for att in l.origins {
+          if att.origin_id == oid {
+            match att.locator {
+              Some(r) =>
+                match r.locator {
+                  @v3.RecordLocator_Locator::Ordinal(u) =>
+                    if !ordinal_map.contains(l.record_id) {
+                      ordinal_map[l.record_id] = u.reinterpret_as_int()
+                    }
+                  _ => ()
                 }
-              _ => ()
+              None => ()
             }
-          None => ()
+          }
         }
-      }
+      None => ()
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  let skipped : Array[(Int, @jsonlib.Json)] = []
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-    for s in read_skipped(o.extensions) {
-      skipped.push(s)
-    }
-  }
+  let skipped = skipped_from_batch(batch, selected)
   let by_index : Map[Int, @jsonlib.Json] = Map([])
   let skipped_trailing : Array[@jsonlib.Json] = []
   for (i, item) in skipped {
@@ -369,16 +483,20 @@ pub fn XiguaJsonExportSession::new_with_state(
       root_pairs.push((key, data_json))
       continue
     }
-    if policy == XiguaExportPolicy::Pure && key == @sem.XIGUA_DAN_ANY_FIELD {
+    if policy == @adapter_api.ExportEmbedPolicy::Pure &&
+      key == @sem.XIGUA_DAN_ANY_FIELD {
       continue
     }
     match doc.get(key) {
       Some(v) => root_pairs.push((key, v))
-      None => ()
+      None =>
+        if key == "base_resp" && policy == @adapter_api.ExportEmbedPolicy::Pure {
+          root_pairs.push((key, jobj([("status_code", @jsonlib.Json::number(0.0))])))
+        }
     }
   }
   // 自身导出的客户端信息
-  if policy != XiguaExportPolicy::Pure {
+  if policy != @adapter_api.ExportEmbedPolicy::Pure {
     let client = @sem.client_info(
       "dan_any.transformer.xigua-json",
       XIGUA_ADAPTER_VERSION,
@@ -412,11 +530,7 @@ pub fn XiguaJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let oid = link_map.get(rec.id)
-    let origin = match oid {
-      Some(id) => origin_by_id.get(id)
-      None => None
-    }
+    let origin : @v3.OriginRecord? = selected.get(rec.id)
     let idx = match ordinal_map.get(rec.id) {
       Some(i) => i
       None => -1
@@ -446,21 +560,21 @@ pub fn XiguaJsonExportSession::step(
 
 ///|
 pub fn XiguaJsonExportSession::new(t : XiguaJsonTransformer, batch : @v3.DanmakuBundle) -> XiguaJsonExportSession raise {
-  XiguaJsonExportSession::new_with_state(t, batch, XiguaExportPolicy::Default)
+  XiguaJsonExportSession::new_with_state(t, batch, t.embed)
 }
 
 pub impl @adapter_api.DanmakuTransformer for XiguaJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  XiguaJsonTransformer::export_with_policy(self, batch, XiguaExportPolicy::Default)
+  XiguaJsonTransformer::export_with_policy(self, batch, self.embed)
 }
 
 ///|
 pub fn XiguaJsonTransformer::export_with_policy(
   self : XiguaJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
 }
@@ -469,7 +583,7 @@ pub fn XiguaJsonTransformer::export_with_policy(
 fn export_with_policy(
   t : XiguaJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : XiguaExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   let session = XiguaJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
@@ -488,9 +602,8 @@ pub fn XiguaJsonExportSession::new_with_config(
     config,
   )
   let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => XiguaExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => XiguaExportPolicy::Pure
-    _ => XiguaExportPolicy::Default
+    Some(p) => p
+    None => t.embed
   }
   XiguaJsonExportSession::new_with_state(t, batch, policy)
 }

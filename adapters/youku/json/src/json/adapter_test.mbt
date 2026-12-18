@@ -436,10 +436,7 @@ test "import：内嵌无损载体 → 语义以内嵌值为权威" {
   let batch1 = import_text(text)
   assert_eq(batch1.records.length(), 1)
   // 原生路径产物不应带 restored 标记
-  let has_restored = batch1.origins[0].extensions.iter().any(
-    e => e.payload_type == @sem.YOUKU_EXT_RESTORED,
-  )
-  assert_false(has_restored)
+  assert_false(@dan_any.is_restored_origin(batch1.origins[0]))
 }
 ///|
 test "import：envelope 级文档元数据进 youku.doc（不静默丢失）" {

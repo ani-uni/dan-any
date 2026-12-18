@@ -38,16 +38,18 @@ const YOUKU_TRANSFORMER_VERSION : String = "0.1.0"
 ///|
 #derive(Eq, Debug)
 pub struct YoukuJsonTransformer {
-  embed : @sem.YoukuEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn YoukuJsonTransformer::new() -> Self {
-  { embed: @sem.YoukuEmbedMode::Embed }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn YoukuJsonTransformer::with_options(embed : @sem.YoukuEmbedMode) -> Self {
+pub fn YoukuJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -96,6 +98,7 @@ fn payload_order() -> Array[String] {
 fn rebuild_propertis(
   origin : @v3.OriginRecord?,
   d : @v3.Danmaku,
+  force : Bool,
 ) -> String? {
   let style = match origin {
     Some(o) => ext_obj(o, @sem.YOUKU_EXT_STYLE)
@@ -110,8 +113,8 @@ fn rebuild_propertis(
   if raw_has_propertis(origin) {
     return None
   }
-  // 源侧完全没有 propertis：不合成
-  if !source_had_propertis(origin) {
+  // 源侧完全没有 propertis：默认不合成（Pure 模式无载体，必须生成可识别产物）
+  if !source_had_propertis(origin) && !force {
     return None
   }
   let pairs : Array[(String, @jsonlib.Json)] = []
@@ -226,22 +229,11 @@ pub fn YoukuJsonExportSession::new(t : YoukuJsonTransformer, batch : @v3.Danmaku
 ///|
 pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : @v3.DanmakuBundle) -> YoukuJsonExportSession raise {
 
-  // record_id → youku origin（只认 youku，且保留首个——多条来源时不能绑到别平台）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    if origin_by_record.contains(link.record_id) {
-      continue
-    }
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.YOUKU_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.YOUKU_PLATFORM,
+    "youku.json",
+  )
   let result : Array[@jsonlib.Json] = []
   let total = batch.records.length()
   let mut cursor = 0
@@ -258,30 +250,46 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
   ]
   let extra_doc : Array[(String, @jsonlib.Json)] = []
   let mut doc_scanned = false
-  for o in batch.origins {
+  for rec in batch.records {
     if doc_scanned {
       break
     }
-    let m = ext_obj(o, @sem.YOUKU_EXT_DOC)
-    if m.keys().to_array().length() > 0 {
-      doc_scanned = true
-      for key in replay_keys {
-        match m.get(key) {
-          Some(v) => extra_doc.push((key, v))
-          None => ()
+    match selected.get(rec.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+          @dan_any.OriginKind::Foreign => ()
+          _ => {
+            let m = ext_obj(o, @sem.YOUKU_EXT_DOC)
+            if m.keys().to_array().length() > 0 {
+              doc_scanned = true
+              for key in replay_keys {
+                match m.get(key) {
+                  Some(v) => extra_doc.push((key, v))
+                  None => ()
+                }
+              }
+            }
+          }
         }
-      }
+      None => ()
     }
   }
   // ---- 媒体编号（客户端信息用）----
   let mut media_id = ""
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) =>
-        if media_id == "" && m.media_id != "" {
-          media_id = m.media_id
-        }
-      None => ()
+  for rec in batch.records {
+    if media_id == "" {
+      match selected.get(rec.id) {
+        Some(o) =>
+          match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+            @dan_any.OriginKind::Foreign => ()
+            _ =>
+              match o.source_media {
+                Some(m) => if m.media_id != "" { media_id = m.media_id }
+                None => ()
+              }
+          }
+        None => ()
+      }
     }
   }
   let doc = @json_ext.jobj([
@@ -292,7 +300,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
   // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent 一致；字符串形态会让
   // 面向对象的消费方解析失败）
   let info_fields : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @sem.YoukuEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let client = @sem.client_info(
       YOUKU_JSON_TRANSFORMER_ID,
       YOUKU_TRANSFORMER_VERSION,
@@ -310,7 +318,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
     root_pairs.push(pair)
   }
   root_pairs.push(("data", doc))
-  if t.embed != @sem.YoukuEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     root_pairs.push((@sem.YOUKU_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
   }
   let root = @json_ext.jobj(root_pairs)
@@ -333,7 +341,14 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       Some(d) => d
       None => continue
     }
-    let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
+    let origin : @v3.OriginRecord? = match selected.get(r.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+          @dan_any.OriginKind::Foreign => None
+          _ => Some(o)
+        }
+      None => None
+    }
     let raw = match origin {
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_RAW)
       None => Map([])
@@ -346,15 +361,24 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_MEDIA)
       None => Map([])
     }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.YOUKU_PLATFORM,
+      "youku.json",
+    )
     let item : Array[(String, @jsonlib.Json)] = []
-    // ---- id（来源身份优先；全程十进制字符串）----
+    // ---- id（仅原生来源的官方身份；无官方 ID 写空串，adapter 解析为空）----
     let id_str = match origin {
       Some(o) =>
-        match o.source_danmaku {
-          Some(sd) if sd.id != "" => sd.id
-          _ => r.id
+        if kind is @dan_any.OriginKind::Native {
+          match o.source_danmaku {
+            Some(sd) if sd.id != "" => sd.id
+            _ => ""
+          }
+        } else {
+          ""
         }
-      None => r.id
+      None => ""
     }
     add(item, "id", @jsonlib.Json::string(id_str))
     // ---- aid / iid（media 载荷优先；退化到 source_media）----
@@ -460,7 +484,11 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       None => ()
     }
     // ---- propertis（源侧没有就不写，不合成默认值）----
-    match rebuild_propertis(origin, d) {
+    match rebuild_propertis(
+      origin,
+      d,
+      t.embed == @adapter_api.ExportEmbedPolicy::Pure,
+    ) {
       Some(v) => add(item, "propertis", @jsonlib.Json::string(v))
       None => ()
     }
@@ -490,32 +518,12 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       add(item, "extFields", @json_ext.jobj(ef))
     }
     // ---- 反向载体 ----
-    let restored = match origin {
-      Some(o) =>
-        o.extensions.iter().any(e => e.payload_type == @sem.YOUKU_EXT_RESTORED)
-      None => false
-    }
-    let upgrade_lossy = match origin {
-      Some(o) => @sem.is_upgrade_lossy(o)
-      None => false
-    }
-    // "原生 youku 来源"必须是**原生字段**来源：平台/格式都对，且不是内嵌还原产物。
-    // 跨格式来源（bili/mgtv/tencent…）必须走载体，否则重导入会按 youku 原生路径
-    // 解析一条本来不是 youku 的记录（丢 TAG_ADVANCED/Native、错挂 youku 作者域）。
-    let native_youku = match origin {
-      Some(o) =>
-        o.platform == @sem.YOUKU_PLATFORM &&
-        o.format == "youku.json" &&
-        !restored
-      None => false
-    }
-    let needs_carrier = !native_youku
-    if t.embed == @sem.YoukuEmbedMode::Pure {
-      ()
-    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.YoukuEmbedMode::Lossy) {
-      add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.YOUKU_LOSSY_FLAG))
-    } else if needs_carrier {
-      add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(r)))
+    match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Embed =>
+        add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(r)))
+      @dan_any.CarrierAction::Lossy =>
+        add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.YOUKU_LOSSY_FLAG))
+      @dan_any.CarrierAction::Omit => ()
     }
     result.push(@json_ext.jobj(item))
     }
@@ -556,12 +564,7 @@ pub fn YoukuJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Pure)
+    Some(p) => YoukuJsonTransformer::with_options(p)
     None => t
   }
   YoukuJsonExportSession::new(effective, batch)

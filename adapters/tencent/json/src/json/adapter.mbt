@@ -124,21 +124,6 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn detect(
 }
 
 ///|
-/// JSON 数值 → Int64（容忍数值与数字字符串；腾讯 JSON 大量用字符串）
-fn json_to_int64(jv : @jsonlib.Json?) -> Int64? {
-  match jv {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        Some(n.to_int64())
-      } else {
-        None
-      }
-    Some(@jsonlib.Json::String(s)) => @sem.parse_int64_str(s)
-    _ => None
-  }
-}
-
-///|
 /// 可选字符串（缺失/非字符串 → None）
 fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
   match m.get(key) {
@@ -150,7 +135,7 @@ fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
 ///|
 /// 可选 Int32（缺失/非数字 → None）
 fn jint_opt(m : Map[String, @jsonlib.Json], key : String) -> Int? {
-  match json_to_int64(m.get(key)) {
+  match @json_ext.json_to_int64(m.get(key)) {
     Some(v) =>
       if v >= -2147483648L && v <= 2147483647L {
         Some(v.to_int())
@@ -307,7 +292,7 @@ fn parse_content_style(s : String) -> SpotStyle? {
         } else {
           color
         }
-        let position = match json_to_int64(o.get("position")) {
+        let position = match @json_ext.json_to_int64(o.get("position")) {
           Some(v) => Some(v.to_int())
           None => None
         }
@@ -497,6 +482,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -533,7 +519,6 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
           tag,
           index,
           self.media_id,
-          source_media,
           upgrade_tip_ext,
           losses,
         )
@@ -551,6 +536,7 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       tag,
       index,
       idp,
+      origin_tracker,
       self.media_id,
       source_media,
       upgrade_tip_ext,
@@ -591,21 +577,14 @@ fn restored_one(
   tag : String,
   index : Int,
   media_id : String,
-  source_media : @v3.MediaIdentifier,
   upgrade_tip_ext : @v3.ExtensionPayload?,
   losses : Array[@v3.FieldLoss],
 ) -> (@v3.OriginRecord, @v3.OriginLink) {
-  let id_str = match json_to_int64(map.get("id")) {
+  let id_str = match @json_ext.json_to_int64(map.get("id")) {
     Some(v) => v.to_string()
     None => ""
   }
-  let (author_id, vuid_used, uin_used) = author_of(map)
-  let origin_id = @identity.origin_id_v1(
-    @sem.TENCENT_PLATFORM,
-    media_id=media_id,
-    danmaku_id=id_str,
-    author_id=author_id,
-  )
+  let (_, vuid_used, uin_used) = author_of(map)
   let extensions = build_extensions(
     map,
     id_str != "",
@@ -616,53 +595,20 @@ fn restored_one(
     None,
     None,
   )
-  // 打"语义来自内嵌载体"标记：导出侧据此继续写 dan_any，否则二次导出会从
-  // tencent.render 的缺省回退，把竖排/双色等属性降级。
-  extensions.push(
-    ext(
-      @sem.TENCENT_PLATFORM,
-      @sem.TENCENT_EXT_RESTORED,
-      @json_ext.jobj([("carrier", @jsonlib.Json::string(@sem.TENCENT_DAN_ANY_FIELD))])
-        .stringify(),
-    ),
-  )
   match upgrade_tip_ext {
     Some(t) => extensions.push(t)
     None => ()
   }
-  if id_str != "" {
-    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
-  }
-  let origin : @v3.OriginRecord = {
-    id: origin_id,
-    platform: @sem.TENCENT_PLATFORM,
-    format: "tencent.json",
-    source_media: Some(source_media),
-    source_danmaku: Some({ domain: @sem.TENCENT_PLATFORM, id: id_str, }),
-    source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
-    adapter_id: TENCENT_JSON_ID,
-    adapter_version: TENCENT_JSON_ADAPTER_VERSION,
-    fidelity: Some({
-      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-      semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-      note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-    }),
-    imported_at_ms: None,
-    extensions,
-  }
-  let link : @v3.OriginLink = {
-    record_id: restored.id,
-    origins: [
-      {
-        origin_id,
-        locator: Some({
-          locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-        }),
-        raw: None,
-      },
-    ],
-  }
-  (origin, link)
+  @dan_any.build_restored_origin(
+    platform=@sem.TENCENT_PLATFORM,
+    format="tencent.json",
+    adapter_id=TENCENT_JSON_ID,
+    adapter_version=TENCENT_JSON_ADAPTER_VERSION,
+    restored~,
+    media_id~,
+    ordinal=index,
+    extra_extensions=extensions,
+  )
 }
 
 ///|
@@ -678,12 +624,12 @@ fn author_of(map : Map[String, @jsonlib.Json]) -> (String, Bool, Bool) {
   let vuid_str = match jstr_opt(map, "vuid") {
     Some(s) if s != "" => Some(s)
     _ =>
-      match json_to_int64(map.get("vuid")) {
+      match @json_ext.json_to_int64(map.get("vuid")) {
         Some(v) if v != 0L => Some(v.to_string())
         _ => None
       }
   }
-  let uin_str = match json_to_int64(map.get("uin")) {
+  let uin_str = match @json_ext.json_to_int64(map.get("uin")) {
     Some(v) if v != 0L => Some(v.to_string())
     _ => None
   }
@@ -714,6 +660,7 @@ fn import_native(
   tag : String,
   index : Int,
   idp : &@identity.RecordIdProvider,
+  origin_tracker : @identity.DigestOriginTracker,
   media_id : String,
   source_media : @v3.MediaIdentifier,
   upgrade_tip_ext : @v3.ExtensionPayload?,
@@ -738,7 +685,7 @@ fn import_native(
     return None
   }
   // ---- ID ----
-  let id_str = match json_to_int64(map.get("id")) {
+  let id_str = match @json_ext.json_to_int64(map.get("id")) {
     Some(v) => v.to_string()
     None => ""
   }
@@ -748,14 +695,8 @@ fn import_native(
     id_str
   }
   let (author_id, vuid_used, uin_used) = author_of(map)
-  let origin_id = @identity.origin_id_v1(
-    @sem.TENCENT_PLATFORM,
-    media_id=media_id,
-    danmaku_id=id_str,
-    author_id=author_id,
-  )
   // ---- 时间（已是毫秒）----
-  let position_ms : UInt32? = match json_to_int64(map.get("time_offset")) {
+  let position_ms : UInt32? = match @json_ext.json_to_int64(map.get("time_offset")) {
     Some(v) =>
       match @sem.ms_to_position_ms(v) {
         Some(ms) => Some(ms)
@@ -776,7 +717,7 @@ fn import_native(
     }
   }
   // ---- 发送时间（Unix 秒）----
-  let send_time : @protobuf.Timestamp? = match json_to_int64(map.get("create_time")) {
+  let send_time : @protobuf.Timestamp? = match @json_ext.json_to_int64(map.get("create_time")) {
     Some(v) =>
       if v > 0L {
         let (secs, nanos) = @sem.unix_secs_to_timestamp(v)
@@ -874,10 +815,21 @@ fn import_native(
     content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
     send_time,
   }
+  let content_digest = @digest.semantic_digest(data_sem)
+  let origin_id = @identity.origin_id_v1(
+    @sem.TENCENT_PLATFORM,
+    media_id=media_id,
+    danmaku_id=if id_str != "" {
+      id_str
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    },
+    author_id=author_id,
+  )
   let record : @v3.DanmakuRecord = {
     id: record_id,
     data: Some(data_sem),
-    content_digest: Some(@digest.semantic_digest(data_sem)),
+    content_digest: Some(content_digest),
   }
   let extensions = build_extensions(
     map,
@@ -908,7 +860,11 @@ fn import_native(
     platform: @sem.TENCENT_PLATFORM,
     format: "tencent.json",
     source_media: Some(source_media),
-    source_danmaku: Some({ domain: @sem.TENCENT_PLATFORM, id: id_str, }),
+    source_danmaku: if id_str != "" {
+      Some({ domain: @sem.TENCENT_PLATFORM, id: id_str })
+    } else {
+      None
+    },
     source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
     adapter_id: TENCENT_JSON_ID,
     adapter_version: TENCENT_JSON_ADAPTER_VERSION,

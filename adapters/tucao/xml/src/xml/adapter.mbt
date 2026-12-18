@@ -168,6 +168,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
   }
   let doc_ext = doc_ext_data(media_id, doc.danmakus.length())
   let mode_counts : Map[Int32, Int32] = Map([])
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(doc.danmakus.length())
   for d in doc.danmakus {
@@ -182,13 +183,6 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
         raise @adapter_api.AdapterError::MalformedInput("XML \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威；p 只作来源定位
-        let record_id = restored.id
-        let origin_id = @identity.origin_id_v1(
-          @sem.TUCAO_PLATFORM,
-          media_id~,
-          danmaku_id=record_id,
-          author_id="",
-        )
         records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
         extensions.push(
@@ -199,41 +193,23 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
           ),
         )
         extensions.push(ext(@sem.TUCAO_PLATFORM, @sem.TUCAO_EXT_DOC, doc_ext))
-        extensions.push(ext(@sem.TUCAO_PLATFORM, @sem.TUCAO_EXT_RESTORED, "{}"))
-        origins.push({
-          id: origin_id,
-          platform: @sem.TUCAO_PLATFORM,
-          format: XML_FORMAT,
-          source_media,
-          source_danmaku: Some({ domain: @sem.TUCAO_PLATFORM, id: record_id, }),
-          source_author: None,
-          adapter_id: TUCAO_XML_ID,
-          adapter_version: XML_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some(
-              "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
-            ),
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.TUCAO_PLATFORM,
+          format=XML_FORMAT,
+          adapter_id=TUCAO_XML_ID,
+          adapter_version=XML_ADAPTER_VERSION,
+          restored~,
+          media_id=media_id,
+          locator=Some({
+            locator: @v3.RecordLocator_Locator::ByteRange({
+              offset: d.byte_offset.to_uint64(),
+              length: d.byte_length.to_uint64(),
+            }),
           }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::ByteRange({
-                  offset: d.byte_offset.to_uint64(),
-                  length: d.byte_length.to_uint64(),
-                }),
-              }),
-              raw: None,
-            },
-          ],
-        })
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -323,12 +299,6 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
     }
     // ---- 身份 ----
     let record_id = idp.new_record_id()
-    let origin_id = @identity.origin_id_v1(
-      @sem.TUCAO_PLATFORM,
-      media_id~,
-      danmaku_id=record_id,
-      author_id="",
-    )
     // ---- 语义体 ----
     let tags : Array[@v3.Tag] = []
     let content_body : @v3.DanmakuContent_Body = if mode == 7 {
@@ -360,10 +330,17 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
       content: Some({ body: content_body, }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data)
+    let origin_id = @identity.origin_id_v1(
+      @sem.TUCAO_PLATFORM,
+      media_id~,
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(content_digest),
+      author_id="",
+    )
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展 ----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -387,7 +364,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
       platform: @sem.TUCAO_PLATFORM,
       format: XML_FORMAT,
       source_media,
-      source_danmaku: Some({ domain: @sem.TUCAO_PLATFORM, id: record_id, }),
+      source_danmaku: None,
       source_author: None,
       adapter_id: TUCAO_XML_ID,
       adapter_version: XML_ADAPTER_VERSION,

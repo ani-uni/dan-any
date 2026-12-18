@@ -95,9 +95,10 @@ test "导出：原生回放 / 跨格式 dan_any / lossy 拒绝" {
   let out = t.export_bytes(batch)
   let re = import_pb(out)
   assert_eq(re.records.length(), 50)
-  // Lossy 导出 → 重导入拒绝
+  // Lossy 导出（跨格式/无来源）→ 重导入拒绝
   let batch2 = import_pb(decode_hex(page_proto_hex))
-  let lossy = a.export_with_policy(batch2, XiguaPbExportPolicy::Lossy)
+  batch2.origin_links = []
+  let lossy = a.export_with_policy(batch2, @adapter_api.ExportEmbedPolicy::Lossy)
   let r : Result[Unit, Error] = try {
     let _ = import_pb(lossy)
     Ok(())

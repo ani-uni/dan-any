@@ -24,7 +24,7 @@ fn exp(batch : @v3.DanmakuBundle) -> String raise {
 
 ///|
 fn exp_lossy(batch : @v3.DanmakuBundle) -> String raise {
-  let t = TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
+  let t = TucaoXmlTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   @utf8.decode(
     @adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view(),
   )
@@ -32,14 +32,19 @@ fn exp_lossy(batch : @v3.DanmakuBundle) -> String raise {
 
 ///|
 fn raw_p_of(batch : @v3.DanmakuBundle, record_id : String) -> String? {
-  for o in batch.origins {
-    match o.source_danmaku {
-      Some(sd) =>
-        if sd.id == record_id {
-          let m = @json_ext.read_ext_object(o, "tucao.raw")
-          return @json_ext.jstr(m, "p")
+  for l in batch.origin_links {
+    if l.record_id == record_id {
+      for att in l.origins {
+        for o in batch.origins {
+          if o.id == att.origin_id {
+            let m = @json_ext.read_ext_object(o, "tucao.raw")
+            let p = @json_ext.jstr(m, "p")
+            if p is Some(_) {
+              return p
+            }
+          }
         }
-      None => ()
+      }
     }
   }
   None
@@ -269,7 +274,7 @@ test "Embed 内嵌：重导入无损还原（id / 语义 / 作者全取内嵌）
   // 记号：还原来源带 restored 标记，导出仍走 Embed 而不是原生回放
   let o = b2.origins[0]
   assert_true(
-    o.extensions.iter().any(e => e.payload_type == "tucao.restored_carrier"),
+    o.extensions.iter().any(e => e.payload_type == @dan_any.RESTORED_CARRIER_EXT_TYPE),
   )
   match o.fidelity {
     Some(f) => assert_eq(f.semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
@@ -401,7 +406,7 @@ test "内嵌还原记录的 tucao.raw 保留 p，但导出不复用为原生" {
   )
   // restored 标记存在 → 非原生
   assert_true(
-    o.extensions.iter().any(e => e.payload_type == "tucao.restored_carrier"),
+    o.extensions.iter().any(e => e.payload_type == @dan_any.RESTORED_CARRIER_EXT_TYPE),
   )
 }
 

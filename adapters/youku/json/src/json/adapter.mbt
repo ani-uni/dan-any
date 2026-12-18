@@ -52,20 +52,6 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-fn json_to_int64(jv : @jsonlib.Json?) -> Int64? {
-  match jv {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        Some(n.to_int64())
-      } else {
-        None
-      }
-    Some(@jsonlib.Json::String(s)) => @json_ext.parse_int64_str(s)
-    _ => None
-  }
-}
-
-///|
 fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
   match m.get(key) {
     Some(@jsonlib.Json::String(s)) => Some(s)
@@ -76,7 +62,7 @@ fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
 ///|
 /// 源 id：数字优先（item 的 id 是 number），非数字串兜底
 fn src_id_str(map : Map[String, @jsonlib.Json]) -> String {
-  match json_to_int64(map.get("id")) {
+  match @json_ext.json_to_int64(map.get("id")) {
     Some(v) => v.to_string()
     None =>
       match jstr_opt(map, "id") {
@@ -191,6 +177,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
     @sem.YOUKU_EXT_DOC,
     @json_ext.jobj(doc_fields).stringify(),
   )
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -224,53 +211,19 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
         // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）
         records.push(restored)
         let media = src_media(self, map)
-        let danmaku_id = src_id_str(map)
-        let author = src_author(map)
-        let origin_id = @identity.origin_id_v1(
-          @sem.YOUKU_PLATFORM,
+        let extensions = build_extensions(map, [doc_ext])
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.YOUKU_PLATFORM,
+          format="youku.json",
+          adapter_id=YOUKU_JSON_ID,
+          adapter_version=YOUKU_ADAPTER_VERSION,
+          restored~,
           media_id=media,
-          danmaku_id=danmaku_id,
-          author_id=author,
+          ordinal=index,
+          extra_extensions=extensions,
         )
-        let restored_tip = youku_ext(
-          @sem.YOUKU_EXT_RESTORED,
-          @json_ext.jobj([
-            ("carrier", @jsonlib.Json::string(@sem.YOUKU_DAN_ANY_FIELD)),
-          ]).stringify(),
-        )
-        let extensions = build_extensions(map, [doc_ext, restored_tip])
-        if danmaku_id != "" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.YOUKU_PLATFORM, danmaku_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.YOUKU_PLATFORM,
-          format: "youku.json",
-          source_media: Some({ platform: @sem.YOUKU_PLATFORM, media_id: media }),
-          source_danmaku: Some({ domain: @sem.YOUKU_PLATFORM, id: danmaku_id }),
-          source_author: Some({ domain: @sem.YOUKU_PLATFORM, id: author }),
-          adapter_id: YOUKU_JSON_ID,
-          adapter_version: YOUKU_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -325,7 +278,7 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
       }
     }
     // ---- 时间（毫秒直取）----
-    let position_ms : UInt32? = match json_to_int64(map.get("playat")) {
+    let position_ms : UInt32? = match @json_ext.json_to_int64(map.get("playat")) {
       Some(v) =>
         match @sem.playat_to_position_ms(v) {
           Some(ms) => Some(ms)
@@ -419,15 +372,20 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
       send_time,
     }
     let record_id = idp.new_record_id()
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
     let origin_id = @identity.origin_id_v1(
       @sem.YOUKU_PLATFORM,
       media_id=media,
-      danmaku_id=danmaku_id,
+      danmaku_id=if danmaku_id != "" {
+        danmaku_id
+      } else {
+        origin_tracker.next_fallback_danmaku_id(content_digest)
+      },
       author_id=author_str,
     )
     let semantic_fidelity = if losses
@@ -446,7 +404,11 @@ pub impl @adapter_api.DanmakuAdapter for YoukuJsonAdapter with fn import_bytes(
       platform: @sem.YOUKU_PLATFORM,
       format: "youku.json",
       source_media: Some({ platform: @sem.YOUKU_PLATFORM, media_id: media }),
-      source_danmaku: Some({ domain: @sem.YOUKU_PLATFORM, id: danmaku_id }),
+      source_danmaku: if danmaku_id != "" {
+        Some({ domain: @sem.YOUKU_PLATFORM, id: danmaku_id })
+      } else {
+        None
+      },
       source_author: Some({ domain: @sem.YOUKU_PLATFORM, id: author_str }),
       adapter_id: YOUKU_JSON_ID,
       adapter_version: YOUKU_ADAPTER_VERSION,

@@ -184,7 +184,6 @@ test "扩展载荷键唯一且前缀一致" {
     @sem.YOUKU_EXT_REPLY,
     @sem.YOUKU_EXT_EFFECT,
     @sem.YOUKU_EXT_MEDIA,
-    @sem.YOUKU_EXT_RESTORED,
   ] {
     assert_true(k.has_prefix("youku."))
   }

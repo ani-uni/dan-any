@@ -40,7 +40,7 @@
 | `XIGUA_EXT_AUTHOR` | `xigua.author` | `user_info` 其余字段（name/头像/粉丝/VIP 等，原样对象） |
 | `XIGUA_EXT_DOC` | `xigua.doc` | 信封根字段（除 `data`/`dan_any`）与原始键序 |
 | `XIGUA_EXT_SKIPPED` | `xigua.skipped` | 按 Ordinal 存的畸形/空文本条目（键为序位串），导出合并回放 |
-| `XIGUA_EXT_RESTORED` | `xigua.restored_carrier` | `{"carrier":"dan_any"}`，标记语义来自内嵌载体 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `{"carrier":"dan_any"}`，标记语义来自内嵌载体 |
 
 载体字段为 `dan_any`（`XIGUA_DAN_ANY_FIELD`），有损标记为 `"lossy"`（`XIGUA_LOSSY_FLAG`；PB 对应私有字段 1000/1001，见 `xigua/pb`）。
 
@@ -50,5 +50,5 @@
 
 - 原生路径（platform=`xigua`、format=`xigua.json`、无还原标记）：整条 `xigua.raw` 回放，`raw_replay_ok` 逐字段核对 `danmaku_id/text/offset_time/text_color/user_info.user_id`，编辑过的按语义覆盖；原生行不写 `dan_any`。
 - 跨格式/无来源：按官方 26 键的核心子集重建，`dan_any=hex(DanmakuRecord)`，重导入经 `content_digest` 复核无损还原。
-- 升级产物有损或 `XiguaExportPolicy::Lossy`：写 `dan_any="lossy"`；重导入抛 `LossyReimportRejected`。
+- 升级产物有损或 `ExportEmbedPolicy::Lossy`：写 `dan_any="lossy"`；重导入抛 `LossyReimportRejected`。
 - 原始字节整块内嵌 BlobAttachment（`EXACT_BYTE`），记录级 `Ordinal` 定位；Ordinal 冲突条目追加尾部，不静默丢。

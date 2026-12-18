@@ -25,7 +25,7 @@ fn import_items() -> @v3.DanmakuBundle raise {
 }
 
 ///|
-fn export_of(batch : @v3.DanmakuBundle, mode : @sem.YoukuEmbedMode) -> String raise {
+fn export_of(batch : @v3.DanmakuBundle, mode : @adapter_api.ExportEmbedPolicy) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = YoukuJsonTransformer::with_options(mode)
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -47,7 +47,7 @@ fn items_in(exported : String) -> Array[@jsonlib.Json] raise {
 ///|
 test "export：结构为 mtop 内层（code/cost/data.result/count/scm/dan_any）" {
   let batch = import_items()
-  let s = export_of(batch, @sem.YoukuEmbedMode::Embed)
+  let s = export_of(batch, @adapter_api.ExportEmbedPolicy::Embed)
   let j = @jsonlib.parse(s)
   guard j is @jsonlib.Json::Object(o) else { fail("顶层应为对象") }
   assert_true(o.contains("code"))
@@ -61,7 +61,7 @@ test "export：结构为 mtop 内层（code/cost/data.result/count/scm/dan_any�
 ///|
 test "export：往返 content_digest 一致（10/10）" {
   let b1 = import_items()
-  let out = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let b2 = build_batch(out)
   assert_eq(b2.records.length(), b1.records.length())
   for i in 0..<b1.records.length() {
@@ -72,7 +72,7 @@ test "export：往返 content_digest 一致（10/10）" {
 ///|
 test "export：propertis 原串逐字回放（含字符串形态与含空白的第 10 条）" {
   let b1 = import_items()
-  let out = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let arr = items_in(out)
   // 第 4 条原始串 {"pos":"6","size":"2","color":"3662732"}
   guard arr[3] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
@@ -90,7 +90,7 @@ test "export：propertis 原串逐字回放（含字符串形态与含空白的�
 ///|
 test "export：playat 毫秒直取、createtime 北京时区回写" {
   let b1 = import_items()
-  let arr = items_in(export_of(b1, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(b1, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_eq(@json_ext.jint(it, "playat"), Some(2801))
   assert_eq(@json_ext.jstr(it, "createtime"), Some("2019-06-17 22:37:20"))
@@ -99,7 +99,7 @@ test "export：playat 毫秒直取、createtime 北京时区回写" {
 ///|
 test "export：缺失字段不合成（CDN 无 createtime → 不写该键）" {
   let b1 = build_batch(@json.youku_cdn_sample())
-  let arr = items_in(export_of(b1, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(b1, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   // CDN 源无 createtime，导出不应凭空写一个
   assert_false(it.contains("createtime"))
@@ -111,9 +111,9 @@ test "export：缺失字段不合成（CDN 无 createtime → 不写该键）" {
 ///|
 test "export：二次导出字节幂等" {
   let b1 = import_items()
-  let out1 = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out1 = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let b2 = build_batch(out1)
-  let out2 = export_of(b2, @sem.YoukuEmbedMode::Embed)
+  let out2 = export_of(b2, @adapter_api.ExportEmbedPolicy::Embed)
   assert_eq(out2, out1)
 }
 
@@ -133,7 +133,7 @@ test "export：无来源记录 Embed → dan_any 内嵌可无损还原" {
     merge_groups: [],
     dedupe_report: None
   }
-  let out = export_of(orphan, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(orphan, @adapter_api.ExportEmbedPolicy::Embed)
   let arr = items_in(out)
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   let carrier = @json_ext.jstr(it, "dan_any").unwrap()
@@ -162,7 +162,7 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
     merge_groups: [],
     dedupe_report: None
   }
-  let out = export_of(orphan, @sem.YoukuEmbedMode::Lossy)
+  let out = export_of(orphan, @adapter_api.ExportEmbedPolicy::Lossy)
   let arr = items_in(out)
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_eq(@json_ext.jstr(it, "dan_any"), Some("lossy"))
@@ -177,7 +177,7 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
 ///|
 test "export：原生优酷记录不带 dan_any 载体" {
   let b1 = import_items()
-  let out = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let arr = items_in(out)
   for item in arr {
     guard item is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
@@ -188,7 +188,7 @@ test "export：原生优酷记录不带 dan_any 载体" {
 ///|
 test "export：signals 回放到 extFields（原值 voteUp/grade/aigc）" {
   let b1 = import_items()
-  let arr = items_in(export_of(b1, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(b1, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   let ef = match it.get("extFields") {
     Some(@jsonlib.Json::Object(m)) => m
@@ -232,7 +232,7 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
     merge_groups: [],
     dedupe_report: None
   }
-  let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_eq(@json_ext.jint(it, "playat"), Some(1234))
   // 该记录源侧本无 propertis（无任何 youku.* 载荷）→ 导出**不合成** propertis，
@@ -240,7 +240,7 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
   assert_false(it.contains("propertis"))
   assert_true(it.contains("dan_any"))
   // 载体重导入后语义完整（pos/color 从标准字段还原）
-  let back = build_batch(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let back = build_batch(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   let r = back.records[0].data.unwrap()
   assert_eq(r.appearance.unwrap().placement, @v3.Placement::PLACEMENT_TOP)
   assert_eq(
@@ -285,21 +285,21 @@ test "回归 C1：跨格式 origin 必须写 dan_any 载体（不能当原生 yo
     merge_groups: [],
     dedupe_report: None
   }
-  let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   // 必须带载体，否则重导入会按 youku 原生路径解析一条非 youku 记录
   assert_true(it.contains("dan_any"))
   // 且媒体标识不能从 bili 的 source_media 抄过来
   assert_true(@json_ext.jstr(it, "iid") is None)
   // 重导入语义完整（TAG_ADVANCED/Native 不丢）
-  let back = build_batch(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let back = build_batch(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   assert_eq(back.records[0].content_digest, b1.records[0].content_digest)
 }
 
 ///|
 test "回归 I2：propertis 的 pos 不得泄漏到 item 顶层" {
   let b1 = import_items()
-  let arr = items_in(export_of(b1, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(b1, @adapter_api.ExportEmbedPolicy::Embed))
   for item in arr {
     guard item is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
     // 真实样本每条 propertis 都带 pos —— 一旦泄漏就是顶层多出 pos 字段
@@ -328,7 +328,7 @@ test "回归 I3：非字符串 createtime/uid 不静默丢失（进 raw + 记 Fi
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
   // 导出时 raw 原值回放（不被合成值覆盖）
-  let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_eq(@json_ext.jint(it, "uid"), Some(12345))
   assert_eq(@json_ext.jint(it, "createtime"), Some(1700000000))
@@ -341,12 +341,12 @@ test "回归 I4：time 缺失时导出不伪造 playat:0" {
     "{\"propertis\":\"{\\\"pos\\\":3}\",\"playat\":-5,\"content\":\"a\"}]}}"
   let batch = build_batch(s)
   assert_true(batch.records[0].data.unwrap().time is None)
-  let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   // 原始非法值 -5 应原样回放，而不是变成真实的 0
   assert_eq(@json_ext.jint(it, "playat"), Some(-5))
   // 重导入仍然是 None + PARTIAL（FieldLoss 不因往返而消失）
-  let back = build_batch(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let back = build_batch(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   assert_true(back.records[0].data.unwrap().time is None)
   assert_eq(
     back.origins[0].fidelity.unwrap().semantic_fidelity,
@@ -369,7 +369,7 @@ test "回归 I5：源侧无 propertis 时导出不合成" {
     batch.records[0].data.unwrap().appearance.unwrap().placement,
     @v3.Placement::PLACEMENT_SCROLL_RTL,
   )
-  let arr = items_in(export_of(batch, @sem.YoukuEmbedMode::Embed))
+  let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
   assert_false(it.contains("propertis"))
 }
@@ -391,7 +391,7 @@ test "回归 I5b：propertis 非字符串 → 记 FieldLoss + 原值进 raw" {
 ///|
 test "回归 L2：根级 dan_any 是结构化对象而非字符串" {
   let b1 = import_items()
-  let out = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let j = @jsonlib.parse(out)
   guard j is @jsonlib.Json::Object(o) else { fail("顶层应为对象") }
   match o.get("dan_any") {
@@ -403,7 +403,7 @@ test "回归 L2：根级 dan_any 是结构化对象而非字符串" {
 ///|
 test "回归 L1：doc 元数据在导出侧回放（api/traceId/httpStatusCode 不丢）" {
   let b1 = build_batch(@json.youku_mtop_sample())
-  let out = export_of(b1, @sem.YoukuEmbedMode::Embed)
+  let out = export_of(b1, @adapter_api.ExportEmbedPolicy::Embed)
   let j = @jsonlib.parse(out)
   guard j is @jsonlib.Json::Object(o) else { fail("顶层应为对象") }
   assert_eq(@json_ext.jstr(o, "api"), Some("mopen.youku.danmu.list"))
@@ -411,6 +411,6 @@ test "回归 L1：doc 元数据在导出侧回放（api/traceId/httpStatusCode �
   // 往返稳定
   let b2 = build_batch(out)
   assert_eq(b2.records.length(), b1.records.length())
-  let out2 = export_of(b2, @sem.YoukuEmbedMode::Embed)
+  let out2 = export_of(b2, @adapter_api.ExportEmbedPolicy::Embed)
   assert_eq(out2, out)
 }

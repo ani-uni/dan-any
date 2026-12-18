@@ -316,10 +316,6 @@ pub const TUCAO_EXT_DOC : String = "tucao.doc"
 pub const TUCAO_EXT_RAW : String = "tucao.raw"
 
 ///|
-/// 反向转换器内嵌还原标记（由本适配器还原出的记录）
-pub const TUCAO_EXT_RESTORED : String = "tucao.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-record XML 属性）
 pub const TUCAO_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 
@@ -329,18 +325,6 @@ pub const TUCAO_LOSSY_FLAG : String = @dan_any.LOSSY
 
 ///|
 pub type DanAnyDecodeResult = @dan_any.DanAnyDecodeResult
-
-///|
-/// 无 tucao 来源记录的语义转换模式（反向转换器）
-#derive(Eq, Debug)
-pub(all) enum TucaoEmbedMode {
-  /// 内嵌 hex(DanmakuRecord)，重导入经 content_digest 复核无损还原
-  Embed
-  /// 有损转换，产物带 dan_any="lossy"，重导入被拒绝
-  Lossy
-  /// 纯原生输出，不写任何 dan_any 载体
-  Pure
-}
 
 ///|
 pub fn decode_dan_any(input : String) -> DanAnyDecodeResult {

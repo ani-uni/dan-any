@@ -459,21 +459,6 @@ pub const TENCENT_EXT_DOC : String = "tencent.doc"
 // ---------------------------------------------------------------------------
 
 ///|
-/// 标记：该 origin 的标准语义来自 `dan_any` 内嵌载体，而不是原生字段。
-/// 导出侧据此继续写载体（否则二次导出会从 tencent.render 回退成缺省，
-/// 把竖排/双色等属性降级）。
-pub const TENCENT_EXT_RESTORED : String = "tencent.restored_carrier"
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum TencentEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 /// 内嵌记录的载体字段名（JSON）
 pub const TENCENT_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

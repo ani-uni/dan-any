@@ -18,16 +18,18 @@ pub const TUCAO_XML_TRANSFORMER_ID : String = "dan_any.transformer.tucao-xml"
 #derive(Eq, Debug)
 pub struct TucaoXmlTransformer {
   /// 无 tucao 来源记录的语义转换模式
-  embed : @sem.TucaoEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn TucaoXmlTransformer::new() -> Self {
-  { embed: @sem.TucaoEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-pub fn TucaoXmlTransformer::with_options(embed : @sem.TucaoEmbedMode) -> Self {
+pub fn TucaoXmlTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -63,11 +65,6 @@ fn content_text(body : @v3.DanmakuContent_Body) -> String {
     }
     _ => ""
   }
-}
-
-///|
-fn has_extension(o : @v3.OriginRecord, payload_type : String) -> Bool {
-  o.extensions.iter().any(e => e.payload_type == payload_type)
 }
 
 ///|
@@ -231,14 +228,6 @@ fn raw_replay_ok(o : @v3.OriginRecord, d : @v3.Danmaku) -> Bool {
 }
 
 ///|
-/// 原生 tucao 来源（同一格式；不含内嵌还原标记）
-fn is_native_tucao(o : @v3.OriginRecord) -> Bool {
-  o.platform == @sem.TUCAO_PLATFORM &&
-  o.format == XML_FORMAT &&
-  !has_extension(o, @sem.TUCAO_EXT_RESTORED)
-}
-
-///|
 ///|
 /// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
 pub struct TucaoXmlExportSession {
@@ -253,20 +242,11 @@ pub fn TucaoXmlExportSession::new(t : TucaoXmlTransformer, batch : @v3.DanmakuBu
 ///|
 pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v3.DanmakuBundle) -> TucaoXmlExportSession raise {
 
-  // record → origin 索引（取第一条链接）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          match origin_by_record.get(link.record_id) {
-            Some(_) => ()
-            None => origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.TUCAO_PLATFORM,
+    XML_FORMAT,
+  )
   let rows : Array[ExportRow] = []
   let mut media_id = ""
   let total = batch.records.length()
@@ -275,7 +255,7 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
 
   // ---- 写出（手工拼装：与站点响应的字节布局一致）----
   let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>"
-  if t.embed != @sem.TucaoEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let info = @sem.client_info(
       TUCAO_XML_TRANSFORMER_ID,
       XML_ADAPTER_VERSION,
@@ -316,7 +296,14 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
       Some(d) => d
       None => continue
     }
-    let origin = origin_by_record.get(r.id)
+    let origin : @v3.OriginRecord? = match selected.get(r.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.TUCAO_PLATFORM, XML_FORMAT) {
+          @dan_any.OriginKind::Foreign => None
+          _ => Some(o)
+        }
+      None => None
+    }
     match origin {
       Some(o) =>
         if media_id == "" {
@@ -331,9 +318,17 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
       Some(a) => a.placement
       None => @v3.PLACEMENT_UNSPECIFIED
     }
-    let is_native = match origin {
-      Some(o) => is_native_tucao(o)
-      None => false
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.TUCAO_PLATFORM,
+      XML_FORMAT,
+    )
+    let is_native = kind is @dan_any.OriginKind::Native
+    let dan_any_value : String? = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Embed => Some(@sem.encode_dan_any(r))
+      @dan_any.CarrierAction::Lossy => Some(@sem.TUCAO_LOSSY_FLAG)
+      @dan_any.CarrierAction::Omit => None
     }
     // ---- 原生回放 ----
     let native_p : String? = if is_native {
@@ -346,10 +341,6 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
     }
     match native_p {
       Some(p) => {
-        let dan_any_value : String? = match origin {
-          Some(o) if @sem.is_upgrade_lossy(o) => Some(@sem.TUCAO_LOSSY_FLAG)
-          _ => None
-        }
         rows.push({
           p,
           dan_any: dan_any_value,
@@ -408,22 +399,6 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
       },
       addtime,
     ].join(",")
-    // 原生 tucao 来源（即使个别字段被改过）仍是原生行，不内嵌；
-    // 只有跨格式记录才需要 dan_any 载体
-    let dan_any_value : String? = if t.embed == @sem.TucaoEmbedMode::Pure {
-      None
-    } else if is_native {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => Some(@sem.TUCAO_LOSSY_FLAG)
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @sem.TucaoEmbedMode::Embed => Some(@sem.encode_dan_any(r))
-        @sem.TucaoEmbedMode::Lossy => Some(@sem.TUCAO_LOSSY_FLAG)
-        @sem.TucaoEmbedMode::Pure => None
-      }
-    }
     rows.push({
       p,
       dan_any: dan_any_value,
@@ -472,12 +447,7 @@ pub fn TucaoXmlExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Pure)
+    Some(p) => TucaoXmlTransformer::with_options(p)
     None => t
   }
   TucaoXmlExportSession::new(effective, batch)

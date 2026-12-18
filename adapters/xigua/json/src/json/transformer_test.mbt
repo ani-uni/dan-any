@@ -72,8 +72,9 @@ test "跨格式/无来源 → dan_any 内嵌，重导入无损还原" {
 ///|
 test "Lossy 策略 → dan_any=lossy，重导入拒绝" {
   let batch = import_batch_for_export(real_segment)
+  batch.origin_links = []
   let a = XiguaJsonTransformer::new()
-  let out = a.export_with_policy(batch, XiguaExportPolicy::Lossy)
+  let out = a.export_with_policy(batch, @adapter_api.ExportEmbedPolicy::Lossy)
   let text = @utf8.decode(out.clamped_view())
   assert_true(text.contains("\"dan_any\":\"lossy\""))
   let r : Result[@v3.DanmakuBundle, Error] = try {
@@ -121,11 +122,31 @@ test "Ordinal 冲突：两条相同内容不同 ID 的记录都保留" {
 }
 
 ///|
-test "编辑记录 id 后不回放旧 danmaku_id" {
+test "编辑记录 id 不把合成 id 写入 danmaku_id" {
   let batch = import_batch_for_export(real_segment)
   batch.records[0].id = "edited-id-123"
   let t : &@adapter_api.DanmakuTransformer = XiguaJsonTransformer::new()
   let out = t.export_bytes(batch)
   let text = @utf8.decode(out.clamped_view())
-  assert_true(text.contains("edited-id-123"))
+  match @jsonlib.parse(text, preserve_number_repr=true) {
+    @jsonlib.Json::Object(m) =>
+      match m.get("data") {
+        Some(@jsonlib.Json::Array(a)) => {
+          let mut has_empty = false
+          for item in a {
+            match item {
+              @jsonlib.Json::Object(im) =>
+                if @json_ext.jstr(im, "danmaku_id") == Some("") {
+                  has_empty = true
+                }
+              _ => ()
+            }
+          }
+          assert_true(has_empty)
+        }
+        _ => assert_true(false)
+      }
+    _ => assert_true(false)
+  }
+  assert_false(text.contains("edited-id-123"))
 }

@@ -15,5 +15,6 @@ import {
   "moonbitlang/protobuf/google/protobuf" @protobuf,
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
   "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,
+  "ani-uni/dan-any/v3/utils/adapter-common/src/contract" @contract,
 }
 warnings = "-test_unqualified_package-unused_package-unused_error_type"

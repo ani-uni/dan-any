@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | `TUCAO_EXT_RAW` | `tucao.raw` | `p`：整条原始 5 段串（含 >5 的额外段），原生导出优先回放 |
 | `TUCAO_EXT_DOC` | `tucao.doc` | `player_id`（媒体标识）、`raw_count`（原始行数） |
-| `TUCAO_EXT_RESTORED` | `tucao.restored_carrier` | 空对象 `{}`，标记语义来自 `dan_any` 内嵌还原 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `{"carrier":"dan_any"}`，标记语义来自 `dan_any` 内嵌还原 |
 
 载体属性为 `dan_any`（`TUCAO_DAN_ANY_FIELD`），有损标记 `lossy`（`TUCAO_LOSSY_FLAG`）。
 
@@ -43,7 +43,7 @@
 
 输出：与站点字节布局一致的 XML（`<?xml version="1.0" encoding="utf-8"?><i>` + 可选文档级 `<dan_any .../>` + 每行 `<d p='...' [dan_any='...']>正文</d>\n`，末尾 `</i>`）。
 
-- 原生路径：`raw_replay_ok` 逐字段核对 `p` 与时间/placement/字号/颜色/发送时间；一致才回放原始 `p`（含额外段），不一致则按标准语义重新生成（不忽略编辑）。原生行（含内嵌还原行）不写 `dan_any`；升级有损例外写 `"lossy"`。
+- 原生路径：`raw_replay_ok` 逐字段核对 `p` 与时间/placement/字号/颜色/发送时间；一致才回放原始 `p`（含额外段），不一致则按标准语义重新生成（不忽略编辑）。原生行不写 `dan_any`；升级有损例外写 `"lossy"`；内嵌还原行按策略写载体。
 - 跨格式/无来源：`TucaoXmlTransformer` 默认 `Embed`，写 `dan_any=hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原）；`Lossy` 模式写 `"lossy"`。
 - `dan_any="lossy"` 重导入抛 `LossyReimportRejected`；损坏载体抛 `MalformedInput`。
 - 原始字节整块内嵌 BlobAttachment（`EXACT_BYTE`）；每条 `<d>` 用 `ByteRange`（offset/length）定位。

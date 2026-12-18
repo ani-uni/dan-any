@@ -130,24 +130,9 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 数值 → Int64（容忍数值与数字字符串；芒果官方为 number）
-fn json_to_int64(jv : @jsonlib.Json?) -> Int64? {
-  match jv {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        Some(n.to_int64())
-      } else {
-        None
-      }
-    Some(@jsonlib.Json::String(s)) => @sem.parse_int64_str(s)
-    _ => None
-  }
-}
-
-///|
 /// 必填数字字段（缺失 → 记 FieldLoss 并返回 None，由调用方决定跳过还是置空）
 fn jint_opt(m : Map[String, @jsonlib.Json], key : String) -> Int? {
-  match json_to_int64(m.get(key)) {
+  match @json_ext.json_to_int64(m.get(key)) {
     Some(v) => Some(v.to_int())
     None => None
   }
@@ -173,9 +158,9 @@ fn jraw(m : Map[String, @jsonlib.Json], key : String) -> @jsonlib.Json? {
 fn read_rgb(jv : @jsonlib.Json?) -> (Int, Int, Int)? {
   match jv {
     Some(@jsonlib.Json::Object(o)) => {
-      let r = json_to_int64(o.get("r"))
-      let g = json_to_int64(o.get("g"))
-      let b = json_to_int64(o.get("b"))
+      let r = @json_ext.json_to_int64(o.get("r"))
+      let g = @json_ext.json_to_int64(o.get("g"))
+      let b = @json_ext.json_to_int64(o.get("b"))
       match (r, g, b) {
         (Some(r), Some(g), Some(b)) => Some((r.to_int(), g.to_int(), b.to_int()))
         _ => None
@@ -309,7 +294,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
     @json_ext.jobj(doc_fields).stringify(),
   )
   // total 与实际条数不符仅 note（v2 不读 total）
-  match json_to_int64(data_map.get("total")) {
+  match @json_ext.json_to_int64(data_map.get("total")) {
     Some(v) =>
       if v.to_int() != items.length() {
         notes.push(
@@ -318,6 +303,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       }
     None => ()
   }
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -337,7 +323,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
     let ids_str = match jstr_opt(map, "ids") {
       Some(s) => s
       None =>
-        match json_to_int64(map.get("ids")) {
+        match @json_ext.json_to_int64(map.get("ids")) {
           Some(v) => v.to_string()
           None => ""
         }
@@ -348,7 +334,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       ids_str
     }
     // ---- 作者 ----
-    let uid_str = match json_to_int64(map.get("uid")) {
+    let uid_str = match @json_ext.json_to_int64(map.get("uid")) {
       Some(v) => v.to_string()
       None => ""
     }
@@ -359,12 +345,6 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
     }
     // 作者显示名（uname）：v3 Author 只有 id（proto/dan_any/v3/danmaku.proto:35-37），
     // 不承载昵称；uname/avatar 等社交字段原样进 mgtv.raw，可完整往返。
-    let origin_id = @identity.origin_id_v1(
-      @sem.MGTV_PLATFORM,
-      media_id=self.media_id,
-      danmaku_id=ids_str,
-      author_id=author_id_str,
-    )
     // ---- 基础扩展（每条记录都带文档元数据 + 升级标记）----
     let base_extensions : Array[@v3.ExtensionPayload] = []
     base_extensions.push(doc_ext)
@@ -391,59 +371,24 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）
         records.push(restored)
-        let extensions_0 = restore_origin_extensions(
+        let extensions = restore_origin_extensions(
           map,
           ids_str != "",
           uid_str != "" && uid_str != "0",
           base_extensions,
         )
-        // 打上"语义来自内嵌载体"标记：导出侧据此继续写 dan_any，
-        // 否则二次导出会从 mgtv.raw 的（可能缺失的）type 回退成 0，
-        // 把 TAG_ADVANCED/Native 降级成普通文本。
-        let extensions : Array[@v3.ExtensionPayload] = []
-        for e in extensions_0 {
-          extensions.push(e)
-        }
-        extensions.push(
-          ext(
-            @sem.MGTV_PLATFORM,
-            @sem.MGTV_EXT_RESTORED,
-            @json_ext.jobj([("carrier", @jsonlib.Json::string(@sem.MGTV_DAN_ANY_FIELD))])
-              .stringify(),
-          ),
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.MGTV_PLATFORM,
+          format="mgtv.json",
+          adapter_id=MGTV_JSON_ID,
+          adapter_version=MGTV_ADAPTER_VERSION,
+          restored~,
+          media_id=self.media_id,
+          ordinal=index,
+          extra_extensions=extensions,
         )
-        if ids_str != "" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.MGTV_PLATFORM, ids_str))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.MGTV_PLATFORM,
-          format: "mgtv.json",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @sem.MGTV_PLATFORM, id: ids_str, }),
-          source_author: Some({ domain: @sem.MGTV_PLATFORM, id: author_id_str, }),
-          adapter_id: MGTV_JSON_ID,
-          adapter_version: MGTV_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -470,7 +415,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       continue
     }
     // ---- 时间（已是毫秒）----
-    let position_ms : UInt32? = match json_to_int64(map.get("time")) {
+    let position_ms : UInt32? = match @json_ext.json_to_int64(map.get("time")) {
       Some(v) =>
         match @sem.time_ms_to_position_ms(v) {
           Some(ms) => Some(ms)
@@ -594,10 +539,21 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       // 格式无发送时间字段——不伪造（计划 §5.2）
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
+    let origin_id = @identity.origin_id_v1(
+      @sem.MGTV_PLATFORM,
+      media_id=self.media_id,
+      danmaku_id=if ids_str != "" {
+        ids_str
+      } else {
+        origin_tracker.next_fallback_danmaku_id(content_digest)
+      },
+      author_id=author_id_str,
+    )
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展 ----
     let extensions = restore_origin_extensions(
@@ -622,7 +578,11 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       platform: @sem.MGTV_PLATFORM,
       format: "mgtv.json",
       source_media: Some(source_media),
-      source_danmaku: Some({ domain: @sem.MGTV_PLATFORM, id: ids_str, }),
+      source_danmaku: if ids_str != "" {
+        Some({ domain: @sem.MGTV_PLATFORM, id: ids_str })
+      } else {
+        None
+      },
       source_author: Some({ domain: @sem.MGTV_PLATFORM, id: author_id_str, }),
       adapter_id: MGTV_JSON_ID,
       adapter_version: MGTV_ADAPTER_VERSION,

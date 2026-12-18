@@ -504,25 +504,6 @@ pub const MGTV_EXT_DOC : String = "mgtv.doc"
 // ---------------------------------------------------------------------------
 
 ///|
-/// 标记：该 origin 的标准语义来自 `dan_any` 内嵌载体，而**不是**原生芒果字段。
-///
-/// 为什么需要它：`dan_any` 无损还原时仍会合成一条 `format="mgtv.json"` 的 origin
-/// （保留 ids/uid/媒体等来源身份）。但若导出侧只按 `format` 判断"这是原生记录、
-/// 直接转回原生字段"，就会从 `mgtv.raw` 里未必存在的 `type` 回退成 0，
-/// 把 `TAG_ADVANCED`/Native 内容降级成普通文本 —— 二次导出即失语义。
-/// 带上本标记的 origin，导出时必须继续写 `dan_any` 载体。
-pub const MGTV_EXT_RESTORED : String = "mgtv.restored_carrier"
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum MgtvEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 /// 内嵌记录的 per-item JSON 载体字段名（命名空间统一 dan_any）
 pub const MGTV_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

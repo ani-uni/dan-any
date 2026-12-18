@@ -80,10 +80,6 @@ pub const XIGUA_EXT_DOC : String = "xigua.doc"
 pub const XIGUA_EXT_SKIPPED : String = "xigua.skipped"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const XIGUA_EXT_RESTORED : String = "xigua.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item JSON key / PB 字段 1000）
 pub const XIGUA_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

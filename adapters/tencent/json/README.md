@@ -41,7 +41,7 @@
 | `TENCENT_EXT_RENDER` | `tencent.render` | `track_type/priority/hold_time/content_type/first_tag` |
 | `TENCENT_EXT_GIFT/SHARE/SKU` | `tencent.gift` / `tencent.share` / `tencent.sku` | `gift_info`/`share_item`/`relate_sku_info` 子树原样 |
 | `TENCENT_EXT_DOC` | `tencent.doc` | 分片索引元数据（`total/count_to_display/segment_span/...`；或根级 `danuni` tip 另存升级提示类型） |
-| `TENCENT_EXT_RESTORED` | `tencent.restored_carrier` | `carrier=dan_any`，标记语义来自内嵌载体 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier=dan_any`，标记语义来自内嵌载体 |
 
 ## 导出与有损标记
 

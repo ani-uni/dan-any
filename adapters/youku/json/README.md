@@ -49,10 +49,10 @@ detect 依据：三个信封的条目数组中首个对象同时含 `playat` 与
 | `youku.media` | aid / iid 副本 |
 | `youku.prop` | `propertis` 内未被专用载荷收下的键（如 pos、stroke、highlight） |
 | `youku.doc` | envelope 级元数据（mtop / CDN 两通道共读键集） |
-| `youku.restored_carrier` | 标记语义来自 `dan_any` 内嵌载体 |
+| `dan_any.restored_carrier` | 标记语义来自 `dan_any` 内嵌载体 |
 
 ## 导出与有损标记
 
-- 输出形态为 mtop 内层信封；`propertis` 优先整段回放 `youku.style.property_raw`，否则按扩展原值重建（源侧无该键则不合成）。`id` 写十进制字符串，`createtime` 按北京时间格式化；`size_px` / `opacity` / `bold` 不写，`SCROLL_LTR` 折叠为 `pos=3`。
+- 输出形态为 mtop 内层信封；`propertis` 优先整段回放 `youku.style.property_raw`，否则按扩展原值重建（源侧无该键时 Embed/Lossy 不合成，Pure 合成以保持可识别）。`id` 写十进制字符串，`createtime` 按北京时间格式化；`size_px` / `opacity` / `bold` 不写，`SCROLL_LTR` 折叠为 `pos=3`。
 - 原生 youku 来源且非还原标记：直接还原、不写载体；跨格式/无来源/内嵌还原：`dan_any=hex(DanmakuRecord)`；升级有损或 Lossy 模式：`dan_any="lossy"`，重导入以 `LossyReimportRejected` 拒绝。
 - 整块原始字节进附件（`EXACT_BYTE`）、记录级 `Ordinal` 定位；空文本、非法 `playat`、`propertis` / `createtime` 解析失败等记 FieldLoss，语义保真降为 `PARTIAL`。

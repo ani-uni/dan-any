@@ -359,7 +359,7 @@ test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
     dedupe_report: None
   }
   let t : &@adapter_api.DanmakuTransformer = TencentJsonTransformer::with_options(
-    @sem.TencentEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = t.export_bytes(batch)
   let text = @utf8.decode(out.clamped_view())

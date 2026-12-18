@@ -300,7 +300,7 @@ test "缺 ids 的记录用 RecordIdProvider 生成 id，仍保留原始字段" {
   // 不是来源 ID（UUIDv7 形态）
   assert_true(r.id.contains("-"))
   let o = batch.origins[4]
-  assert_eq(o.source_danmaku.unwrap().id, "")
+  assert_true(o.source_danmaku is None)
   assert_eq(o.source_author.unwrap().id, "1")
 }
 

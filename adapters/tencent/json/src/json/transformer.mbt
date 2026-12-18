@@ -51,16 +51,18 @@ pub const TENCENT_JSON_TRANSFORMER_ID : String = "dan_any.transformer.tencent-js
 #derive(Eq, Debug)
 pub struct TencentJsonTransformer {
   /// 无 tencent 来源记录的语义转换模式
-  embed : @sem.TencentEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn TencentJsonTransformer::new() -> Self {
-  { embed: @sem.TencentEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-pub fn TencentJsonTransformer::with_options(embed : @sem.TencentEmbedMode) -> Self {
+pub fn TencentJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -136,18 +138,11 @@ pub fn TencentJsonExportSession::new(t : TencentJsonTransformer, batch : @v3.Dan
 ///|
 pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batch : @v3.DanmakuBundle) -> TencentJsonExportSession raise {
 
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.TENCENT_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.TENCENT_PLATFORM,
+    "tencent.json",
+  )
   let mut media_id = ""
   let items : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -157,7 +152,7 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
   let root_pairs : Array[(String, @jsonlib.Json)] = [
     ("barrage_list", @jsonlib.Json::array(items)),
   ]
-  if t.embed != @sem.TencentEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化）----
     let info = @sem.client_info(
       TENCENT_JSON_TRANSFORMER_ID,
@@ -190,7 +185,14 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
       Some(d) => d
       None => continue
     }
-    let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
+    let origin : @v3.OriginRecord? = match selected.get(r.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.TENCENT_PLATFORM, "tencent.json") {
+          @dan_any.OriginKind::Foreign => None
+          _ => Some(o)
+        }
+      None => None
+    }
     match origin {
       Some(o) =>
         match o.source_media {
@@ -458,29 +460,18 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
       }
     }
     // ---- 反向转换器 dan_any 载体 ----
-    let has_tencent_origin = match origin {
-      Some(o) =>
-        o.platform == @sem.TENCENT_PLATFORM &&
-        o.format == "tencent.json" &&
-        !o.extensions.any(e => e.payload_type == @sem.TENCENT_EXT_RESTORED)
-      None => false
-    }
-    let dan_any_value : @jsonlib.Json? = if t.embed == @sem.TencentEmbedMode::Pure {
-      None
-    } else if has_tencent_origin {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) =>
-          Some(@jsonlib.Json::string(@sem.TENCENT_LOSSY_FLAG))
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @sem.TencentEmbedMode::Embed =>
-          Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
-        @sem.TencentEmbedMode::Lossy =>
-          Some(@jsonlib.Json::string(@sem.TENCENT_LOSSY_FLAG))
-        @sem.TencentEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.TENCENT_PLATFORM,
+      "tencent.json",
+    )
+    let dan_any_value : @jsonlib.Json? = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Embed =>
+        Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
+      @dan_any.CarrierAction::Lossy =>
+        Some(@jsonlib.Json::string(@sem.TENCENT_LOSSY_FLAG))
+      @dan_any.CarrierAction::Omit => None
     }
     match dan_any_value {
       Some(v) => fields.push((@sem.TENCENT_DAN_ANY_FIELD, v))
@@ -626,12 +617,7 @@ pub fn TencentJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Pure)
+    Some(p) => TencentJsonTransformer::with_options(p)
     None => t
   }
   TencentJsonExportSession::new(effective, batch)

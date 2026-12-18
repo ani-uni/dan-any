@@ -52,7 +52,7 @@ fn build_extensions(
   }
   // uin：当它被选作 Author.id 时仍需保留原值（导出要原样写回 uin 键）
   if uin_used {
-    match json_to_int64(map.get("uin")) {
+    match @json_ext.json_to_int64(map.get("uin")) {
       // Int64 用十进制字符串存：jnum64 走 Double，超 2^53 会损精度
       Some(v) => author_pairs.push(("uin", @jsonlib.Json::string(v.to_string())))
       None => ()
@@ -209,11 +209,11 @@ fn build_extensions(
   claimed["content"] = true
   // time_offset / create_time / track_type 只在解析成功时才算已承接；
   // 畸形值必须回落 raw，否则导出时永久丢失（I3 同类教训）。
-  claimed["time_offset"] = match json_to_int64(map.get("time_offset")) {
+  claimed["time_offset"] = match @json_ext.json_to_int64(map.get("time_offset")) {
     Some(v) => @sem.ms_to_position_ms(v) is Some(_)
     None => false
   }
-  claimed["create_time"] = match json_to_int64(map.get("create_time")) {
+  claimed["create_time"] = match @json_ext.json_to_int64(map.get("create_time")) {
     Some(v) => v > 0L
     None => false
   }

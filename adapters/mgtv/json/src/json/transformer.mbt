@@ -62,17 +62,19 @@ const MGTV_SEGMENT_SECONDS : Int = 60
 pub struct MgtvJsonTransformer {
   /// 无 mgtv 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
-  embed : @sem.MgtvEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn MgtvJsonTransformer::new() -> Self {
-  { embed: @sem.MgtvEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
 /// 指定无来源记录的语义转换模式（Embed/Lossy）
-pub fn MgtvJsonTransformer::with_options(embed : @sem.MgtvEmbedMode) -> Self {
+pub fn MgtvJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -192,19 +194,11 @@ pub fn MgtvJsonExportSession::new(t : MgtvJsonTransformer, batch : @v3.DanmakuBu
 ///|
 pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v3.DanmakuBundle) -> MgtvJsonExportSession raise {
 
-  // record_id → origin（一条记录可能有多来源，取第一条 mgtv 来源）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.MGTV_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let selected = @dan_any.select_primary_origins(
+    batch,
+    @sem.MGTV_PLATFORM,
+    "mgtv.json",
+  )
   let mut media_id = ""
   // 段级文档元数据（interval/seq 从来源 mgtv.doc 回放；next/total 按本次导出的真实
   // 内容重算——它们是分页游标与条数，不是可搬运的常量）
@@ -219,7 +213,7 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
   let finish = fn() -> Bytes raise {
 
   let info_fields : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @sem.MgtvEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
     let info = @sem.client_info(
       MGTV_JSON_TRANSFORMER_ID,
@@ -252,7 +246,7 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
     })),
     ("data", data),
   ]
-  if t.embed != @sem.MgtvEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
   let root = @json_ext.jobj(root_pairs)
@@ -275,7 +269,14 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
       Some(d) => d
       None => continue
     }
-    let origin : @v3.OriginRecord? = origin_by_record.get(r.id)
+    let origin : @v3.OriginRecord? = match selected.get(r.id) {
+      Some(o) =>
+        match @dan_any.classify_origin(o, @sem.MGTV_PLATFORM, "mgtv.json") {
+          @dan_any.OriginKind::Foreign => None
+          _ => Some(o)
+        }
+      None => None
+    }
     // 首次遇到的 mgtv.doc 作为信封元数据来源
     match origin {
       Some(o) =>
@@ -615,29 +616,18 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
       }
     }
     // ---- 反向转换器 dan_any 载体 ----
-    // "原生 mgtv 来源"必须是**原生字段**来源；语义取自 dan_any 内嵌载体的记录
-    // （导入时打了 MGTV_EXT_RESTORED 标记）不在此列，否则二次导出会丢 TAG_ADVANCED。
-    let has_mgtv_origin = match origin {
-      Some(o) =>
-        o.platform == @sem.MGTV_PLATFORM &&
-        o.format == "mgtv.json" &&
-        !o.extensions.any(e => e.payload_type == @sem.MGTV_EXT_RESTORED)
-      None => false
-    }
-    let dan_any_value : @jsonlib.Json? = if t.embed == @sem.MgtvEmbedMode::Pure {
-      None
-    } else if has_mgtv_origin {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @sem.MgtvEmbedMode::Embed =>
-          Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
-        @sem.MgtvEmbedMode::Lossy => Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
-        @sem.MgtvEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.MGTV_PLATFORM,
+      "mgtv.json",
+    )
+    let dan_any_value : @jsonlib.Json? = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Embed =>
+        Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
+      @dan_any.CarrierAction::Lossy =>
+        Some(@jsonlib.Json::string(@sem.MGTV_LOSSY_FLAG))
+      @dan_any.CarrierAction::Omit => None
     }
     match dan_any_value {
       Some(v) => fields.push((@sem.MGTV_DAN_ANY_FIELD, v))
@@ -755,12 +745,7 @@ pub fn MgtvJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      MgtvJsonTransformer::with_options(@sem.MgtvEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      MgtvJsonTransformer::with_options(@sem.MgtvEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      MgtvJsonTransformer::with_options(@sem.MgtvEmbedMode::Pure)
+    Some(p) => MgtvJsonTransformer::with_options(p)
     None => t
   }
   MgtvJsonExportSession::new(effective, batch)
