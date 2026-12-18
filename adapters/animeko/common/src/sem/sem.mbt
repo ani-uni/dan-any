@@ -52,10 +52,6 @@ pub const ANIMEKO_EXT_SOURCE : String = "animeko.source"
 pub const ANIMEKO_EXT_WAL : String = "animeko.wal"
 
 ///|
-/// 内嵌还原标记载荷（导出→重导入路径识别）
-pub const ANIMEKO_EXT_RESTORED : String = "animeko.restored_carrier"
-
-///|
 /// 内嵌记录的 per-item JSON 载体字段名
 pub const ANIMEKO_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 
@@ -170,13 +166,4 @@ pub fn client_info(
   data : String,
 ) -> ClientInfo {
   @dan_any.ClientInfo::for_transformer(transformer, transformer_version, data)
-}
-
-///|
-/// 反向转换器内嵌模式（与 youku/baha 同构）
-#derive(Eq, Debug)
-pub(all) enum AnimekoEmbedMode {
-  Embed
-  Lossy
-  Pure
 }

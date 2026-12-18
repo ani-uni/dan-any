@@ -15,7 +15,7 @@ fn build_batch(text : String) -> @v3.DanmakuBundle raise {
 }
 
 ///|
-fn export_of(batch : @v3.DanmakuBundle, mode : @sem.AnimekoEmbedMode) -> String raise {
+fn export_of(batch : @v3.DanmakuBundle, mode : @adapter_api.ExportEmbedPolicy) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = AnimekoJsonTransformer::with_options(mode)
   @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, batch).clamped_view())
 }
@@ -36,7 +36,7 @@ fn items_in(exported : String) -> Array[@jsonlib.Json] raise {
 ///|
 test "export：字段序与官方一致" {
   let b = build_batch(@json.animeko_response_sample())
-  let out = export_of(b, @sem.AnimekoEmbedMode::Embed)
+  let out = export_of(b, @adapter_api.ExportEmbedPolicy::Embed)
   assert_true(out.has_prefix("{\"danmakuList\":"))
   assert_true(out.contains("\"dan_any\":"))
   let items = items_in(out)
@@ -60,7 +60,7 @@ test "export：字段序与官方一致" {
 ///|
 test "export：color 回放原始 -1（不是 16777215）" {
   let b = build_batch(@json.animeko_response_sample())
-  let items = items_in(export_of(b, @sem.AnimekoEmbedMode::Embed))
+  let items = items_in(export_of(b, @adapter_api.ExportEmbedPolicy::Embed))
   match items[0] {
     @jsonlib.Json::Object(o) =>
       match o.get("danmakuInfo") {
@@ -88,7 +88,7 @@ test "export：color 回放原始 -1（不是 16777215）" {
 ///|
 test "export：location 与 playTime 原样" {
   let b = build_batch(@json.animeko_response_sample())
-  let items = items_in(export_of(b, @sem.AnimekoEmbedMode::Embed))
+  let items = items_in(export_of(b, @adapter_api.ExportEmbedPolicy::Embed))
   match items[2] {
     @jsonlib.Json::Object(o) =>
       match o.get("danmakuInfo") {
@@ -108,7 +108,7 @@ test "export：location 与 playTime 原样" {
 ///|
 test "export：往返后语义不变（重导入 digest 一致）" {
   let b = build_batch(@json.animeko_response_sample())
-  let out = export_of(b, @sem.AnimekoEmbedMode::Embed)
+  let out = export_of(b, @adapter_api.ExportEmbedPolicy::Embed)
   let b2 = build_batch(out)
   assert_eq(b2.records.length(), b.records.length())
   for i, r in b.records {
@@ -119,9 +119,9 @@ test "export：往返后语义不变（重导入 digest 一致）" {
 ///|
 test "export：幂等（二次导出字节相同）" {
   let b = build_batch(@json.animeko_response_sample())
-  let once = export_of(b, @sem.AnimekoEmbedMode::Embed)
+  let once = export_of(b, @adapter_api.ExportEmbedPolicy::Embed)
   let b2 = build_batch(once)
-  let twice = export_of(b2, @sem.AnimekoEmbedMode::Embed)
+  let twice = export_of(b2, @adapter_api.ExportEmbedPolicy::Embed)
   assert_eq(once, twice)
 }
 
@@ -140,7 +140,7 @@ test "export：无 animeko 来源 → 内嵌载体" {
     header: None,
     dedupe_report: None
   }
-  let items = items_in(export_of(foreign, @sem.AnimekoEmbedMode::Embed))
+  let items = items_in(export_of(foreign, @adapter_api.ExportEmbedPolicy::Embed))
   for item in items {
     match item {
       @jsonlib.Json::Object(o) => assert_true(o.contains("dan_any"))
@@ -164,7 +164,7 @@ test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
     header: None,
     dedupe_report: None
   }
-  let out = export_of(foreign, @sem.AnimekoEmbedMode::Lossy)
+  let out = export_of(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   let items = items_in(out)
   match items[0] {
     @jsonlib.Json::Object(o) =>
@@ -186,7 +186,7 @@ test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
 ///|
 test "export：原生来源 → 无 dan_any 载体" {
   let b = build_batch(@json.animeko_response_sample())
-  let items = items_in(export_of(b, @sem.AnimekoEmbedMode::Embed))
+  let items = items_in(export_of(b, @adapter_api.ExportEmbedPolicy::Embed))
   for item in items {
     match item {
       @jsonlib.Json::Object(o) => assert_false(o.contains("dan_any"))
@@ -198,7 +198,7 @@ test "export：原生来源 → 无 dan_any 载体" {
 ///|
 test "export：根级 dan_any 是结构化产物信息" {
   let b = build_batch(@json.animeko_response_sample())
-  let j = @jsonlib.parse(export_of(b, @sem.AnimekoEmbedMode::Embed))
+  let j = @jsonlib.parse(export_of(b, @adapter_api.ExportEmbedPolicy::Embed))
   match j {
     @jsonlib.Json::Object(o) =>
       match o.get("dan_any") {

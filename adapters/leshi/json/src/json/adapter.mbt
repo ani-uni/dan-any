@@ -124,12 +124,6 @@ fn src_id_of(map : Map[String, @jsonlib.Json]) -> String {
 }
 
 ///|
-/// 小工具：构造 leshi 扩展（本文件定义一次，transformer 复用）
-fn leshi_ext_here(payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform: @sem.LESHI_PLATFORM, payload_type, version: 1U, data: utf8(data) }
-}
-
-///|
 pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn info(
   self,
 ) -> @adapter_api.AdapterInfo {
@@ -180,6 +174,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let skipped : Array[(Int, @jsonlib.Json)] = []
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -212,48 +207,19 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("leshi \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
-        let src_id = src_id_of(map)
-        let origin_id = @identity.origin_id_v1(
-          @sem.LESHI_PLATFORM,
+        let exts = build_extensions(map, [])
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.LESHI_PLATFORM,
+          format="leshi.json",
+          adapter_id=LESHI_JSON_ID,
+          adapter_version=LESHI_ADAPTER_VERSION,
+          restored~,
           media_id=self.media_id,
-          danmaku_id=if src_id == "" { restored.id } else { src_id },
-          author_id="",
+          ordinal=index,
+          extra_extensions=exts,
         )
-        let restored_tip = leshi_ext_here(
-          @sem.LESHI_EXT_RESTORED,
-          obj_of([("carrier", @jsonlib.Json::string(@sem.LESHI_DAN_ANY_FIELD))]).stringify(),
-        )
-        let exts = build_extensions(map, [restored_tip])
-        if src_id != "" {
-          exts.push(@json_ext.make_platform_id_ext(@sem.LESHI_PLATFORM, src_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.LESHI_PLATFORM,
-          format: "leshi.json",
-          source_media: Some({ platform: @sem.LESHI_PLATFORM, media_id: self.media_id }),
-          source_danmaku: Some({ domain: @sem.LESHI_PLATFORM, id: src_id }),
-          source_author: None,
-          adapter_id: LESHI_JSON_ID,
-          adapter_version: LESHI_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions: exts,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()) }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         records.push(restored)
         index += 1
         continue
@@ -421,15 +387,21 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = if src_id != "" {
+      src_id
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.LESHI_PLATFORM,
       media_id=self.media_id,
-      danmaku_id=if src_id == "" { record_id } else { src_id },
+      danmaku_id=origin_danmaku_id,
       author_id="",
     )
     let semantic_fidelity = if losses
@@ -448,7 +420,11 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
       platform: @sem.LESHI_PLATFORM,
       format: "leshi.json",
       source_media: Some({ platform: @sem.LESHI_PLATFORM, media_id: self.media_id }),
-      source_danmaku: Some({ domain: @sem.LESHI_PLATFORM, id: src_id }),
+      source_danmaku: if src_id != "" {
+        Some({ domain: @sem.LESHI_PLATFORM, id: src_id })
+      } else {
+        None
+      },
       source_author: if author_id_of(author) == "" {
         None
       } else {

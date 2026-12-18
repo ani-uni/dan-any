@@ -793,3 +793,25 @@ test "回归：合法 second/position 不重复出现在 raw（避免导出双�
   assert_false(ext(b.origins[0], "aiyifan.raw").contains("second"))
   assert_false(ext(b.origins[0], "aiyifan.raw").contains("position"))
 }
+
+///|
+test "无 guid：origin_id 使用内容摘要退化材料" {
+  let text = "{\"data\":{\"info\":[{\"guid\":\"\",\"contxt\":\"无 ID\",\"second\":1,\"position\":0,\"uid\":1}]}}"
+  let b = import_text(text)
+  let d = b.records[0].content_digest.unwrap()
+  let hex = @crypto.bytes_to_hex_string(d.value)
+  assert_eq(
+    b.origins[0].id,
+    @identity.origin_id_v1(
+      "aiyifan",
+      media_id="",
+      danmaku_id="digest:\{hex}:0",
+      author_id="1",
+    ),
+  )
+  assert_true(b.origins[0].source_danmaku is None)
+  assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+  let adapter : &@adapter_api.DanmakuAdapter = AiyifanJsonAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = AiyifanJsonTransformer::new()
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, @utf8.encode(text))
+}

@@ -21,7 +21,7 @@ detect 命中依据：顶层对象含 `danmakuList` 数组，或顶层数组中�
 
 | 源字段 | v3 目标 |
 |---|---|
-| `id`（UUID） | `DanmakuRecord.id` + `source_danmaku.id`；空/缺失则生成 |
+| `id`（UUID） | `DanmakuRecord.id` + `source_danmaku.id`；空/缺失时记录 ID 由 Provider 生成，不设置 `source_danmaku` / `dan_any.platform_id`，`origin_id_v1` 使用内容摘要退化材料，导出写空 `id`（不回退为合成记录 ID） |
 | `senderId` | `author.id{domain="animeko"}`；空 → `anonymous` |
 | `danmakuInfo.playTime`（毫秒 int） | `time.position_ms`（整数直取；负数/超 uint32 置空并记 FieldLoss） |
 | `danmakuInfo.color`（RGB int） | `appearance.font.color_argb = 0xFF000000 \| 低24位`；`-1` 与 `16777215` 都渲染成不透明白 |
@@ -36,7 +36,7 @@ detect 命中依据：顶层对象含 `danmakuList` 数组，或顶层数组中�
 | payload_type | 内部键与含义 |
 |---|---|
 | `animeko.raw` | 整个原始 item（JSON 对象），导出优先回放其中的 `danmakuInfo.color`/`location` 原值 |
-| `animeko.restored_carrier` | `carrier`：标记标准语义来自 `dan_any` 内嵌载体 |
+| `dan_any.restored_carrier` | `carrier`：标记标准语义来自 `dan_any` 内嵌载体 |
 
 ## 导出与有损标记
 

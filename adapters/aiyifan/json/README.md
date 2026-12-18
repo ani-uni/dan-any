@@ -21,7 +21,7 @@ detect 命中依据：根数组、Web 的 `data.info` 或 App 的 `data.list` �
 
 | 源字段 | v3 目标 |
 |---|---|
-| `guid` | `source_danmaku.id`；缺失时退化生成记录 ID |
+| `guid` | `source_danmaku.id`；空/缺失时记录 ID 由 Provider 生成，不设置 `source_danmaku` / `dan_any.platform_id`，`origin_id_v1` 使用内容摘要退化材料，导出写空 `guid`（不回退为合成记录 ID） |
 | `second`（秒，Web 浮点 / App 整型） | `time.position_ms = round(second × 1000)`；非法置空并记 FieldLoss |
 | `position` 0/1/2 | `appearance.placement` = SCROLL_RTL / TOP / BOTTOM；非法按滚动 |
 | `color`（`#rrggbb` / `#aarrggbb`） | `appearance.font.color_argb`（8 位保留 alpha；6 位补 FF）；空串/畸形不置 |
@@ -42,7 +42,7 @@ detect 命中依据：根数组、Web 的 `data.info` 或 App 的 `data.list` �
 | `aiyifan.media` | `lid` / `vid` / `cid` / `id` |
 | `aiyifan.time` | `addTime` 原串（不参与任何时间计算） |
 | `aiyifan.doc` | envelope 级 `ret` / `msg` / `data_code` / `data_msg`（前缀避免同名覆盖） |
-| `aiyifan.restored_carrier` | `carrier`：标记标准语义来自 `dan_any` 内嵌载体 |
+| `dan_any.restored_carrier` | `carrier`：标记标准语义来自 `dan_any` 内嵌载体 |
 
 ## 导出与有损标记
 

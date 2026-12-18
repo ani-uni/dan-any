@@ -18,7 +18,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.DanmakuBundle, policy : HongguoExportPolicy) -> String raise {
+fn texport_policy(batch : @v3.DanmakuBundle, policy : @adapter_api.ExportEmbedPolicy) -> String raise {
   let t = HongguoJsonTransformer::new()
   @utf8.decode(t.export_with_policy(batch, policy))
 }
@@ -87,9 +87,22 @@ test "跨格式：无来源记录内嵌 dan_any，重导入无损还原" {
   assert_eq(b2.records[0].content_digest, rec.content_digest)
 }
 
-test "Lossy 策略：写 lossy 标记，重导入被拒绝" {
+test "Lossy 策略：非原生来源写 lossy 标记，重导入被拒绝" {
   let batch = import2(real_web_response)
-  let out = texport_policy(batch, HongguoExportPolicy::Lossy)
+  let rec = batch.records[0]
+  let foreign : @v3.DanmakuBundle = {
+    records: [rec],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+  let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(has(out, "\"dan_any\":\"lossy\""))
   // 验证重导入被拒绝
   let r : Result[@v3.DanmakuBundle, Error] = try {

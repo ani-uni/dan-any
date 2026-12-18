@@ -43,13 +43,13 @@
 | `hanjutv.style` | `fs`、`sc`、`ec` 原值（渐变双端可逐字节还原） |
 | `hanjutv.origin_mode` | `tp` 实测值 1/2 原值 |
 | `hanjutv.doc` | `rescode`/`ts`/`lastId`/`nextAxis`/`more`（Wrapped 层同名键加 `data_` 前缀） |
-| `hanjutv.restored_carrier` | `{"carrier":"dan_any"}`：内嵌还原标记，防二次导出误判为原生 |
+| `dan_any.restored_carrier` | `{"carrier":"dan_any"}`：内嵌还原标记，防二次导出误判为原生 |
 
 载荷 version 均为 `1U`，`data` 为 JSON UTF-8 字节，键序确定以保证导出幂等。
 
 ## 导出与有损标记
 
 - 输出形态：官方 Raw envelope `{"rescode":0,"ts":…,"lastId":…,"nextAxis":…,"more":0,"danmus":[item…]}`；item 含 `did`/`t`/`con`/`fs`/`sc`/`ec`/`tp` 及可选 `lc`/`bc`/`qua`，扩展原值优先回放，未建模键从 `hanjutv.raw` 补回。无根级产物客户端信息键。
-- 三条路由：带 hanjutv 来源且无 `restored_carrier` 标记 → 原生直转（不写 `dan_any`）；内嵌还原标记/无来源/跨格式来源 → `Embed`；升级产物有损或 `Lossy` 策略 → 写 `"lossy"`。
+- 三条路由：带 hanjutv 来源且无 `dan_any.restored_carrier` 标记 → 原生直转（不写 `dan_any`）；内嵌还原标记/无来源/跨格式来源 → `Embed`；升级产物有损或 `Lossy` 策略 → 写 `"lossy"`。
 - 跨格式嵌入：每条 item 的 `dan_any` 字段写 `hex(DanmakuRecord)`，重导入经 `content_digest` 复核无损还原；记录 id/语义取内嵌值，did/t/con 等仍作来源定位。
 - 有损拒绝：`"lossy"` 产物重导入抛 `AdapterError::LossyReimportRejected`；`dan_any` 字段非字符串按 `MalformedInput` 处理。

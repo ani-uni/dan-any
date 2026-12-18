@@ -219,6 +219,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
     @sem.AIYIFAN_EXT_DOC,
     @json_ext.jobj(doc_fields).stringify(),
   )
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -249,56 +250,21 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
       @sem.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("aiyifan \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
-        // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）
         records.push(restored)
         let media = media_or_fallback(self, map)
-        let danmaku_id = src_danmaku_id(map)
-        let author = src_author(map)
-        let origin_id = @identity.origin_id_v1(
-          @sem.AIYIFAN_PLATFORM,
+        let extensions = build_extensions(map, [doc_ext])
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.AIYIFAN_PLATFORM,
+          format="aiyifan.json",
+          adapter_id=AIYIFAN_JSON_ID,
+          adapter_version=AIYIFAN_ADAPTER_VERSION,
+          restored~,
           media_id=media,
-          danmaku_id=danmaku_id,
-          author_id=author,
+          ordinal=index,
+          extra_extensions=extensions,
         )
-        let restored_tip = aiyifan_ext(
-          @sem.AIYIFAN_EXT_RESTORED,
-          @json_ext.jobj([
-            ("carrier", @jsonlib.Json::string(@sem.AIYIFAN_DAN_ANY_FIELD)),
-          ]).stringify(),
-        )
-        let extensions = build_extensions(map, [doc_ext, restored_tip])
-        if danmaku_id != "" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.AIYIFAN_PLATFORM, danmaku_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.AIYIFAN_PLATFORM,
-          format: "aiyifan.json",
-          source_media: Some({ platform: @sem.AIYIFAN_PLATFORM, media_id: media }),
-          source_danmaku: Some({ domain: @sem.AIYIFAN_PLATFORM, id: danmaku_id }),
-          source_author: Some({ domain: @sem.AIYIFAN_PLATFORM, id: author }),
-          adapter_id: AIYIFAN_JSON_ID,
-          adapter_version: AIYIFAN_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -438,15 +404,21 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
       send_time: None,
     }
     let record_id = idp.new_record_id()
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = if danmaku_id != "" {
+      danmaku_id
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.AIYIFAN_PLATFORM,
       media_id=media,
-      danmaku_id=danmaku_id,
+      danmaku_id=origin_danmaku_id,
       author_id=author_str,
     )
     let semantic_fidelity = if losses
@@ -465,7 +437,11 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
       platform: @sem.AIYIFAN_PLATFORM,
       format: "aiyifan.json",
       source_media: Some({ platform: @sem.AIYIFAN_PLATFORM, media_id: media }),
-      source_danmaku: Some({ domain: @sem.AIYIFAN_PLATFORM, id: danmaku_id }),
+      source_danmaku: if danmaku_id != "" {
+        Some({ domain: @sem.AIYIFAN_PLATFORM, id: danmaku_id })
+      } else {
+        None
+      },
       source_author: Some({ domain: @sem.AIYIFAN_PLATFORM, id: author_str }),
       adapter_id: AIYIFAN_JSON_ID,
       adapter_version: AIYIFAN_ADAPTER_VERSION,

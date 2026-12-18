@@ -205,7 +205,7 @@ test "扩展载荷键互不重复" {
     @sem.AIYIFAN_EXT_MEDIA,
     @sem.AIYIFAN_EXT_TIME,
     @sem.AIYIFAN_EXT_DOC,
-    @sem.AIYIFAN_EXT_RESTORED,
+    @dan_any.RESTORED_CARRIER_EXT_TYPE,
   ]
   for i in 0..<keys.length() {
     for j in 0..<keys.length() {
@@ -227,10 +227,10 @@ test "平台常量与载荷键前缀一致" {
     @sem.AIYIFAN_EXT_MEDIA,
     @sem.AIYIFAN_EXT_TIME,
     @sem.AIYIFAN_EXT_DOC,
-    @sem.AIYIFAN_EXT_RESTORED,
   ] {
     assert_true(k.has_prefix("aiyifan."))
   }
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
 }
 
 ///|

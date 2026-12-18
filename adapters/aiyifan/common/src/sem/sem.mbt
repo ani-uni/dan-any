@@ -320,10 +320,6 @@ pub const AIYIFAN_EXT_TIME : String = "aiyifan.time"
 /// envelope 级文档元数据（ret/msg/data.code/data.msg）
 pub const AIYIFAN_EXT_DOC : String = "aiyifan.doc"
 
-///|
-/// 标记：该 origin 的标准语义来自 `dan_any` 内嵌载体（导出侧据此继续写载体）
-pub const AIYIFAN_EXT_RESTORED : String = "aiyifan.restored_carrier"
-
 // ---------------------------------------------------------------------------
 // 反向转换器载体（命名空间 dan_any，core 唯一归属的实现薄转发）
 // ---------------------------------------------------------------------------
@@ -335,15 +331,6 @@ pub const AIYIFAN_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 ///|
 /// 内嵌 carrier 的有损标记串
 pub const AIYIFAN_LOSSY_FLAG : String = @dan_any.LOSSY
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum AiyifanEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
 
 ///|
 /// 内嵌解析结果（转发 core dan_any 同名类型）

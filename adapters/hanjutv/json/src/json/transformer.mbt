@@ -10,45 +10,8 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum HanjutvExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
 fn num(j : Double) -> @jsonlib.Json {
   @jsonlib.Json::number(j)
-}
-
-///|
-/// 判定一条记录的导出路由。
-///
-/// 原生条件：origin.platform == "hanjutv" 且 extensions 里**没有** restored_carrier 标记。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.HANJUTV_EXT_RESTORED)
-      // 与 aiyifan / mgtv 同款：平台 + 格式双条件，避免把同平台其它格式的来源误判为原生
-      let native = o.platform == @sem.HANJUTV_PLATFORM &&
-        o.format == "hanjutv.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
 }
 
 ///|
@@ -87,11 +50,8 @@ fn did_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 fn item_of(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : HanjutvExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Array[(String, @jsonlib.Json)] raise {
-  let info = route_of(origin)
-  let force_lossy = policy is HanjutvExportPolicy::Lossy
-  let lossy = force_lossy || info.lossy
   let out : Array[(String, @jsonlib.Json)] = []
   let exts = match origin {
     Some(o) => o.extensions
@@ -233,12 +193,51 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  if policy == HanjutvExportPolicy::Pure {
-    ()
-  } else if lossy {
-    out.push((@sem.HANJUTV_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.HANJUTV_LOSSY_FLAG)))
-  } else if !info.is_native {
-    out.push((@sem.HANJUTV_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.HANJUTV_PLATFORM,
+    "hanjutv.json",
+  )
+  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+    @dan_any.CarrierAction::Omit => ()
+    @dan_any.CarrierAction::Lossy =>
+      out.push((@sem.HANJUTV_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.HANJUTV_LOSSY_FLAG)))
+    @dan_any.CarrierAction::Embed =>
+      out.push((@sem.HANJUTV_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
+  }
+  out
+}
+
+///|
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
+  for o in batch.origins {
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
   }
   out
 }
@@ -246,11 +245,20 @@ fn item_of(
 ///|
 /// 韩剧TV 弹幕 JSON 导出转换器。
 #derive(Eq)
-pub struct HanjutvJsonTransformer {}
+pub struct HanjutvJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn HanjutvJsonTransformer::new() -> Self {
-  HanjutvJsonTransformer::{}
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn HanjutvJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -276,34 +284,27 @@ pub struct HanjutvJsonExportSession {
 pub fn HanjutvJsonExportSession::new_with_state(
   t : HanjutvJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HanjutvExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> HanjutvJsonExportSession raise {
 
-  // record_id → origin
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-      }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.HANJUTV_PLATFORM,
+    "hanjutv.json",
+  )
+  let extraction_origins = primary_origins_in_order(batch, origin_by_record)
+  for o in unattached_origins_in_batch(batch) {
+    extraction_origins.push(o)
   }
   let items : Array[@jsonlib.Json] = []
   let total = batch.records.length()
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  // ---- 根级文档字段（首个 origin 的 doc 载荷）----
+  // ---- 根级文档字段（选中主来源的 doc 载荷）----
   let doc : Map[String, @jsonlib.Json] = Map([])
   let mut doc_found = false
-  for o in batch.origins {
+  for o in extraction_origins {
     for e in o.extensions {
       if !doc_found && e.payload_type == @sem.HANJUTV_EXT_DOC {
         let text = try {
@@ -369,14 +370,7 @@ pub fn HanjutvJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
     items.push(obj_of(item_of(rec, origin, policy)))
     }
     if cursor < total {
@@ -397,14 +391,14 @@ pub fn HanjutvJsonExportSession::step(
 
 ///|
 pub fn HanjutvJsonExportSession::new(t : HanjutvJsonTransformer, batch : @v3.DanmakuBundle) -> HanjutvJsonExportSession raise {
-  HanjutvJsonExportSession::new_with_state(t, batch, HanjutvExportPolicy::Default)
+  HanjutvJsonExportSession::new_with_state(t, batch, t.embed)
 }
 
 pub impl @adapter_api.DanmakuTransformer for HanjutvJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  HanjutvJsonTransformer::export_with_policy(self, batch, HanjutvExportPolicy::Default)
+  HanjutvJsonTransformer::export_with_policy(self, batch, self.embed)
 }
 
 ///|
@@ -412,7 +406,7 @@ pub impl @adapter_api.DanmakuTransformer for HanjutvJsonTransformer with fn expo
 pub fn HanjutvJsonTransformer::export_with_policy(
   self : HanjutvJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HanjutvExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
 }
@@ -421,7 +415,7 @@ pub fn HanjutvJsonTransformer::export_with_policy(
 fn export_with_policy(
   t : HanjutvJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HanjutvExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   let session = HanjutvJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
@@ -440,9 +434,8 @@ pub fn HanjutvJsonExportSession::new_with_config(
     config,
   )
   let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => HanjutvExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => HanjutvExportPolicy::Pure
-    _ => HanjutvExportPolicy::Default
+    Some(p) => p
+    None => t.embed
   }
   HanjutvJsonExportSession::new_with_state(t, batch, policy)
 }

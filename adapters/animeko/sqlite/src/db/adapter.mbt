@@ -348,6 +348,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       "检测到 WAL 模式（文件头 write/read_version=2）但未提供 -wal 副文件：未 checkpoint 的最新弹幕不在本次导入内（请用 with_wal 传入）",
     )
   }
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   for row in rows {
     let tag = "[\{index}]"
@@ -464,7 +465,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       None
     }
     // ---- 身份 ----
-    let danmaku_id = if id_str == "" {
+    let record_id = if id_str == "" {
       idp.new_record_id()
     } else {
       id_str
@@ -491,15 +492,21 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
-      id: danmaku_id,
+      id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = if id_str != "" {
+      id_str
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.ANIMEKO_PLATFORM,
       media_id=media,
-      danmaku_id=danmaku_id,
+      danmaku_id=origin_danmaku_id,
       author_id=author,
     )
     let semantic_fidelity = if losses
@@ -537,7 +544,11 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       platform: @sem.ANIMEKO_PLATFORM,
       format: "animeko.db",
       source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: media }),
-      source_danmaku: Some({ domain: @sem.ANIMEKO_PLATFORM, id: danmaku_id }),
+      source_danmaku: if id_str != "" {
+        Some({ domain: @sem.ANIMEKO_PLATFORM, id: record_id })
+      } else {
+        None
+      },
       source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
       adapter_id: ANIMEKO_SQLITE_ID,
       adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
@@ -550,7 +561,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       extensions,
     })
     links.push({
-      record_id: danmaku_id,
+      record_id: record_id,
       origins: [
         {
           origin_id,
@@ -645,6 +656,7 @@ pub fn import_db_stream(
   }
   let cols = ddl_columns(ddl)
   let stream = SqliteRowStream::new(db, root_page)
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   while true {
     let row = stream.next()
@@ -727,8 +739,14 @@ pub fn import_db_stream(
         }
         let rid = if id_str != "" { id_str } else { idp.new_record_id() }
         let media = @sem.subject_episode_media_id(subject_id, episode_id)
-        let record : @v3.DanmakuRecord = { id: rid, data: Some(data_sem), content_digest: Some(@digest.semantic_digest(data_sem)) }
-        let origin_id = @identity.origin_id_v1(@sem.ANIMEKO_PLATFORM, media_id=media, danmaku_id=rid, author_id=author)
+        let content_digest = @digest.semantic_digest(data_sem)
+        let record : @v3.DanmakuRecord = { id: rid, data: Some(data_sem), content_digest: Some(content_digest) }
+        let origin_danmaku_id = if id_str != "" {
+          id_str
+        } else {
+          origin_tracker.next_fallback_danmaku_id(content_digest)
+        }
+        let origin_id = @identity.origin_id_v1(@sem.ANIMEKO_PLATFORM, media_id=media, danmaku_id=origin_danmaku_id, author_id=author)
         let batch : @v3.DanmakuBundle = {
           records: [record],
           origins: [{
@@ -736,7 +754,11 @@ pub fn import_db_stream(
             platform: @sem.ANIMEKO_PLATFORM,
             format: "animeko.db",
             source_media: None,
-            source_danmaku: Some({ domain: @sem.ANIMEKO_PLATFORM, id: rid }),
+            source_danmaku: if id_str != "" {
+              Some({ domain: @sem.ANIMEKO_PLATFORM, id: rid })
+            } else {
+              None
+            },
             source_author: None,
             adapter_id: ANIMEKO_SQLITE_ID,
             adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,

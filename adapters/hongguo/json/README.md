@@ -39,13 +39,13 @@
 | `hongguo.signals` | `digg_count`/`status`/`comment_type`/`playlet_role_type`/`is_repeat_danmaku`/`user_digg`/`user_disagree`/`reply_count` 及 `stat`/`user_info` 原块（含 `stat.digg_count` 提升到顶层） |
 | `hongguo.doc` | 信封级元数据：`envelope`/`root_extra`/`root_order`/`data_extra`/`data_order`/`data_list_extras`（只挂首条 origin） |
 | `hongguo.skipped` | `{"items":[{"index":N,"item":…}]}`：被跳过条目的原序位与 JSON 值（只挂首条 origin） |
-| `hongguo.restored_carrier` | `{"carrier":"dan_any"}`：内嵌还原标记 |
+| `dan_any.restored_carrier` | `{"carrier":"dan_any"}`：内嵌还原标记 |
 
 载荷 version 均为 `1U`，`data` 为 JSON UTF-8 字节。
 
 ## 导出与有损标记
 
 - 输出形态：按 `hongguo.doc` 的原信封重建 Web/App JSON，原生 item 以 `hongguo.raw` 为主，仅当 `raw_replay_ok` 判定正文/时间/位置/源 ID/send_time 与标准语义一致时才逐字回放，否则按语义字段重建；App 的 `data_list` 外层键从 doc 合回。
-- 三条路由：带 hongguo 来源且无 `restored_carrier` → 原生直转（无 `dan_any`）；内嵌还原标记/无来源/跨格式来源 → `Embed`，每条 item 的 `dan_any` 写 `hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原）；升级产物有损或 `Lossy` 策略 → `dan_any="lossy"`。
+- 三条路由：带 hongguo 来源且无 `dan_any.restored_carrier` → 原生直转（无 `dan_any`）；内嵌还原标记/无来源/跨格式来源 → `Embed`，每条 item 的 `dan_any` 写 `hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原）；升级产物有损或 `Lossy` 策略 → `dan_any="lossy"`。
 - 跨格式嵌入：内嵌记录为权威，item 其余字段仅供来源定位；`"lossy"` 重导入抛 `AdapterError::LossyReimportRejected`，`dan_any` 非字符串按 `MalformedInput` 处理。
 - 本模块导出不写根级产物客户端信息键。

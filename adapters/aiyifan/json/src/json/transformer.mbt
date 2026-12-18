@@ -45,16 +45,16 @@ const AIYIFAN_TRANSFORMER_VERSION : String = "0.1.0"
 ///|
 #derive(Eq, Debug)
 pub struct AiyifanJsonTransformer {
-  embed : @sem.AiyifanEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn AiyifanJsonTransformer::new() -> Self {
-  { embed: @sem.AiyifanEmbedMode::Embed }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn AiyifanJsonTransformer::with_options(embed : @sem.AiyifanEmbedMode) -> Self {
+pub fn AiyifanJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, }
 }
 
@@ -136,6 +136,40 @@ fn web_item_key_order() -> Array[String] {
 }
 
 ///|
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
+  for o in batch.origins {
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
+  }
+  out
+}
+
+///|
 ///|
 /// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
 pub struct AiyifanJsonExportSession {
@@ -150,21 +184,14 @@ pub fn AiyifanJsonExportSession::new(t : AiyifanJsonTransformer, batch : @v3.Dan
 ///|
 pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batch : @v3.DanmakuBundle) -> AiyifanJsonExportSession raise {
 
-  // record_id → aiyifan origin（只认 aiyifan，且保留首个——多条来源时不能绑到别平台）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    if origin_by_record.contains(link.record_id) {
-      continue
-    }
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.AIYIFAN_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.AIYIFAN_PLATFORM,
+    "aiyifan.json",
+  )
+  let extraction_origins = primary_origins_in_order(batch, origin_by_record)
+  for o in unattached_origins_in_batch(batch) {
+    extraction_origins.push(o)
   }
   let result : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -177,7 +204,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
   // 保证两次导出字节一致）。
   let extra_doc : Array[(String, @jsonlib.Json)] = []
   let mut doc_scanned = false
-  for o in batch.origins {
+  for o in extraction_origins {
     if doc_scanned {
       break
     }
@@ -194,7 +221,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
   }
   // ---- 媒体编号（客户端信息用）----
   let mut media_id = ""
-  for o in batch.origins {
+  for o in extraction_origins {
     match o.source_media {
       Some(m) =>
         if media_id == "" && m.media_id != "" {
@@ -259,7 +286,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
   for pair in client.fields() {
     info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
   }
-  if t.embed != @sem.AiyifanEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     root_pairs.push((@sem.AIYIFAN_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
   }
   let root = @json_ext.jobj(root_pairs)
@@ -314,9 +341,9 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
       Some(o) =>
         match o.source_danmaku {
           Some(sd) if sd.id != "" => sd.id
-          _ => r.id
+          _ => ""
         }
-      None => r.id
+      None => ""
     }
     overrides["guid"] = @jsonlib.Json::string(guid_str)
     // contxt
@@ -506,39 +533,24 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
       }
     }
     // ---- 反向载体 ----
-    let restored = match origin {
-      Some(o) =>
-        o.extensions.iter().any(e => e.payload_type == @sem.AIYIFAN_EXT_RESTORED)
-      None => false
-    }
-    let upgrade_lossy = match origin {
-      Some(o) => @sem.is_upgrade_lossy(o)
-      None => false
-    }
-    // "原生 aiyifan 来源"必须是原生字段来源：平台/格式都对，且不是内嵌还原产物。
-    // 跨格式来源（bili/mgtv/youku…）必须走载体，否则重导入会按 aiyifan 原生路径
-    // 解析一条本来不是 aiyifan 的记录（丢标签、错挂作者域、媒体 ID 从别平台抄）。
-    let native_aiyifan = match origin {
-      Some(o) =>
-        o.platform == @sem.AIYIFAN_PLATFORM &&
-        o.format == "aiyifan.json" &&
-        !restored
-      None => false
-    }
-    let needs_carrier = !native_aiyifan
-    if t.embed == @sem.AiyifanEmbedMode::Pure {
-      ()
-    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.AiyifanEmbedMode::Lossy) {
-      item.push(
-        (@sem.AIYIFAN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.AIYIFAN_LOSSY_FLAG)),
-      )
-    } else if needs_carrier {
-      item.push(
-        (
-          @sem.AIYIFAN_DAN_ANY_FIELD,
-          @jsonlib.Json::string(@sem.encode_dan_any(r)),
-        ),
-      )
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.AIYIFAN_PLATFORM,
+      "aiyifan.json",
+    )
+    match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Omit => ()
+      @dan_any.CarrierAction::Lossy =>
+        item.push(
+          (@sem.AIYIFAN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.AIYIFAN_LOSSY_FLAG)),
+        )
+      @dan_any.CarrierAction::Embed =>
+        item.push(
+          (
+            @sem.AIYIFAN_DAN_ANY_FIELD,
+            @jsonlib.Json::string(@sem.encode_dan_any(r)),
+          ),
+        )
     }
     result.push(@json_ext.jobj(item))
     }
@@ -579,12 +591,7 @@ pub fn AiyifanJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Pure)
+    Some(p) => AiyifanJsonTransformer::with_options(p)
     None => t
   }
   AiyifanJsonExportSession::new(effective, batch)

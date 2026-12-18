@@ -169,7 +169,7 @@ test "平台常量与载荷前缀互斥" {
   assert_eq(@sem.HANJUTV_EXT_STYLE, "hanjutv.style")
   assert_eq(@sem.HANJUTV_EXT_ORIGIN_MODE, "hanjutv.origin_mode")
   assert_eq(@sem.HANJUTV_EXT_DOC, "hanjutv.doc")
-  assert_eq(@sem.HANJUTV_EXT_RESTORED, "hanjutv.restored_carrier")
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
   assert_eq(@sem.HANJUTV_DAN_ANY_FIELD, "dan_any")
   assert_eq(@sem.HANJUTV_LOSSY_FLAG, "lossy")
 }

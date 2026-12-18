@@ -296,3 +296,21 @@ test "AdapterInfo：id/version/format" {
   assert_eq(info.version, "0.1.0")
   assert_eq(info.format_string(), "hongguo.json")
 }
+
+///|
+test "无 id：origin_id 使用内容摘要退化材料" {
+  let b = import_text("{\"isSuccess\":true,\"data\":{\"items\":[{\"id\":\"\",\"content\":\"无 ID\",\"offset_time_ms\":\"1000\"}],\"has_more\":false}}")
+  let d = b.records[0].content_digest.unwrap()
+  let hex = @crypto.bytes_to_hex_string(d.value)
+  assert_eq(
+    b.origins[0].id,
+    @identity.origin_id_v1(
+      "hongguo",
+      media_id="",
+      danmaku_id="digest:\{hex}:0",
+      author_id="",
+    ),
+  )
+  assert_true(b.origins[0].source_danmaku is None)
+  assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+}

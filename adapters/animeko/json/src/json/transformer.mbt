@@ -28,16 +28,16 @@ const ANIMEKO_TRANSFORMER_VERSION : String = "0.1.0"
 ///|
 #derive(Eq, Debug)
 pub struct AnimekoJsonTransformer {
-  embed : @sem.AnimekoEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn AnimekoJsonTransformer::new() -> Self {
-  { embed: @sem.AnimekoEmbedMode::Embed }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn AnimekoJsonTransformer::with_options(embed : @sem.AnimekoEmbedMode) -> Self {
+pub fn AnimekoJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, }
 }
 
@@ -59,6 +59,40 @@ fn add(pairs : Array[(String, @jsonlib.Json)], key : String, v : @jsonlib.Json) 
 }
 
 ///|
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
+  for o in batch.origins {
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
+  }
+  out
+}
+
+///|
 ///|
 /// 分片导出会话：状态由闭包捕获（游标 + 原始循环的局部变量），每片最多处理 budget 条记录。
 pub struct AnimekoJsonExportSession {
@@ -73,21 +107,14 @@ pub fn AnimekoJsonExportSession::new(t : AnimekoJsonTransformer, batch : @v3.Dan
 ///|
 pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batch : @v3.DanmakuBundle) -> AnimekoJsonExportSession raise {
 
-  // record_id → animeko origin（只认 animeko，保留首个）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    if origin_by_record.contains(link.record_id) {
-      continue
-    }
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id && o.platform == @sem.ANIMEKO_PLATFORM {
-          if !origin_by_record.contains(link.record_id) {
-            origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.ANIMEKO_PLATFORM,
+    "animeko.json",
+  )
+  let extraction_origins = primary_origins_in_order(batch, origin_by_record)
+  for o in unattached_origins_in_batch(batch) {
+    extraction_origins.push(o)
   }
   let result : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -96,7 +123,7 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
 
   // ---- 媒体编号（客户端信息用）----
   let mut media_id = ""
-  for o in batch.origins {
+  for o in extraction_origins {
     match o.source_media {
       Some(m) =>
         if media_id == "" && m.media_id != "" {
@@ -108,7 +135,7 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
   let root_pairs : Array[(String, @jsonlib.Json)] = [
     ("danmakuList", @jsonlib.Json::array(result)),
   ]
-  if t.embed != @sem.AnimekoEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let client = @sem.client_info(
       ANIMEKO_JSON_TRANSFORMER_ID,
       ANIMEKO_TRANSFORMER_VERSION,
@@ -158,11 +185,11 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
             if sd.id != "" {
               sd.id
             } else {
-              r.id
+              ""
             }
-          None => r.id
+          None => ""
         }
-      None => r.id
+      None => ""
     }
     add(item, "id", @jsonlib.Json::string(id_str))
     // ---- senderId ----
@@ -228,38 +255,25 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
     }
     add(item, "danmakuInfo", @json_ext.jobj(info))
     // ---- 反向载体 ----
-    let restored = match origin {
-      Some(o) =>
-        o.extensions.iter().any(e => e.payload_type == @sem.ANIMEKO_EXT_RESTORED)
-      None => false
-    }
-    let upgrade_lossy = match origin {
-      Some(o) => @sem.is_upgrade_lossy(o)
-      None => false
-    }
-    // 原生 animeko 来源必须是原生字段来源：平台/格式都对，且不是内嵌还原产物
-    let native_animeko = match origin {
-      Some(o) =>
-        o.platform == @sem.ANIMEKO_PLATFORM &&
-        o.format == "animeko.json" &&
-        !restored
-      None => false
-    }
-    let needs_carrier = !native_animeko
-    if t.embed == @sem.AnimekoEmbedMode::Pure {
-      ()
-    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.AnimekoEmbedMode::Lossy) {
-      add(
-        item,
-        @sem.ANIMEKO_DAN_ANY_FIELD,
-        @jsonlib.Json::string(@sem.ANIMEKO_LOSSY_FLAG),
-      )
-    } else if needs_carrier {
-      add(
-        item,
-        @sem.ANIMEKO_DAN_ANY_FIELD,
-        @jsonlib.Json::string(@sem.encode_dan_any(r)),
-      )
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @sem.ANIMEKO_PLATFORM,
+      "animeko.json",
+    )
+    match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Omit => ()
+      @dan_any.CarrierAction::Lossy =>
+        add(
+          item,
+          @sem.ANIMEKO_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.ANIMEKO_LOSSY_FLAG),
+        )
+      @dan_any.CarrierAction::Embed =>
+        add(
+          item,
+          @sem.ANIMEKO_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.encode_dan_any(r)),
+        )
     }
     result.push(@json_ext.jobj(item))
     }
@@ -300,12 +314,7 @@ pub fn AnimekoJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Pure)
+    Some(p) => AnimekoJsonTransformer::with_options(p)
     None => t
   }
   AnimekoJsonExportSession::new(effective, batch)

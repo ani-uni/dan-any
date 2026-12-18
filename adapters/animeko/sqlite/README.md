@@ -21,7 +21,7 @@ detect 命中依据：前 16 字节为 SQLite 魔数 `SQLite format 3\0`，且 `
 
 | 源列 | v3 目标 |
 |---|---|
-| `id` (TEXT PK) | `DanmakuRecord.id` + `source_danmaku.id`；空则生成 |
+| `id` (TEXT PK) | `DanmakuRecord.id` + `source_danmaku.id`；空/缺失时由 `RecordIdProvider` 生成记录 ID、不设置 `source_danmaku`（`None`），`origin_id_v1` 使用内容摘要退化材料 |
 | `senderId` | `author.id{domain="animeko"}`；空 → `anonymous` |
 | `content_playTimeMillis` | `time.position_ms`（整数直取；负数/超 uint32 置空并记 FieldLoss） |
 | `content_color`（RGB int） | `appearance.font.color_argb = 0xFF000000 \| 低24位` |

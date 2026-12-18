@@ -196,3 +196,25 @@ test "import：非 JSON / 结构不符 → UnsupportedFormat" {
     Ok(_) => fail("danmakuList 非数组不应导入成功")
   }
 }
+
+///|
+test "无 id：origin_id 使用内容摘要退化材料" {
+  let text = "{\"danmakuList\":[{\"senderId\":\"s1\",\"danmakuInfo\":{\"playTime\":1000,\"color\":-1,\"text\":\"无 ID\",\"location\":\"NORMAL\"}}]}"
+  let b = import_text(text)
+  let d = b.records[0].content_digest.unwrap()
+  let hex = @crypto.bytes_to_hex_string(d.value)
+  assert_eq(
+    b.origins[0].id,
+    @identity.origin_id_v1(
+      "animeko",
+      media_id="",
+      danmaku_id="digest:\{hex}:0",
+      author_id="s1",
+    ),
+  )
+  assert_true(b.origins[0].source_danmaku is None)
+  assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+  let adapter : &@adapter_api.DanmakuAdapter = AnimekoJsonAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = AnimekoJsonTransformer::new()
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, @utf8.encode(text))
+}

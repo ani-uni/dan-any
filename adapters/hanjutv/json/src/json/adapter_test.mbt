@@ -465,12 +465,16 @@ test "非法 sc（超 24 位 / 非数值）不置颜色 + 原始值保留" {
 
 ///|
 test "缺 did 时由 Provider 生成记录 id 并记 FieldLoss" {
-  let b = import_text(
-    "{\"rescode\":0,\"more\":0,\"danmus\":[{\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":1}]}",
-  )
+  let text = "{\"rescode\":0,\"more\":0,\"danmus\":[{\"t\":0,\"con\":\"a\",\"fs\":5,\"sc\":1,\"tp\":1}]}"
+  let b = import_text(text)
   assert_eq(b.records.length(), 1)
   assert_true(b.records[0].id != "")
   assert_true(b.preservation.unwrap().field_losses.any(l => l.field_path == "[0].did"))
+  assert_true(b.origins[0].source_danmaku is None)
+  assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+  let adapter : &@adapter_api.DanmakuAdapter = HanjutvJsonAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = HanjutvJsonTransformer::new()
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, @utf8.encode(text))
 }
 
 ///|
@@ -601,12 +605,48 @@ test "导出往返 content_digest 一致" {
 }
 
 ///|
-test "Lossy 策略强制写 lossy 标记" {
+test "Lossy 策略：非原生来源写 lossy 标记" {
   let b = import_text(real_envelope)
-  let t = HanjutvJsonTransformer::new()
-  let out = @utf8.decode(t.export_with_policy(b, HanjutvExportPolicy::Lossy))
+  let rec = b.records[0]
+  let other_origin : @v3.OriginRecord = {
+    id: "foreign-origin",
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: None,
+    source_danmaku: None,
+    source_author: None,
+    adapter_id: "foreign",
+    adapter_version: "0.1.0",
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [],
+  }
+  let foreign : @v3.DanmakuBundle = {
+    records: [rec],
+    origins: [other_origin],
+    origin_links: [
+      { record_id: rec.id, origins: [{ origin_id: "foreign-origin", locator: None, raw: None }] },
+    ],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+  let t = HanjutvJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
+  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, foreign))
   assert_true(out.contains("\"dan_any\":\"lossy\""))
   assert_true(try_import(out) is Err(@adapter_api.AdapterError::LossyReimportRejected(_)))
+}
+
+///|
+test "Lossy 策略：原生来源仍直接还原（不写载体）" {
+  let b = import_text(real_envelope)
+  let t = HanjutvJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
+  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b))
+  assert_false(out.contains("\"dan_any\""))
 }
 
 ///|
@@ -851,4 +891,20 @@ test "Wrapped envelope 的 data.* 游标在导出时回填根级（不静默丢�
   guard! root is @jsonlib.Json::Object(m)
   assert_eq(m.get("rescode"), Some(@jsonlib.Json::number(9.0)))
   assert_eq(m.get("more"), Some(@jsonlib.Json::number(1.0)))
+}
+
+///|
+test "无 did：origin_id 使用内容摘要退化材料" {
+  let b = import_text("{\"rescode\":0,\"more\":0,\"danmus\":[{\"t\":1000,\"con\":\"无 ID\",\"fs\":5,\"sc\":16777215,\"tp\":1}]}")
+  let d = b.records[0].content_digest.unwrap()
+  let hex = @crypto.bytes_to_hex_string(d.value)
+  assert_eq(
+    b.origins[0].id,
+    @identity.origin_id_v1(
+      "hanjutv",
+      media_id="",
+      danmaku_id="digest:\{hex}:0",
+      author_id="",
+    ),
+  )
 }

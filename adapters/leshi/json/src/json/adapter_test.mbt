@@ -274,3 +274,21 @@ test "一手合法样本不发 FieldLoss（font 档位映射除外）" {
     assert_true(p.has_suffix(".font"))
   }
 }
+
+///|
+test "无 _id：origin_id 使用内容摘要退化材料" {
+  let b = import_text("{\"code\":200,\"data\":{\"list\":[{\"uid\":1,\"start\":1,\"txt\":\"无 ID\",\"color\":\"FFFFFF\",\"font\":\"m\",\"type\":\"txt\",\"position\":4,\"addtime\":1795960009,\"from\":1,\"vip\":0,\"version\":\"0\",\"region\":\"CN\",\"appid\":0,\"sappid\":0,\"platid\":0}],\"user\":[]}}")
+  let d = b.records[0].content_digest.unwrap()
+  let hex = @crypto.bytes_to_hex_string(d.value)
+  assert_eq(
+    b.origins[0].id,
+    @identity.origin_id_v1(
+      "leshi",
+      media_id="",
+      danmaku_id="digest:\{hex}:0",
+      author_id="",
+    ),
+  )
+  assert_true(b.origins[0].source_danmaku is None)
+  assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+}

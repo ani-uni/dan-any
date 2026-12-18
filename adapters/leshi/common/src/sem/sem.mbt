@@ -335,10 +335,6 @@ pub const LESHI_EXT_SIGNALS : String = "leshi.signals"
 pub const LESHI_EXT_DOC : String = "leshi.doc"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const LESHI_EXT_RESTORED : String = "leshi.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item）
 pub const LESHI_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

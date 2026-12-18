@@ -51,20 +51,6 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-fn json_to_int64(jv : @jsonlib.Json?) -> Int64? {
-  match jv {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        Some(n.to_int64())
-      } else {
-        None
-      }
-    Some(@jsonlib.Json::String(s)) => @json_ext.parse_int64_str(s)
-    _ => None
-  }
-}
-
-///|
 fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
   match m.get(key) {
     Some(@jsonlib.Json::String(s)) => Some(s)
@@ -140,6 +126,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
   notes.push(
     "文本换行→空格是渲染层 DanmakuSanitizer 行为（只在播放时调用），不改数据 → v3 保留原文不 trim",
   )
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -171,65 +158,17 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         raise @adapter_api.AdapterError::MalformedInput("animeko \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
         records.push(restored)
-        let danmaku_id = if restored.id == "" {
-          idp.new_record_id()
-        } else {
-          restored.id
-        }
-        let author = match restored.data {
-          Some(d) =>
-            match d.author {
-              Some(a) =>
-                match a.id {
-                  Some(i) => i.id
-                  None => "anonymous"
-                }
-              None => "anonymous"
-            }
-          None => "anonymous"
-        }
-        let origin_id = @identity.origin_id_v1(
-          @sem.ANIMEKO_PLATFORM,
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.ANIMEKO_PLATFORM,
+          format="animeko.json",
+          adapter_id=ANIMEKO_JSON_ID,
+          adapter_version=ANIMEKO_ADAPTER_VERSION,
+          restored~,
           media_id=self.media_id,
-          danmaku_id=danmaku_id,
-          author_id=author,
+          ordinal=index,
         )
-        origins.push({
-          id: origin_id,
-          platform: @sem.ANIMEKO_PLATFORM,
-          format: "animeko.json",
-          source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: self.media_id }),
-          source_danmaku: Some({ domain: @sem.ANIMEKO_PLATFORM, id: danmaku_id }),
-          source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
-          adapter_id: ANIMEKO_JSON_ID,
-          adapter_version: ANIMEKO_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions: [
-            ext(
-              @sem.ANIMEKO_EXT_RESTORED,
-              @json_ext.jobj([
-                ("carrier", @jsonlib.Json::string(@sem.ANIMEKO_DAN_ANY_FIELD)),
-              ]).stringify(),
-            ),
-          ],
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -291,7 +230,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       }
     }
     // ---- 时间 ----
-    let position_ms : UInt32? = match json_to_int64(info.get("playTime")) {
+    let position_ms : UInt32? = match @json_ext.json_to_int64(info.get("playTime")) {
       Some(v) =>
         match @sem.playtime_to_position_ms(v) {
           Some(ms) => Some(ms)
@@ -312,7 +251,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       }
     }
     // ---- 颜色 ----
-    let color_argb : UInt32? = match json_to_int64(info.get("color")) {
+    let color_argb : UInt32? = match @json_ext.json_to_int64(info.get("color")) {
       Some(v) =>
         if @sem.is_legal_color(v) {
           Some(@sem.color_to_argb(v))
@@ -332,13 +271,12 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       }
     }
     // ---- 身份 ----
-    let danmaku_id = match jstr_opt(map, "id") {
-      Some(s) =>
-        if s != "" {
-          s
-        } else {
-          idp.new_record_id()
-        }
+    let official_id = match jstr_opt(map, "id") {
+      Some(s) if s != "" => Some(s)
+      _ => None
+    }
+    let record_id = match official_id {
+      Some(s) => s
       None => idp.new_record_id()
     }
     let author = match jstr_opt(map, "senderId") {
@@ -370,15 +308,20 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
-      id: danmaku_id,
+      id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = match official_id {
+      Some(s) => s
+      None => origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.ANIMEKO_PLATFORM,
       media_id=self.media_id,
-      danmaku_id=danmaku_id,
+      danmaku_id=origin_danmaku_id,
       author_id=author,
     )
     let semantic_fidelity = if losses
@@ -401,7 +344,10 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       platform: @sem.ANIMEKO_PLATFORM,
       format: "animeko.json",
       source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: self.media_id }),
-      source_danmaku: Some({ domain: @sem.ANIMEKO_PLATFORM, id: danmaku_id }),
+      source_danmaku: match official_id {
+        Some(s) => Some({ domain: @sem.ANIMEKO_PLATFORM, id: s })
+        None => None
+      },
       source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
       adapter_id: ANIMEKO_JSON_ID,
       adapter_version: ANIMEKO_ADAPTER_VERSION,
@@ -423,7 +369,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       },
     })
     links.push({
-      record_id: danmaku_id,
+      record_id: record_id,
       origins: [
         {
           origin_id,

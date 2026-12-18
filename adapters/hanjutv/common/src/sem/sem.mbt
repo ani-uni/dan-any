@@ -321,10 +321,6 @@ pub const HANJUTV_EXT_ORIGIN_MODE : String = "hanjutv.origin_mode"
 /// envelope 级文档元数据：rescode / ts / lastId / nextAxis / more
 pub const HANJUTV_EXT_DOC : String = "hanjutv.doc"
 
-///|
-/// 反向转换器内嵌还原标记
-pub const HANJUTV_EXT_RESTORED : String = "hanjutv.restored_carrier"
-
 // ---------------------------------------------------------------------------
 // 反向转换器载体（与 tencent/mgtv/youku/aiyifan 同构）
 // ---------------------------------------------------------------------------

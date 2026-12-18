@@ -9,40 +9,6 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum LeshiExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
-/// 判定一条记录的导出路由。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.LESHI_EXT_RESTORED)
-      let native = o.platform == @sem.LESHI_PLATFORM &&
-        o.format == "leshi.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
-}
-
-///|
 /// 标准语义 position_ms → 浮点秒串（保留 3 位毫秒）
 fn start_text(rec : @v3.DanmakuRecord) -> String {
   match rec.data {
@@ -145,6 +111,23 @@ fn addtime_text(rec : @v3.DanmakuRecord) -> String {
 }
 
 ///|
+/// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
+fn official_id(origin : @v3.OriginRecord?) -> String {
+  match origin {
+    Some(o) =>
+      match @dan_any.classify_origin(o, @sem.LESHI_PLATFORM, "leshi.json") {
+        @dan_any.OriginKind::Native =>
+          match o.source_danmaku {
+            Some(sd) if sd.id != "" => sd.id
+            _ => ""
+          }
+        _ => ""
+      }
+    None => ""
+  }
+}
+
+///|
 /// JSON 值 → 文本（字符串原样；数字优先用原始 repr，避免 Double 丢精度）
 fn value_text_of(v : @jsonlib.Json?) -> String {
   match v {
@@ -158,7 +141,11 @@ fn value_text_of(v : @jsonlib.Json?) -> String {
 ///|
 /// 原生 raw 回放前逐字段核对（防编辑后旧 raw 覆盖新语义）。
 /// 只核对我们映射到标准语义的 8 个键；其余 8 键始终从 raw 保留。
-fn raw_replay_ok(raw : Map[String, @jsonlib.Json], rec : @v3.DanmakuRecord) -> Bool {
+fn raw_replay_ok(
+  raw : Map[String, @jsonlib.Json],
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> Bool {
   if value_text_of(raw.get("txt")) != @text.record_text(rec) {
     return false
   }
@@ -202,7 +189,7 @@ fn raw_replay_ok(raw : Map[String, @jsonlib.Json], rec : @v3.DanmakuRecord) -> B
   if value_text_of(raw.get("addtime")) != addtime_text(rec) {
     return false
   }
-  if value_text_of(raw.get("_id")) != rec.id {
+  if value_text_of(raw.get("_id")) != official_id(origin) {
     return false
   }
   if value_text_of(raw.get("uid")) != uid_text(rec) {
@@ -265,49 +252,56 @@ fn overlay_pair(
 fn item_of(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : LeshiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> @jsonlib.Json {
-  let route = route_of(origin)
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.LESHI_PLATFORM,
+    "leshi.json",
+  )
   let raw = match origin {
     Some(o) => raw_item_of(o.extensions)
     None => Map([])
   }
-  if route.lossy || policy == LeshiExportPolicy::Lossy {
-    let pairs = if raw.length() > 0 {
-      raw_pairs(raw)
-    } else {
-      default_pairs(rec)
-    }
-    if policy != LeshiExportPolicy::Pure {
+  let action = @dan_any.resolve_carrier_action(origin, kind, policy)
+  match action {
+    @dan_any.CarrierAction::Lossy => {
+      let pairs = if raw.length() > 0 {
+        raw_pairs(raw)
+      } else {
+        default_pairs(rec, origin)
+      }
       overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.LESHI_LOSSY_FLAG))
+      obj_of(pairs)
     }
-    return obj_of(pairs)
-  }
-  if route.is_native && raw.length() > 0 {
-    let pairs = raw_pairs(raw)
-    if !raw_replay_ok(raw, rec) {
-      // 逐字段按标准语义覆盖；其余 8 键保留原值（含颜色大小写原串在一致时保留）
-      overlay_pair(pairs, "uid", @jsonlib.Json::string(uid_text(rec)))
-      overlay_pair(pairs, "start", json_number_text(start_text(rec)))
-      overlay_pair(pairs, "txt", @jsonlib.Json::string(@text.record_text(rec)))
-      overlay_pair(pairs, "color", @jsonlib.Json::string(color_text(rec)))
-      overlay_pair(pairs, "font", @jsonlib.Json::string(font_text(rec)))
-      overlay_pair(pairs, "position", json_number_text(position_text(rec)))
-      overlay_pair(pairs, "addtime", json_number_text(addtime_text(rec)))
-      overlay_pair(pairs, "_id", @jsonlib.Json::string(rec.id))
+    @dan_any.CarrierAction::Embed => {
+      let pairs = default_pairs(rec, origin)
+      overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(try {
+        @sem.encode_dan_any(rec)
+      } catch {
+        _ => "lossy"
+      }))
+      obj_of(pairs)
     }
-    return obj_of(pairs)
+    @dan_any.CarrierAction::Omit =>
+      if kind is @dan_any.OriginKind::Native && raw.length() > 0 {
+        let pairs = raw_pairs(raw)
+        if !raw_replay_ok(raw, rec, origin) {
+          // 逐字段按标准语义覆盖；其余 8 键保留原值（含颜色大小写原串在一致时保留）
+          overlay_pair(pairs, "uid", @jsonlib.Json::string(uid_text(rec)))
+          overlay_pair(pairs, "start", json_number_text(start_text(rec)))
+          overlay_pair(pairs, "txt", @jsonlib.Json::string(@text.record_text(rec)))
+          overlay_pair(pairs, "color", @jsonlib.Json::string(color_text(rec)))
+          overlay_pair(pairs, "font", @jsonlib.Json::string(font_text(rec)))
+          overlay_pair(pairs, "position", json_number_text(position_text(rec)))
+          overlay_pair(pairs, "addtime", json_number_text(addtime_text(rec)))
+          overlay_pair(pairs, "_id", @jsonlib.Json::string(official_id(origin)))
+        }
+        obj_of(pairs)
+      } else {
+        obj_of(default_pairs(rec, origin))
+      }
   }
-  // 跨格式 / 无来源：按官方 16 键重建 + dan_any 内嵌
-  let pairs = default_pairs(rec)
-  if policy != LeshiExportPolicy::Pure {
-    overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(try {
-      @sem.encode_dan_any(rec)
-    } catch {
-      _ => "lossy"
-    }))
-  }
-  obj_of(pairs)
 }
 
 ///|
@@ -326,7 +320,10 @@ fn json_number_text(s : String) -> @jsonlib.Json {
 
 ///|
 /// 跨格式/无来源时的默认 16 键 item
-fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
+fn default_pairs(
+  rec : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+) -> Array[(String, @jsonlib.Json)] {
   [
     ("uid", @jsonlib.Json::string(uid_text(rec))),
     ("start", json_number_text(start_text(rec))),
@@ -343,14 +340,55 @@ fn default_pairs(rec : @v3.DanmakuRecord) -> Array[(String, @jsonlib.Json)] {
     ("appid", json_int(0)),
     ("sappid", json_int(0)),
     ("platid", json_int(0)),
-    ("_id", @jsonlib.Json::string(rec.id)),
+    ("_id", @jsonlib.Json::string(official_id(origin))),
   ]
 }
 
 ///|
-/// 从 batch 里取 doc（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
   for o in batch.origins {
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
+  }
+  out
+}
+
+///|
+/// 从选中主来源取 doc 扩展（无主来源时回退未挂载来源）
+fn doc_from_batch(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Map[String, @jsonlib.Json] {
+  let candidates = primary_origins_in_order(batch, selected)
+  for o in unattached_origins_in_batch(batch) {
+    candidates.push(o)
+  }
+  for o in candidates {
     let d = read_doc(o.extensions)
     if d.length() > 0 {
       return d
@@ -441,11 +479,20 @@ fn build_root(
 ///|
 /// leshi json 弹幕导出转换器。
 #derive(Eq)
-pub struct LeshiJsonTransformer {}
+pub struct LeshiJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn LeshiJsonTransformer::new() -> Self {
-  LeshiJsonTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn LeshiJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -471,20 +518,22 @@ pub struct LeshiJsonExportSession {
 pub fn LeshiJsonExportSession::new_with_state(
   t : LeshiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : LeshiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> LeshiJsonExportSession raise {
 
   let _ = t
-  let doc = doc_from_batch(batch)
-  let link_map : Map[String, String] = Map([])
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.LESHI_PLATFORM,
+    "leshi.json",
+  )
+  let primary_origins = primary_origins_in_order(batch, origin_by_record)
+  let doc = doc_from_batch(batch, origin_by_record)
   let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
+      first =>
         match first[0].locator {
           Some(r) =>
             match r.locator {
@@ -496,15 +545,23 @@ pub fn LeshiJsonExportSession::new_with_state(
             }
           None => ()
         }
+    }
+  }
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  let seen_primary : Map[String, Bool] = Map([])
+  for o in primary_origins {
+    if !seen_primary.contains(o.id) {
+      seen_primary[o.id] = true
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  let skipped : Array[(Int, @jsonlib.Json)] = []
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-    for s in read_skipped(o.extensions) {
-      skipped.push(s)
+  if skipped.length() == 0 {
+    for o in unattached_origins_in_batch(batch) {
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
+      }
     }
   }
   let by_index : Map[Int, @jsonlib.Json] = Map([])
@@ -541,7 +598,7 @@ pub fn LeshiJsonExportSession::new_with_state(
     items.push(item)
   }
   let data = build_data(doc, items)
-  utf8(build_root(doc, data, policy == LeshiExportPolicy::Pure).stringify())
+  utf8(build_root(doc, data, policy is @adapter_api.ExportEmbedPolicy::Pure).stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
     let limit = if budget <= 0 {
@@ -556,14 +613,7 @@ pub fn LeshiJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
     let item = item_of(rec, origin, policy)
     match ordinal_map.get(rec.id) {
       Some(i) => {
@@ -597,14 +647,14 @@ pub fn LeshiJsonExportSession::step(
 
 ///|
 pub fn LeshiJsonExportSession::new(t : LeshiJsonTransformer, batch : @v3.DanmakuBundle) -> LeshiJsonExportSession raise {
-  LeshiJsonExportSession::new_with_state(t, batch, LeshiExportPolicy::Default)
+  LeshiJsonExportSession::new_with_state(t, batch, t.embed)
 }
 
 pub impl @adapter_api.DanmakuTransformer for LeshiJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  LeshiJsonTransformer::export_with_policy(self, batch, LeshiExportPolicy::Default)
+  LeshiJsonTransformer::export_with_policy(self, batch, self.embed)
 }
 
 ///|
@@ -612,7 +662,7 @@ pub impl @adapter_api.DanmakuTransformer for LeshiJsonTransformer with fn export
 pub fn LeshiJsonTransformer::export_with_policy(
   self : LeshiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : LeshiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
 }
@@ -621,7 +671,7 @@ pub fn LeshiJsonTransformer::export_with_policy(
 fn export_with_policy(
   t : LeshiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : LeshiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   let session = LeshiJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
@@ -640,9 +690,8 @@ pub fn LeshiJsonExportSession::new_with_config(
     config,
   )
   let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => LeshiExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => LeshiExportPolicy::Pure
-    _ => LeshiExportPolicy::Default
+    Some(p) => p
+    None => t.embed
   }
   LeshiJsonExportSession::new_with_state(t, batch, policy)
 }

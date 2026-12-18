@@ -41,7 +41,7 @@ Transformer：`dan_any.transformer.leshi-json`（同为 `leshi.json`）。
 | `LESHI_EXT_RAW` | `leshi.raw` | 整条原始 item（官方 16 键 + 未知键，按固定键序），导出优先回放 |
 | `LESHI_EXT_SIGNALS` | `leshi.signals` | `from`/`vip`/`version`/`region`/`appid`/`sappid`/`platid`/`type` 命名镜像 |
 | `LESHI_EXT_DOC` | `leshi.doc` | 信封级根/data 原始 JSON（含根 `code`、`data.user`）及键序元数据（只挂第一条 origin，用于原序重建） |
-| `LESHI_EXT_RESTORED` | `leshi.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌载体 |
+| `dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌载体 |
 | （`leshi.skipped`，源码字面量） | `leshi.skipped` | 被跳过条目的原始序位与 JSON 值，导出按原序合并回放 |
 | `LESHI_DAN_ANY_FIELD` | `dan_any` | 每条 item 的反向载体字段名（`@dan_any.DAN_ANY_KEY`） |
 
@@ -49,7 +49,7 @@ Transformer：`dan_any.transformer.leshi-json`（同为 `leshi.json`）。
 
 Transformer 输出官方结构 `{code:200,data:{list:[...],user:[]}}` 的纯 JSON（不伪造 JSONP callback），按 `leshi.doc` 原键序重建。三条路由：
 
-- 原生还原：来源 `platform=leshi`、`format=leshi.json` 且无 `leshi.restored_carrier` → `leshi.raw` 逐字段优先回放（颜色按 ARGB 数值比对，大小写不误判为编辑）；升级产物且有损标记强制 `"lossy"`。
+- 原生还原：来源 `platform=leshi`、`format=leshi.json` 且无 `dan_any.restored_carrier` → `leshi.raw` 逐字段优先回放（颜色按 ARGB 数值比对，大小写不误判为编辑）；升级产物且有损标记强制 `"lossy"`。
 - 跨格式嵌入：无来源/内嵌还原/其它格式来源 → `Embed` 写 `dan_any=hex(DanmakuRecord)`。
 - 有损：强制 `Lossy` 模式或升级产物有损 → `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。
 

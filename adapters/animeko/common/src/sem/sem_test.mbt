@@ -91,7 +91,7 @@ test "扩展载荷键与载体常量" {
   assert_eq(@sem.ANIMEKO_EXT_RAW, "animeko.raw")
   assert_eq(@sem.ANIMEKO_EXT_SOURCE, "animeko.source")
   assert_eq(@sem.ANIMEKO_EXT_WAL, "animeko.wal")
-  assert_eq(@sem.ANIMEKO_EXT_RESTORED, "animeko.restored_carrier")
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
   assert_eq(@sem.ANIMEKO_DAN_ANY_FIELD, "dan_any")
   assert_eq(@sem.ANIMEKO_LOSSY_FLAG, "lossy")
 }
@@ -135,10 +135,4 @@ test "内嵌载体：编解码往返 + lossy 哨兵 + 空串" {
     @sem.DanAnyDecodeResult::Empty => ()
     _ => fail("空串应为 Empty")
   }
-}
-
-///|
-test "EmbedMode 枚举" {
-  assert_true(@sem.AnimekoEmbedMode::Embed == @sem.AnimekoEmbedMode::Embed)
-  assert_false(@sem.AnimekoEmbedMode::Embed == @sem.AnimekoEmbedMode::Lossy)
 }

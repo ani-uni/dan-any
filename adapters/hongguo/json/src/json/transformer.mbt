@@ -11,40 +11,6 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum HongguoExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
-/// 判定一条记录的导出路由。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.HONGGUO_EXT_RESTORED)
-      let native = o.platform == @sem.HONGGUO_PLATFORM &&
-        o.format == "hongguo.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
-}
-
-///|
 fn position_ms(rec : @v3.DanmakuRecord) -> UInt32? {
   match rec.data {
     Some(d) =>
@@ -77,14 +43,19 @@ fn ts_of_rec(rec : @v3.DanmakuRecord) -> @protobuf.Timestamp? {
 }
 
 ///|
-fn source_id(origin : @v3.OriginRecord?, rec : @v3.DanmakuRecord) -> String {
+/// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
+fn source_id(origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match o.source_danmaku {
-        Some(sd) => if sd.id == "" { rec.id } else { sd.id }
-        None => rec.id
+      match @dan_any.classify_origin(o, @sem.HONGGUO_PLATFORM, "hongguo.json") {
+        @dan_any.OriginKind::Native =>
+          match o.source_danmaku {
+            Some(sd) if sd.id != "" => sd.id
+            _ => ""
+          }
+        _ => ""
       }
-    None => rec.id
+    None => ""
   }
 }
 
@@ -135,14 +106,15 @@ fn raw_replay_ok(
       None => ()
     }
   }
-  match source_id(origin, rec) {
-    sid =>
-      if sid == rec.id {
-        true
-      } else {
-        false
-      }
+  let raw_sid = if env_kind == "web" {
+    value_text_of(raw.get("id"))
+  } else {
+    value_text_of(raw.get("comment_id"))
   }
+  if raw_sid != source_id(origin) {
+    return false
+  }
+  true
 }
 
 ///|
@@ -186,7 +158,7 @@ fn native_item(
       Some(ms) => out["offset_time_ms"] = @jsonlib.Json::string(@sem.fmt_ms(ms))
       None => ()
     }
-    out["id"] = @jsonlib.Json::string(source_id(origin, rec))
+    out["id"] = @jsonlib.Json::string(source_id(origin))
   } else {
     let common = nested_of(out, ["common", "content"])
     if common.length() > 0 {
@@ -209,7 +181,7 @@ fn native_item(
         None => ()
       }
     }
-    out["comment_id"] = @jsonlib.Json::string(source_id(origin, rec))
+    out["comment_id"] = @jsonlib.Json::string(source_id(origin))
     match ts_of_rec(rec) {
       Some(ts) => out["create_timestamp"] = @jsonlib.Json::number(@sem.timestamp_to_unix_seconds(ts).to_double())
       None => ()
@@ -225,7 +197,7 @@ fn rebuilt_item(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
 ) -> @jsonlib.Json {
-  let sid = source_id(origin, rec)
+  let sid = source_id(origin)
   if env_kind == "web" {
     let ms_num = match position_ms(rec) {
       Some(v) => v
@@ -276,28 +248,30 @@ fn item_of(
   env_kind : String,
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : HongguoExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> @jsonlib.Json raise {
-  let info = route_of(origin)
-  let force_lossy = policy is HongguoExportPolicy::Lossy
-  let lossy = force_lossy || info.lossy
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.HONGGUO_PLATFORM,
+    "hongguo.json",
+  )
   let exts = match origin {
     Some(o) => o.extensions
     None => []
   }
-  let base = if info.is_native && raw_item_of(exts).length() > 0 {
+  let base = if kind is @dan_any.OriginKind::Native && raw_item_of(exts).length() > 0 {
     native_item(env_kind, rec, origin, exts)
   } else {
     rebuilt_item(env_kind, rec, origin)
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      if policy == HongguoExportPolicy::Pure {
-        ()
-      } else if lossy {
-        m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.HONGGUO_LOSSY_FLAG)
-      } else if !info.is_native {
-        m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
+      match @dan_any.resolve_carrier_action(origin, kind, policy) {
+        @dan_any.CarrierAction::Omit => ()
+        @dan_any.CarrierAction::Lossy =>
+          m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.HONGGUO_LOSSY_FLAG)
+        @dan_any.CarrierAction::Embed =>
+          m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
       }
       obj_of_map(m)
     }
@@ -306,13 +280,53 @@ fn item_of(
 }
 
 ///|
-/// 从 batch 中找 doc 扩展（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
   for o in batch.origins {
-    for e in o.extensions {
-      if e.payload_type == @sem.HONGGUO_EXT_DOC {
-        return read_doc(o.extensions)
-      }
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
+  }
+  out
+}
+
+///|
+/// 从选中主来源取 doc 扩展（无主来源时回退未挂载来源）
+fn doc_from_batch(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Map[String, @jsonlib.Json] {
+  let candidates = primary_origins_in_order(batch, selected)
+  for o in unattached_origins_in_batch(batch) {
+    candidates.push(o)
+  }
+  for o in candidates {
+    let d = read_doc(o.extensions)
+    if d.length() > 0 {
+      return d
     }
   }
   Map([])
@@ -460,11 +474,20 @@ fn build_root(
 ///|
 /// 红果短剧弹幕 JSON 导出转换器。
 #derive(Eq)
-pub struct HongguoJsonTransformer {}
+pub struct HongguoJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn HongguoJsonTransformer::new() -> Self {
-  HongguoJsonTransformer::{}
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn HongguoJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -490,25 +513,27 @@ pub struct HongguoJsonExportSession {
 pub fn HongguoJsonExportSession::new_with_state(
   t : HongguoJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HongguoExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> HongguoJsonExportSession raise {
 
   ignore(t)
-  let doc = doc_from_batch(batch)
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.HONGGUO_PLATFORM,
+    "hongguo.json",
+  )
+  let primary_origins = primary_origins_in_order(batch, origin_by_record)
+  let doc = doc_from_batch(batch, origin_by_record)
   let env_kind = match doc_envelope(doc) {
     "app" => "app"
     _ => "web"
   }
   let item_key = if env_kind == "app" { "data_list" } else { "items" }
-  let link_map : Map[String, String] = Map([])
   let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
     match l.origins {
       [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
+      first =>
         match first[0].locator {
           Some(r) =>
             match r.locator {
@@ -520,15 +545,23 @@ pub fn HongguoJsonExportSession::new_with_state(
             }
           None => ()
         }
+    }
+  }
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  let seen_primary : Map[String, Bool] = Map([])
+  for o in primary_origins {
+    if !seen_primary.contains(o.id) {
+      seen_primary[o.id] = true
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  let skipped : Array[(Int, @jsonlib.Json)] = []
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-    for s in read_skipped(o.extensions) {
-      skipped.push(s)
+  if skipped.length() == 0 {
+    for o in unattached_origins_in_batch(batch) {
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
+      }
     }
   }
   let by_index : Map[Int, @jsonlib.Json] = Map([])
@@ -607,7 +640,7 @@ pub fn HongguoJsonExportSession::new_with_state(
     item_json
   }
   let data = build_data(doc_object(doc, "data_extra"), doc_data_order(doc), item_key, final_items, doc)
-  let root = build_root(doc, env_kind, data, policy == HongguoExportPolicy::Pure)
+  let root = build_root(doc, env_kind, data, policy is @adapter_api.ExportEmbedPolicy::Pure)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -623,14 +656,7 @@ pub fn HongguoJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
     let item = item_of(env_kind, rec, origin, policy)
     match ordinal_map.get(rec.id) {
       Some(i) => {
@@ -664,14 +690,14 @@ pub fn HongguoJsonExportSession::step(
 
 ///|
 pub fn HongguoJsonExportSession::new(t : HongguoJsonTransformer, batch : @v3.DanmakuBundle) -> HongguoJsonExportSession raise {
-  HongguoJsonExportSession::new_with_state(t, batch, HongguoExportPolicy::Default)
+  HongguoJsonExportSession::new_with_state(t, batch, t.embed)
 }
 
 pub impl @adapter_api.DanmakuTransformer for HongguoJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  HongguoJsonTransformer::export_with_policy(self, batch, HongguoExportPolicy::Default)
+  HongguoJsonTransformer::export_with_policy(self, batch, self.embed)
 }
 
 ///|
@@ -679,7 +705,7 @@ pub impl @adapter_api.DanmakuTransformer for HongguoJsonTransformer with fn expo
 pub fn HongguoJsonTransformer::export_with_policy(
   self : HongguoJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HongguoExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   export_with_policy(self, batch, policy)
 }
@@ -688,7 +714,7 @@ pub fn HongguoJsonTransformer::export_with_policy(
 fn export_with_policy(
   t : HongguoJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : HongguoExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
   let session = HongguoJsonExportSession::new_with_state(t, batch, policy)
   match session.step(0) {
@@ -710,9 +736,8 @@ pub fn HongguoJsonExportSession::new_with_config(
     config,
   )
   let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => HongguoExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => HongguoExportPolicy::Pure
-    _ => HongguoExportPolicy::Default
+    Some(p) => p
+    None => t.embed
   }
   HongguoJsonExportSession::new_with_state(t, batch, policy)
 }

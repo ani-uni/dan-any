@@ -526,7 +526,7 @@ test "载体：Lossy 模式写 lossy 标记" {
     header: None,
     dedupe_report: None
   }
-  let t = AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
+  let t = AiyifanJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   let s = @utf8.decode(
     @adapter_api.DanmakuTransformer::export_bytes(t, cross).clamped_view(),
   )

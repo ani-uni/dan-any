@@ -18,7 +18,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.DanmakuBundle, policy : LeshiExportPolicy) -> String raise {
+fn texport_policy(batch : @v3.DanmakuBundle, policy : @adapter_api.ExportEmbedPolicy) -> String raise {
   let a = LeshiJsonTransformer::new()
   @utf8.decode(a.export_with_policy(batch, policy))
 }
@@ -61,9 +61,22 @@ test "空窗口：导出合法信封" {
   assert_true(has(out, "\"list\":[]"))
 }
 
-test "Lossy 策略：写 lossy 标记，重导入拒绝" {
+test "Lossy 策略：非原生来源写 lossy 标记，重导入拒绝" {
   let batch = import2(real_segment)
-  let out = texport_policy(batch, LeshiExportPolicy::Lossy)
+  let rec = batch.records[0]
+  let naked : @v3.DanmakuBundle = {
+    records: [rec],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None
+  }
+  let out = texport_policy(naked, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(has(out, "\"dan_any\":\"lossy\""))
   let result : Result[Unit, Error] = try {
     let _ = import2(out)

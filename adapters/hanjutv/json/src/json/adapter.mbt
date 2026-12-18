@@ -169,6 +169,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
     @sem.HANJUTV_EXT_DOC,
     obj_of(doc_to_pairs(doc_of(env))).stringify(),
   )
+  let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   // doc 是**文件级**元数据：只挂在第一条成功落库的记录上。
   // 不能按 index==0 判断 —— 首元素可能因非对象/空文本被跳过（continue 前已 index+=1），
@@ -203,62 +204,24 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
       @sem.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("hanjutv \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
-        // 无损还原：内嵌记录为权威（id/语义/digest 全取内嵌值）
         records.push(restored)
-        let media = self.media_id
-        let danmaku_id = src_danmaku_id(map)
-        // 空 did 不能塞进 origin_id_v1：否则同文件里多条无 did 记录会坍缩成同一个
-        // origin id（导出时 origin_by_id 相互覆盖 → 二次导字节分叉）。改用还原记录的 id。
-        let origin_id = @identity.origin_id_v1(
-          @sem.HANJUTV_PLATFORM,
-          media_id=media,
-          danmaku_id=if danmaku_id == "" { restored.id } else { danmaku_id },
-          author_id="",
-        )
-        let restored_tip = hanjutv_ext(
-          @sem.HANJUTV_EXT_RESTORED,
-          @json_ext.jobj([
-            ("carrier", @jsonlib.Json::string(@sem.HANJUTV_DAN_ANY_FIELD)),
-          ]).stringify(),
-        )
         let extensions = build_extensions(
           map,
-          if doc_written { [restored_tip] } else { [doc_ext, restored_tip] },
+          if doc_written { [] } else { [doc_ext] },
         )
-        if danmaku_id != "" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.HANJUTV_PLATFORM, danmaku_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.HANJUTV_PLATFORM,
-          format: "hanjutv.json",
-          source_media: Some({ platform: @sem.HANJUTV_PLATFORM, media_id: media }),
-          source_danmaku: Some({ domain: @sem.HANJUTV_PLATFORM, id: danmaku_id }),
-          source_author: None,
-          adapter_id: HANJUTV_JSON_ID,
-          adapter_version: HANJUTV_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          // restored_tip 每条都要（它是 per-record 载体标记）；doc 只挂首条
-          extensions,
-        })
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.HANJUTV_PLATFORM,
+          format="hanjutv.json",
+          adapter_id=HANJUTV_JSON_ID,
+          adapter_version=HANJUTV_ADAPTER_VERSION,
+          restored~,
+          media_id=self.media_id,
+          ordinal=index,
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
         doc_written = true
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        links.push(link)
         index += 1
         continue
       }
@@ -408,16 +371,21 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
       })
       idp.new_record_id()
     }
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = if did != "" {
+      did
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.HANJUTV_PLATFORM,
       media_id=self.media_id,
-      // 缺 did 时用 Provider 生成的记录 id 兜底，避免 origin id 坍缩
-      danmaku_id=if did == "" { record_id } else { did },
+      danmaku_id=origin_danmaku_id,
       author_id="",
     )
     let semantic_fidelity = if losses
@@ -436,7 +404,11 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
       platform: @sem.HANJUTV_PLATFORM,
       format: "hanjutv.json",
       source_media: Some({ platform: @sem.HANJUTV_PLATFORM, media_id: self.media_id }),
-      source_danmaku: Some({ domain: @sem.HANJUTV_PLATFORM, id: did }),
+      source_danmaku: if did != "" {
+        Some({ domain: @sem.HANJUTV_PLATFORM, id: did })
+      } else {
+        None
+      },
       source_author: None,
       adapter_id: HANJUTV_JSON_ID,
       adapter_version: HANJUTV_ADAPTER_VERSION,

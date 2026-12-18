@@ -398,10 +398,6 @@ pub const HONGGUO_EXT_DOC : String = "hongguo.doc"
 pub const HONGGUO_EXT_SKIPPED : String = "hongguo.skipped"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const HONGGUO_EXT_RESTORED : String = "hongguo.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item）
 pub const HONGGUO_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 
