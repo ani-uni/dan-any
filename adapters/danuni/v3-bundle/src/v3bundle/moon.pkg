@@ -1,10 +1,10 @@
 import {
-  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,
-  "ani-uni/dan-any/core/dan-any-core/src/json_ext" @json_ext,
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3",
-  "ani-uni/dan-any/core/dan-any-core/src/adapter_api",
-  "ani-uni/dan-any/core/dan-any-core/src/identity",
-  "ani-uni/dan-any/core/dan-any-core/src/validation",
+  "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/json_ext" @json_ext,
+  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3",
+  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api",
+  "ani-uni/dan-any/v3/core/dan-any-core/src/identity",
+  "ani-uni/dan-any/v3/core/dan-any-core/src/validation",
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer",
 }

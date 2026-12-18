@@ -52,7 +52,7 @@
 |---|---|---|
 | **WebAssembly**（`@ani-uni/dan-any`） | 浏览器 / Node 开箱即用、需要更快计算速度 | `full` 组合包，内置全部适配器与插件，零注册样板；自动选择 `wasm-gc` 或回退线性内存 `wasm` |
 | **JavaScript**（`@dan-uni/dan-any`） | 按需加载单适配器、需要注册自定义组件或 `byteStore` | 体积可按子路径裁剪；通过 `client.use(...)` 注册所需组件 |
-| **CLI**（`ani-uni/dan-any`） | 本地批处理、脚本管道、最高吞吐 | 静态链接全部内置适配器与插件，默认 stdout 输出原始字节以便管道串联 |
+| **CLI**（`ani-uni/dan-any/v3`） | 本地批处理、脚本管道、最高吞吐 | 静态链接全部内置适配器与插件，默认 stdout 输出原始字节以便管道串联 |
 
 ```sh
 # 选用其一安装（pnpm / vp / npm / bun 均可）
@@ -232,7 +232,7 @@ moon run cli/src/main -- plugin --list
 moon run cli/src/main -- plugin --plugin analytics --method heatmap bundle.binpb --report heatmap.binpb
 
 # 通过 moonx 直接运行已发布版本
-moonx ani-uni/dan-any/cli/src/main@<version> detect <file>
+moonx ani-uni/dan-any/v3/cli/src/main@<version> detect <file>
 ```
 
 `import` / `export` / `convert` / `merge` / `project` 默认向 **stdout 输出原始二进制字节**（`-o` 写入文件，`--hex` 输出十六进制），支持直接用 Unix 管道串联：

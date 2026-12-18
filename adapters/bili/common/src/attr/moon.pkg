@@ -1,5 +1,5 @@
 import {
   // 显式别名不可省：与默认别名一致的写法防 moon fmt 误剥离后与其它包冲突
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
 }
 warnings = "-test_unqualified_package-unused_package"

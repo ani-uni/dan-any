@@ -36,7 +36,7 @@ test "ClientInfo：描述串" {
   let i = @dan_any.ClientInfo::for_transformer("dan_any.transformer.ddplay-json", "0.1.0", "1")
   assert_eq(
     i.describe(),
-    "dan-any (mbt) 0.1.0 / transformer dan_any.transformer.ddplay-json 0.1.0",
+    "dan-any (mbt) \{@dan_any.CLIENT_VERSION} / transformer dan_any.transformer.ddplay-json 0.1.0",
   )
 }
 

@@ -1,7 +1,7 @@
 import {
-  "ani-uni/dan-any/core/dan-any-core/src/json_ext" @json_ext,
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
-  "ani-uni/dan-any/core/dan-any-core/src/dan_any" @dan_any,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/json_ext" @json_ext,
+  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/dan_any" @dan_any,
   "moonbitlang/protobuf" @libpb,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
   "moonbitlang/core/encoding/utf8" @utf8,

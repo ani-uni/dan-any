@@ -48,23 +48,23 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
 
 | 范畴 | 规则 | 示例 |
 |---|---|---|
-| MoonBit 模块 | 全仓库单模块 `ani-uni/dan-any`，按目录区分子包 | `ani-uni/dan-any/adapters/bili/xml` |
+| MoonBit 模块 | 全仓库单模块 `ani-uni/dan-any/v3`，按目录区分子包 | `ani-uni/dan-any/v3/adapters/bili/xml` |
 | npm 包 | JS `@dan-uni/dan-any`；WASM `@ani-uni/dan-any` | `@dan-uni/dan-any`、`@ani-uni/dan-any` |
 | proto / ID | 产品命名空间 `dan_any` | `dan_any.v3`、`dan_any.adapter.bili-xml` |
 
 ### 模块与包
 
-全仓库只有一个 MoonBit 模块 `ani-uni/dan-any`；所有协议、核心、适配器、插件、
+全仓库只有一个 MoonBit 模块 `ani-uni/dan-any/v3`；所有协议、核心、适配器、插件、
 绑定与 CLI 都是该模块下的子包，按目录分层：
 
 | 目录 | 子包路径前缀 |
 |---|---|
-| `generated/dan-any-proto/` | `ani-uni/dan-any/generated/dan-any-proto/src/...` |
-| `core/` | `ani-uni/dan-any/core/<name>/src/...` |
-| `adapters/<platform>/<carrier>/` | `ani-uni/dan-any/adapters/<platform>/<carrier>/src/...` |
-| `plugins/<name>/` | `ani-uni/dan-any/plugins/<name>/src/...` |
-| `bindings/<target>/` | `ani-uni/dan-any/bindings/<target>/src/...` |
-| `cli/` | `ani-uni/dan-any/cli/src/main` |
+| `generated/dan-any-proto/` | `ani-uni/dan-any/v3/generated/dan-any-proto/src/...` |
+| `core/` | `ani-uni/dan-any/v3/core/<name>/src/...` |
+| `adapters/<platform>/<carrier>/` | `ani-uni/dan-any/v3/adapters/<platform>/<carrier>/src/...` |
+| `plugins/<name>/` | `ani-uni/dan-any/v3/plugins/<name>/src/...` |
+| `bindings/<target>/` | `ani-uni/dan-any/v3/bindings/<target>/src/...` |
+| `cli/` | `ani-uni/dan-any/v3/cli/src/main` |
 
 - 模块目录、子包路径与适配器 ID 使用小写 kebab-case。
 - Adapter 内部子包沿用现有命名（`common` / `xml` / `pb` / `json` / `v2json` / `v2pb` / `v3bundle`）。

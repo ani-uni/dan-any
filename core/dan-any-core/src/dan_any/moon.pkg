@@ -1,7 +1,7 @@
 import {
   "moonbitstack/moonbase/base16" @base16,
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
-  "ani-uni/dan-any/core/dan-any-core/src/digest" @digest,
+  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
   "moonbitlang/protobuf" @libpb,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/json" @json,

@@ -1,5 +1,5 @@
 pkgtype(kind: "foreign_library")
 
 import {
-  "ani-uni/dan-any/bindings/abi/src/dispatch" @abi,
+  "ani-uni/dan-any/v3/bindings/abi/src/dispatch" @abi,
 }

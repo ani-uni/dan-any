@@ -2,87 +2,87 @@
   "core": [
     {
       "npmPath": "core/adapter_api",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/adapter_api"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api"
     },
     {
       "npmPath": "core/converter",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/converter"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/converter"
     },
     {
       "npmPath": "core/dan_any",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/dan_any"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/dan_any"
     },
     {
       "npmPath": "core/digest",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/digest"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/digest"
     },
     {
       "npmPath": "core/identity",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/identity"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/identity"
     },
     {
       "npmPath": "core/json_ext",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/json_ext"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/json_ext"
     },
     {
       "npmPath": "core/parser",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/parser"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/parser"
     },
     {
       "npmPath": "core/processing",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/processing"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/processing"
     },
     {
       "npmPath": "core/provenance",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/provenance"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/provenance"
     },
     {
       "npmPath": "core/storage",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/storage"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/storage"
     },
     {
       "npmPath": "core/time",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/time"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/time"
     },
     {
       "npmPath": "core/validation",
-      "moonbitPkg": "ani-uni/dan-any/core/dan-any-core/src/validation"
+      "moonbitPkg": "ani-uni/dan-any/v3/core/dan-any-core/src/validation"
     }
   ],
   "plugins": [
     {
       "npmPath": "plugins/analytics",
-      "moonbitPkg": "ani-uni/dan-any/plugins/analytics/src/analytics"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/analytics/src/analytics"
     },
     {
       "npmPath": "plugins/curation",
-      "moonbitPkg": "ani-uni/dan-any/plugins/curation/src/curation"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/curation/src/curation"
     },
     {
       "npmPath": "plugins/ad-offset",
-      "moonbitPkg": "ani-uni/dan-any/plugins/ad-offset/src/ad_offset"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/ad-offset/src/ad_offset"
     },
     {
       "npmPath": "plugins/detaolu",
-      "moonbitPkg": "ani-uni/dan-any/plugins/detaolu/src/detaolu"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/detaolu/src/detaolu"
     },
     {
       "npmPath": "plugins/federation-dedupe",
-      "moonbitPkg": "ani-uni/dan-any/plugins/federation-dedupe/src/federation_dedupe"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/federation-dedupe/src/federation_dedupe"
     },
     {
       "npmPath": "plugins/weight-formula",
-      "moonbitPkg": "ani-uni/dan-any/plugins/weight-formula/src/weight_formula"
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula"
     }
   ],
   "adaptersAll": {
     "npmPath": "adapters/all",
-    "moonbitPkg": "ani-uni/dan-any/adapters/all/src/all"
+    "moonbitPkg": "ani-uni/dan-any/v3/adapters/all/src/all"
   },
   "adapters": [
     {
       "npmPath": "adapters/aiyifan/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/aiyifan/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/aiyifan/json/src/json",
       "id": "dan_any.adapter.aiyifan-json",
       "displayName": "爱壹帆 / 酷播",
       "extensions": [
@@ -95,7 +95,7 @@
     },
     {
       "npmPath": "adapters/animeko/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/animeko/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/animeko/json/src/json",
       "id": "dan_any.adapter.animeko-json",
       "displayName": "Animeko",
       "extensions": [
@@ -108,7 +108,7 @@
     },
     {
       "npmPath": "adapters/animeko/sqlite",
-      "moonbitPkg": "ani-uni/dan-any/adapters/animeko/sqlite/src/db",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/animeko/sqlite/src/db",
       "id": "dan_any.adapter.animeko-sqlite",
       "displayName": "Animeko 本地数据库",
       "extensions": [
@@ -120,7 +120,7 @@
     },
     {
       "npmPath": "adapters/artplayer/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/artplayer/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/artplayer/json/src/json",
       "id": "dan_any.adapter.artplayer-json",
       "displayName": "ArtPlayer",
       "extensions": [
@@ -133,7 +133,7 @@
     },
     {
       "npmPath": "adapters/baha/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/baha/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/baha/json/src/json",
       "id": "dan_any.adapter.baha-json",
       "displayName": "巴哈姆特動畫瘋",
       "extensions": [
@@ -146,7 +146,7 @@
     },
     {
       "npmPath": "adapters/bili/json-up",
-      "moonbitPkg": "ani-uni/dan-any/adapters/bili/json-up/src/up",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/bili/json-up/src/up",
       "id": "dan_any.adapter.bili-json-up",
       "displayName": "哔哩哔哩(创作中心源)",
       "extensions": [
@@ -159,7 +159,7 @@
     },
     {
       "npmPath": "adapters/bili/pb-bstar",
-      "moonbitPkg": "ani-uni/dan-any/adapters/bili/pb-bstar/src/pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/bili/pb-bstar/src/pb",
       "id": "dan_any.adapter.bili-pb-bstar",
       "displayName": "bilibili.tv 东南亚",
       "extensions": [
@@ -175,7 +175,7 @@
     },
     {
       "npmPath": "adapters/bili/pb-command",
-      "moonbitPkg": "ani-uni/dan-any/adapters/bili/pb-command/src/command",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/bili/pb-command/src/command",
       "id": "dan_any.adapter.bili-pb-command",
       "displayName": "哔哩哔哩(互动弹幕)",
       "extensions": [
@@ -191,7 +191,7 @@
     },
     {
       "npmPath": "adapters/bili/pb",
-      "moonbitPkg": "ani-uni/dan-any/adapters/bili/pb/src/pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/bili/pb/src/pb",
       "id": "dan_any.adapter.bili-pb",
       "displayName": "哔哩哔哩 PB",
       "extensions": [
@@ -207,7 +207,7 @@
     },
     {
       "npmPath": "adapters/bili/xml",
-      "moonbitPkg": "ani-uni/dan-any/adapters/bili/xml/src/xml",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/bili/xml/src/xml",
       "id": "dan_any.adapter.bili-xml",
       "displayName": "哔哩哔哩 XML",
       "extensions": [
@@ -221,7 +221,7 @@
     },
     {
       "npmPath": "adapters/danuni/v2-json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/danuni/v2-json/src/v2json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/danuni/v2-json/src/v2json",
       "id": "dan_any.adapter.danuni-v2-json",
       "displayName": "DanUni v2 JSON",
       "extensions": [
@@ -234,7 +234,7 @@
     },
     {
       "npmPath": "adapters/danuni/v2-pb",
-      "moonbitPkg": "ani-uni/dan-any/adapters/danuni/v2-pb/src/v2pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/danuni/v2-pb/src/v2pb",
       "id": "dan_any.adapter.danuni-v2-pb",
       "displayName": "DanUni v2 PB",
       "extensions": [
@@ -248,7 +248,7 @@
     },
     {
       "npmPath": "adapters/danuni/v3-bundle",
-      "moonbitPkg": "ani-uni/dan-any/adapters/danuni/v3-bundle/src/v3bundle",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/danuni/v3-bundle/src/v3bundle",
       "id": "dan_any.adapter.danuni-v3-bundle",
       "displayName": "DanUni v3 Bundle",
       "extensions": [
@@ -262,7 +262,7 @@
     },
     {
       "npmPath": "adapters/ddplay/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/ddplay/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/ddplay/json/src/json",
       "id": "dan_any.adapter.ddplay-json",
       "displayName": "弹弹Play",
       "extensions": [
@@ -275,7 +275,7 @@
     },
     {
       "npmPath": "adapters/dplayer/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/dplayer/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/dplayer/json/src/json",
       "id": "dan_any.adapter.dplayer-json",
       "displayName": "DPlayer",
       "extensions": [
@@ -288,7 +288,7 @@
     },
     {
       "npmPath": "adapters/hanjutv/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/hanjutv/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/hanjutv/json/src/json",
       "id": "dan_any.adapter.hanjutv-json",
       "displayName": "韩剧TV / 韩小圈",
       "extensions": [
@@ -301,7 +301,7 @@
     },
     {
       "npmPath": "adapters/hongguo/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/hongguo/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/hongguo/json/src/json",
       "id": "dan_any.adapter.hongguo-json",
       "displayName": "红果短剧",
       "extensions": [
@@ -314,7 +314,7 @@
     },
     {
       "npmPath": "adapters/iqiyi/pb",
-      "moonbitPkg": "ani-uni/dan-any/adapters/iqiyi/pb/src/pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/iqiyi/pb/src/pb",
       "id": "dan_any.adapter.iqiyi-pb",
       "displayName": "爱奇艺 PB",
       "extensions": [
@@ -329,7 +329,7 @@
     },
     {
       "npmPath": "adapters/iqiyi/xml",
-      "moonbitPkg": "ani-uni/dan-any/adapters/iqiyi/xml/src/xml",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/iqiyi/xml/src/xml",
       "id": "dan_any.adapter.iqiyi-xml",
       "displayName": "爱奇艺 XML",
       "extensions": [
@@ -343,7 +343,7 @@
     },
     {
       "npmPath": "adapters/leshi/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/leshi/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/leshi/json/src/json",
       "id": "dan_any.adapter.leshi-json",
       "displayName": "乐视视频",
       "extensions": [
@@ -356,7 +356,7 @@
     },
     {
       "npmPath": "adapters/maiduidui/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/maiduidui/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/maiduidui/json/src/json",
       "id": "dan_any.adapter.maiduidui-json",
       "displayName": "埋堆堆 / TVB 港剧",
       "extensions": [
@@ -369,7 +369,7 @@
     },
     {
       "npmPath": "adapters/mgtv/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/mgtv/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/mgtv/json/src/json",
       "id": "dan_any.adapter.mgtv-json",
       "displayName": "芒果TV",
       "extensions": [
@@ -382,7 +382,7 @@
     },
     {
       "npmPath": "adapters/migu/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/migu/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/migu/json/src/json",
       "id": "dan_any.adapter.migu-json",
       "displayName": "咪咕视频",
       "extensions": [
@@ -395,7 +395,7 @@
     },
     {
       "npmPath": "adapters/renren/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/renren/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/renren/json/src/json",
       "id": "dan_any.adapter.renren-json",
       "displayName": "人人视频",
       "extensions": [
@@ -408,7 +408,7 @@
     },
     {
       "npmPath": "adapters/sohu/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/sohu/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/sohu/json/src/json",
       "id": "dan_any.adapter.sohu-json",
       "displayName": "搜狐视频",
       "extensions": [
@@ -421,7 +421,7 @@
     },
     {
       "npmPath": "adapters/tencent/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/tencent/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/tencent/json/src/json",
       "id": "dan_any.adapter.tencent-json",
       "displayName": "腾讯视频 JSON",
       "extensions": [
@@ -434,7 +434,7 @@
     },
     {
       "npmPath": "adapters/tencent/pb",
-      "moonbitPkg": "ani-uni/dan-any/adapters/tencent/pb/src/pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/tencent/pb/src/pb",
       "id": "dan_any.adapter.tencent-pb",
       "displayName": "腾讯视频 PB",
       "extensions": [
@@ -449,7 +449,7 @@
     },
     {
       "npmPath": "adapters/tucao/xml",
-      "moonbitPkg": "ani-uni/dan-any/adapters/tucao/xml/src/xml",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/tucao/xml/src/xml",
       "id": "dan_any.adapter.tucao-xml",
       "displayName": "吐槽弹幕网",
       "extensions": [
@@ -463,7 +463,7 @@
     },
     {
       "npmPath": "adapters/vod/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/vod/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/vod/json/src/json",
       "id": "dan_any.adapter.vod-json",
       "displayName": "VOD(海洋CMS/XYPlayer)",
       "extensions": [
@@ -476,7 +476,7 @@
     },
     {
       "npmPath": "adapters/xigua/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/xigua/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/xigua/json/src/json",
       "id": "dan_any.adapter.xigua-json",
       "displayName": "西瓜视频 JSON",
       "extensions": [
@@ -489,7 +489,7 @@
     },
     {
       "npmPath": "adapters/xigua/pb",
-      "moonbitPkg": "ani-uni/dan-any/adapters/xigua/pb/src/pb",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/xigua/pb/src/pb",
       "id": "dan_any.adapter.xigua-pb",
       "displayName": "西瓜视频 PB",
       "extensions": [
@@ -504,7 +504,7 @@
     },
     {
       "npmPath": "adapters/youku/json",
-      "moonbitPkg": "ani-uni/dan-any/adapters/youku/json/src/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/youku/json/src/json",
       "id": "dan_any.adapter.youku-json",
       "displayName": "优酷",
       "extensions": [
@@ -517,7 +517,7 @@
     },
     {
       "npmPath": "adapters/generic/ass",
-      "moonbitPkg": "ani-uni/dan-any/adapters/generic/ass/src/ass",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/generic/ass/src/ass",
       "id": "dan_any.adapter.generic-ass",
       "displayName": "ASS 字幕",
       "extensions": [

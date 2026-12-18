@@ -74,7 +74,7 @@ def load_plugin_methods():
 
 
 def mbti_path(pkg_path: str):
-    return ROOT / pkg_path.replace("ani-uni/dan-any/", "") / "pkg.generated.mbti"
+    return ROOT / pkg_path.replace("ani-uni/dan-any/v3/", "") / "pkg.generated.mbti"
 
 
 def mbti_types(pkg_path: str):
@@ -151,20 +151,20 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
         imports += ['  "moonbitlang/protobuf" @lib,']
     if adapter or transformer or is_plugin:
         imports += [
-            '  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,',
+            '  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,',
             '  "moonbitlang/protobuf" @lib,',
             '  "moonbitlang/core/buffer" @buffer,',
         ]
     if adapter or transformer or is_plugin or npm_path == "core/processing":
-        imports.append('  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,')
+        imports.append('  "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,')
     if (adapter or transformer) or (is_plugin and has_plugin_session(pkg_path)):
         imports += [
-            '  "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,',
-            '  "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,',
+            '  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,',
+            '  "ani-uni/dan-any/v3/core/dan-any-core/src/identity" @identity,',
             '  "moonbitlang/core/encoding/utf8" @utf8,',
         ]
     if is_plugin:
-        imports.append('  "ani-uni/dan-any/core/dan-any-core/src/env" @env,')
+        imports.append('  "ani-uni/dan-any/v3/core/dan-any-core/src/env" @env,')
     (d / "moon.pkg").write_text(
         'pkgtype(kind: "foreign_library")\n\nimport {\n' + "\n".join(imports) + "\n}\n"
         + 'warnings = "-deprecated_syntax-unused_package-unused_package"\n',
@@ -766,16 +766,16 @@ def write_full(data, target_pkgs):
     if processing is None:
         raise ValueError("full 组合包需要 core/processing 包装")
     imports = [
-        '  "ani-uni/dan-any/bindings/abi/src/dispatch" @abidispatch,',
-        '  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,',
-        '  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/abi/v1" @abiv1,',
+        '  "ani-uni/dan-any/v3/bindings/abi/src/dispatch" @abidispatch,',
+        '  "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,',
+        '  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/abi/v1" @abiv1,',
         '  "moonbitlang/protobuf" @lib,',
         '  "moonbitlang/core/buffer" @buffer,',
         '  "moonbitlang/core/encoding/utf8" @utf8,',
     ]
     linked = adapters + [(p, False) for p in plugins] + [(processing, False)]
     imports += [
-        f'  "ani-uni/dan-any/bindings/exports/{p}/src/api" @{alias(p)},' for p, _ in linked
+        f'  "ani-uni/dan-any/v3/bindings/exports/{p}/src/api" @{alias(p)},' for p, _ in linked
     ]
     regs = []
     for npm_path, has_export in adapters:

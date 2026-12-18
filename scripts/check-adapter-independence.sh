@@ -10,26 +10,26 @@ for pkg in adapters/*/*/src/*/moon.pkg; do
   count=$((count + 1))
   dir=$(dirname "$(dirname "$pkg")")
   platform=$(echo "$dir" | cut -d/ -f2)
-  imports=$(grep -oE '"ani-uni/dan-any/[^"]+"' "$pkg" | tr -d '"')
+  imports=$(grep -oE '"ani-uni/dan-any/v3/[^"]+"' "$pkg" | tr -d '"')
   for imp in $imports; do
     case "$imp" in
-      ani-uni/dan-any/generated/dan-any-proto/src/*|ani-uni/dan-any/core/dan-any-core/src/*|ani-uni/dan-any/utils/adapter-common/src/*) ;;
-      "ani-uni/dan-any/adapters/${platform}/common/src/"*) ;;
-      ani-uni/dan-any/adapters/bili/pb/src/*|ani-uni/dan-any/adapters/bili/common/src/*)
+      ani-uni/dan-any/v3/generated/dan-any-proto/src/*|ani-uni/dan-any/v3/core/dan-any-core/src/*|ani-uni/dan-any/v3/utils/adapter-common/src/*) ;;
+      "ani-uni/dan-any/v3/adapters/${platform}/common/src/"*) ;;
+      ani-uni/dan-any/v3/adapters/bili/pb/src/*|ani-uni/dan-any/v3/adapters/bili/common/src/*)
         if echo "$pkg" | grep -q 'adapters/bili/pb-bstar/'; then
           : # 已定案：bili-pb-bstar 是 bili-pb 的 bstar 变体
         else
           echo "FAIL $pkg: 不允许的依赖 $imp"; fail=1
         fi
         ;;
-      ani-uni/dan-any/adapters/danuni/v2-pb/src/*|ani-uni/dan-any/adapters/danuni/v2-json/src/*)
+      ani-uni/dan-any/v3/adapters/danuni/v2-pb/src/*|ani-uni/dan-any/v3/adapters/danuni/v2-json/src/*)
         if echo "$pkg" | grep -q 'adapters/generic/ass/'; then
           : # 已定案：ASS 官方包读取 v2 raw 需复用 danuni v2 适配器
         else
           echo "FAIL $pkg: 不允许的依赖 $imp"; fail=1
         fi
         ;;
-      ani-uni/dan-any/adapters/*)
+      ani-uni/dan-any/v3/adapters/*)
         echo "FAIL $pkg: 依赖了其它适配器 $imp"; fail=1
         ;;
       *) ;;

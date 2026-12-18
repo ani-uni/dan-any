@@ -1,13 +1,13 @@
 import {
-  "ani-uni/dan-any/core/dan-any-core/src/json_ext" @json_ext,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/json_ext" @json_ext,
   // 显式别名不可省：moon fmt 会剥离与默认别名相同的写法，而本仓库统一要求显式别名
-  "ani-uni/dan-any/generated/dan-any-proto/src/dan_any/v3" @v3,
-  "ani-uni/dan-any/core/dan-any-core/src/adapter_api" @adapter_api,
-  "ani-uni/dan-any/core/dan-any-core/src/import_session" @import_session,
-  "ani-uni/dan-any/core/dan-any-core/src/identity" @identity,
-  "ani-uni/dan-any/core/dan-any-core/src/digest" @digest,
-  "ani-uni/dan-any/adapters/bili/common/src/sem" @sem,
-  "ani-uni/dan-any/utils/adapter-common/src/xml" @xmlcore,
+  "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/import_session" @import_session,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/identity" @identity,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
+  "ani-uni/dan-any/v3/adapters/bili/common/src/sem" @sem,
+  "ani-uni/dan-any/v3/utils/adapter-common/src/xml" @xmlcore,
   // @xml 是本包自己的包名（测试里 @xml. 指向本包），库必须用独立别名
   "Milky2018/xml" @x,
   "moonbitlang/protobuf/google/protobuf" @protobuf,
@@ -15,7 +15,7 @@ import {
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/x/crypto" @crypto,
-  "ani-uni/dan-any/core/dan-any-core/src/validation" @validation,
-  "ani-uni/dan-any/core/dan-any-core/src/progress" @progress,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,
 }
 warnings = "-test_unqualified_package-unused_package-unused_error_type"

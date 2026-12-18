@@ -2,7 +2,7 @@
 
 ## CLI
 
-- 子包 `ani-uni/dan-any/cli/src/main`，`pkgtype(kind: "executable")` + `fn main raise`。
+- 子包 `ani-uni/dan-any/v3/cli/src/main`，`pkgtype(kind: "executable")` + `fn main raise`。
 - 静态链接 `adapters/all` 全体注册表与全部内置插件；10 个子命令：
   `detect` / `import` / `export` / `convert` / `merge` / `validate` / `summary` /
   `project` / `split` / `plugin`。统一解析器负责解压识别。
@@ -14,7 +14,7 @@
   按方向路由到 `AssOptions` 或 `AdapterImportOptions` / `AdapterExportOptions`（`media_id` 含各平台常用别名）。
 - 测试文件是白盒 `cli_wbtest.mbt`（同包直接调用，不带 `@main.` 前缀）；主包若用黑盒 `_test.mbt`
   会触发 moon 的 blackbox-only 测试输入告警。
-- 构建：`./scripts/build-cli.sh` → `cli/dist/dan-any`。包坐标：module `ani-uni/dan-any`，package `cli/src/main`。
+- 构建：`./scripts/build-cli.sh` → `cli/dist/dan-any`。包坐标：module `ani-uni/dan-any/v3`，package `cli/src/main`。
 
 ## 组件与子路径
 

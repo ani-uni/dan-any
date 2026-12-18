@@ -1,13 +1,13 @@
 # Adapter 约定
 
-- 全仓库单模块 `ani-uni/dan-any`；adapter 是子包 `ani-uni/dan-any/adapters/<platform>/<carrier>/src/...`。
+- 全仓库单模块 `ani-uni/dan-any/v3`；adapter 是子包 `ani-uni/dan-any/v3/adapters/<platform>/<carrier>/src/...`。
 - `AdapterInfo` 字段 `{ id, version, platform, carrier, format_version?, source? }`，`id` 是不透明唯一标识，
   调用方从结构化字段取平台/载体/来源，不解析 id。`format_string()` 生成
   `platform[.format_version].carrier[.source]`，与模块名后缀对应。`source` 仅在平台+载体不足时加
   （bili-pb-command / bili-json-up / bili-pb-bstar；animeko-sqlite 用 carrier=sqlite，无 source）。
 - 每个 `adapters/<platform>/<carrier>` 是独立子包，只依赖
-  `ani-uni/dan-any/generated/dan-any-proto`、`ani-uni/dan-any/core/dan-any-core`、
-  `ani-uni/dan-any/utils/adapter-common`、同平台 `-common` 与第三方库。不得依赖其它格式 adapter；
+  `ani-uni/dan-any/v3/generated/dan-any-proto`、`ani-uni/dan-any/v3/core/dan-any-core`、
+  `ani-uni/dan-any/v3/utils/adapter-common`、同平台 `-common` 与第三方库。不得依赖其它格式 adapter；
   `./scripts/check-adapter-independence.sh` 校验（例外见脚本：bili-pb-bstar、danuni v2 系列）。
 - Adapter 只接收**已解压**字节，不做解压或格式嗅探；解压/识别在 `core/dan-any-core/src/parser`。
 - 原始字节内嵌 `DanmakuBundle.attachments`（`sha256 + data`）；记录级用 `RecordLocator`。
