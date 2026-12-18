@@ -38,6 +38,9 @@ jobs:
       - name: Install MoonBit toolchain
         uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
 
+      - name: Sync MoonBit registry
+        run: moon update
+
       - name: Install protoc
         uses: arduino/setup-protoc@v3
         with:
