@@ -68,7 +68,7 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 - **按次配置（并发安全）**：主入口导出 `ass`（`AssOptionsSchema` / `AssFontSizeMode`）与 `adapterOptions`（`AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode`）。`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）均按次传入编码后的 protobuf `Uint8Array`。
 - **子路径直调**：`./adapters/generic/ass` 重导出 `AssOptionsSchema` / `AssFontSizeMode` / `encodeAssOptions`，`exportBytes(bundle, config?)` 接受 `Uint8Array` 或 `AssOptionsInit` 对象；其余适配器子路径重导出 `AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` / `encodeImportOptions` / `encodeExportOptions`，`importBytes(input, seed?, config?)` 与 `exportBytes(bundle, config?)` 均接受 `Uint8Array` 或选项对象。
-- `./adapters/catalog` 导出 `adapterCatalog`（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport`，由 `scripts/packages-manifest.json` 生成）。
+- `./adapters/catalog` 导出 `adapterCatalog`（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`，字段名统一 `snake_case` 并附带平台别名，由 `scripts/packages-manifest.json` 生成）。
 - `./adapters/all` 仅为发行包包含全量适配器的可用性标记，不导出注册表数组。
 - 插件子路径导出 `callPlugin(...)`（返回 `{ bundle?, report? }`，无报告的 method 返回 `report: undefined`）、`PLUGIN_ID`、`PLUGIN_METHODS` 与 `component`。
 

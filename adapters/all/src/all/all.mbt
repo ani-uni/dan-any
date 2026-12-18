@@ -290,3 +290,168 @@ pub fn encode_export_params(
   proto.write(buf)
   buf.to_bytes()
 }
+
+///|
+fn media_id_aliases(slug : String) -> Array[String] {
+  match slug {
+    "ddplay-json" => ["episode_id", "epid"]
+    "artplayer-json" | "dplayer-json" | "tucao-xml" => ["player_id"]
+    "iqiyi-xml" | "iqiyi-pb" => ["tvid"]
+    "hanjutv-json" => ["pid"]
+    "tencent-json" | "tencent-pb" | "sohu-json" => ["vid"]
+    "baha-json" => ["sn"]
+    _ => []
+  }
+}
+
+///|
+fn ass_export_fields() -> Array[String] {
+  [
+    "play_res_x",
+    "play_res_y",
+    "font_name",
+    "base_font_size",
+    "scroll_time_ms",
+    "fix_time_ms",
+    "bottom_reserve_px",
+    "max_delay_ms",
+    "width_scale",
+    "include_raw",
+    "outline",
+    "shadow",
+    "bold",
+    "opacity",
+    "line_gap",
+    "side_margin",
+    "drop_overflow",
+    "font_size_mode",
+    "override_opacity",
+    "override_bold",
+  ]
+}
+
+///|
+fn option_capability_json(
+  schema : String,
+  fields : Array[String],
+  aliases : Array[(String, Array[String])],
+) -> @json.Json {
+  let pairs : Array[(String, @json.Json)] = [
+    ("schema", @json.Json::string(schema)),
+    ("fields", @json.Json::array(fields.map(fn(f) { @json.Json::string(f) }))),
+  ]
+  if aliases.length() > 0 {
+    let alias_pairs : Array[(String, @json.Json)] = []
+    for pair in aliases {
+      alias_pairs.push((
+        pair.0,
+        @json.Json::array(pair.1.map(fn(a) { @json.Json::string(a) })),
+      ))
+    }
+    pairs.push(("aliases", @json_ext.jobj(alias_pairs)))
+  }
+  @json_ext.jobj(pairs)
+}
+
+///|
+fn import_capability_json(slug : String) -> @json.Json {
+  if accepts_media_id_alias(slug, "media_id") {
+    let aliases = media_id_aliases(slug)
+    let alias_entries : Array[(String, Array[String])] = if aliases.length() > 0 {
+      [("media_id", aliases)]
+    } else {
+      []
+    }
+    return option_capability_json(
+      "dan_any.v3.AdapterImportOptions",
+      ["media_id"],
+      alias_entries,
+    )
+  }
+  match slug {
+    "animeko-sqlite" =>
+      option_capability_json(
+        "dan_any.v3.AdapterImportOptions",
+        ["wal", "row_offset", "row_limit"],
+        [],
+      )
+    "danuni-v2-json" | "danuni-v2-pb" =>
+      option_capability_json(
+        "dan_any.v3.AdapterImportOptions",
+        ["default_domain"],
+        [],
+      )
+    "danuni-v3-bundle" =>
+      option_capability_json(
+        "dan_any.v3.AdapterImportOptions",
+        ["validate", "instance_id"],
+        [],
+      )
+    _ => option_capability_json("", [], [])
+  }
+}
+
+///|
+fn export_capability_json(slug : String, can_export : Bool) -> @json.Json {
+  if !can_export {
+    return option_capability_json("", [], [])
+  }
+  if slug == "generic-ass" {
+    return option_capability_json(
+      "dan_any.v3.AssOptions",
+      ass_export_fields(),
+      [],
+    )
+  }
+  if slug == "bili-xml" || slug == "bili-pb" || slug == "bili-pb-bstar" {
+    return option_capability_json(
+      "dan_any.v3.AdapterExportOptions",
+      ["embed_mode", "skip_command"],
+      [("embed_mode", ["embed"])],
+    )
+  }
+  if supports_embed_mode(slug) {
+    return option_capability_json(
+      "dan_any.v3.AdapterExportOptions",
+      ["embed_mode"],
+      [("embed_mode", ["embed"])],
+    )
+  }
+  match slug {
+    "danuni-v2-json" | "danuni-v2-pb" =>
+      option_capability_json(
+        "dan_any.v3.AdapterExportOptions",
+        ["default_domain"],
+        [],
+      )
+    "danuni-v3-bundle" =>
+      option_capability_json(
+        "dan_any.v3.AdapterExportOptions",
+        ["title"],
+        [],
+      )
+    _ => option_capability_json("", [], [])
+  }
+}
+
+///|
+/// 全部内置适配器的自描述能力清单 JSON（供 CLI `adapter --list` 与 check-exports 校验共用）。
+pub fn adapter_capabilities_json() -> String {
+  let reg = make_registry()
+  let items : Array[@json.Json] = []
+  for info in reg.list() {
+    let slug = canonical_slug(info.id)
+    let transformer_id = "dan_any.transformer." + slug
+    let can_export = reg.get_transformer(transformer_id) is Some(_)
+    items.push(@json_ext.jobj([
+      ("id", @json.Json::string(info.id)),
+      ("platform", @json.Json::string(info.platform)),
+      ("carrier", @json.Json::string(info.carrier)),
+      ("format", @json.Json::string(info.format_string())),
+      ("can_export", @json.Json::boolean(can_export)),
+      ("import_options", import_capability_json(slug)),
+      ("export_options", export_capability_json(slug, can_export)),
+    ]))
+  }
+  @json.Json::array(items).stringify()
+}

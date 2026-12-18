@@ -746,7 +746,7 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 
 
 def catalog_ts(entries, wasm):
-    """adapters/catalog：结构化 adapter 展示元数据。"""
+    """adapters/catalog：结构化 adapter 展示元数据与导入/导出配置能力。"""
     up = pkg_up("adapters/catalog")
     ready_import = (
         f'import {{ ready }} from "{ts_up("adapters/catalog")}full-loader.js";'
@@ -761,14 +761,25 @@ def catalog_ts(entries, wasm):
             "extensions": r["extensions"],
             "mimes": r["mimes"],
             "canExport": r["canExport"],
+            "importOptions": r["importOptions"],
+            "exportOptions": r["exportOptions"],
         }, ensure_ascii=False) + "," for r in entries
     )
     pkg = "WASM" if wasm else "JS"
-    return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 展示元数据。
-// 来源：scripts/packages-manifest.json（人工维护）；canExport 需与 wrapper 能力一致。
+    return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 展示元数据与配置能力。
+// 来源：scripts/packages-manifest.json（与 CLI `adapter --list` 交叉校验一致）。
 {ready_import}
 
 export {{ ready }};
+
+export interface AdapterOptionCapability {{
+  /** 对应 proto 消息全名（空字符串表示不支持配置），如 "dan_any.v3.AdapterImportOptions" / "dan_any.v3.AssOptions"。 */
+  schema: string;
+  /** 支持的规范字段名（snake_case，对齐 proto 与 CLI --param）。 */
+  fields: string[];
+  /** 可选平台别名：规范字段名 → 别名列表，如 {{ media_id: ["episode_id", "epid"] }}。 */
+  aliases?: Record<string, string[]>;
+}}
 
 export interface AdapterCatalogEntry {{
   /** npm 子路径（不含前导 ./），如 "adapters/bili/xml"。 */
@@ -779,9 +790,11 @@ export interface AdapterCatalogEntry {{
   extensions: string[];
   mimes: string[];
   canExport: boolean;
+  importOptions: AdapterOptionCapability;
+  exportOptions: AdapterOptionCapability;
 }}
 
-/** 全部 adapter 的展示元数据（与 manifest 一一对应）。 */
+/** 全部 adapter 的展示元数据与配置能力（与 manifest 一一对应）。 */
 export const adapterCatalog: AdapterCatalogEntry[] = [
 {lines}
 ];

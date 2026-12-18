@@ -105,7 +105,7 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 - `client.use(...)` 对适配器组件自动推导 ID 并一次性注册 detect / import / export 能力；插件组件传入 `{ id: plugin.PLUGIN_ID, component: plugin.component }`。
 - `BinaryInput` 接受 `string` / `File` / `Blob` / `ArrayBuffer` / `ArrayBufferView` / `Uint8Array`（`File` 的文件名参与格式识别收窄；拒绝普通对象以避免静默序列化）。
 - `detect` / `import` / `importBytes` / `convert` 返回 Promise；`createClient()` 在 JS 包同步返回，同时根入口与所有子路径均导出 `ready`（已完成的 Promise），方便与 WASM 包共用 `await ready` / `await createClient()` 写法。
-- `./adapters/catalog` 导出所有内置适配器的元信息清单（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport`）；`./adapters/all` 为全量包可用性标记。详细接口说明见 [bindings/js/README.md](bindings/js/README.md)。
+- `./adapters/catalog` 导出所有内置适配器的元信息与配置能力清单（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`）；`./adapters/all` 为全量包可用性标记。详细接口说明见 [bindings/js/README.md](bindings/js/README.md)。
 
 ### 3. 适配器与导出配置（按次传参）
 
@@ -228,6 +228,7 @@ moon run cli/src/main -- summary bundle.binpb --include position,advanced,author
 moon run cli/src/main -- project bundle.binpb --top 1,2,3 -o lean.binpb
 moon run cli/src/main -- split bundle.binpb --records-per-chunk 3000 -o part
 moon run cli/src/main -- validate bundle.binpb
+moon run cli/src/main -- adapter --list
 moon run cli/src/main -- plugin --list
 moon run cli/src/main -- plugin --plugin analytics --method heatmap bundle.binpb --report heatmap.binpb
 
@@ -253,6 +254,7 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 | `project` | 按字段号投影 bundle 字节；`--top` / `--record` / `--origin` / `--link` 留空表示全保留 |
 | `split` | 按记录数分片；`--records-per-chunk` 与 `-o` 前缀必填，`--mode records-only\|full-metadata` |
 | `plugin` | 调用内置插件；`--list` 列出清单，或指定 `--plugin ID --method NAME`（可选 `--config` / `--report` / `-o`） |
+| `adapter` | 查询内置适配器；`--list` 输出全部适配器元信息与 `import_options` / `export_options` 配置能力 JSON 清单 |
 
 ### 从源码构建 npm 包
 

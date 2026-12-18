@@ -3,9 +3,11 @@
 ## CLI
 
 - 子包 `ani-uni/dan-any/v3/cli/src/main`，`pkgtype(kind: "executable")` + `fn main raise`。
-- 静态链接 `adapters/all` 全体注册表与全部内置插件；10 个子命令：
+- 静态链接 `adapters/all` 全体注册表与全部内置插件；11 个子命令：
   `detect` / `import` / `export` / `convert` / `merge` / `validate` / `summary` /
-  `project` / `split` / `plugin`。统一解析器负责解压识别。
+  `project` / `split` / `plugin` / `adapter`。统一解析器负责解压识别。`adapter --list` 输出全部内置适配器与
+  `import_options` / `export_options`（`snake_case` 字段 + 平台别名）JSON 清单，与 `scripts/packages-manifest.json`
+  及双包 `./adapters/catalog` 由 `scripts/check-exports.sh` 交叉校验防漂移。
 - 输出默认是 stdout 原始字节，`-o` 指定文件，`--hex` 输出十六进制文本；因此可 Unix 管道组合
   （`import ... | export ...`）。`detect --group` 按给定 adapter 列表保序检测。
 - 统一组件传参：`import` / `export` 支持 `--config <binpb>` 与可重复 `--param key=value`，`convert` 区分

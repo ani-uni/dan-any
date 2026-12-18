@@ -258,6 +258,12 @@ pub fn parser() -> @clap.Parser {
       },
       help="调用内置插件（--list 列出清单）",
     ),
+    "adapter": @clap.SubCommand::new(
+      args={
+        "list": @clap.Arg::flag(help="列出全部内置适配器与导入/导出配置能力清单（JSON）"),
+      },
+      help="查询内置适配器清单（--list）",
+    ),
   })
 }
 
@@ -555,7 +561,7 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
   }
   let sub = match value.subcmd {
     Some(s) => s
-    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|merge|validate|summary|project|split|plugin")
+    None => raise CliError::Usage("缺少子命令: detect|import|export|convert|merge|validate|summary|project|split|plugin|adapter")
   }
   let cmd = sub.name
   let files = try sub.get_positional() catch {
@@ -903,6 +909,13 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
         }
       }
       EXIT_USAGE - 2
+    }
+    "adapter" => {
+      if flag_of(sub, "list") {
+        println(@all.adapter_capabilities_json())
+        return EXIT_USAGE - 2
+      }
+      raise CliError::Usage("adapter 需要 --list")
     }
     _ => {
       println("unknown subcommand")

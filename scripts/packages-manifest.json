@@ -91,7 +91,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/animeko/json",
@@ -104,7 +121,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/animeko/sqlite",
@@ -116,7 +150,19 @@
         ".sqlite"
       ],
       "mimes": [],
-      "canExport": false
+      "canExport": false,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "wal",
+          "row_offset",
+          "row_limit"
+        ]
+      },
+      "exportOptions": {
+        "schema": "",
+        "fields": []
+      }
     },
     {
       "npmPath": "adapters/artplayer/json",
@@ -129,7 +175,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "player_id"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/baha/json",
@@ -142,7 +210,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "sn"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/bili/json-up",
@@ -155,7 +245,15 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": false
+      "canExport": false,
+      "importOptions": {
+        "schema": "",
+        "fields": []
+      },
+      "exportOptions": {
+        "schema": "",
+        "fields": []
+      }
     },
     {
       "npmPath": "adapters/bili/pb-bstar",
@@ -171,7 +269,25 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode",
+          "skip_command"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/bili/pb-command",
@@ -187,7 +303,15 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": false
+      "canExport": false,
+      "importOptions": {
+        "schema": "",
+        "fields": []
+      },
+      "exportOptions": {
+        "schema": "",
+        "fields": []
+      }
     },
     {
       "npmPath": "adapters/bili/pb",
@@ -203,7 +327,23 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "",
+        "fields": []
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode",
+          "skip_command"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/bili/xml",
@@ -217,7 +357,23 @@
         "application/xml",
         "text/xml"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "",
+        "fields": []
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode",
+          "skip_command"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/danuni/v2-json",
@@ -230,7 +386,19 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "default_domain"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "default_domain"
+        ]
+      }
     },
     {
       "npmPath": "adapters/danuni/v2-pb",
@@ -244,7 +412,19 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "default_domain"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "default_domain"
+        ]
+      }
     },
     {
       "npmPath": "adapters/danuni/v3-bundle",
@@ -258,7 +438,20 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "validate",
+          "instance_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "title"
+        ]
+      }
     },
     {
       "npmPath": "adapters/ddplay/json",
@@ -271,7 +464,30 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "episode_id",
+            "epid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/dplayer/json",
@@ -284,7 +500,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "player_id"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/hanjutv/json",
@@ -297,7 +535,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "pid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/hongguo/json",
@@ -310,7 +570,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/iqiyi/pb",
@@ -325,7 +602,29 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "tvid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/iqiyi/xml",
@@ -339,7 +638,29 @@
         "application/xml",
         "text/xml"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "tvid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/leshi/json",
@@ -352,7 +673,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/maiduidui/json",
@@ -365,7 +703,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/mgtv/json",
@@ -378,7 +733,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/migu/json",
@@ -391,7 +763,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/renren/json",
@@ -404,7 +793,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/sohu/json",
@@ -417,7 +823,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "vid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/tencent/json",
@@ -430,7 +858,29 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "vid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/tencent/pb",
@@ -445,7 +895,29 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "vid"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/tucao/xml",
@@ -459,7 +931,29 @@
         "application/xml",
         "text/xml"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ],
+        "aliases": {
+          "media_id": [
+            "player_id"
+          ]
+        }
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/vod/json",
@@ -472,7 +966,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/xigua/json",
@@ -485,7 +996,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/xigua/pb",
@@ -500,7 +1028,24 @@
       "mimes": [
         "application/x-protobuf"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/youku/json",
@@ -513,7 +1058,24 @@
       "mimes": [
         "application/json"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     },
     {
       "npmPath": "adapters/generic/ass",
@@ -526,7 +1088,36 @@
       "mimes": [
         "text/plain"
       ],
-      "canExport": true
+      "canExport": true,
+      "importOptions": {
+        "schema": "",
+        "fields": []
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AssOptions",
+        "fields": [
+          "play_res_x",
+          "play_res_y",
+          "font_name",
+          "base_font_size",
+          "scroll_time_ms",
+          "fix_time_ms",
+          "bottom_reserve_px",
+          "max_delay_ms",
+          "width_scale",
+          "include_raw",
+          "outline",
+          "shadow",
+          "bold",
+          "opacity",
+          "line_gap",
+          "side_margin",
+          "drop_overflow",
+          "font_size_mode",
+          "override_opacity",
+          "override_bold"
+        ]
+      }
     }
   ]
 }

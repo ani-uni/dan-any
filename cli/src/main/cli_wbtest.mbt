@@ -232,6 +232,20 @@ test "run plugin list" {
   assert_eq(code, 0)
 }
 
+///| run 入口：adapter --list 返回 0 且包含全部 33 个适配器及配置能力
+test "run adapter list" {
+  let code = try run(["dan-any", "adapter", "--list"]) catch {
+    _ => fail("run adapter --list raised")
+  }
+  assert_eq(code, 0)
+  let json = @all.adapter_capabilities_json()
+  assert_true(json.contains("\"dan_any.adapter.ddplay-json\""))
+  assert_true(json.contains("\"episode_id\""))
+  assert_true(json.contains("\"dan_any.v3.AssOptions\""))
+  assert_true(json.contains("\"skip_command\""))
+  assert_true(json.contains("\"wal\""))
+}
+
 ///| run 入口：plugin 非法名称返回 usage 错误
 test "run plugin unknown" {
   let result : Result[Int32, CliError] = try Ok(run([

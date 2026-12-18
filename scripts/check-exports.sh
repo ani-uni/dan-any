@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 
 python3 -I - <<'PY'
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,7 +52,28 @@ for npm_path in paths + ["plugins/all", "adapters/catalog"]:
             f"{target} {npm_path}: 缺 TS 入口",
         )
 
+# 交叉校验 manifest 中每个 adapter 的 canExport / importOptions / exportOptions 与编译后的 CLI 清单一致。
+cli_caps_raw = subprocess.check_output(
+    ["moon", "run", "cli/src/main", "--", "adapter", "--list"],
+    cwd=root,
+    text=True,
+)
+cli_caps = {item["id"]: item for item in json.loads(cli_caps_raw)}
+check(
+    len(cli_caps) == len(data["adapters"]),
+    f"CLI adapter --list 数量 {len(cli_caps)} != manifest {len(data['adapters'])}",
+)
+
 for entry in data["adapters"]:
+    cid = entry["id"]
+    cap = cli_caps.get(cid)
+    check(cap is not None, f"CLI adapter --list 缺 {cid}")
+    if cap is not None:
+        check(entry["canExport"] == cap["can_export"], f"{cid}: manifest canExport 与 CLI 不一致")
+        check(entry.get("importOptions") == cap["import_options"], f"{cid}: manifest importOptions 与 CLI 不一致")
+        check(entry.get("exportOptions") == cap["export_options"], f"{cid}: manifest exportOptions 与 CLI 不一致")
+        if not entry["canExport"]:
+            check(entry.get("exportOptions", {}).get("fields") == [], f"{cid}: canExport=false 但 exportOptions.fields 非空")
     for target in ("js", "wasm"):
         text = (root / "bindings" / target / "src" / "ts" / "exports" / "adapters" / "catalog" / "index.ts").read_text(encoding="utf-8")
         check(entry["id"] in text, f"{target} adapters/catalog 缺 {entry['id']}")

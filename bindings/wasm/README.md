@@ -68,6 +68,7 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 `./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full` 的组件调用执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
 
 - 主入口同形导出 `ass`（`dan_any/v3/ass_pb`）与 `adapterOptions`（`dan_any/v3/adapter_options_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。
+- `./adapters/catalog` 同形导出 `adapterCatalog`（含每个适配器的 `importOptions` / `exportOptions` 能力声明：`schema`、`fields`（`snake_case`）与可选 `aliases`）。
 - `./adapters/generic/ass` 的 `exportBytes(bundle, config?)` 同时接受 `Uint8Array` 或 `AssOptionsInit`；其余适配器子路径的 `importBytes` / `exportBytes` 同时接受 `Uint8Array` 或 `AdapterImportOptionsInit` / `AdapterExportOptionsInit`。
 
 ## 非 JS 宿主（标量 ABI）
