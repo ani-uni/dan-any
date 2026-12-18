@@ -77,7 +77,8 @@
     "./adapters/xigua/pb": "./dist/exports/adapters/xigua/pb/index.js",
     "./adapters/youku/json": "./dist/exports/adapters/youku/json/index.js",
     "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js",
-    "./adapters/generic/delimited": "./dist/exports/adapters/generic/delimited/index.js"
+    "./adapters/generic/delimited": "./dist/exports/adapters/generic/delimited/index.js",
+    "./adapters/lanerc/json": "./dist/exports/adapters/lanerc/json/index.js"
   },
   "publishConfig": {
     "access": "public"

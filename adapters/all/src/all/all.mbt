@@ -38,6 +38,8 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_iqiyi_pb.IqiyiPbTransformer::new())
   reg.register(@dan_any_adapter_iqiyi_xml.IqiyiXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_iqiyi_xml.IqiyiXmlTransformer::new())
+  reg.register(@dan_any_adapter_lanerc_json.LanercJsonAdapter::new())
+  reg.register_transformer(@dan_any_adapter_lanerc_json.LanercJsonTransformer::new())
   reg.register(@dan_any_adapter_leshi_json.LeshiJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_leshi_json.LeshiJsonTransformer::new())
   reg.register(@dan_any_adapter_maiduidui_json.MaiduiduiJsonAdapter::new())
@@ -150,6 +152,7 @@ fn accepts_media_id_alias(slug : String, key : String) -> Bool {
       | "hongguo-json"
       | "iqiyi-pb"
       | "iqiyi-xml"
+      | "lanerc-json"
       | "leshi-json"
       | "maiduidui-json"
       | "mgtv-json"
@@ -195,6 +198,7 @@ fn supports_embed_mode(slug : String) -> Bool {
     | "hongguo-json"
     | "iqiyi-pb"
     | "iqiyi-xml"
+    | "lanerc-json"
     | "leshi-json"
     | "maiduidui-json"
     | "mgtv-json"

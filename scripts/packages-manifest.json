@@ -1151,6 +1151,36 @@
         "schema": "",
         "fields": []
       }
+    },
+    {
+      "npmPath": "adapters/lanerc/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/lanerc/json/src/json",
+      "id": "dan_any.adapter.lanerc-json",
+      "displayName": "Lanerc",
+      "extensions": [
+        ".json"
+      ],
+      "mimes": [
+        "application/json"
+      ],
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     }
   ]
 }

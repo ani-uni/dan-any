@@ -18,6 +18,7 @@ import {
   "ani-uni/dan-any/v3/adapters/hongguo/json/src/json" @dan_any_adapter_hongguo_json,
   "ani-uni/dan-any/v3/adapters/iqiyi/pb/src/pb" @dan_any_adapter_iqiyi_pb,
   "ani-uni/dan-any/v3/adapters/iqiyi/xml/src/xml" @dan_any_adapter_iqiyi_xml,
+  "ani-uni/dan-any/v3/adapters/lanerc/json/src/json" @dan_any_adapter_lanerc_json,
   "ani-uni/dan-any/v3/adapters/leshi/json/src/json" @dan_any_adapter_leshi_json,
   "ani-uni/dan-any/v3/adapters/maiduidui/json/src/json" @dan_any_adapter_maiduidui_json,
   "ani-uni/dan-any/v3/adapters/mgtv/json/src/json" @dan_any_adapter_mgtv_json,
