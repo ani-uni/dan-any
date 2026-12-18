@@ -26,6 +26,7 @@ pub(all) struct ImportOptions {
   /// true 且 seed==0 时由 core 按输入字节哈希自动派生种子（默认 true）。
   ///| 已显式提供 seed 的宿主（CLI）应设为 false，以保留显式 0 的语义。
   auto_seed : Bool
+  adapter_config : Bytes
 }
 
 ///|
@@ -40,6 +41,7 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     created_at_ms: @env.now().reinterpret_as_int64(),
     seed: 0L,
     auto_seed: true,
+    adapter_config: Bytes::make(0, b'\x00'),
   }
 }
 
@@ -75,6 +77,7 @@ pub fn import_bytes(
     created_at_ms: options.created_at_ms,
     seed: options.seed,
     auto_seed: options.auto_seed,
+    adapter_config: options.adapter_config,
   })
   session.push(bytes)
   session.finish(registry)
@@ -91,6 +94,7 @@ pub fn export_bytes(
   bundle_bytes : Bytes,
   transformer_id : String?,
   registry : @adapter_api.Registry,
+  config~ : Bytes = Bytes::make(0, b'\x00'),
 ) -> Bytes raise CoreError {
   let bundle = @v3.DanmakuBundle::read(
     @lib.BytesReader::from_bytes(bundle_bytes),
@@ -110,7 +114,11 @@ pub fn export_bytes(
   let total = bundle.records.length()
   @progress.begin_export(transformer.info().id, total, false)
   @progress.begin_batch(total)
-  let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, bundle) catch {
+  let out = @adapter_api.DanmakuTransformer::export_bytes_with_config(
+    transformer,
+    bundle,
+    config,
+  ) catch {
     e => {
       @progress.abort_run(e.to_string())
       raise CoreError::ExportError(e.to_string())
@@ -130,9 +138,18 @@ pub fn convert_bytes(
   registry : @adapter_api.Registry,
   options : @parserproto.DetectOptions,
   idp : &@identity.RecordIdProvider,
+  import_config~ : Bytes = Bytes::make(0, b'\x00'),
+  export_config~ : Bytes = Bytes::make(0, b'\x00'),
 ) -> Bytes raise CoreError {
   let result = @converter.convert(
-    bytes, selection, output_id, registry, idp, options,
+    bytes,
+    selection,
+    output_id,
+    registry,
+    idp,
+    options,
+    import_config~,
+    export_config~,
   ) catch {
     e => raise CoreError::ImportError(@converter.ConvertError::message(e))
   }

@@ -164,6 +164,8 @@ pub fn convert(
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
   options : @parserproto.DetectOptions,
+  import_config~ : Bytes = Bytes::make(0, b'\x00'),
+  export_config~ : Bytes = Bytes::make(0, b'\x00'),
 ) -> ConvertResult raise ConvertError {
   let chosen = select_input_adapter(bytes, selection, registry, options)
   // 唯一导入路径：ImportSession（Whole），与 importBatch/CLI import 共享。
@@ -178,6 +180,7 @@ pub fn convert(
     // record ID 种子来自调用方注入的 provider：CLI 有 --seed 时用显式值，
     // 否则由输入文件哈希派生后经 provider 注入。同一 seed 跨多次 convert 稳定。
     seed: idp.seed(),
+    adapter_config: import_config,
   }
   let session = @import_session.ImportSession::new(import_options)
   session.push(bytes)
@@ -191,7 +194,11 @@ pub fn convert(
     e => raise ConvertError::InputDecodeFailed(e.to_string())
   }
   let transformer = resolve_transformer(output_adapter_id, registry)
-  let output = try @adapter_api.DanmakuTransformer::export_bytes(transformer, batch) catch {
+  let output = try @adapter_api.DanmakuTransformer::export_bytes_with_config(
+    transformer,
+    batch,
+    export_config,
+  ) catch {
     e => raise ConvertError::OutputEncodeFailed(e.to_string())
   }
   let info = @adapter_api.DanmakuTransformer::info(transformer)

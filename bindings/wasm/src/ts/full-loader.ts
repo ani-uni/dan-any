@@ -197,6 +197,7 @@ function componentRequest(
   componentId: string,
   payload: Uint8Array,
   importSeed: bigint,
+  config: Uint8Array = new Uint8Array(0),
 ): Uint8Array {
   return toBinary(
     RequestSchema,
@@ -204,7 +205,7 @@ function componentRequest(
       wantProgress: false,
       payload: {
         case: "componentCall",
-        value: create(ComponentCallRequestSchema, { componentId, payload, importSeed }),
+        value: create(ComponentCallRequestSchema, { componentId, payload, importSeed, config }),
       },
     }),
   );
@@ -215,9 +216,10 @@ export function callComponent(
   componentId: string,
   payload: Uint8Array,
   seed: bigint = 0n,
+  config: Uint8Array = new Uint8Array(0),
 ): Promise<Uint8Array> {
   return load(defaultTarget()).then((loaded) =>
-    componentResult(loaded.abi.process(componentRequest(componentId, payload, seed))),
+    componentResult(loaded.abi.process(componentRequest(componentId, payload, seed, config))),
   );
 }
 
@@ -226,6 +228,7 @@ export function callComponentSync(
   componentId: string,
   payload: Uint8Array,
   seed: bigint = 0n,
+  config: Uint8Array = new Uint8Array(0),
 ): Uint8Array {
   const loaded = settled.get(defaultTarget());
   if (!loaded) {
@@ -233,5 +236,5 @@ export function callComponentSync(
       phase: "componentCall",
     });
   }
-  return componentResult(loaded.abi.process(componentRequest(componentId, payload, seed)));
+  return componentResult(loaded.abi.process(componentRequest(componentId, payload, seed, config)));
 }

@@ -68,3 +68,26 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_youku_json.YoukuJsonTransformer::new())
   reg
 }
+
+///|
+/// 将指定适配器/组件的 CLI 键值对叠加到可选 binpb 配置并编码为 protobuf 二进制。
+pub fn encode_component_params(
+  component_id : String,
+  base_bytes : Bytes,
+  params : Array[(String, String)],
+) -> Bytes raise {
+  if params.length() == 0 {
+    return base_bytes
+  }
+  match component_id {
+    "generic-ass"
+    | "generic.ass"
+    | "dan_any.adapter.generic-ass"
+    | "dan_any.transformer.generic-ass" =>
+      @dan_any_adapter_generic_ass.encode_ass_params(base_bytes, params)
+    _ =>
+      raise @adapter_api.AdapterError::UnsupportedFeature(
+        "组件不支持 --param 参数: \{component_id}",
+      )
+  }
+}

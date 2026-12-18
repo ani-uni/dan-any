@@ -42,16 +42,18 @@ test "ComponentCall unknown component" {
     component_id: "missing",
     payload: b"x",
     import_seed: 0UL,
+    config: b"",
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP)
 }
 
 test "ComponentCall registered" {
-  @dispatch.register_component("echo", fn(payload, _seed) { Some(payload) })
+  @dispatch.register_component("echo", fn(payload, _seed, _config) { Some(payload) })
   let resp = call(req(@abiv1.Request_Payload::ComponentCall({
     component_id: "echo",
     payload: b"abc",
     import_seed: 0UL,
+    config: b"",
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
   match resp.payload {
@@ -61,7 +63,7 @@ test "ComponentCall registered" {
 }
 
 test "WholeImport lifecycle with registered component" {
-  @dispatch.register_component("empty.import", fn(_payload, _seed) {
+  @dispatch.register_component("empty.import", fn(_payload, _seed, _config) {
     let bundle : @v3.DanmakuBundle = @v3.DanmakuBundle::default()
     let buf : Buffer = Buffer()
     bundle.write(buf) catch { _ => () }
@@ -144,6 +146,7 @@ test "JobStart unknown component" {
       component_id: "missing",
       payload: b"",
       import_seed: 0UL,
+      config: b"",
     }),
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP)
@@ -151,13 +154,14 @@ test "JobStart unknown component" {
 }
 
 test "JobStart ComponentCall falls back to non-chunked component" {
-  @dispatch.register_component("sync.only", fn(payload, _seed) { Some(payload) })
+  @dispatch.register_component("sync.only", fn(payload, _seed, _config) { Some(payload) })
   let resp = call(req(@abiv1.Request_Payload::JobStart({
     budget_units: 10U,
     target: @abiv1.JobStartRequest_Target::ComponentCall({
       component_id: "sync.only",
       payload: b"fallback-ok",
       import_seed: 0UL,
+      config: b"",
     }),
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
@@ -168,7 +172,7 @@ test "JobStart ComponentCall falls back to non-chunked component" {
 }
 
 test "JobStart ImportFinish yields by phase and keeps output for pull" {
-  @dispatch.register_component("one.record.import", fn(_payload, _seed) {
+  @dispatch.register_component("one.record.import", fn(_payload, _seed, _config) {
     let d : @v3.Danmaku = {
       time: Some({ position_ms: 1000U, duration_ms: None }),
       author: None, classification: None, appearance: None,
@@ -266,4 +270,59 @@ test "ProgressQuery carries snapshot" {
   let resp = call(req(@abiv1.Request_Payload::ProgressQuery(@abiv1.ProgressQueryRequest::default())))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
   assert_true(resp.progress_state is Some(_))
+}
+
+test "ComponentCall and JobStart forward config" {
+  @dispatch.register_component("cfg.echo", fn(payload, _seed, config) {
+    let buf : Buffer = Buffer()
+    buf.write_bytesview(payload[:])
+    buf.write_byte(b':')
+    buf.write_bytesview(config[:])
+    Some(buf.to_bytes())
+  })
+  let resp = call(req(@abiv1.Request_Payload::ComponentCall({
+    component_id: "cfg.echo",
+    payload: b"data",
+    import_seed: 0UL,
+    config: b"opt",
+  })))
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::Bytes(p) => assert_eq(p.data, b"data:opt")
+    _ => abort("应返回 Bytes payload")
+  }
+
+  let captured : Ref[Bytes] = Ref(b"")
+  @dispatch.register_component_job(
+    "cfg.job",
+    fn(payload, config) {
+      let buf : Buffer = Buffer()
+      buf.write_bytesview(payload[:])
+      buf.write_byte(b'|')
+      buf.write_bytesview(config[:])
+      captured.val = buf.to_bytes()
+      Bytes::from_array([b'\x00', b'\x00', b'\x00', b'\x01'])
+    },
+    fn(_budget) {
+      let buf : Buffer = Buffer()
+      buf.write_byte(b'\x01')
+      buf.write_bytesview(captured.val[:])
+      buf.to_bytes()
+    },
+    fn() { () },
+  )
+  let job_resp = call(req(@abiv1.Request_Payload::JobStart({
+    budget_units: 0U,
+    target: @abiv1.JobStartRequest_Target::ComponentCall({
+      component_id: "cfg.job",
+      payload: b"in",
+      import_seed: 0UL,
+      config: b"cfg",
+    }),
+  })))
+  assert_eq(job_resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match job_resp.payload {
+    @abiv1.Response_Payload::Bytes(p) => assert_eq(p.data, b"in|cfg")
+    _ => abort("job 应返回 Bytes payload")
+  }
 }

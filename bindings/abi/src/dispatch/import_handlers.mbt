@@ -47,6 +47,7 @@ fn to_import_options(
     seed,
     // import_seed==0 视为“未指定”：core 在 finish 时按输入字节哈希派生种子。
     auto_seed: cfg.import_seed == 0UL,
+    adapter_config: cfg.adapter_config,
   }
 }
 

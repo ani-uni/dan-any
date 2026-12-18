@@ -41,6 +41,7 @@ export type {
   AdapterSelection,
   DetectOptionsInit,
   ImportOptionsInit,
+  ExportOptions,
   ConvertOptionsInit,
   AdapterRegistrationInit,
   BatchSummary,
@@ -68,6 +69,7 @@ export {
 } from "../../../npm-shared/src/gen/dan_any/v3/progress_pb.js";
 export * as progress from "../../../npm-shared/src/gen/dan_any/v3/progress_pb.js";
 export * as v3 from "../../../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
+export * as ass from "../../../npm-shared/src/gen/dan_any/v3/ass_pb.js";
 export * as plugin from "../../../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 export * as parser from "../../../npm-shared/src/gen/dan_any/parser/v1/parser_pb.js";
 

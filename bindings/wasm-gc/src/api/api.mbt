@@ -12,11 +12,11 @@ pub fn dan_any_gc_process(request : Bytes) -> Bytes {
   @abi.handle_request(request)
 }
 
-///| 注册组件调用器：id → (payload, seed) → 结果字节。
+///| 注册组件调用器：id → (payload, seed, config) → 结果字节。
 #export_name("dan_any_gc_register_component")
 pub fn dan_any_gc_register_component(
   id : String,
-  handler : (Bytes, UInt64) -> Bytes?,
+  handler : (Bytes, UInt64, Bytes) -> Bytes?,
 ) -> Unit {
   @abi.register_component(id, handler)
 }
@@ -25,7 +25,7 @@ pub fn dan_any_gc_register_component(
 #export_name("dan_any_gc_register_component_job")
 pub fn dan_any_gc_register_component_job(
   id : String,
-  begin : (Bytes) -> Bytes,
+  begin : (Bytes, Bytes) -> Bytes,
   step : (Int32) -> Bytes,
   abort : () -> Unit,
 ) -> Unit {

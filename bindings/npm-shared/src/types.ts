@@ -47,6 +47,8 @@ export interface ImportOptionsInit extends Omit<DetectOptionsInit, "onProgress">
   seed?: bigint;
   attachment?: "none" | "original" | "normalized";
   dedupe?: boolean;
+  /** 适配器可选配置载荷（按适配器 proto 编码的二进制）。 */
+  config?: Uint8Array;
 }
 
 export interface ConvertOptionsInit {
@@ -61,6 +63,10 @@ export interface ConvertOptionsInit {
   totalBytes?: number;
   onProgress?: (p: { readBytes: number; totalBytes: number; ratio?: number; state?: ProgressState }) => void;
   progressStepUnits?: ProgressStepUnits;
+  /** 输入适配器可选配置载荷。 */
+  importConfig?: Uint8Array;
+  /** 输出导出器可选配置载荷（如 AssOptions 编码字节）。 */
+  exportConfig?: Uint8Array;
 }
 
 /** 宿主字节存储：把流式的块拼成可按范围读取的数据。 */
@@ -88,20 +94,24 @@ export interface AdapterRegistrationInit {
   canExport?: boolean;
 }
 
-/** 组件回调：直接收到 (payload, seed)，无二进制分帧。 */
-export type ComponentHandler = (payload: Uint8Array, seed: bigint) => Uint8Array | undefined;
+/** 组件回调：直接收到 (payload, seed, config)，无二进制分帧。 */
+export type ComponentHandler = (
+  payload: Uint8Array,
+  seed: bigint,
+  config?: Uint8Array,
+) => Uint8Array | undefined;
 
 export interface ComponentModule {
   component_info?: () => Uint8Array;
   component_detect?: (bytes: Uint8Array) => number;
-  component_import?: (bytes: Uint8Array, seed?: bigint) => Uint8Array;
-  component_export?: (bytes: Uint8Array) => Uint8Array;
+  component_import?: (bytes: Uint8Array, seed?: bigint, config?: Uint8Array) => Uint8Array;
+  component_export?: (bytes: Uint8Array, config?: Uint8Array) => Uint8Array;
   /** 统一插件入口：收到 PluginRequest 二进制，返回 PluginResponse 二进制。 */
   component_call?: (bytes: Uint8Array) => Uint8Array;
   component_call_job?: (bytes: Uint8Array) => Uint8Array;
   component_call_step?: (budget: number) => Uint8Array;
   component_call_abort?: () => void;
-  component_export_job?: (bytes: Uint8Array) => Uint8Array;
+  component_export_job?: (bytes: Uint8Array, config?: Uint8Array) => Uint8Array;
   component_export_step?: (budget: number) => Uint8Array;
   component_export_abort?: () => void;
   set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
@@ -248,6 +258,8 @@ export interface MergeOptions {
 export interface ExportOptions {
   onProgress?: (p: { processed: number; total: number; state?: ProgressState }) => void;
   progressStepUnits?: ProgressStepUnits;
+  /** 导出器可选配置载荷（如 AssOptions 编码后的 protobuf 二进制）。 */
+  config?: Uint8Array;
 }
 
 export interface PluginOptions {

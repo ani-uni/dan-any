@@ -410,6 +410,7 @@ export function createDanAnyClient(
       dedupe: options?.dedupe ?? false,
       createdAtMs,
       importSeed: seed,
+      adapterConfig: options?.config ?? new Uint8Array(0),
     });
     const opened = send({
       case: "importOpen",
@@ -540,8 +541,9 @@ export function createDanAnyClient(
     importSeed: bigint,
     budgetSpec: ProgressStepUnits | undefined,
     emit: () => void,
+    config: Uint8Array = new Uint8Array(0),
   ): Uint8Array => {
-    const call = create(ComponentCallRequestSchema, { componentId, payload, importSeed });
+    const call = create(ComponentCallRequestSchema, { componentId, payload, importSeed, config });
     const started = send({
       case: "jobStart",
       value: create(JobStartRequestSchema, {
@@ -559,9 +561,10 @@ export function createDanAnyClient(
     payload: Uint8Array,
     seed = 0n,
     phase?: string,
+    config: Uint8Array = new Uint8Array(0),
   ): Uint8Array => bytesOf(send({
     case: "componentCall",
-    value: create(ComponentCallRequestSchema, { componentId, payload, importSeed: seed }),
+    value: create(ComponentCallRequestSchema, { componentId, payload, importSeed: seed, config }),
   }, phase), componentId);
 
   const client: DanAnyClient = {
@@ -810,6 +813,7 @@ export function createDanAnyClient(
       const cid = reg?.exportComponentId || key;
       const mod = exportModules.get(cid) ?? exportModules.get(key);
       const body = bundleBytes(bundle);
+      const config = options?.config ?? new Uint8Array(0);
       let lastEmitRev = -1n;
       const emit = () => {
         if (!lastProgress || lastProgress.revision === lastEmitRev) return;
@@ -822,9 +826,9 @@ export function createDanAnyClient(
       };
       let result: Uint8Array;
       if (options?.onProgress && transport.jobs) {
-        result = runComponentJob(cid, body, 0n, options.progressStepUnits, emit);
+        result = runComponentJob(cid, body, 0n, options.progressStepUnits, emit, config);
       } else if (options?.onProgress && mod?.component_export_job && mod.component_export_step) {
-        const head = mod.component_export_job(body);
+        const head = mod.component_export_job(body, config);
         const total = head.length === 4
           ? new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
           : 0;
@@ -841,10 +845,10 @@ export function createDanAnyClient(
           }
           result = step.subarray(1);
         } else {
-          result = callComponent(cid, body, 0n, "export");
+          result = callComponent(cid, body, 0n, "export", config);
         }
       } else {
-        result = callComponent(cid, body, 0n, "export");
+        result = callComponent(cid, body, 0n, "export", config);
       }
       if (result.length === 0) {
         throw new DanAnyError(
@@ -945,6 +949,7 @@ export function createDanAnyClient(
         contentType: options.detectOptions?.contentType,
         contentEncoding: options.detectOptions?.contentEncoding,
         platformHint: options.detectOptions?.platformHint,
+        config: options.importConfig,
       } as ImportOptionsInit);
       const bytes = client.export(imported, toId, adapters, {
         onProgress: options.onProgress
@@ -956,6 +961,7 @@ export function createDanAnyClient(
             })
           : undefined,
         progressStepUnits: options.progressStepUnits,
+        config: options.exportConfig,
       });
       return {
         bundle: imported,
@@ -1233,8 +1239,8 @@ export function createDanAnyClient(
       registeredAdapters.set(canonical, reg);
       if (component.component_import) {
         importModules.set(canonical, component);
-        transport.registerComponent(reg.componentId!, (payload: Uint8Array, seed: bigint) =>
-          component.component_import!(payload, seed));
+        transport.registerComponent(reg.componentId!, (payload: Uint8Array, seed: bigint, config?: Uint8Array) =>
+          component.component_import!(payload, seed, config));
       }
       if (component.component_detect) {
         transport.registerComponent(reg.detectComponentId!, (payload: Uint8Array) =>
@@ -1242,8 +1248,8 @@ export function createDanAnyClient(
       }
       if (component.component_export) {
         exportModules.set(reg.exportComponentId!, component);
-        transport.registerComponent(reg.exportComponentId!, (payload: Uint8Array) =>
-          component.component_export!(payload));
+        transport.registerComponent(reg.exportComponentId!, (payload: Uint8Array, _seed: bigint, config?: Uint8Array) =>
+          component.component_export!(payload, config));
       }
       return reg;
     },

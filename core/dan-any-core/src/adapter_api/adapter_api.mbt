@@ -52,6 +52,25 @@ pub(open) trait DanmakuAdapter : StreamParsable {
   fn detect(self : Self, bytes : Bytes) -> Bool
   ///| 原始字节 → DanmakuBundle。record id 由 Provider 提供（计划 §5.3）。
   fn import_bytes(self : Self, bytes : Bytes, idp : &@identity.RecordIdProvider) -> @v3.DanmakuBundle raise
+  ///| 带可选配置载荷导入（空字节委托 import_bytes）。
+  fn import_bytes_with_config(
+    self : Self,
+    bytes : Bytes,
+    idp : &@identity.RecordIdProvider,
+    config : Bytes,
+  ) -> @v3.DanmakuBundle raise = _
+}
+
+impl DanmakuAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  if config.length() > 0 {
+    raise AdapterError::UnsupportedFeature("adapter does not accept config: \{self.info().id}")
+  }
+  self.import_bytes(bytes, idp)
 }
 
 ///|
@@ -62,6 +81,23 @@ pub(open) trait DanmakuTransformer {
   ///| DanmakuBundle（records/origins/links/signals）→ 目标格式字节。
   ///| 不支持的效果由实现报告（损失报告/异常），不静默丢失。
   fn export_bytes(self : Self, batch : @v3.DanmakuBundle) -> Bytes raise
+  ///| 带可选配置载荷导出（空字节委托 export_bytes）。
+  fn export_bytes_with_config(
+    self : Self,
+    batch : @v3.DanmakuBundle,
+    config : Bytes,
+  ) -> Bytes raise = _
+}
+
+impl DanmakuTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  if config.length() > 0 {
+    raise AdapterError::UnsupportedFeature("transformer does not accept config: \{self.info().id}")
+  }
+  self.export_bytes(batch)
 }
 
 ///| 分片导出的一步：Running 表示还没跑完（processed/total 供进度显示），Done 表示已产出完整结果。

@@ -29,6 +29,34 @@ fn pad2(value : Int) -> String {
   }
 }
 
+///| 非负浮点数 → ASS 样式数值（最多 3 位小数，去掉多余尾零）。
+pub fn format_ass_number(value : Double) -> String {
+  if value.is_nan() || value.is_inf() || value <= 0.0 {
+    return "0"
+  }
+  let scaled = (value * 1000.0).round().to_int64()
+  let whole = scaled / 1000L
+  let frac = (scaled % 1000L).to_int()
+  if frac == 0 {
+    return whole.to_string()
+  }
+  let d1 = frac / 100
+  let d2 = (frac / 10) % 10
+  let d3 = frac % 10
+  if d3 != 0 {
+    "\{whole}.\{d1}\{d2}\{d3}"
+  } else if d2 != 0 {
+    "\{whole}.\{d1}\{d2}"
+  } else {
+    "\{whole}.\{d1}"
+  }
+}
+
+///|
+fn opacity_to_ass_alpha(opacity : UInt) -> UInt {
+  (100U - clamp_opacity(opacity)) * 255U / 100U
+}
+
 ///|
 fn ass_escape_line(line : String) -> String {
   let sb = StringBuilder()
@@ -151,14 +179,20 @@ fn event_tags(item : AssLayoutItem, options : AssOptions) -> String {
   sb.write_string(outline_color(item.item.color_argb))
   sb.write_string("\\fs")
   sb.write_string(item.item.size_px.to_string())
-  if item.item.opacity < 100U {
-    let alpha = (100U - item.item.opacity) * 255U / 100U
+  let item_opacity = clamp_opacity(item.item.opacity)
+  let style_opacity = clamp_opacity(options.opacity)
+  if item_opacity != style_opacity {
+    let alpha = opacity_to_ass_alpha(item_opacity)
     sb.write_string("\\alpha&H")
     sb.write_string(hex2(alpha))
     sb.write_string("&")
   }
-  if item.item.bold {
-    sb.write_string("\\b1")
+  if item.item.bold != options.bold {
+    if item.item.bold {
+      sb.write_string("\\b1")
+    } else {
+      sb.write_string("\\b0")
+    }
   }
   sb.to_string()
 }
@@ -183,8 +217,11 @@ pub fn write_ass(
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
   )
   let bold_value = if options.bold { 1 } else { 0 }
+  let style_alpha = hex2(opacity_to_ass_alpha(options.opacity))
+  let outline_text = format_ass_number(options.outline)
+  let shadow_text = format_ass_number(options.shadow)
   sb.write_string(
-    "Style: Default,\{options.font_name},\{options.base_font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,\{bold_value},0,0,0,100,100,0,0,1,\{options.outline},\{options.shadow},7,0,0,0,0\n\n",
+    "Style: Default,\{options.font_name},\{options.base_font_size},&H\{style_alpha}FFFFFF,&H\{style_alpha}FFFFFF,&H\{style_alpha}000000,&H\{style_alpha}000000,\{bold_value},0,0,0,100,100,0,0,1,\{outline_text},\{shadow_text},7,0,0,0,0\n\n",
   )
   sb.write_string("[Events]\n")
   sb.write_string(

@@ -18,7 +18,7 @@ test "ass escape：大括号、换行、首尾空格" {
 
 ///|
 test "ass writer：头部、样式与事件" {
-  let options : AssOptions = { ..AssOptions::default(), outline: 0U, bottom_reserve_px: 0 }
+  let options : AssOptions = { ..AssOptions::default(), outline: 0.0, bottom_reserve_px: 0 }
   let scroll = AssLayoutItem::{
     item: {
       text: "hello",

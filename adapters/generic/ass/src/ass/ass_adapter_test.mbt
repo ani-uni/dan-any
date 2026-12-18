@@ -223,7 +223,7 @@ test "ass transformer：宿主测量回调影响移动终点" {
   let options : AssOptions = {
     ..AssOptions::default(),
     include_raw: false,
-    outline: 0U,
+    outline: 0.0,
   }
   let measure : WidthMeasure = fn(_line, _size, _bold) { 1000 }
   let transformer : &@adapter_api.DanmakuTransformer = AssTransformer::with_options_and_measure(

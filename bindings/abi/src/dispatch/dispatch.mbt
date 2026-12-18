@@ -62,7 +62,7 @@ fn process(req : @abiv1.Request) -> @abiv1.Response {
     @abiv1.Request_Payload::BatchProject(r) => handle_batch_project(r)
     @abiv1.Request_Payload::SplitBatch(r) => handle_split_batch(r)
     @abiv1.Request_Payload::ComponentCall(r) => {
-      match call_component(r.component_id, r.payload, r.import_seed) {
+      match call_component(r.component_id, r.payload, r.import_seed, config=r.config) {
         Some(b) => ok_bytes(b)
         None => error_response(
           @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,

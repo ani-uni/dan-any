@@ -2,31 +2,41 @@
 // DanmakuAdapter / DanmakuTransformer，让 core 在 MoonBit 内跑完整链路。
 // 回调签名 (id, seed, input) -> output：payload 直接传递，不做任何二进制分帧。
 
-///| 组件回调：(component_id, seed, input) -> 结果；seed 用于确定性 ID 生成。
-pub type ComponentCaller = (String, UInt64, Bytes) -> Bytes?
+///| 组件回调：(component_id, seed, input, config) -> 结果；seed 用于确定性 ID 生成。
+pub type ComponentCaller = (String, UInt64, Bytes, Bytes) -> Bytes?
 
 ///| 组件回调表（与 dispatch 共享同一注册表）。
-let component_registry : Ref[Map[String, (Bytes, UInt64) -> Bytes?]] = Ref(Map([]))
+let component_registry : Ref[Map[String, (Bytes, UInt64, Bytes) -> Bytes?]] = Ref(Map([]))
 
-///| 注册组件调用器：id → (payload, seed) → 结果字节。payload 直接透传，无分帧。
+///| 注册组件调用器：id → (payload, seed, config) → 结果字节。payload 与 config 直接透传，无分帧。
 pub fn register_component(
   id : String,
-  handler : (Bytes, UInt64) -> Bytes?,
+  handler : (Bytes, UInt64, Bytes) -> Bytes?,
 ) -> Unit {
   component_registry.val[id] = handler
 }
 
-///| 直接调用已注册组件；未注册返回 None。payload 与 seed 原样传给回调。
-pub fn call_component(id : String, payload : Bytes, seed : UInt64) -> Bytes? {
+///| 直接调用已注册组件；未注册返回 None。payload、seed 与 config 原样传给回调。
+pub fn call_component(
+  id : String,
+  payload : Bytes,
+  seed : UInt64,
+  config~ : Bytes = Bytes::make(0, b'\x00'),
+) -> Bytes? {
   match component_registry.val.get(id) {
-    Some(handler) => handler(payload, seed)
+    Some(handler) => handler(payload, seed, config)
     None => None
   }
 }
 
-///| 供组件桥接 Registry 使用的调用器：把 seed 与 input 原样传给组件。
-pub fn component_caller(id : String, seed : UInt64, input : Bytes) -> Bytes? {
-  call_component(id, input, seed)
+///| 供组件桥接 Registry 使用的调用器：把 seed、input 与 config 原样传给组件。
+pub fn component_caller(
+  id : String,
+  seed : UInt64,
+  input : Bytes,
+  config : Bytes,
+) -> Bytes? {
+  call_component(id, input, seed, config~)
 }
 
 ///| detect 回调存在时可检测；否则一律不命中。
@@ -49,7 +59,7 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn detect(
   match self.detect_component_id {
     None => false
     Some(id) =>
-      match (self.caller)(id, 0UL, bytes) {
+      match (self.caller)(id, 0UL, bytes, Bytes::make(0, b'\x00')) {
         Some(result) => result.length() > 0 && result[0] != b'\x00'
         None => false
       }
@@ -59,13 +69,27 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn detect(
 pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes(
   self,
   bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+) -> @v3.DanmakuBundle raise {
+  @adapter_api.DanmakuAdapter::import_bytes_with_config(
+    self,
+    bytes,
+    idp,
+    Bytes::make(0, b'\x00'),
+  )
+}
+
+pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
   _idp : &@identity.RecordIdProvider,
+  config : Bytes,
 ) -> @v3.DanmakuBundle raise {
   let id = match self.import_component_id {
     Some(id) => id
     None => raise @adapter_api.AdapterError::UnsupportedFormat
   }
-  match (self.caller)(id, self.seed, bytes) {
+  match (self.caller)(id, self.seed, bytes, config) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{id}")
     Some(result) =>
       try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(result)) catch {
@@ -89,9 +113,21 @@ pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn export
   self,
   bundle : @v3.DanmakuBundle,
 ) -> Bytes raise {
+  @adapter_api.DanmakuTransformer::export_bytes_with_config(
+    self,
+    bundle,
+    Bytes::make(0, b'\x00'),
+  )
+}
+
+pub impl @adapter_api.DanmakuTransformer for ComponentTransformer with fn export_bytes_with_config(
+  self,
+  bundle : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
   let buf : @buffer.Buffer = Buffer()
   bundle.write(buf)
-  match (self.caller)(self.export_component_id, 0UL, buf.to_bytes()) {
+  match (self.caller)(self.export_component_id, 0UL, buf.to_bytes(), config) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{self.export_component_id}")
     Some(result) => result
   }

@@ -52,8 +52,8 @@ test "layout：单轨道满时延迟起播" {
     play_res_y: 40,
     bottom_reserve_px: 0,
     max_delay_ms: 5000U,
-    outline: 0U,
-    shadow: 0U,
+    outline: 0.0,
+    shadow: 0.0,
   }
   let items = [scroll_item("abcdef", 0U, 0), scroll_item("abcdef", 0U, 1)]
   let result = layout_items(items, options, None)
@@ -70,7 +70,7 @@ test "layout：固定弹幕轨道不足降级 Comment" {
     play_res_y: 100,
     bottom_reserve_px: 0,
     max_delay_ms: 0U,
-    outline: 0U,
+    outline: 0.0,
     fix_time_ms: 4000U,
   }
   let items : Array[AssItem] = []
@@ -98,7 +98,7 @@ test "layout：底部弹幕贴底且不越界" {
     play_res_x: 200,
     play_res_y: 100,
     bottom_reserve_px: 10,
-    outline: 0U,
+    outline: 0.0,
     max_delay_ms: 5000U,
   }
   let item : AssItem = {

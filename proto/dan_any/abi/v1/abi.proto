@@ -114,6 +114,7 @@ message WholeImportConfig {
   bool dedupe = 7;
   optional uint64 created_at_ms = 8;
   uint64 import_seed = 9;              // record ID 生成种子，与 created_at_ms 无关，0 = 未指定
+  bytes adapter_config = 10;           // 适配器可选配置载荷（空 = 默认）
 }
 
 message StreamImportConfig {
@@ -139,6 +140,7 @@ message ComponentCallRequest {
   string component_id = 1;
   bytes payload = 2;
   uint64 import_seed = 3;
+  bytes config = 4;
 }
 
 // 作业种类，与 JobStartRequest.target 对应。

@@ -244,3 +244,76 @@ test "run plugin unknown" {
     _ => fail("expected usage error")
   }
 }
+
+///| 可重复 --param / --from-param / --to-param 提取不吞位置参数
+test "extract repeatable params preserves positional file" {
+  let argv = [
+    "convert", "-f", "ddplay-json", "-t", "generic-ass",
+    "--to-param", "opacity=80",
+    "--to-param=include_raw=false",
+    "--from-param", "k=v",
+    "input.json",
+  ]
+  let (kept, params) = extract_repeatable_params(argv[:])
+  assert_eq(kept.join(" "), "convert -f ddplay-json -t generic-ass input.json")
+  assert_eq(params.get("to-param").unwrap().join("|"), "opacity=80|include_raw=false")
+  assert_eq(params.get("from-param").unwrap().join("|"), "k=v")
+}
+
+///| parse_param_entry：普通键值、@@ 转义与非法格式拒绝
+test "parse param entry" {
+  assert_eq(parse_param_entry("font_name=Microsoft YaHei"), ("font_name", "Microsoft YaHei"))
+  assert_eq(parse_param_entry("tag=@@literal"), ("tag", "@literal"))
+  let bad : Result[(String, String), CliError] = try Ok(parse_param_entry("no_equals")) catch {
+    e => Err(e)
+  }
+  assert_true(bad is Err(CliError::Usage(_)))
+}
+
+///| resolve_component_config + ddplay-json → generic-ass 转换配置生效
+test "cli config params convert ddplay to ass" {
+  let export_config = resolve_component_config(
+    "generic-ass",
+    None,
+    [
+      "play_res_x=1280",
+      "play_res_y=720",
+      "font_name=Microsoft YaHei",
+      "base_font_size=40",
+      "font_size_mode=override",
+      "outline=1.333",
+      "opacity=0",
+      "line_gap=2",
+      "side_margin=4",
+      "include_raw=false",
+    ],
+  )
+  let ddplay = @utf8.encode("{\"count\":1,\"comments\":[{\"cid\":1,\"p\":\"1.00,1,16777215,u1\",\"m\":\"hello\"}]}")
+  let idp = @identity.DeterministicRecordIdProvider::new(1L)
+  let opts : Map[String, String] = Map([])
+  let converted = try @converter.convert(
+    ddplay,
+    @converter.InputAdapterSelection::Explicit("dan_any.adapter.ddplay-json"),
+    "generic-ass",
+    make_registry(),
+    idp,
+    options_of(opts, "sample.json"),
+    export_config~,
+  ) catch {
+    e => fail(@converter.ConvertError::message(e))
+  }
+  let text = @utf8.decode(converted.bytes[:])
+  assert_true(text.contains("PlayResX: 1280"))
+  assert_true(text.contains("PlayResY: 720"))
+  assert_true(text.contains("Style: Default,Microsoft YaHei,40,&HFFFFFFFF,&HFFFFFFFF,&HFF000000,&HFF000000,"))
+  assert_true(text.contains(",1.333,0,7,"))
+  assert_true(text.contains("\\fs40}hello"))
+  assert_true(!text.contains("DanAnyV3"))
+
+  let unsupported : Result[Bytes, CliError] = try Ok(
+    resolve_component_config("bili-xml", None, ["foo=bar"]),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(unsupported is Err(CliError::Usage(_)))
+}

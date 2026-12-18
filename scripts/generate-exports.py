@@ -113,6 +113,17 @@ def has_export_session(pkg_path: str, transformer: str | None) -> bool:
     )
 
 
+def has_export_session_with_config(pkg_path: str, transformer: str | None) -> bool:
+    if not transformer:
+        return False
+    mbti = mbti_path(pkg_path)
+    if not mbti.exists():
+        return False
+    stem = transformer.removesuffix("Transformer").removesuffix("Adapter")
+    text = mbti.read_text(encoding="utf-8")
+    return f"pub fn {stem}ExportSession::new_with_config(" in text
+
+
 def has_plugin_session(pkg_path: str) -> bool:
     mbti = mbti_path(pkg_path)
     if not mbti.exists():
@@ -211,10 +222,15 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                 "",
                 '#export_name("component_import")',
                 "pub fn component_import(bytes : Bytes, seed_ms : UInt64) -> Bytes {",
+                "  component_import_with_config(bytes, seed_ms, Bytes::make(0, b'\\x00'))",
+                "}",
+                "",
+                '#export_name("component_import_with_config")',
+                "pub fn component_import_with_config(bytes : Bytes, seed_ms : UInt64, config : Bytes) -> Bytes {",
                 f"  let a : &@adapter_api.DanmakuAdapter = @target.{adapter}::new()",
                 "  let nested = @progress.begin_import(a.info().id, 0U)",
                 "  let idp = @identity.DeterministicRecordIdProvider::new(seed_ms.reinterpret_as_int64())",
-                "  let r : Result[@v3.DanmakuBundle, Error] = try Ok(a.import_bytes(bytes, idp)) catch { e => Err(e) }",
+                "  let r : Result[@v3.DanmakuBundle, Error] = try Ok(a.import_bytes_with_config(bytes, idp, config)) catch { e => Err(e) }",
                 "  match r {",
                 "    Ok(b) => {",
                 "      @progress.set_records_total(b.records.length())",
@@ -233,7 +249,11 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             lines += export_base_wrappers(transformer)
             if has_export_session(pkg_path, transformer):
                 stem = transformer.removesuffix("Transformer").removesuffix("Adapter")
-                lines += export_job_wrappers(stem, transformer)
+                lines += export_job_wrappers(
+                    stem,
+                    transformer,
+                    has_export_session_with_config(pkg_path, transformer),
+                )
     if is_plugin:
         lines += plugin_wrappers(pkg_path)
     elif not adapter and not transformer and npm_path != "core/processing":
@@ -246,8 +266,35 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
     (d / "api.mbt").write_text("\n".join(lines), encoding="utf-8")
 
 
-def export_job_wrappers(stem: str, transformer: str) -> list[str]:
+def export_job_wrappers(
+    stem: str,
+    transformer: str,
+    supports_config: bool,
+) -> list[str]:
     """导出分片作业的 begin/step/abort：0x00 running / 0x01+payload done / 0x02+utf8 error。"""
+    if supports_config:
+        create_session = [
+            "  let session = try @target."
+            + stem
+            + "ExportSession::new_with_config(@target."
+            + transformer
+            + "::new(), b, config) catch {",
+            "    _ => return Bytes::make(0, b'\\x00')",
+            "  }",
+        ]
+    else:
+        create_session = [
+            "  if config.length() > 0 {",
+            "    return Bytes::make(0, b'\\x00')",
+            "  }",
+            "  let session = try @target."
+            + stem
+            + "ExportSession::new(@target."
+            + transformer
+            + "::new(), b) catch {",
+            "    _ => return Bytes::make(0, b'\\x00')",
+            "  }",
+        ]
     return [
         "let export_session : Ref[@target." + stem + "ExportSession?] = Ref(None)",
         "",
@@ -263,6 +310,11 @@ def export_job_wrappers(stem: str, transformer: str) -> list[str]:
         "",
         '#export_name("component_export_job")',
         "pub fn component_export_job(bytes : Bytes) -> Bytes {",
+        "  component_export_job_with_config(bytes, Bytes::make(0, b'\\x00'))",
+        "}",
+        "",
+        '#export_name("component_export_job_with_config")',
+        "pub fn component_export_job_with_config(bytes : Bytes, config : Bytes) -> Bytes {",
         "  let b = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {",
         "    _ => return Bytes::make(0, b'\\x00')",
         "  }",
@@ -271,13 +323,7 @@ def export_job_wrappers(stem: str, transformer: str) -> list[str]:
         + transformer
         + "::new()).id, b.records.length(), true)",
         "  @progress.begin_batch(b.records.length())",
-        "  let session = try @target."
-        + stem
-        + "ExportSession::new(@target."
-        + transformer
-        + "::new(), b) catch {",
-        "    _ => return Bytes::make(0, b'\\x00')",
-        "  }",
+        *create_session,
         "  export_session.val = Some(session)",
         "  be_u32(b.records.length())",
         "}",
@@ -323,11 +369,16 @@ def export_base_wrappers(transformer: str) -> list[str]:
     return [
         '#export_name("component_export")',
         "pub fn component_export(bytes : Bytes) -> Bytes {",
+        "  component_export_with_config(bytes, Bytes::make(0, b'\\x00'))",
+        "}",
+        "",
+        '#export_name("component_export_with_config")',
+        "pub fn component_export_with_config(bytes : Bytes, config : Bytes) -> Bytes {",
         f"  let t : &@adapter_api.DanmakuTransformer = @target.{transformer}::new()",
         "  let b = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch { _ => return Bytes::make(0, b'\\x00') }",
         "  @progress.begin_export(t.info().id, b.records.length(), false)",
         "  @progress.begin_batch(b.records.length())",
-        "  let r : Result[Bytes, Error] = try Ok(t.export_bytes(b)) catch { e => Err(e) }",
+        "  let r : Result[Bytes, Error] = try Ok(t.export_bytes_with_config(b, config)) catch { e => Err(e) }",
         "  @progress.finish_batch()",
         "  match r {",
         '    Ok(v) => {',
@@ -491,7 +542,7 @@ let output_buf : Ref[Bytes] = Ref(Bytes::make(0, b'\x00'))
 
 ///| 辅助组件表：npm 路径 key、<id>:info、插件 :manifest 与 processing 工具。
 ///| 分发的组件表只放真正的组件 key；info/manifest 这类 key 放进去会成为假适配器。
-let aux_components : Ref[Map[String, (Bytes, UInt64) -> Bytes?]] = Ref(Map([]))
+let aux_components : Ref[Map[String, (Bytes, UInt64, Bytes) -> Bytes?]] = Ref(Map([]))
 
 let components_ready : Ref[Bool] = Ref(false)
 
@@ -572,7 +623,7 @@ fn handle(input : Bytes) -> Bytes {
   }
   match aux_components.val.get(call.component_id) {
     Some(handler) =>
-      match handler(call.payload, call.import_seed) {
+      match handler(call.payload, call.import_seed, call.config) {
         Some(result) => {
           let resp : @abiv1.Response = {
             ..@abiv1.Response::default(),
@@ -598,10 +649,10 @@ fn handle(input : Bytes) -> Bytes {
 fn register_adapter(
   npm_key : String,
   info : () -> Bytes,
-  imp : (Bytes, UInt64) -> Bytes,
+  imp : (Bytes, UInt64, Bytes) -> Bytes,
   det : ((Bytes) -> Int32)?,
-  exp : ((Bytes) -> Bytes)?,
-  job : ((Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)?,
+  exp : ((Bytes, Bytes) -> Bytes)?,
+  job : ((Bytes, Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)?,
 ) -> Unit {
   let text = @utf8.decode_lossy(info())
   let sb = StringBuilder()
@@ -612,15 +663,15 @@ fn register_adapter(
     sb.write_char(ch)
   }
   let id = sb.to_string()
-  let import_handler : (Bytes, UInt64) -> Bytes? = fn(payload, seed) { Some(imp(payload, seed)) }
-  let info_handler : (Bytes, UInt64) -> Bytes? = fn(_payload, _seed) { Some(info()) }
+  let import_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, seed, config) { Some(imp(payload, seed, config)) }
+  let info_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(_payload, _seed, _config) { Some(info()) }
   @abidispatch.register_component(id, import_handler)
   aux_components.val[npm_key] = import_handler
   aux_components.val[npm_key + ":info"] = info_handler
   aux_components.val[id + ":info"] = info_handler
   match det {
     Some(det) => {
-      let detect_handler : (Bytes, UInt64) -> Bytes? = fn(payload, _seed) {
+      let detect_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, _config) {
         Some(
           Bytes::from_array([
             if det(payload) != 0 {
@@ -638,7 +689,7 @@ fn register_adapter(
   }
   match exp {
     Some(exp) => {
-      let export_handler : (Bytes, UInt64) -> Bytes? = fn(payload, _seed) { Some(exp(payload)) }
+      let export_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, config) { Some(exp(payload, config)) }
       @abidispatch.register_component(id + ":export", export_handler)
       aux_components.val[npm_key + ":export"] = export_handler
       match job {
@@ -659,12 +710,12 @@ fn register_plugin(
   manifest : (() -> Bytes)?,
   job : ((Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)?,
 ) -> Unit {
-  let handler : (Bytes, UInt64) -> Bytes? = fn(payload, _seed) { Some(call(payload)) }
+  let handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, _config) { Some(call(payload)) }
   @abidispatch.register_component(plugin_id, handler)
   aux_components.val[npm_key] = handler
   match manifest {
     Some(manifest) => {
-      let manifest_handler : (Bytes, UInt64) -> Bytes? = fn(_payload, _seed) { Some(manifest()) }
+      let manifest_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(_payload, _seed, _config) { Some(manifest()) }
       aux_components.val[npm_key + ":manifest"] = manifest_handler
       aux_components.val[plugin_id + ":manifest"] = manifest_handler
     }
@@ -672,7 +723,7 @@ fn register_plugin(
   }
   match job {
     Some((begin, step, abort)) =>
-      @abidispatch.register_component_job(plugin_id, begin, step, abort)
+      @abidispatch.register_component_job(plugin_id, fn(payload, _config) { begin(payload) }, step, abort)
     None => ()
   }
 }
@@ -682,8 +733,8 @@ fn register_processing(
   extract : (Bytes) -> Bytes,
   filter : (Bytes) -> Bytes,
 ) -> Unit {
-  let extract_handler : (Bytes, UInt64) -> Bytes? = fn(payload, _seed) { Some(extract(payload)) }
-  let filter_handler : (Bytes, UInt64) -> Bytes? = fn(payload, _seed) { Some(filter(payload)) }
+  let extract_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, _config) { Some(extract(payload)) }
+  let filter_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, _config) { Some(filter(payload)) }
   aux_components.val["__EXTRACT_ID__"] = extract_handler
   aux_components.val["__FILTER_ID__"] = filter_handler
 }
@@ -730,15 +781,15 @@ def write_full(data, target_pkgs):
     for npm_path, has_export in adapters:
         a = f"@{alias(npm_path)}"
         det = f"Some({a}.component_detect)" if wrapper_has(npm_path, "component_detect") else "None"
-        exp = f"Some({a}.component_export)" if has_export else "None"
+        exp = f"Some({a}.component_export_with_config)" if has_export else "None"
         job = (
-            f"Some(({a}.component_export_job, {a}.component_export_step, {a}.component_export_abort))"
+            f"Some(({a}.component_export_job_with_config, {a}.component_export_step, {a}.component_export_abort))"
             if has_export and wrapper_has(npm_path, "component_export_job")
             else "None"
         )
         regs.append(
             f'  register_adapter("{NPM_KEY_PREFIX}{npm_path}", {a}.component_info, '
-            f"{a}.component_import, {det}, {exp}, {job})"
+            f"{a}.component_import_with_config, {det}, {exp}, {job})"
         )
     for npm_path in plugins:
         a = f"@{alias(npm_path)}"

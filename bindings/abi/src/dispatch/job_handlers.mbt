@@ -131,13 +131,13 @@ impl ActiveJob for ComponentJob with fn abort(self) -> Unit {
 ///| begin 返回 u32_be(总单位数)，0 表示不可分片；step 返回内部帧：
 ///|   0 = running，1 + payload = done，2 + error-utf8 = error。
 let component_jobs : Ref[
-  Map[String, ((Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)],
+  Map[String, ((Bytes, Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)],
 ] = Ref(Map([]))
 
 ///| 注册可分片组件（full 组合包与 JS 宿主包装层使用）。
 pub fn register_component_job(
   id : String,
-  begin : (Bytes) -> Bytes,
+  begin : (Bytes, Bytes) -> Bytes,
   step : (Int32) -> Bytes,
   abort : () -> Unit,
 ) -> Unit {
@@ -265,7 +265,7 @@ fn handle_job_start_inner(req : @abiv1.JobStartRequest) -> @abiv1.Response {
     @abiv1.JobStartRequest_Target::ComponentCall(call) => {
       match component_jobs.val.get(call.component_id) {
         Some((begin, step, abort)) => {
-          ignore(begin(call.payload))
+          ignore(begin(call.payload, call.config))
           let job : &ActiveJob = ComponentJob::{
             component_id_: call.component_id,
             step_fn: step,
@@ -274,7 +274,7 @@ fn handle_job_start_inner(req : @abiv1.JobStartRequest) -> @abiv1.Response {
           run_job(install_job(job), req.budget_units)
         }
         None =>
-          match call_component(call.component_id, call.payload, call.import_seed) {
+          match call_component(call.component_id, call.payload, call.import_seed, config=call.config) {
             Some(bytes) => ok_bytes(bytes)
             None => error_response(
               @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,

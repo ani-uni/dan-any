@@ -161,6 +161,8 @@ pub fn parser() -> @clap.Parser {
         "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::AtMost(1), help="输入 adapter id（缺省 auto）"),
         "codec": @clap.Arg::named(short='c', nargs=@clap.Nargs::AtMost(1), help="gzip|zlib|deflate|brotli|none"),
         "attachment": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="none|original|normalized（缺省 none）"),
+        "config": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="适配器配置 binpb 文件"),
+        "param": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="适配器参数 key=value（可重复，值支持 @文件路径）"),
         "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
         "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
         "dedupe": @clap.Arg::flag(help="入库前显式去重（默认关）"),
@@ -173,6 +175,8 @@ pub fn parser() -> @clap.Parser {
     "export": @clap.SubCommand::new(
       args={
         "adapter": @clap.Arg::named(short='a', nargs=@clap.Nargs::AtMost(1), help="输出 adapter/transformer id 或 auto"),
+        "config": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="导出器配置 binpb 文件"),
+        "param": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="导出器参数 key=value（可重复，值支持 @文件路径）"),
         "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
         "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
         "progress": @clap.Arg::flag(help="显示按记录数的进度"),
@@ -186,6 +190,10 @@ pub fn parser() -> @clap.Parser {
         "from": @clap.Arg::named(short='f', nargs=@clap.Nargs::AtMost(1), help="auto|platform:<p>|group:id1,id2|ID"),
         "platform": @clap.Arg::named(short='p', nargs=@clap.Nargs::AtMost(1), help="平台提示"),
         "codec": @clap.Arg::named(short='c', nargs=@clap.Nargs::AtMost(1), help="gzip|zlib|deflate|brotli|none"),
+        "from-config": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="输入适配器配置 binpb 文件"),
+        "from-param": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="输入适配器参数 key=value（可重复，值支持 @文件路径）"),
+        "to-config": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="输出导出器配置 binpb 文件"),
+        "to-param": @clap.Arg::named(nargs=@clap.Nargs::AtMost(1), help="输出导出器参数 key=value（可重复，值支持 @文件路径）"),
         "output": @clap.Arg::named(short='o', nargs=@clap.Nargs::AtMost(1), help="输出文件（缺省 stdout 原始字节）"),
         "hex": @clap.Arg::flag(help="stdout/文件输出十六进制文本"),
         "progress": @clap.Arg::flag(help="显示进度"),
@@ -439,11 +447,97 @@ pub fn usage_error(e : @clap.ParserError) -> CliError {
   CliError::Usage(@clap.ParserError::to_string(e))
 }
 
+///| 解析单条 key=value；若值以 `@` 开头，读取对应文件内容作为 UTF-8 文本（`@@` 转义字面 `@`）。
+pub fn parse_param_entry(raw : String) -> (String, String) raise CliError {
+  let eq_idx = match raw.find("=") {
+    Some(i) if i > 0 => i
+    _ => raise CliError::Usage("无效参数格式（应为 key=value）: \{raw}")
+  }
+  let key = raw[:eq_idx].trim().to_owned()
+  if key.is_empty() {
+    raise CliError::Usage("参数名不能为空: \{raw}")
+  }
+  let raw_val = raw[eq_idx + 1:].to_owned()
+  let value = if raw_val.has_prefix("@@") {
+    raw_val[1:].to_owned()
+  } else if raw_val.has_prefix("@") {
+    let file_path = raw_val[1:].to_owned()
+    let file_bytes = read_input(file_path)
+    @utf8.decode_lossy(file_bytes[:]).trim().to_owned()
+  } else {
+    raw_val
+  }
+  (key, value)
+}
+
+///| 提取可重复的 --param / --from-param / --to-param（支持 `--flag k=v` 与 `--flag=k=v`），
+///| 避免 clap Nargs::Any 吞并后续位置参数。
+pub fn extract_repeatable_params(
+  raw_args : ArrayView[String],
+) -> (Array[String], Map[String, Array[String]]) raise CliError {
+  let kept : Array[String] = []
+  let collected : Map[String, Array[String]] = Map([])
+  let push_param = fn(name : String, val : String) {
+    match collected.get(name) {
+      Some(arr) => arr.push(val)
+      None => collected[name] = [val]
+    }
+  }
+  let mut i = 0
+  let n = raw_args.length()
+  while i < n {
+    let arg = raw_args[i]
+    if arg == "--param" || arg == "--from-param" || arg == "--to-param" {
+      if i + 1 >= n {
+        raise CliError::Usage("\{arg} 需要 key=value 参数")
+      }
+      push_param(arg[2:].to_owned(), raw_args[i + 1])
+      i += 2
+    } else if arg.has_prefix("--param=") {
+      push_param("param", arg[8:].to_owned())
+      i += 1
+    } else if arg.has_prefix("--from-param=") {
+      push_param("from-param", arg[13:].to_owned())
+      i += 1
+    } else if arg.has_prefix("--to-param=") {
+      push_param("to-param", arg[11:].to_owned())
+      i += 1
+    } else {
+      kept.push(arg)
+      i += 1
+    }
+  }
+  (kept, collected)
+}
+
+///| 解析组件配置：先读可选 binpb 文件，再叠加可选 key=value 参数列表。
+pub fn resolve_component_config(
+  component_id : String,
+  config_path : String?,
+  raw_params : Array[String],
+) -> Bytes raise CliError {
+  let base_bytes = match config_path {
+    Some(p) => read_input(p)
+    None => Bytes::make(0, b'\x00')
+  }
+  if raw_params.length() == 0 {
+    return base_bytes
+  }
+  let parsed : Array[(String, String)] = []
+  for raw in raw_params {
+    parsed.push(parse_param_entry(raw))
+  }
+  try @all.encode_component_params(component_id, base_bytes, parsed) catch {
+    e => raise CliError::Usage(e.to_string())
+  }
+}
+
 ///| 运行命令（返回退出码）
 pub fn run(args : Array[String]) -> Int32 raise CliError {
   let p = parser()
+  let (filtered_args, extracted_params) = extract_repeatable_params(args[1:])
   let value = @clap.SimpleValue::new(p.prog)
-  let help = try p.parse(value, args[1:]) catch {
+  let help = try p.parse(value, filtered_args[:]) catch {
     e => raise usage_error(e)
   }
   match help {
@@ -507,6 +601,15 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
           detected.candidates[0].adapter_id
         }
       }
+      let import_params = match extracted_params.get("param") {
+        Some(v) => v
+        None => []
+      }
+      let adapter_config = resolve_component_config(
+        adapter_id,
+        opt_of(sub, "config"),
+        import_params,
+      )
       let import_options : @api.ImportOptions = {
         ..@api.ImportOptions::new(adapter_id),
         source_hint: options_of(opts, path).source_hint,
@@ -516,6 +619,7 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
         dedupe: flag_of(sub, "dedupe"),
         seed,
         auto_seed: false,
+        adapter_config,
       }
       if progress { install_import_progress() }
       let out = try @api.import_bytes(bytes, import_options, make_registry()) catch {
@@ -531,7 +635,32 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
     "export" => {
       let bytes = read_input(path)
       let adapter = opt_of(sub, "adapter")
-      let out = try @api.export_bytes(bytes, adapter, make_registry()) catch {
+      let export_params = match extracted_params.get("param") {
+        Some(v) => v
+        None => []
+      }
+      let target_id = match adapter {
+        Some(id) if id != "" && id != "auto" => id
+        _ => {
+          if export_params.length() > 0 {
+            let bundle = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {
+              e => raise CliError::Format("DanmakuBundle 解码失败: \{e}")
+            }
+            let inferred = try @converter.infer_transformer(bundle, make_registry()) catch {
+              e => raise CliError::Import(@converter.ConvertError::message(e))
+            }
+            @adapter_api.DanmakuTransformer::info(inferred).id
+          } else {
+            ""
+          }
+        }
+      }
+      let export_config = resolve_component_config(
+        target_id,
+        opt_of(sub, "config"),
+        export_params,
+      )
+      let out = try @api.export_bytes(bytes, adapter, make_registry(), config=export_config) catch {
         e => raise CliError::Import(@api.CoreError::message(e))
       }
       write_output(opt_of(sub, "output"), out, hex)
@@ -568,9 +697,53 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
           None => ()
         }
       }
+      let from_params = match extracted_params.get("from-param") {
+        Some(v) => v
+        None => []
+      }
+      let to_params = match extracted_params.get("to-param") {
+        Some(v) => v
+        None => []
+      }
+      let from_id = match selection {
+        @converter.InputAdapterSelection::Explicit(id) => id
+        _ =>
+          if from_params.length() > 0 {
+            let chosen = try @converter.select_input_adapter(
+              bytes,
+              selection,
+              make_registry(),
+              options_of(opts, path),
+            ) catch {
+              e => raise CliError::Format(@converter.ConvertError::message(e))
+            }
+            chosen.adapter_id
+          } else {
+            ""
+          }
+      }
+      let import_config = resolve_component_config(
+        from_id,
+        opt_of(sub, "from-config"),
+        from_params,
+      )
+      let export_config = resolve_component_config(
+        output,
+        opt_of(sub, "to-config"),
+        to_params,
+      )
       let seed = seed_of(sub, bytes)
       let idp = @identity.DeterministicRecordIdProvider::new(seed)
-      let result = try @converter.convert(bytes, selection, output, make_registry(), idp, options_of(opts, path)) catch {
+      let result = try @converter.convert(
+        bytes,
+        selection,
+        output,
+        make_registry(),
+        idp,
+        options_of(opts, path),
+        import_config~,
+        export_config~,
+      ) catch {
         e => raise CliError::Format(@converter.ConvertError::message(e))
       }
       write_output(opt_of(sub, "output"), result.bytes, hex)

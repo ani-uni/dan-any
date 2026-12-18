@@ -33,6 +33,7 @@ pub(all) struct ImportOptions {
   /// true 且 seed==0 时，finish 按原始输入字节哈希（@identity.seed_from_bytes）自动派生种子。
   ///| 显式 seed（含由 CLI/client 传入的哈希值）应关闭此项。
   auto_seed : Bool
+  adapter_config : Bytes
 }
 
 ///|
@@ -48,6 +49,7 @@ pub fn ImportOptions::new(adapter_id : String) -> Self {
     created_at_ms: 0L,
     seed: 0L,
     auto_seed: false,
+    adapter_config: Bytes::make(0, b'\x00'),
   }
 }
 
@@ -163,7 +165,11 @@ pub fn ImportSession::finish_parse(
       return
     }
   }
-  let bundle = adapter.import_bytes(normalized, self.idp) catch {
+  let bundle = adapter.import_bytes_with_config(
+    normalized,
+    self.idp,
+    self.options.adapter_config,
+  ) catch {
     e => {
       ImportSession::fail(self, "解析失败: \{e}")
       return

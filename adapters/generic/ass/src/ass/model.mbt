@@ -1,4 +1,4 @@
-// ASS 布局模型与默认配置。
+// ASS 布局模型、默认配置与 protobuf / CLI 参数解码。
 
 ///| 文本宽度测量回调：一行文本、字号（px）、是否粗体 → 像素宽度。
 pub type WidthMeasure = (String, UInt, Bool) -> Int
@@ -15,9 +15,16 @@ pub(all) struct AssOptions {
   max_delay_ms : UInt
   width_scale : Double
   include_raw : Bool
-  outline : UInt
-  shadow : UInt
+  outline : Double
+  shadow : Double
   bold : Bool
+  opacity : UInt
+  line_gap : Double
+  side_margin : Double
+  drop_overflow : Bool
+  font_size_mode : @v3.AssFontSizeMode
+  override_opacity : Bool
+  override_bold : Bool
 }
 
 ///|
@@ -33,10 +40,271 @@ pub fn AssOptions::default() -> Self {
     max_delay_ms: 2000U,
     width_scale: 1.0,
     include_raw: true,
-    outline: 2U,
-    shadow: 0U,
+    outline: 2.0,
+    shadow: 0.0,
     bold: false,
+    opacity: 100U,
+    line_gap: 0.0,
+    side_margin: 0.0,
+    drop_overflow: false,
+    font_size_mode: @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_FALLBACK,
+    override_opacity: false,
+    override_bold: false,
   }
+}
+
+///|
+fn clamp_opacity(v : UInt) -> UInt {
+  if v > 100U {
+    100U
+  } else {
+    v
+  }
+}
+
+///|
+fn non_negative(v : Double) -> Double {
+  if v.is_nan() || v.is_inf() || v < 0.0 {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
+fn positive_double(v : Double, fallback : Double) -> Double {
+  if v.is_nan() || v.is_inf() || v <= 0.0 {
+    fallback
+  } else {
+    v
+  }
+}
+
+///|
+/// 将 protobuf AssOptions 叠加到基础配置上；未设置的 optional 字段沿用 base。
+pub fn AssOptions::merge_proto(
+  base : AssOptions,
+  proto : @v3.AssOptions,
+) -> AssOptions {
+  let play_res_x = match proto.play_res_x {
+    Some(v) if v > 0 => v
+    _ => base.play_res_x
+  }
+  let play_res_y = match proto.play_res_y {
+    Some(v) if v > 0 => v
+    _ => base.play_res_y
+  }
+  let font_name = match proto.font_name {
+    Some(v) if v.trim().length() > 0 => v
+    _ => base.font_name
+  }
+  let base_font_size = match proto.base_font_size {
+    Some(v) if v > 0U => v
+    _ => base.base_font_size
+  }
+  let scroll_time_ms = match proto.scroll_time_ms {
+    Some(v) if v > 0U => v
+    _ => base.scroll_time_ms
+  }
+  let fix_time_ms = match proto.fix_time_ms {
+    Some(v) if v > 0U => v
+    _ => base.fix_time_ms
+  }
+  let bottom_reserve_px = match proto.bottom_reserve_px {
+    Some(v) if v >= 0 => v
+    _ => base.bottom_reserve_px
+  }
+  let max_delay_ms = match proto.max_delay_ms {
+    Some(v) => v
+    None => base.max_delay_ms
+  }
+  let width_scale = match proto.width_scale {
+    Some(v) => positive_double(v, base.width_scale)
+    None => base.width_scale
+  }
+  let include_raw = match proto.include_raw {
+    Some(v) => v
+    None => base.include_raw
+  }
+  let outline = match proto.outline {
+    Some(v) => non_negative(v)
+    None => base.outline
+  }
+  let shadow = match proto.shadow {
+    Some(v) => non_negative(v)
+    None => base.shadow
+  }
+  let bold = match proto.bold {
+    Some(v) => v
+    None => base.bold
+  }
+  let opacity = match proto.opacity {
+    Some(v) => clamp_opacity(v)
+    None => base.opacity
+  }
+  let line_gap = match proto.line_gap {
+    Some(v) => non_negative(v)
+    None => base.line_gap
+  }
+  let side_margin = match proto.side_margin {
+    Some(v) => non_negative(v)
+    None => base.side_margin
+  }
+  let drop_overflow = match proto.drop_overflow {
+    Some(v) => v
+    None => base.drop_overflow
+  }
+  let font_size_mode = match proto.font_size_mode {
+    Some(v) =>
+      match v {
+        @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_OVERRIDE => v
+        @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_SCALE => v
+        _ => @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_FALLBACK
+      }
+    None => base.font_size_mode
+  }
+  let override_opacity = match proto.override_opacity {
+    Some(v) => v
+    None => base.override_opacity
+  }
+  let override_bold = match proto.override_bold {
+    Some(v) => v
+    None => base.override_bold
+  }
+  {
+    play_res_x,
+    play_res_y,
+    font_name,
+    base_font_size,
+    scroll_time_ms,
+    fix_time_ms,
+    bottom_reserve_px,
+    max_delay_ms,
+    width_scale,
+    include_raw,
+    outline,
+    shadow,
+    bold,
+    opacity,
+    line_gap,
+    side_margin,
+    drop_overflow,
+    font_size_mode,
+    override_opacity,
+    override_bold,
+  }
+}
+
+///|
+pub fn AssOptions::from_proto(proto : @v3.AssOptions) -> AssOptions {
+  AssOptions::merge_proto(AssOptions::default(), proto)
+}
+
+///|
+/// 从编码后的 dan_any.v3.AssOptions 字节叠加配置；空字节原样返回 base。
+pub fn AssOptions::from_bytes(
+  bytes : Bytes,
+  base~ : AssOptions = AssOptions::default(),
+) -> AssOptions raise {
+  if bytes.length() == 0 {
+    return base
+  }
+  let proto = try @v3.AssOptions::read(@lib.BytesReader::from_bytes(bytes)) catch {
+    e => raise @adapter_api.AdapterError::MalformedInput("AssOptions 解码失败: \{e}")
+  }
+  AssOptions::merge_proto(base, proto)
+}
+
+///|
+fn parse_param_double(key : String, raw : String) -> Double raise {
+  let parsed = try @jsonlib.parse(raw.trim().to_owned()) catch {
+    _ => raise @adapter_api.AdapterError::MalformedInput("无效数字参数 \{key}=\{raw}")
+  }
+  match parsed {
+    @jsonlib.Json::Number(n, ..) if !n.is_nan() && !n.is_inf() => n
+    _ => raise @adapter_api.AdapterError::MalformedInput("无效数字参数 \{key}=\{raw}")
+  }
+}
+
+///|
+fn parse_param_int(key : String, raw : String) -> Int raise {
+  let n = parse_param_double(key, raw)
+  if n.floor() != n || n < -2147483648.0 || n > 2147483647.0 {
+    raise @adapter_api.AdapterError::MalformedInput("无效整数参数 \{key}=\{raw}")
+  }
+  n.to_int()
+}
+
+///|
+fn parse_param_uint(key : String, raw : String) -> UInt raise {
+  let n = parse_param_double(key, raw)
+  if n.floor() != n || n < 0.0 || n > 4294967295.0 {
+    raise @adapter_api.AdapterError::MalformedInput("无效无符号整数参数 \{key}=\{raw}")
+  }
+  n.to_int64().to_uint()
+}
+
+///|
+fn parse_param_bool(key : String, raw : String) -> Bool raise {
+  match raw.trim().to_owned().to_lower() {
+    "true" | "1" | "yes" | "on" => true
+    "false" | "0" | "no" | "off" => false
+    _ => raise @adapter_api.AdapterError::MalformedInput("无效布尔参数 \{key}=\{raw}")
+  }
+}
+
+///|
+fn parse_font_size_mode(key : String, raw : String) -> @v3.AssFontSizeMode raise {
+  match raw.trim().to_owned().to_lower() {
+    "fallback" | "0" => @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_FALLBACK
+    "override" | "1" => @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_OVERRIDE
+    "scale" | "2" => @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_SCALE
+    _ => raise @adapter_api.AdapterError::MalformedInput("无效字号模式 \{key}=\{raw}")
+  }
+}
+
+///|
+/// 将 CLI 键值对叠加到可选原始 AssOptions 字节并重新编码为 protobuf 二进制。
+pub fn encode_ass_params(
+  base_bytes : Bytes,
+  params : Array[(String, String)],
+) -> Bytes raise {
+  let proto = if base_bytes.length() == 0 {
+    @v3.AssOptions::default()
+  } else {
+    try @v3.AssOptions::read(@lib.BytesReader::from_bytes(base_bytes)) catch {
+      e => raise @adapter_api.AdapterError::MalformedInput("AssOptions 解码失败: \{e}")
+    }
+  }
+  for pair in params {
+    let (key, value) = pair
+    match key {
+      "play_res_x" => proto.play_res_x = Some(parse_param_int(key, value))
+      "play_res_y" => proto.play_res_y = Some(parse_param_int(key, value))
+      "font_name" => proto.font_name = Some(value)
+      "base_font_size" => proto.base_font_size = Some(parse_param_uint(key, value))
+      "scroll_time_ms" => proto.scroll_time_ms = Some(parse_param_uint(key, value))
+      "fix_time_ms" => proto.fix_time_ms = Some(parse_param_uint(key, value))
+      "bottom_reserve_px" => proto.bottom_reserve_px = Some(parse_param_int(key, value))
+      "max_delay_ms" => proto.max_delay_ms = Some(parse_param_uint(key, value))
+      "width_scale" => proto.width_scale = Some(parse_param_double(key, value))
+      "include_raw" => proto.include_raw = Some(parse_param_bool(key, value))
+      "outline" => proto.outline = Some(parse_param_double(key, value))
+      "shadow" => proto.shadow = Some(parse_param_double(key, value))
+      "bold" => proto.bold = Some(parse_param_bool(key, value))
+      "opacity" => proto.opacity = Some(parse_param_uint(key, value))
+      "line_gap" => proto.line_gap = Some(parse_param_double(key, value))
+      "side_margin" => proto.side_margin = Some(parse_param_double(key, value))
+      "drop_overflow" => proto.drop_overflow = Some(parse_param_bool(key, value))
+      "font_size_mode" => proto.font_size_mode = Some(parse_font_size_mode(key, value))
+      "override_opacity" => proto.override_opacity = Some(parse_param_bool(key, value))
+      "override_bold" => proto.override_bold = Some(parse_param_bool(key, value))
+      _ => raise @adapter_api.AdapterError::MalformedInput("未知 ASS 参数: \{key}")
+    }
+  }
+  let buf : @buffer.Buffer = Buffer()
+  proto.write(buf)
+  buf.to_bytes()
 }
 
 ///| 待布局的一条可见弹幕。

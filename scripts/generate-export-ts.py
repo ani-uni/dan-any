@@ -108,13 +108,49 @@ def plugin_catalog_ts(npm_path):
 def adapter_ts(npm_path, has_export_cap):
     """JS 包：直接包装逐包 MoonBit JS 产物。"""
     up = pkg_up(npm_path)
-    export_fn = (
-        '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。 */\n'
-        'export function exportBytes(bundle: Uint8Array | ArrayBuffer): Uint8Array {\n'
-        '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-        '  return mb.component_export(bytes) as Uint8Array;\n'
+    is_ass = npm_path == "adapters/generic/ass"
+    ass_imports = (
+        f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+        f'import {{\n'
+        f'  AssOptionsSchema,\n'
+        f'  AssFontSizeMode,\n'
+        f'  type AssOptions,\n'
+        f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
+    ) if is_ass else ""
+    ass_exports = (
+        'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
+        'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
+        '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+        'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
+        '  if (!options) return new Uint8Array(0);\n'
+        '  if (options instanceof Uint8Array) return options;\n'
+        '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
         '}\n\n'
-    ) if has_export_cap else ""
+    ) if is_ass else ""
+    if is_ass and has_export_cap:
+        export_fn = (
+            '/** 导出：DanmakuBundle protobuf 二进制 → ASS 文本字节。可传编码后的 AssOptions 或选项对象。 */\n'
+            'export function exportBytes(\n'
+            '  bundle: Uint8Array | ArrayBuffer,\n'
+            '  config?: Uint8Array | AssOptionsInit,\n'
+            '): Uint8Array {\n'
+            '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
+            '  return mb.component_export_with_config(bytes, encodeAssOptions(config)) as Uint8Array;\n'
+            '}\n\n'
+        )
+    elif has_export_cap:
+        export_fn = (
+            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。 */\n'
+            'export function exportBytes(\n'
+            '  bundle: Uint8Array | ArrayBuffer,\n'
+            '  config?: Uint8Array,\n'
+            '): Uint8Array {\n'
+            '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
+            '  return mb.component_export_with_config(bytes, config ?? new Uint8Array(0)) as Uint8Array;\n'
+            '}\n\n'
+        )
+    else:
+        export_fn = ""
     progress_fn = (
         '/** 设置导出进度回调（计算过程中同步调用）。 */\n'
         'export function setProgressCallback(cb: (p: { processed: number; total: number }) => void): void {\n'
@@ -122,19 +158,27 @@ def adapter_ts(npm_path, has_export_cap):
         '.set_progress_callback?.((processed, total) => cb({ processed, total }));\n'
         '}\n\n'
     ) if has_export_cap else ""
-    component_export = "  component_export: mb.component_export as (b: Uint8Array) => Uint8Array,\n" if has_export_cap else ""
+    component_export = (
+        "  component_export: (b: Uint8Array, config?: Uint8Array) => "
+        "mb.component_export_with_config(b, config ?? new Uint8Array(0)) as Uint8Array,\n"
+    ) if has_export_cap else ""
+    component_export_job = (
+        "  component_export_job: (mb as typeof mb & { component_export_job_with_config?: (b: Uint8Array, config: Uint8Array) => Uint8Array }).component_export_job_with_config\n"
+        "    ? (b: Uint8Array, config?: Uint8Array) => (mb as typeof mb & { component_export_job_with_config: (b: Uint8Array, config: Uint8Array) => Uint8Array }).component_export_job_with_config(b, config ?? new Uint8Array(0))\n"
+        "    : undefined,\n"
+    ) if has_export_cap else ""
     component_progress = (
         "  set_progress_callback: mb.set_progress_callback as "
         "(cb: (processed: number, total: number) => void) => void,\n"
     ) if has_export_cap else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
-import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
+{ass_imports}import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
 import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 
 export {{ ready }} from "{up}../npm-shared/src/ready.js";
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-
+{ass_exports}
 /** AdapterInfo（id|platform|carrier）。 */
 export function info(): string {{
   return new TextDecoder().decode(mb.component_info() as Uint8Array);
@@ -147,19 +191,23 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 }}
 
 /** 导入：原生输入 → DanmakuBundle protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
-export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
+export async function importBytes(
+  input: BinaryInput,
+  seed: bigint = 0n,
+  config?: Uint8Array,
+): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return mb.component_import(bytes, seed as never) as Uint8Array;
+  return mb.component_import_with_config(bytes, seed as never, config ?? new Uint8Array(0)) as Uint8Array;
 }}
 
 {export_fn}{progress_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,
-  component_import: (b: Uint8Array, seed?: bigint) => mb.component_import(b, (seed ?? 0n) as never) as Uint8Array,
+  component_import: (b: Uint8Array, seed?: bigint, config?: Uint8Array) =>
+    mb.component_import_with_config(b, (seed ?? 0n) as never, config ?? new Uint8Array(0)) as Uint8Array,
 {component_export}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
-  component_export_job: (mb as typeof mb & {{ component_export_job?: (b: Uint8Array) => Uint8Array }}).component_export_job,
-  component_export_step: (mb as typeof mb & {{ component_export_step?: (n: number) => Uint8Array }}).component_export_step,
+{component_export_job}  component_export_step: (mb as typeof mb & {{ component_export_step?: (n: number) => Uint8Array }}).component_export_step,
   component_export_abort: (mb as typeof mb & {{ component_export_abort?: () => void }}).component_export_abort,
 }};
 '''
@@ -169,23 +217,59 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     """WASM 包：经 full 的 ComponentCall 调用内置适配器，导出名与 JS 包一致。"""
     up = pkg_up(npm_path)
     key = NPM_KEY_PREFIX + npm_path
-    export_fn = (
-        '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
-        'export function exportBytes(bundle: Uint8Array | ArrayBuffer): Uint8Array {\n'
-        '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-        '  return callComponentSync(`${KEY}:export`, bytes);\n'
+    is_ass = npm_path == "adapters/generic/ass"
+    ass_imports = (
+        f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+        f'import {{\n'
+        f'  AssOptionsSchema,\n'
+        f'  AssFontSizeMode,\n'
+        f'  type AssOptions,\n'
+        f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
+    ) if is_ass else ""
+    ass_exports = (
+        'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
+        'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
+        '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+        'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
+        '  if (!options) return new Uint8Array(0);\n'
+        '  if (options instanceof Uint8Array) return options;\n'
+        '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
         '}\n\n'
-    ) if has_export_cap else ""
+    ) if is_ass else ""
+    if is_ass and has_export_cap:
+        export_fn = (
+            '/** 导出：DanmakuBundle protobuf 二进制 → ASS 文本字节。须先 await ready。可传编码后的 AssOptions 或选项对象。 */\n'
+            'export function exportBytes(\n'
+            '  bundle: Uint8Array | ArrayBuffer,\n'
+            '  config?: Uint8Array | AssOptionsInit,\n'
+            '): Uint8Array {\n'
+            '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
+            '  return callComponentSync(`${KEY}:export`, bytes, 0n, encodeAssOptions(config));\n'
+            '}\n\n'
+        )
+    elif has_export_cap:
+        export_fn = (
+            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
+            'export function exportBytes(\n'
+            '  bundle: Uint8Array | ArrayBuffer,\n'
+            '  config?: Uint8Array,\n'
+            '): Uint8Array {\n'
+            '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
+            '  return callComponentSync(`${KEY}:export`, bytes, 0n, config ?? new Uint8Array(0));\n'
+            '}\n\n'
+        )
+    else:
+        export_fn = ""
     progress_fn = (
         '/** 设置导出进度回调。WASM 执行中不能回调宿主，这里是空函数（保留签名以对齐 JS 包）。 */\n'
         'export function setProgressCallback(_cb: (p: { processed: number; total: number }) => void): void {}\n\n'
     ) if has_export_cap else ""
     component_export = (
-        "  component_export: (b) => callComponentSync(`${KEY}:export`, b),\n"
+        "  component_export: (b, config) => callComponentSync(`${KEY}:export`, b, 0n, config ?? new Uint8Array(0)),\n"
     ) if has_export_cap else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
 // 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
-import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
+{ass_imports}import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
 import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 import {{
   callComponent,
@@ -195,7 +279,7 @@ import {{
 
 export {{ ready }};
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-
+{ass_exports}
 /** full 辅助表里这个适配器的 npm 路径 key。 */
 const KEY = "{key}";
 
@@ -211,9 +295,13 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 }}
 
 /** 导入：原生输入 → DanmakuBundle protobuf 二进制（File.name 可用作 detect 提示）。seed 为确定性 ID 种子。 */
-export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promise<Uint8Array> {{
+export async function importBytes(
+  input: BinaryInput,
+  seed: bigint = 0n,
+  config?: Uint8Array,
+): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return callComponent(KEY, bytes, seed);
+  return callComponent(KEY, bytes, seed, config ?? new Uint8Array(0));
 }}
 
 {export_fn}{progress_fn}/**
@@ -224,7 +312,7 @@ export async function importBytes(input: BinaryInput, seed: bigint = 0n): Promis
 export const component: ComponentModule = {{
   component_info: () => callComponentSync(`${{KEY}}:info`, new Uint8Array(0)),
   component_detect: (b) => callComponentSync(`${{KEY}}:detect`, b)[0] ?? 0,
-  component_import: (b, seed) => callComponentSync(KEY, b, seed ?? 0n),
+  component_import: (b, seed, config) => callComponentSync(KEY, b, seed ?? 0n, config ?? new Uint8Array(0)),
 {component_export}}};
 '''
 

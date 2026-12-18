@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+enum AssFontSizeMode {
+  ASS_FONT_SIZE_MODE_FALLBACK = 0;
+  ASS_FONT_SIZE_MODE_OVERRIDE = 1;
+  ASS_FONT_SIZE_MODE_SCALE = 2;
+}
+
+message AssOptions {
+  optional int32 play_res_x = 1;
+  optional int32 play_res_y = 2;
+  optional string font_name = 3;
+  optional uint32 base_font_size = 4;
+  optional uint32 scroll_time_ms = 5;
+  optional uint32 fix_time_ms = 6;
+  optional int32 bottom_reserve_px = 7;
+  optional uint32 max_delay_ms = 8;
+  optional double width_scale = 9;
+  optional bool include_raw = 10;
+  optional double outline = 11;
+  optional double shadow = 12;
+  optional bool bold = 13;
+  optional uint32 opacity = 14;
+  optional double line_gap = 15;
+  optional double side_margin = 16;
+  optional bool drop_overflow = 17;
+  optional AssFontSizeMode font_size_mode = 18;
+  optional bool override_opacity = 19;
+  optional bool override_bold = 20;
+}
