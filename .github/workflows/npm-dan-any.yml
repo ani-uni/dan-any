@@ -28,7 +28,7 @@ jobs:
           working-directory: bindings/js
           cache: true
           run-install: |
-            - cwd: ../interop
+            - cwd: ../../interop
               args: ["--frozen-lockfile"]
             - cwd: .
               args: ["--frozen-lockfile"]
