@@ -605,3 +605,166 @@ fn find_sub(s : String, needle : String) -> Int? {
   }
   None
 }
+
+
+///|
+/// color_v2 样本：十进制 RGB（danmu_api 形态）/ #RRGGBB 与 0xRRGGBB / 单色（不构成渐变）
+fn sample_color_v2() -> String {
+  "{\"comments\":[{\"cid\":9001,\"p\":\"10.5,1,16777215,user1\",\"m\":\"渐变弹幕\",\"color_v2\":\"16478873,3389695\"},{\"cid\":9002,\"p\":\"11.5,1,16777215,user2\",\"m\":\"十六进制\",\"color_v2\":\"#FF0000, 0x00FF00\"},{\"cid\":9003,\"p\":\"12.5,1,16777215,user3\",\"m\":\"单色\",\"color_v2\":\"16711680\"}]}"
+}
+
+///|
+fn extra_of(origin : @v3.OriginRecord) -> Map[String, @jsonlib.Json] {
+  @json_ext.read_ext_object(origin, @common.DDPLAY_EXT_EXTRA)
+}
+
+///|
+fn gradient_batch() -> @v3.DanmakuBundle {
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 1000U, duration_ms: None, }),
+    author: Some({ id: Some({ domain: "bili", id: "u1", }), }),
+    classification: Some({ tags: [], }),
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: Some(25U),
+        color_argb: Some(0xFFFF0000U),
+        opacity: None,
+        gradient: Some(@v3.TextGradient::{
+          stops: [
+            @v3.ColorStop::{ color_argb: 0xFFFF0000U, position_permille: None },
+            @v3.ColorStop::{ color_argb: 0xFF00FF00U, position_permille: None },
+          ],
+          angle_deg: None,
+        }),
+        bold: None,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("渐变外来弹幕"), }),
+    send_time: None,
+  }
+  {
+    records: [
+      {
+        id: "foreign-grad",
+        data: Some(data),
+        content_digest: Some(@digest.semantic_digest(data)),
+      },
+    ],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None
+  }
+}
+
+///|
+test "color_v2 导入：十进制/hex 解析为 font.gradient 并存入 ddplay.extra" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(sample_color_v2()), idp)
+  assert_eq(batch.records.length(), 3)
+  let f0 = batch.records[0].data.unwrap().appearance.unwrap().font.unwrap()
+  let g0 = f0.gradient.unwrap()
+  assert_eq(g0.stops.length(), 2)
+  assert_eq(g0.stops[0].color_argb, 0xFF000000U | 16478873U)
+  assert_eq(g0.stops[1].color_argb, 0xFF000000U | 3389695U)
+  assert_eq(g0.stops[0].position_permille, None)
+  assert_eq(g0.angle_deg, None)
+  let f1 = batch.records[1].data.unwrap().appearance.unwrap().font.unwrap()
+  let g1 = f1.gradient.unwrap()
+  assert_eq(g1.stops.length(), 2)
+  assert_eq(g1.stops[0].color_argb, 0xFFFF0000U)
+  assert_eq(g1.stops[1].color_argb, 0xFF00FF00U)
+  let f2 = batch.records[2].data.unwrap().appearance.unwrap().font.unwrap()
+  assert_true(f2.gradient is None)
+  // ddplay.extra 仅在输入带 color_v2 时写入
+  let e0 = extra_of(batch.origins[0]).get("color_v2")
+  guard! e0 is Some(@jsonlib.Json::String(s0))
+  assert_eq(s0, "16478873,3389695")
+  let e1 = extra_of(batch.origins[1]).get("color_v2")
+  guard! e1 is Some(@jsonlib.Json::String(s1))
+  assert_eq(s1, "#FF0000, 0x00FF00")
+  let e2 = extra_of(batch.origins[2]).get("color_v2")
+  guard! e2 is Some(@jsonlib.Json::String(s2))
+  assert_eq(s2, "16711680")
+  for r in batch.records {
+    assert_eq(@validation.validate_record(r).length(), 0)
+  }
+}
+
+///|
+test "color_v2 导出：默认不写；开启后回放原串 / 缺失渐变不写" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(sample_color_v2()), idp)
+  let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
+  // 默认关闭：绝不写 color_v2
+  let out0 = transformer.export_bytes(batch)
+  let root0 = @jsonlib.parse(@utf8.decode(out0.clamped_view()))
+  guard! root0 is @jsonlib.Json::Object(m0)
+  guard! m0.get("comments") is Some(@jsonlib.Json::Array(arr0))
+  guard! arr0[0] is @jsonlib.Json::Object(c0)
+  assert_true(c0.get("color_v2") is None)
+  // 开启（field 6）：回放原串；单色记录无 gradient → 不写
+  let cfg = Bytes::from_array([b'\x30', b'\x01'])
+  let out1 = transformer.export_bytes_with_config(batch, cfg)
+  let root1 = @jsonlib.parse(@utf8.decode(out1.clamped_view()))
+  guard! root1 is @jsonlib.Json::Object(m1)
+  guard! m1.get("comments") is Some(@jsonlib.Json::Array(arr1))
+  guard! arr1[0] is @jsonlib.Json::Object(c1)
+  guard! c1.get("color_v2") is Some(@jsonlib.Json::String(v1))
+  assert_eq(v1, "16478873,3389695")
+  guard! arr1[1] is @jsonlib.Json::Object(c2)
+  guard! c2.get("color_v2") is Some(@jsonlib.Json::String(v2))
+  assert_eq(v2, "#FF0000, 0x00FF00")
+  guard! arr1[2] is @jsonlib.Json::Object(c3)
+  assert_true(c3.get("color_v2") is None)
+}
+
+///|
+test "EXPORT_EMBED_MODE_NONE：根与逐条均不写 dan_any；跨格式渐变导出为 color_v2" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
+  let pure_cfg = Bytes::from_array([b'\x08', b'\x02'])
+  // 原生 ddplay 输入：根级 dan_any 省略
+  let native = adapter.import_bytes(@utf8.encode(sample_main()), idp)
+  let out_native = transformer.export_bytes_with_config(native, pure_cfg)
+  let root_n = @jsonlib.parse(@utf8.decode(out_native.clamped_view()))
+  guard! root_n is @jsonlib.Json::Object(mn)
+  assert_true(mn.get("dan_any") is None)
+  guard! mn.get("comments") is Some(@jsonlib.Json::Array(arrn))
+  guard! arrn[0] is @jsonlib.Json::Object(cn)
+  assert_true(cn.get("dan_any") is None)
+  // 无来源外来记录：根级与逐条 dan_any 均省略
+  let out_foreign = transformer.export_bytes_with_config(foreign_batch(), pure_cfg)
+  let root_f = @jsonlib.parse(@utf8.decode(out_foreign.clamped_view()))
+  guard! root_f is @jsonlib.Json::Object(mf)
+  assert_true(mf.get("dan_any") is None)
+  guard! mf.get("comments") is Some(@jsonlib.Json::Array(arrf))
+  guard! arrf[0] is @jsonlib.Json::Object(cf)
+  assert_true(cf.get("dan_any") is None)
+  // 跨格式渐变 + emit_color_v2：按 stops 序列化为十进制 RGB 串
+  let cfg = Bytes::from_array([b'\x08', b'\x02', b'\x30', b'\x01'])
+  let out_grad = transformer.export_bytes_with_config(gradient_batch(), cfg)
+  let root_g = @jsonlib.parse(@utf8.decode(out_grad.clamped_view()))
+  guard! root_g is @jsonlib.Json::Object(mg)
+  assert_true(mg.get("dan_any") is None)
+  guard! mg.get("comments") is Some(@jsonlib.Json::Array(arrg))
+  guard! arrg[0] is @jsonlib.Json::Object(cg)
+  assert_true(cg.get("dan_any") is None)
+  guard! cg.get("color_v2") is Some(@jsonlib.Json::String(vg))
+  assert_eq(vg, "16711680,65280")
+}

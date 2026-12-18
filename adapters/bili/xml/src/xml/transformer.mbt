@@ -33,11 +33,13 @@ pub struct BiliXmlTransformer {
   /// 无 bili 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
   embed : @sem.BiliEmbedMode
+  /// 8 字段旧版兼容：p 只写 8 段（省略 weight）
+  legacy_p8 : Bool
 }
 
 ///|
 pub fn BiliXmlTransformer::new() -> Self {
-  { skip_command: true, embed: @sem.BiliEmbedMode::Embed, }
+  { skip_command: true, embed: @sem.BiliEmbedMode::Embed, legacy_p8: false, }
 }
 
 ///|
@@ -45,7 +47,7 @@ pub fn BiliXmlTransformer::with_options(
   skip_command : Bool,
   embed : @sem.BiliEmbedMode,
 ) -> Self {
-  { skip_command, embed, }
+  { skip_command, embed, legacy_p8: false, }
 }
 
 ///|
@@ -181,13 +183,15 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
   writer.start_element("source", [])
   writer.text("k-v")
   writer.end_element("source")
-  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
-  let info = @sem.client_info(
-    BILI_XML_TRANSFORMER_ID,
-    XML_ADAPTER_VERSION,
-    chatid,
-  )
-  writer.empty_element("dan_any", info.fields())
+  if t.embed != @sem.BiliEmbedMode::Pure && !t.legacy_p8 {
+    // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
+    let info = @sem.client_info(
+      BILI_XML_TRANSFORMER_ID,
+      XML_ADAPTER_VERSION,
+      chatid,
+    )
+    writer.empty_element("dan_any", info.fields())
+  }
   for row in rows {
     let d_attrs : Array[(String, String)] = [("p", row.p)]
     match row.dan_any {
@@ -328,7 +332,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
       Some(w) => w
       None => "0"
     }
-    let p = [
+    let p_parts : Array[String] = [
       format_progress_seconds(progress_ms),
       mode.to_string(),
       match size_px {
@@ -343,8 +347,11 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
       pool.to_string(),
       sender,
       r.id,
-      weight,
-    ].join(",")
+    ]
+    if !t.legacy_p8 {
+      p_parts.push(weight)
+    }
+    let p = p_parts.join(",")
     // 反向转换器：有 bili 来源 → 直接还原（无内嵌）；无来源 → 语义转换
     // "直接还原"仅限 seg 同族来源（bili.xml / bili.pb）；
     // command/up 来源不可原生映射进 seg 格式，走语义转换（内嵌/有损）
@@ -355,7 +362,9 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let dan_any_value : String? = if has_bili_origin {
+    let dan_any_value : String? = if t.embed == @sem.BiliEmbedMode::Pure {
+      None
+    } else if has_bili_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => Some("lossy")
         _ => None
@@ -364,6 +373,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
       match t.embed {
         @sem.BiliEmbedMode::Embed => Some(@sem.encode_dan_any(r))
         @sem.BiliEmbedMode::Lossy => Some("lossy")
+        @sem.BiliEmbedMode::Pure => None
       }
     }
     rows.push({ p, dan_any: dan_any_value, content, })
@@ -402,21 +412,26 @@ pub fn BiliXmlExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> BiliXmlExportSession raise {
-  let (lossy, skip_cmd) = @adapter_api.decode_bili_export_options(
+  let (policy, skip_cmd, legacy) = @adapter_api.decode_bili_xml_export_options(
     BILI_XML_TRANSFORMER_ID,
     config,
   )
-  let embed = match lossy {
-    Some(true) => @sem.BiliEmbedMode::Lossy
-    Some(false) => @sem.BiliEmbedMode::Embed
+  let embed = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => @sem.BiliEmbedMode::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Embed) => @sem.BiliEmbedMode::Embed
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => @sem.BiliEmbedMode::Pure
     None => t.embed
   }
   let skip_command = match skip_cmd {
     Some(v) => v
     None => t.skip_command
   }
+  let legacy_p8 = match legacy {
+    Some(v) => v
+    None => t.legacy_p8
+  }
   BiliXmlExportSession::new(
-    BiliXmlTransformer::with_options(skip_command, embed),
+    { skip_command, embed, legacy_p8 },
     batch,
   )
 }

@@ -470,6 +470,7 @@ pub const TENCENT_EXT_RESTORED : String = "tencent.restored_carrier"
 pub(all) enum TencentEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

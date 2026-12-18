@@ -9,6 +9,7 @@
 pub(all) enum BiliPbBstarEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|
@@ -16,6 +17,7 @@ fn map_mode(m : BiliPbBstarEmbedMode) -> @bilisem.BiliEmbedMode {
   match m {
     BiliPbBstarEmbedMode::Embed => @bilisem.BiliEmbedMode::Embed
     BiliPbBstarEmbedMode::Lossy => @bilisem.BiliEmbedMode::Lossy
+    BiliPbBstarEmbedMode::Pure => @bilisem.BiliEmbedMode::Pure
   }
 }
 

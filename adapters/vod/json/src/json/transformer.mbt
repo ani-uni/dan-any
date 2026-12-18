@@ -175,29 +175,37 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  let info = @common.client_info(
-    VOD_JSON_TRANSFORMER_ID,
-    "0.1.0",
-    if name != "" {
-      name
-    } else {
-      media_id
-    },
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  if t.embed != @common.VodEmbedMode::Pure {
+    let info = @common.client_info(
+      VOD_JSON_TRANSFORMER_ID,
+      "0.1.0",
+      if name != "" {
+        name
+      } else {
+        media_id
+      },
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
+  root_pairs.push(
     ("code", @jsonlib.Json::number(@common.VOD_SUCCESS_CODE.to_double())),
+  )
+  root_pairs.push(
     ("name", @jsonlib.Json::string(if name != "" { name } else { media_id })),
+  )
+  root_pairs.push(
     (
       "danum",
       @jsonlib.Json::number((rows.length() - skipped.length()).to_double()),
     ),
-    ("danmuku", @jsonlib.Json::array(rows)),
-  ])
+  )
+  root_pairs.push(("danmuku", @jsonlib.Json::array(rows)))
+  let root = @json_ext.jobj(root_pairs)
   @utf8.encode(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -304,7 +312,9 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
       },
     )
     // 反内嵌载体：有 vod 来源 → 原生还原（无内嵌）；v1/v2 升级有损 → lossy
-    let dan_any_value : String? = if has_vod_origin {
+    let dan_any_value : String? = if t.embed == @common.VodEmbedMode::Pure {
+      None
+    } else if has_vod_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) => Some(@common.VOD_LOSSY_FLAG)
         _ => None
@@ -313,6 +323,7 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
       match t.embed {
         @common.VodEmbedMode::Embed => Some(@common.encode_dan_any(r))
         @common.VodEmbedMode::Lossy => Some(@common.VOD_LOSSY_FLAG)
+        @common.VodEmbedMode::Pure => None
       }
     }
     match dan_any_value {
@@ -353,13 +364,17 @@ pub fn VodJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> VodJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => VodJsonTransformer::with_options(@common.VodEmbedMode::Lossy)
-    Some(false) => VodJsonTransformer::with_options(@common.VodEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      VodJsonTransformer::with_options(@common.VodEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      VodJsonTransformer::with_options(@common.VodEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      VodJsonTransformer::with_options(@common.VodEmbedMode::Pure)
     None => t
   }
   VodJsonExportSession::new(effective, batch)

@@ -16,6 +16,8 @@ pub(all) enum LeshiExportPolicy {
   Default
   /// 强制有损：所有记录写 "lossy" 标记（不可逆）
   Lossy
+  /// 纯原生输出：不写任何 dan_any 载体
+  Pure
 }
 
 ///|
@@ -276,7 +278,9 @@ fn item_of(
     } else {
       default_pairs(rec)
     }
-    overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.LESHI_LOSSY_FLAG))
+    if policy != LeshiExportPolicy::Pure {
+      overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.LESHI_LOSSY_FLAG))
+    }
     return obj_of(pairs)
   }
   if route.is_native && raw.length() > 0 {
@@ -296,11 +300,13 @@ fn item_of(
   }
   // 跨格式 / 无来源：按官方 16 键重建 + dan_any 内嵌
   let pairs = default_pairs(rec)
-  overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(try {
-    @sem.encode_dan_any(rec)
-  } catch {
-    _ => "lossy"
-  }))
+  if policy != LeshiExportPolicy::Pure {
+    overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(try {
+      @sem.encode_dan_any(rec)
+    } catch {
+      _ => "lossy"
+    }))
+  }
   obj_of(pairs)
 }
 
@@ -391,7 +397,11 @@ fn build_data(doc : Map[String, @jsonlib.Json], items : Array[@jsonlib.Json]) ->
 
 ///|
 /// 按 doc 的 root_extra/root_order 重建根对象
-fn build_root(doc : Map[String, @jsonlib.Json], data : @jsonlib.Json) -> @jsonlib.Json {
+fn build_root(
+  doc : Map[String, @jsonlib.Json],
+  data : @jsonlib.Json,
+  strip_dan_any : Bool,
+) -> @jsonlib.Json {
   let extra = match doc.get("root_extra") {
     Some(@jsonlib.Json::Object(m)) => m
     _ => Map([])
@@ -409,9 +419,13 @@ fn build_root(doc : Map[String, @jsonlib.Json], data : @jsonlib.Json) -> @jsonli
         data_written = true
       }
       @jsonlib.Json::String(key) =>
-        match extra.get(key) {
-          Some(v) => pairs.push((key, v))
-          None => ()
+        if strip_dan_any && key == @sem.LESHI_DAN_ANY_FIELD {
+          ()
+        } else {
+          match extra.get(key) {
+            Some(v) => pairs.push((key, v))
+            None => ()
+          }
         }
       _ => ()
     }
@@ -527,7 +541,7 @@ pub fn LeshiJsonExportSession::new_with_state(
     items.push(item)
   }
   let data = build_data(doc, items)
-  utf8(build_root(doc, data).stringify())
+  utf8(build_root(doc, data, policy == LeshiExportPolicy::Pure).stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
     let limit = if budget <= 0 {
@@ -621,12 +635,13 @@ pub fn LeshiJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> LeshiJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => LeshiExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => LeshiExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => LeshiExportPolicy::Pure
     _ => LeshiExportPolicy::Default
   }
   LeshiJsonExportSession::new_with_state(t, batch, policy)

@@ -18,6 +18,8 @@ pub(all) enum HongguoExportPolicy {
   Default
   /// 强制有损：所有记录写 "lossy" 标记（不可逆）
   Lossy
+  /// 纯原生输出：不写任何 dan_any 载体
+  Pure
 }
 
 ///|
@@ -290,7 +292,9 @@ fn item_of(
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      if lossy {
+      if policy == HongguoExportPolicy::Pure {
+        ()
+      } else if lossy {
         m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.HONGGUO_LOSSY_FLAG)
       } else if !info.is_native {
         m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
@@ -392,6 +396,7 @@ fn build_root(
   doc : Map[String, @jsonlib.Json],
   env_kind : String,
   data_json : @jsonlib.Json,
+  strip_dan_any : Bool,
 ) -> @jsonlib.Json {
   let root_extra = doc_object(doc, "root_extra")
   let order = doc_root_order(doc)
@@ -416,6 +421,9 @@ fn build_root(
       data_written = true
       continue
     }
+    if strip_dan_any && key == @sem.HONGGUO_DAN_ANY_FIELD {
+      continue
+    }
     match root_extra.get(key) {
       Some(v) => pairs.push((key, v))
       None => ()
@@ -435,6 +443,9 @@ fn build_root(
   }
   rest.sort()
   for key in rest {
+    if strip_dan_any && key == @sem.HONGGUO_DAN_ANY_FIELD {
+      continue
+    }
     match root_extra.get(key) {
       Some(v) => pairs.push((key, v))
       None => ()
@@ -596,7 +607,7 @@ pub fn HongguoJsonExportSession::new_with_state(
     item_json
   }
   let data = build_data(doc_object(doc, "data_extra"), doc_data_order(doc), item_key, final_items, doc)
-  let root = build_root(doc, env_kind, data)
+  let root = build_root(doc, env_kind, data, policy == HongguoExportPolicy::Pure)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -694,12 +705,13 @@ pub fn HongguoJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> HongguoJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => HongguoExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => HongguoExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => HongguoExportPolicy::Pure
     _ => HongguoExportPolicy::Default
   }
   HongguoJsonExportSession::new_with_state(t, batch, policy)

@@ -296,6 +296,7 @@ pub fn parse_int64_str(s : String) -> Int64? {
 pub(all) enum BiliEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

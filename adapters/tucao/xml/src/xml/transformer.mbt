@@ -274,13 +274,15 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
   let finish = fn() -> Bytes raise {
 
   // ---- 写出（手工拼装：与站点响应的字节布局一致）----
-  let info = @sem.client_info(
-    TUCAO_XML_TRANSFORMER_ID,
-    XML_ADAPTER_VERSION,
-    media_id,
-  )
-  let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>" +
-    client_tag_xml(info)
+  let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i>"
+  if t.embed != @sem.TucaoEmbedMode::Pure {
+    let info = @sem.client_info(
+      TUCAO_XML_TRANSFORMER_ID,
+      XML_ADAPTER_VERSION,
+      media_id,
+    )
+    out = out + client_tag_xml(info)
+  }
   if rows.length() > 0 {
     let lines : Array[String] = []
     for row in rows {
@@ -408,7 +410,9 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
     ].join(",")
     // 原生 tucao 来源（即使个别字段被改过）仍是原生行，不内嵌；
     // 只有跨格式记录才需要 dan_any 载体
-    let dan_any_value : String? = if is_native {
+    let dan_any_value : String? = if t.embed == @sem.TucaoEmbedMode::Pure {
+      None
+    } else if is_native {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => Some(@sem.TUCAO_LOSSY_FLAG)
         _ => None
@@ -417,6 +421,7 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
       match t.embed {
         @sem.TucaoEmbedMode::Embed => Some(@sem.encode_dan_any(r))
         @sem.TucaoEmbedMode::Lossy => Some(@sem.TUCAO_LOSSY_FLAG)
+        @sem.TucaoEmbedMode::Pure => None
       }
     }
     rows.push({
@@ -462,13 +467,17 @@ pub fn TucaoXmlExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> TucaoXmlExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
-    Some(false) => TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Pure)
     None => t
   }
   TucaoXmlExportSession::new(effective, batch)

@@ -102,22 +102,26 @@ pub fn decode_v3_bundle_import_options(
 }
 
 ///|
-/// 校验仅允许 embed_mode 的平台转换器；返回 Some(true)=Lossy, Some(false)=Embed, None=沿用默认。
-pub fn decode_embed_lossy_export_option(
+/// 转换器导出内嵌策略。
+#derive(Eq, Debug)
+pub(all) enum ExportEmbedPolicy {
+  Embed
+  Lossy
+  Pure
+}
+
+///|
+fn decode_embed_policy(
   transformer_id : String,
-  config : Bytes,
-) -> Bool? raise {
-  let opts = decode_export_options(config)
-  if opts.skip_command is Some(_) ||
-    opts.default_domain is Some(_) ||
-    opts.title is Some(_) {
-    raise AdapterError::UnsupportedFeature(
-      "transformer \{transformer_id} only accepts embed_mode in AdapterExportOptions",
-    )
-  }
-  match opts.embed_mode {
-    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_LOSSY) => Some(true)
-    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_EMBED) => Some(false)
+  mode : @v3.ExportEmbedMode?,
+) -> ExportEmbedPolicy? raise {
+  match mode {
+    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_EMBED) =>
+      Some(ExportEmbedPolicy::Embed)
+    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_LOSSY) =>
+      Some(ExportEmbedPolicy::Lossy)
+    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_NONE) =>
+      Some(ExportEmbedPolicy::Pure)
     Some(_) =>
       raise AdapterError::MalformedInput(
         "transformer \{transformer_id}: invalid embed_mode",
@@ -127,27 +131,82 @@ pub fn decode_embed_lossy_export_option(
 }
 
 ///|
-/// 校验 bili 系列转换器选项（embed_mode / skip_command）；返回 (lossy?, skip_command?)。
+/// 校验仅允许 embed_mode 的平台转换器。
+pub fn decode_embed_policy_export_option(
+  transformer_id : String,
+  config : Bytes,
+) -> ExportEmbedPolicy? raise {
+  let opts = decode_export_options(config)
+  if opts.skip_command is Some(_) ||
+    opts.default_domain is Some(_) ||
+    opts.title is Some(_) ||
+    opts.bili_xml_legacy_p8 is Some(_) ||
+    opts.ddplay_emit_color_v2 is Some(_) {
+    raise AdapterError::UnsupportedFeature(
+      "transformer \{transformer_id} only accepts embed_mode in AdapterExportOptions",
+    )
+  }
+  decode_embed_policy(transformer_id, opts.embed_mode)
+}
+
+///|
+/// 校验 bili 系列转换器选项（embed_mode / skip_command）。
 pub fn decode_bili_export_options(
   transformer_id : String,
   config : Bytes,
-) -> (Bool?, Bool?) raise {
+) -> (ExportEmbedPolicy?, Bool?) raise {
   let opts = decode_export_options(config)
-  if opts.default_domain is Some(_) || opts.title is Some(_) {
+  if opts.default_domain is Some(_) ||
+    opts.title is Some(_) ||
+    opts.bili_xml_legacy_p8 is Some(_) ||
+    opts.ddplay_emit_color_v2 is Some(_) {
     raise AdapterError::UnsupportedFeature(
       "transformer \{transformer_id} only accepts embed_mode/skip_command in AdapterExportOptions",
     )
   }
-  let lossy = match opts.embed_mode {
-    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_LOSSY) => Some(true)
-    Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_EMBED) => Some(false)
-    Some(_) =>
-      raise AdapterError::MalformedInput(
-        "transformer \{transformer_id}: invalid embed_mode",
-      )
-    None => None
+  (decode_embed_policy(transformer_id, opts.embed_mode), opts.skip_command)
+}
+
+///|
+/// 校验 bili-xml 转换器选项（embed_mode / skip_command / bili_xml_legacy_p8）。
+pub fn decode_bili_xml_export_options(
+  transformer_id : String,
+  config : Bytes,
+) -> (ExportEmbedPolicy?, Bool?, Bool?) raise {
+  let opts = decode_export_options(config)
+  if opts.default_domain is Some(_) ||
+    opts.title is Some(_) ||
+    opts.ddplay_emit_color_v2 is Some(_) {
+    raise AdapterError::UnsupportedFeature(
+      "transformer \{transformer_id} only accepts embed_mode/skip_command/bili_xml_legacy_p8 in AdapterExportOptions",
+    )
   }
-  (lossy, opts.skip_command)
+  (
+    decode_embed_policy(transformer_id, opts.embed_mode),
+    opts.skip_command,
+    opts.bili_xml_legacy_p8,
+  )
+}
+
+///|
+/// 校验 ddplay-json 转换器选项（embed_mode / ddplay_emit_color_v2）。
+pub fn decode_ddplay_export_options(
+  transformer_id : String,
+  config : Bytes,
+) -> (ExportEmbedPolicy?, Bool?) raise {
+  let opts = decode_export_options(config)
+  if opts.skip_command is Some(_) ||
+    opts.default_domain is Some(_) ||
+    opts.title is Some(_) ||
+    opts.bili_xml_legacy_p8 is Some(_) {
+    raise AdapterError::UnsupportedFeature(
+      "transformer \{transformer_id} only accepts embed_mode/ddplay_emit_color_v2 in AdapterExportOptions",
+    )
+  }
+  (
+    decode_embed_policy(transformer_id, opts.embed_mode),
+    opts.ddplay_emit_color_v2,
+  )
 }
 
 ///|
@@ -159,7 +218,9 @@ pub fn decode_default_domain_export_option(
   let opts = decode_export_options(config)
   if opts.embed_mode is Some(_) ||
     opts.skip_command is Some(_) ||
-    opts.title is Some(_) {
+    opts.title is Some(_) ||
+    opts.bili_xml_legacy_p8 is Some(_) ||
+    opts.ddplay_emit_color_v2 is Some(_) {
     raise AdapterError::UnsupportedFeature(
       "transformer \{transformer_id} only accepts default_domain in AdapterExportOptions",
     )
@@ -176,7 +237,9 @@ pub fn decode_title_export_option(
   let opts = decode_export_options(config)
   if opts.embed_mode is Some(_) ||
     opts.skip_command is Some(_) ||
-    opts.default_domain is Some(_) {
+    opts.default_domain is Some(_) ||
+    opts.bili_xml_legacy_p8 is Some(_) ||
+    opts.ddplay_emit_color_v2 is Some(_) {
     raise AdapterError::UnsupportedFeature(
       "transformer \{transformer_id} only accepts title in AdapterExportOptions",
     )

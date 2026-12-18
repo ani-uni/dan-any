@@ -911,3 +911,42 @@ test "导出：正文里的 < > & 与 ]]> 正确转义，产物可被自身重�
   let again = adapter.import_bytes(@utf8.encode(out), idp)
   assert_eq(text_of(again, 0), text)
 }
+
+
+///|
+/// 8 字段旧版兼容配置字节：field 5 (bili_xml_legacy_p8) = true
+fn legacy_p8_cfg() -> Bytes {
+  Bytes::from_array([b'\x28', b'\x01'])
+}
+
+///|
+test "EXPORT_EMBED_MODE_NONE：不写任何 dan_any（根元素与逐条属性）" {
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let cfg = Bytes::from_array([b'\x08', b'\x02'])
+  let out = transformer.export_bytes_with_config(foreign_batch(), cfg)
+  let text = @utf8.decode(out.clamped_view())
+  assert_false(text.contains("<dan_any"))
+  assert_false(text.contains("dan_any=\""))
+  assert_true(text.contains("<chatid>0</chatid>"))
+}
+
+///|
+test "bili_xml_legacy_p8：p 只写 8 段（省略 weight），header 仅旧版元素" {
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let out = transformer.export_bytes_with_config(foreign_batch(), legacy_p8_cfg())
+  let text = @utf8.decode(out.clamped_view())
+  let needle = "<d p=\""
+  let start = find_sub(text, needle).unwrap() + needle.length()
+  let rest = text[start:].to_owned()
+  let end = find_sub(rest, "\"").unwrap()
+  let p = rest[:end].to_owned()
+  let segs : Array[StringView] = p.split(",").collect()
+  assert_eq(segs.length(), 8)
+  // header 只保留 7 个旧版元素；不写 <dan_any> 元素
+  for tag in [
+    "<chatserver>", "<chatid>", "<mission>", "<maxlimit>", "<state>", "<real_name>", "<source>",
+  ] {
+    assert_true(text.contains(tag))
+  }
+  assert_false(text.contains("<dan_any"))
+}

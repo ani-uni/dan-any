@@ -373,4 +373,5 @@ pub fn skipped_of(exts : Array[@v3.ExtensionPayload]) -> Array[String] {
 pub(all) enum VodEmbedMode {
   Embed
   Lossy
+  Pure
 }

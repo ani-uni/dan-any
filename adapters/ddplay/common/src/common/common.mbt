@@ -205,6 +205,7 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 pub(all) enum DdplayEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

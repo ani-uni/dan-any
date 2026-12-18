@@ -21,6 +21,8 @@ pub(all) enum MaiduiduiExportPolicy {
   Default
   /// 强制有损：所有记录写 "lossy" 标记（不可逆）
   Lossy
+  /// 纯原生输出：不写任何 dan_any 载体
+  Pure
 }
 
 ///|
@@ -287,7 +289,9 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  if lossy {
+  if policy == MaiduiduiExportPolicy::Pure {
+    ()
+  } else if lossy {
     out.push((@sem.MAIDUIDUI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.MAIDUIDUI_LOSSY_FLAG)))
   } else if !info.is_native {
     out.push((@sem.MAIDUIDUI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
@@ -488,12 +492,13 @@ pub fn MaiduiduiJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> MaiduiduiJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => MaiduiduiExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => MaiduiduiExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => MaiduiduiExportPolicy::Pure
     _ => MaiduiduiExportPolicy::Default
   }
   MaiduiduiJsonExportSession::new_with_state(t, batch, policy)

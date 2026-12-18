@@ -125,6 +125,69 @@ fn cid_to_string(jv : @jsonlib.Json?) -> String {
 }
 
 ///|
+/// color_v2 单个色值：十进制 RGB int（0..0xFFFFFF）或 #RRGGBB / 0xRRGGBB。
+fn parse_color_v2_token(tok : String) -> UInt32? {
+  let t = tok.trim().to_owned()
+  if t == "" {
+    return None
+  }
+  let hex_body = if t.has_prefix("#") {
+    Some(t[1:].to_owned())
+  } else if t.has_prefix("0x") || t.has_prefix("0X") {
+    Some(t[2:].to_owned())
+  } else {
+    None
+  }
+  match hex_body {
+    Some(body) => {
+      if body.length() != 6 {
+        return None
+      }
+      let mut v : UInt32 = 0U
+      for ch in body {
+        let code = ch.to_int()
+        let d : UInt32 = if code >= 0x30 && code <= 0x39 {
+          (code - 0x30).reinterpret_as_uint()
+        } else if code >= 0x61 && code <= 0x66 {
+          (code - 0x57).reinterpret_as_uint()
+        } else if code >= 0x41 && code <= 0x46 {
+          (code - 0x37).reinterpret_as_uint()
+        } else {
+          return None
+        }
+        v = v * 16U + d
+      }
+      Some(v)
+    }
+    None =>
+      match @common.parse_int64_str(t) {
+        Some(v) if v >= 0L && v <= 16777215L => Some(v.to_uint())
+        _ => None
+      }
+  }
+}
+
+///|
+/// color_v2 逗号串 → 标准渐变（>=2 个有效色标）。
+fn parse_color_v2_gradient(s : String) -> @v3.TextGradient? {
+  let stops : Array[@v3.ColorStop] = []
+  for part in s.split(",") {
+    match parse_color_v2_token(part.trim().to_owned()) {
+      Some(rgb) =>
+        stops.push(@v3.ColorStop::{
+          color_argb: 0xFF000000U | (rgb & 0xFFFFFFU),
+          position_permille: None,
+        })
+      None => ()
+    }
+  }
+  if stops.length() < 2 {
+    return None
+  }
+  Some(@v3.TextGradient::{ stops, angle_deg: None })
+}
+
+///|
 pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
   self,
   bytes : Bytes,
@@ -236,6 +299,20 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         continue
       }
     }
+    // ---- color_v2 渐变（生态扩展字段；非空才生效）----
+    let color_v2_raw : String? = match map.get("color_v2") {
+      Some(@jsonlib.Json::String(s)) =>
+        if s.trim().is_empty() {
+          None
+        } else {
+          Some(s)
+        }
+      _ => None
+    }
+    let gradient_v2 : @v3.TextGradient? = match color_v2_raw {
+      Some(s) => parse_color_v2_gradient(s)
+      None => None
+    }
     // ---- cid（平台稳定 ID → 记录 id 与来源身份材料）----
     let cid_str = cid_to_string(map.get("cid"))
     let record_id = if cid_str == "" || cid_str == "0" {
@@ -333,15 +410,19 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
             @json_ext.jobj([("mode", @jsonlib.Json::number(raw_mode.to_double()))]).stringify(),
           ),
         )
+        let restored_extra : Array[(String, @jsonlib.Json)] = [
+          ("cid", cid_json),
+          ("uid", @jsonlib.Json::string(restore_uid)),
+        ]
+        match color_v2_raw {
+          Some(s) => restored_extra.push(("color_v2", @jsonlib.Json::string(s)))
+          None => ()
+        }
         extensions.push(
           ext(
             @common.DDPLAY_PLATFORM,
             @common.DDPLAY_EXT_EXTRA,
-            @json_ext.jobj([
-              ("cid", cid_json),
-              ("uid", @jsonlib.Json::string(restore_uid)),
-            ])
-            .stringify(),
+            @json_ext.jobj(restored_extra).stringify(),
           ),
         )
         match upgrade_tip_ext {
@@ -502,7 +583,7 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
           size_px: Some(@common.DDPLAY_DEF_FONTSIZE),
           color_argb: Some(color),
           opacity: None,
-          gradient: None, bold: None,
+          gradient: gradient_v2, bold: None,
         }),
       }),
       content: Some({ body: content_body, }),
@@ -523,11 +604,19 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         @json_ext.jobj([("mode", @jsonlib.Json::number(mode.to_double()))]).stringify(),
       ),
     )
+    let raw_extra : Array[(String, @jsonlib.Json)] = [
+      ("cid", cid_json),
+      ("uid", @jsonlib.Json::string(uid_raw)),
+    ]
+    match color_v2_raw {
+      Some(s) => raw_extra.push(("color_v2", @jsonlib.Json::string(s)))
+      None => ()
+    }
     extensions.push(
       ext(
         @common.DDPLAY_PLATFORM,
         @common.DDPLAY_EXT_EXTRA,
-        @json_ext.jobj([("cid", cid_json), ("uid", @jsonlib.Json::string(uid_raw))]).stringify(),
+        @json_ext.jobj(raw_extra).stringify(),
       ),
     )
     match upgrade_tip_ext {

@@ -98,20 +98,22 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    ARTPLAYER_JSON_TRANSFORMER_ID,
-    ARTPLAYER_ADAPTER_VERSION,
-    player_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  if t.embed != @common.ArtplayerEmbedMode::Pure {
+    // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+    let info = @common.client_info(
+      ARTPLAYER_JSON_TRANSFORMER_ID,
+      ARTPLAYER_ADAPTER_VERSION,
+      player_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("danmuku", @jsonlib.Json::array(danmuku)),
-  ])
+  root_pairs.push(("danmuku", @jsonlib.Json::array(danmuku)))
+  let root = @json_ext.jobj(root_pairs)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -233,7 +235,9 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
         o.platform == @common.ARTPLAYER_PLATFORM && o.format == "artplayer.json"
       None => false
     }
-    let dan_any_value : String? = if has_artplayer_origin {
+    let dan_any_value : String? = if t.embed == @common.ArtplayerEmbedMode::Pure {
+      None
+    } else if has_artplayer_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) => Some(@common.ARTPLAYER_LOSSY_FLAG)
         _ => None
@@ -242,6 +246,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       match t.embed {
         @common.ArtplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
         @common.ArtplayerEmbedMode::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
+        @common.ArtplayerEmbedMode::Pure => None
       }
     }
     let fields : Array[(String, @jsonlib.Json)] = [
@@ -291,13 +296,17 @@ pub fn ArtplayerJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> ArtplayerJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Lossy)
-    Some(false) => ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Pure)
     None => t
   }
   ArtplayerJsonExportSession::new(effective, batch)

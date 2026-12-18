@@ -129,9 +129,13 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
     segment_rules: [],
     colorful_src: [],
     context_src: "",
-    dan_any_client: Some(
-      @sem.client_json("dan_any.transformer.bili-pb", PB_ADAPTER_VERSION, chatid),
-    ),
+    dan_any_client: if t.embed == @sem.BiliEmbedMode::Pure {
+      None
+    } else {
+      Some(
+        @sem.client_json("dan_any.transformer.bili-pb", PB_ADAPTER_VERSION, chatid),
+      )
+    },
   }
   let buf : @buffer.Buffer = Buffer()
   reply.write(buf)
@@ -180,7 +184,9 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
       None => false
     }
     // v1/v2 升级产物 + 运行时检出有损 → 显式有损标记（不作为原生 bili 行直转输出）
-    let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = if has_restored_carrier {
+    let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = if t.embed == @sem.BiliEmbedMode::Pure {
+      (None, None)
+    } else if has_restored_carrier {
       // 还原来源：强制重嵌（即使策略为 Lossy，也不能把无损载体误标有损）
       let buf : @buffer.Buffer = Buffer()
       r.write(buf)
@@ -198,6 +204,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
           (Some(buf.to_bytes()), None)
         }
         @sem.BiliEmbedMode::Lossy => (None, Some(true))
+        @sem.BiliEmbedMode::Pure => (None, None)
       }
     }
     // ---- mode / pool（优先扩展原始值）----
@@ -393,13 +400,14 @@ pub fn BiliPbExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> BiliPbExportSession raise {
-  let (lossy, skip_cmd) = @adapter_api.decode_bili_export_options(
+  let (policy, skip_cmd) = @adapter_api.decode_bili_export_options(
     "dan_any.transformer.bili-pb",
     config,
   )
-  let embed = match lossy {
-    Some(true) => @sem.BiliEmbedMode::Lossy
-    Some(false) => @sem.BiliEmbedMode::Embed
+  let embed = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => @sem.BiliEmbedMode::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Embed) => @sem.BiliEmbedMode::Embed
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => @sem.BiliEmbedMode::Pure
     None => t.embed
   }
   let skip_command = match skip_cmd {

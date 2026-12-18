@@ -496,7 +496,9 @@ pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.
         (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
       None => false
     }
-    let carrier : Bytes? = if has_iqiyi_origin {
+    let carrier : Bytes? = if t.embed == @sem.IqiyiEmbedMode::Pure {
+      None
+    } else if has_iqiyi_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => Some(@utf8.encode("lossy"))
         _ => None
@@ -505,6 +507,7 @@ pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.
       match t.embed {
         @sem.IqiyiEmbedMode::Embed => Some(@sem.encode_dan_any_bytes(r))
         @sem.IqiyiEmbedMode::Lossy => Some(@utf8.encode("lossy"))
+        @sem.IqiyiEmbedMode::Pure => None
       }
     }
     match carrier {
@@ -512,7 +515,7 @@ pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.
       None => ()
     }
     // 产物客户端信息（字段 1001，只写首个）
-    if !client_written {
+    if !client_written && t.embed != @sem.IqiyiEmbedMode::Pure {
       let info = @sem.client_info(
         IQIYI_PB_TRANSFORMER_ID,
         IQIYI_PB_ADAPTER_VERSION,
@@ -635,13 +638,17 @@ pub fn IqiyiPbExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> IqiyiPbExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
-    Some(false) => IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Pure)
     None => t
   }
   IqiyiPbExportSession::new(effective, batch)

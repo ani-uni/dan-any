@@ -178,4 +178,5 @@ pub fn client_info(
 pub(all) enum AnimekoEmbedMode {
   Embed
   Lossy
+  Pure
 }

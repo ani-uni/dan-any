@@ -10,6 +10,7 @@
 pub(all) enum XiguaPbExportPolicy {
   Default
   Lossy
+  Pure
 }
 
 ///|
@@ -119,7 +120,9 @@ fn danmaku_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : Xigu
   let ui : @xpb.UserInfo = Default::default()
   ui.user_id = author_i64(rec)
   d.user_info = Some(ui)
-  if policy == XiguaPbExportPolicy::Lossy {
+  if policy == XiguaPbExportPolicy::Pure {
+    ()
+  } else if policy == XiguaPbExportPolicy::Lossy {
     d.dan_any_lossy = @sem.XIGUA_LOSSY_FLAG
   } else {
     let cross_format = match origin {
@@ -299,12 +302,13 @@ pub fn XiguaPbExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> XiguaPbExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => XiguaPbExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => XiguaPbExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => XiguaPbExportPolicy::Pure
     _ => XiguaPbExportPolicy::Default
   }
   XiguaPbExportSession::new_with_state(t, batch, policy)

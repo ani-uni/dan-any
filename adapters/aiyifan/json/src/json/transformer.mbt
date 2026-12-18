@@ -259,7 +259,9 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
   for pair in client.fields() {
     info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
   }
-  root_pairs.push((@sem.AIYIFAN_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  if t.embed != @sem.AiyifanEmbedMode::Pure {
+    root_pairs.push((@sem.AIYIFAN_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  }
   let root = @json_ext.jobj(root_pairs)
   @utf8.encode(root.stringify())
   }
@@ -524,7 +526,9 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
       None => false
     }
     let needs_carrier = !native_aiyifan
-    if upgrade_lossy || (needs_carrier && t.embed == @sem.AiyifanEmbedMode::Lossy) {
+    if t.embed == @sem.AiyifanEmbedMode::Pure {
+      ()
+    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.AiyifanEmbedMode::Lossy) {
       item.push(
         (@sem.AIYIFAN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.AIYIFAN_LOSSY_FLAG)),
       )
@@ -570,13 +574,17 @@ pub fn AiyifanJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> AiyifanJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
-    Some(false) => AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Pure)
     None => t
   }
   AiyifanJsonExportSession::new(effective, batch)

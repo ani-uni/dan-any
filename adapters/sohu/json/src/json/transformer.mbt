@@ -18,6 +18,8 @@ pub(all) enum SohuExportPolicy {
   Default
   /// 强制有损：所有记录写 "lossy" 标记（不可逆）
   Lossy
+  /// 纯原生输出：不写任何 dan_any 载体
+  Pure
 }
 
 ///|
@@ -361,7 +363,9 @@ fn item_of(
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      if lossy {
+      if policy == SohuExportPolicy::Pure {
+        ()
+      } else if lossy {
         m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.SOHU_LOSSY_FLAG)
       } else if !info.is_native {
         m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
@@ -403,6 +407,7 @@ fn build_info(
   order : Array[String],
   items : Array[@jsonlib.Json],
   media_id : String,
+  strip_dan_any : Bool,
 ) -> @jsonlib.Json {
   let pairs : Array[(String, @jsonlib.Json)] = []
   let mut comments_written = false
@@ -410,6 +415,9 @@ fn build_info(
     if key == "comments" {
       pairs.push((key, @jsonlib.Json::array(items)))
       comments_written = true
+      continue
+    }
+    if strip_dan_any && key == @sem.SOHU_DAN_ANY_FIELD {
       continue
     }
     match info_extra.get(key) {
@@ -432,6 +440,9 @@ fn build_info(
   }
   rest.sort()
   for key in rest {
+    if strip_dan_any && key == @sem.SOHU_DAN_ANY_FIELD {
+      continue
+    }
     match info_extra.get(key) {
       Some(v) => pairs.push((key, v))
       None => ()
@@ -467,6 +478,7 @@ fn build_info(
 fn build_root(
   doc : Map[String, @jsonlib.Json],
   info_json : @jsonlib.Json,
+  strip_dan_any : Bool,
 ) -> @jsonlib.Json {
   let root_extra = doc_object(doc, "root_extra")
   let order = doc_root_order(doc)
@@ -484,6 +496,9 @@ fn build_root(
     if key == "info" {
       pairs.push((key, info_json))
       info_written = true
+      continue
+    }
+    if strip_dan_any && key == @sem.SOHU_DAN_ANY_FIELD {
       continue
     }
     match root_extra.get(key) {
@@ -505,6 +520,9 @@ fn build_root(
   }
   rest.sort()
   for key in rest {
+    if strip_dan_any && key == @sem.SOHU_DAN_ANY_FIELD {
+      continue
+    }
     match root_extra.get(key) {
       Some(v) => pairs.push((key, v))
       None => ()
@@ -634,11 +652,12 @@ pub fn SohuJsonExportSession::new_with_state(
   }
   let info_extra = doc_object(doc, "info_extra")
   let info_order = doc_info_order(doc)
-  let info = build_info(info_extra, info_order, item_json, media_id)
+  let strip = policy == SohuExportPolicy::Pure
+  let info = build_info(info_extra, info_order, item_json, media_id, strip)
   let root = if doc_envelope(doc) == "info" {
     info
   } else {
-    build_root(doc, info)
+    build_root(doc, info, strip)
   }
   utf8(root.stringify())
   }
@@ -749,12 +768,13 @@ pub fn SohuJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> SohuJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => SohuExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => SohuExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => SohuExportPolicy::Pure
     _ => SohuExportPolicy::Default
   }
   SohuJsonExportSession::new_with_state(t, batch, policy)

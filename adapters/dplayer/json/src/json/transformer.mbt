@@ -222,7 +222,9 @@ pub fn DplayerJsonExportSession::step(
         o.platform == @common.DPLAYER_PLATFORM && o.format == "dplayer.json"
       None => false
     }
-    let dan_any_value : String? = if has_dplayer_origin {
+    let dan_any_value : String? = if self.embed == @common.DplayerEmbedMode::Pure {
+      None
+    } else if has_dplayer_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) => Some(@common.DPLAYER_LOSSY_FLAG)
         _ => None
@@ -231,6 +233,7 @@ pub fn DplayerJsonExportSession::step(
       match self.embed {
         @common.DplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
         @common.DplayerEmbedMode::Lossy => Some(@common.DPLAYER_LOSSY_FLAG)
+        @common.DplayerEmbedMode::Pure => None
       }
     }
     let row : Array[@jsonlib.Json] = [
@@ -249,21 +252,23 @@ pub fn DplayerJsonExportSession::step(
   if self.cursor < self.total {
     return @adapter_api.ExportStep::Running(self.cursor, self.total)
   }
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    DPLAYER_JSON_TRANSFORMER_ID,
-    DPLAYER_ADAPTER_VERSION,
-    self.player_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  if self.embed != @common.DplayerEmbedMode::Pure {
+    // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+    let info = @common.client_info(
+      DPLAYER_JSON_TRANSFORMER_ID,
+      DPLAYER_ADAPTER_VERSION,
+      self.player_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("code", @jsonlib.Json::number(0.0)),
-    ("data", @jsonlib.Json::array(self.rows)),
-  ])
+  root_pairs.push(("code", @jsonlib.Json::number(0.0)))
+  root_pairs.push(("data", @jsonlib.Json::array(self.rows)))
+  let root = @json_ext.jobj(root_pairs)
   @adapter_api.ExportStep::Done(utf8(root.stringify()))
 }
 
@@ -282,13 +287,17 @@ pub fn DplayerJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> DplayerJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Lossy)
-    Some(false) => DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Pure)
     None => t
   }
   DplayerJsonExportSession::new(effective, batch)

@@ -338,6 +338,8 @@ pub(all) enum TucaoEmbedMode {
   Embed
   /// 有损转换，产物带 dan_any="lossy"，重导入被拒绝
   Lossy
+  /// 纯原生输出，不写任何 dan_any 载体
+  Pure
 }
 
 ///|

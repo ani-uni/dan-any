@@ -9,6 +9,7 @@
 pub(all) enum XiguaExportPolicy {
   Default
   Lossy
+  Pure
 }
 
 ///|
@@ -162,7 +163,9 @@ fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaEx
     } else {
       default_pairs(rec)
     }
-    pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.XIGUA_LOSSY_FLAG))
+    if policy != XiguaExportPolicy::Pure {
+      pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.XIGUA_LOSSY_FLAG))
+    }
     return jobj(pairs)
   }
   if route.is_native && raw.length() > 0 {
@@ -197,12 +200,14 @@ fn item_of(rec : @v3.DanmakuRecord, origin : @v3.OriginRecord?, policy : XiguaEx
     return jobj(pairs)
   }
   let mut pairs = default_pairs(rec)
-  let embedded = try {
-    @sem.encode_dan_any(rec)
-  } catch {
-    _ => @sem.XIGUA_LOSSY_FLAG
+  if policy != XiguaExportPolicy::Pure {
+    let embedded = try {
+      @sem.encode_dan_any(rec)
+    } catch {
+      _ => @sem.XIGUA_LOSSY_FLAG
+    }
+    pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(embedded))
   }
-  pairs = overlay_pair(pairs, @sem.XIGUA_DAN_ANY_FIELD, @jsonlib.Json::string(embedded))
   jobj(pairs)
 }
 
@@ -364,25 +369,30 @@ pub fn XiguaJsonExportSession::new_with_state(
       root_pairs.push((key, data_json))
       continue
     }
+    if policy == XiguaExportPolicy::Pure && key == @sem.XIGUA_DAN_ANY_FIELD {
+      continue
+    }
     match doc.get(key) {
       Some(v) => root_pairs.push((key, v))
       None => ()
     }
   }
   // 自身导出的客户端信息
-  let client = @sem.client_info(
-    "dan_any.transformer.xigua-json",
-    XIGUA_ADAPTER_VERSION,
-    media_id,
-  )
-  root_pairs.push((@sem.XIGUA_DAN_ANY_FIELD, jobj([
-    ("client", @jsonlib.Json::string(client.client)),
-    ("impl", @jsonlib.Json::string(client.impl_)),
-    ("version", @jsonlib.Json::string(client.version)),
-    ("transformer", @jsonlib.Json::string(client.transformer)),
-    ("transformer_version", @jsonlib.Json::string(client.transformer_version)),
-    ("data", @jsonlib.Json::string(client.data)),
-  ])))
+  if policy != XiguaExportPolicy::Pure {
+    let client = @sem.client_info(
+      "dan_any.transformer.xigua-json",
+      XIGUA_ADAPTER_VERSION,
+      media_id,
+    )
+    root_pairs.push((@sem.XIGUA_DAN_ANY_FIELD, jobj([
+      ("client", @jsonlib.Json::string(client.client)),
+      ("impl", @jsonlib.Json::string(client.impl_)),
+      ("version", @jsonlib.Json::string(client.version)),
+      ("transformer", @jsonlib.Json::string(client.transformer)),
+      ("transformer_version", @jsonlib.Json::string(client.transformer_version)),
+      ("data", @jsonlib.Json::string(client.data)),
+    ])))
+  }
   if env_kind == "page" && !root_pairs.any(p => p.0 == "has_more") {
     root_pairs.push(("has_more", @jsonlib.Json::boolean(false)))
   }
@@ -473,12 +483,13 @@ pub fn XiguaJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> XiguaJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => XiguaExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => XiguaExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => XiguaExportPolicy::Pure
     _ => XiguaExportPolicy::Default
   }
   XiguaJsonExportSession::new_with_state(t, batch, policy)

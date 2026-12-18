@@ -284,11 +284,6 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       None => ()
     }
   }
-  let client = @sem.client_info(
-    YOUKU_JSON_TRANSFORMER_ID,
-    YOUKU_TRANSFORMER_VERSION,
-    media_id,
-  )
   let doc = @json_ext.jobj([
     ("result", @jsonlib.Json::array(result)),
     ("count", @jsonlib.Json::number(result.length().to_double())),
@@ -297,8 +292,15 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
   // 根级 dan_any 写成**结构化对象**（与 mgtv/tencent 一致；字符串形态会让
   // 面向对象的消费方解析失败）
   let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in client.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  if t.embed != @sem.YoukuEmbedMode::Pure {
+    let client = @sem.client_info(
+      YOUKU_JSON_TRANSFORMER_ID,
+      YOUKU_TRANSFORMER_VERSION,
+      media_id,
+    )
+    for pair in client.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
   }
   let root_pairs : Array[(String, @jsonlib.Json)] = [
     ("code", @jsonlib.Json::number(1.0)),
@@ -308,7 +310,9 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
     root_pairs.push(pair)
   }
   root_pairs.push(("data", doc))
-  root_pairs.push((@sem.YOUKU_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  if t.embed != @sem.YoukuEmbedMode::Pure {
+    root_pairs.push((@sem.YOUKU_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  }
   let root = @json_ext.jobj(root_pairs)
   @utf8.encode(root.stringify())
   }
@@ -506,7 +510,9 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       None => false
     }
     let needs_carrier = !native_youku
-    if upgrade_lossy || (needs_carrier && t.embed == @sem.YoukuEmbedMode::Lossy) {
+    if t.embed == @sem.YoukuEmbedMode::Pure {
+      ()
+    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.YoukuEmbedMode::Lossy) {
       add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.YOUKU_LOSSY_FLAG))
     } else if needs_carrier {
       add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(r)))
@@ -545,13 +551,17 @@ pub fn YoukuJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> YoukuJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Lossy)
-    Some(false) => YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Pure)
     None => t
   }
   YoukuJsonExportSession::new(effective, batch)

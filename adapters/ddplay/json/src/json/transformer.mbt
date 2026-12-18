@@ -38,17 +38,19 @@ pub struct DdplayJsonTransformer {
   /// 无 ddplay 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
   embed : @common.DdplayEmbedMode
+  /// 导出 color_v2 渐变扩展字段（默认 false，不改变既有产物）
+  emit_color_v2 : Bool
 }
 
 ///|
 pub fn DdplayJsonTransformer::new() -> Self {
-  { embed: @common.DdplayEmbedMode::Embed, }
+  { embed: @common.DdplayEmbedMode::Embed, emit_color_v2: false, }
 }
 
 ///|
 /// 指定无来源记录的语义转换模式（Embed/Lossy）
 pub fn DdplayJsonTransformer::with_options(embed : @common.DdplayEmbedMode) -> Self {
-  { embed, }
+  { embed, emit_color_v2: false, }
 }
 
 ///|
@@ -123,21 +125,23 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    DDPLAY_JSON_TRANSFORMER_ID,
-    DDPLAY_ADAPTER_VERSION,
-    episode_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  if t.embed != @common.DdplayEmbedMode::Pure {
+    // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+    let info = @common.client_info(
+      DDPLAY_JSON_TRANSFORMER_ID,
+      DDPLAY_ADAPTER_VERSION,
+      episode_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
   }
-  let root = @json_ext.jobj([
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-    ("count", @jsonlib.Json::number(comments.length().to_double())),
-    ("comments", @jsonlib.Json::array(comments)),
-  ])
+  root_pairs.push(("count", @jsonlib.Json::number(comments.length().to_double())))
+  root_pairs.push(("comments", @jsonlib.Json::array(comments)))
+  let root = @json_ext.jobj(root_pairs)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -224,7 +228,7 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
       None => ""
     }
     // ---- 身份还原（cid/uid 优先扩展原始值）----
-    let (ext_cid, ext_uid) = match origin {
+    let (ext_cid, ext_uid, ext_color_v2) = match origin {
       Some(o) => {
         let m = @json_ext.read_ext_object(o, @common.DDPLAY_EXT_EXTRA)
         let cid : @jsonlib.Json? = m.get("cid")
@@ -232,9 +236,13 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
           Some(@jsonlib.Json::String(s)) => Some(s)
           _ => None
         }
-        (cid, uid)
+        let color_v2 : String? = match m.get("color_v2") {
+          Some(@jsonlib.Json::String(s)) => Some(s)
+          _ => None
+        }
+        (cid, uid, color_v2)
       }
-      None => (None, None)
+      None => (None, None, None)
     }
     let uid = match ext_uid {
       Some(u) => u
@@ -282,7 +290,9 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
         o.platform == @common.DDPLAY_PLATFORM && o.format == "ddplay.json"
       None => false
     }
-    let dan_any_value : @jsonlib.Json? = if has_ddplay_origin {
+    let dan_any_value : @jsonlib.Json? = if t.embed == @common.DdplayEmbedMode::Pure {
+      None
+    } else if has_ddplay_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) =>
           Some(@jsonlib.Json::string("lossy"))
@@ -293,13 +303,48 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
         @common.DdplayEmbedMode::Embed =>
           Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
         @common.DdplayEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
+        @common.DdplayEmbedMode::Pure => None
       }
+    }
+    let color_v2_value : String? = if t.emit_color_v2 {
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) =>
+              match f.gradient {
+                Some(g) =>
+                  if g.stops.length() >= 2 {
+                    match ext_color_v2 {
+                      Some(s) => Some(s)
+                      None => {
+                        let parts : Array[String] = []
+                        for stop in g.stops {
+                          parts.push((stop.color_argb & 0xFFFFFFU).to_string())
+                        }
+                        Some(parts.join(","))
+                      }
+                    }
+                  } else {
+                    None
+                  }
+                None => None
+              }
+            None => None
+          }
+        None => None
+      }
+    } else {
+      None
     }
     let fields : Array[(String, @jsonlib.Json)] = [
       ("cid", cid_json),
       ("p", @jsonlib.Json::string(p.join(","))),
       ("m", @jsonlib.Json::string(content)),
     ]
+    match color_v2_value {
+      Some(v) => fields.push(("color_v2", @jsonlib.Json::string(v)))
+      None => ()
+    }
     match dan_any_value {
       Some(v) => fields.push((@common.DDPLAY_DAN_ANY_FIELD, v))
       None => ()
@@ -370,15 +415,21 @@ pub fn DdplayJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> DdplayJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let (policy, emit_color_v2) = @adapter_api.decode_ddplay_export_options(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => DdplayJsonTransformer::with_options(@common.DdplayEmbedMode::Lossy)
-    Some(false) => DdplayJsonTransformer::with_options(@common.DdplayEmbedMode::Embed)
-    None => t
+  let embed = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => @common.DdplayEmbedMode::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Embed) => @common.DdplayEmbedMode::Embed
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => @common.DdplayEmbedMode::Pure
+    None => t.embed
   }
+  let emit = match emit_color_v2 {
+    Some(v) => v
+    None => t.emit_color_v2
+  }
+  let effective = { embed, emit_color_v2: emit }
   DdplayJsonExportSession::new(effective, batch)
 }
 

@@ -117,21 +117,26 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
-  let info = @common.client_info(
-    BAHA_JSON_TRANSFORMER_ID,
-    BAHA_ADAPTER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
   let data = @json_ext.jobj([
     ("danmu", @jsonlib.Json::array(danmu)),
     ("totalCount", @jsonlib.Json::number(danmu.length().to_double())),
   ])
-  let root = @json_ext.jobj([(@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)), ("data", data)])
+  let root_pairs : Array[(String, @jsonlib.Json)] = []
+  if t.embed != @common.BahaEmbedMode::Pure {
+    // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
+    let info = @common.client_info(
+      BAHA_JSON_TRANSFORMER_ID,
+      BAHA_ADAPTER_VERSION,
+      media_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
+  }
+  root_pairs.push(("data", data))
+  let root = @json_ext.jobj(root_pairs)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -280,7 +285,9 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
       Some(o) => o.platform == @common.BAHA_PLATFORM && o.format == "baha.json"
       None => false
     }
-    let dan_any_value : @jsonlib.Json? = if has_baha_origin {
+    let dan_any_value : @jsonlib.Json? = if t.embed == @common.BahaEmbedMode::Pure {
+      None
+    } else if has_baha_origin {
       match origin {
         Some(o) if @common.is_upgrade_lossy(o) => Some(@jsonlib.Json::string("lossy"))
         _ => None
@@ -289,6 +296,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
       match t.embed {
         @common.BahaEmbedMode::Embed => Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
         @common.BahaEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
+        @common.BahaEmbedMode::Pure => None
       }
     }
     let fields : Array[(String, @jsonlib.Json)] = [
@@ -356,13 +364,17 @@ pub fn BahaJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> BahaJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => BahaJsonTransformer::with_options(@common.BahaEmbedMode::Lossy)
-    Some(false) => BahaJsonTransformer::with_options(@common.BahaEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Pure)
     None => t
   }
   BahaJsonExportSession::new(effective, batch)

@@ -18,6 +18,8 @@ pub(all) enum RenrenExportPolicy {
   Default
   /// 强制有损：所有记录写 "lossy" 标记（不可逆）
   Lossy
+  /// 纯原生输出：不写任何 dan_any 载体
+  Pure
 }
 
 ///|
@@ -246,7 +248,9 @@ fn item_of(
     }
   }
   // 载体标记
-  if lossy {
+  if policy == RenrenExportPolicy::Pure {
+    ()
+  } else if lossy {
     out.push((@sem.RENREN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.RENREN_LOSSY_FLAG)))
   } else if !info.is_native {
     out.push((@sem.RENREN_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
@@ -273,6 +277,7 @@ fn dynamic_root(
   doc : Map[String, @jsonlib.Json],
   items : Array[@jsonlib.Json],
   kind : String,
+  strip_dan_any : Bool,
 ) -> @jsonlib.Json {
   let pairs : Array[(String, @jsonlib.Json)] = []
   if kind == "wrapped_list" || kind == "wrapped" {
@@ -286,6 +291,9 @@ fn dynamic_root(
     }
     rest.sort()
     for key in rest {
+      if strip_dan_any && key == @sem.RENREN_DAN_ANY_FIELD {
+        continue
+      }
       match doc.get(key) {
         Some(v) => pairs.push((key, v))
         None => ()
@@ -305,6 +313,9 @@ fn dynamic_root(
     }
     rest.sort()
     for key in rest {
+      if strip_dan_any && key == @sem.RENREN_DAN_ANY_FIELD {
+        continue
+      }
       match doc.get(key) {
         Some(v) => pairs.push((key, v))
         None => ()
@@ -335,6 +346,9 @@ fn dynamic_root(
   }
   rest.sort()
   for key in rest {
+    if strip_dan_any && key == @sem.RENREN_DAN_ANY_FIELD {
+      continue
+    }
     match doc.get(key) {
       Some(v) => pairs.push((key, v))
       None => ()
@@ -472,7 +486,7 @@ pub fn RenrenJsonExportSession::new_with_state(
   let doc = doc_from_batch(batch)
   let kind = doc_envelope(doc)
   let root = if kind == "dynamic" || kind.has_prefix("wrapped") {
-    dynamic_root(doc, item_json, kind)
+    dynamic_root(doc, item_json, kind, policy == RenrenExportPolicy::Pure)
   } else {
     @jsonlib.Json::array(item_json)
   }
@@ -569,12 +583,13 @@ pub fn RenrenJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> RenrenJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy_opt = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match lossy {
-    Some(true) => RenrenExportPolicy::Lossy
+  let policy = match policy_opt {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) => RenrenExportPolicy::Lossy
+    Some(@adapter_api.ExportEmbedPolicy::Pure) => RenrenExportPolicy::Pure
     _ => RenrenExportPolicy::Default
   }
   RenrenJsonExportSession::new_with_state(t, batch, policy)

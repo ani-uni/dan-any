@@ -105,19 +105,22 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
       None => ()
     }
   }
-  let client = @sem.client_info(
-    ANIMEKO_JSON_TRANSFORMER_ID,
-    ANIMEKO_TRANSFORMER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in client.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
+  let root_pairs : Array[(String, @jsonlib.Json)] = [
     ("danmakuList", @jsonlib.Json::array(result)),
-    (@sem.ANIMEKO_DAN_ANY_FIELD, @json_ext.jobj(info_fields)),
-  ])
+  ]
+  if t.embed != @sem.AnimekoEmbedMode::Pure {
+    let client = @sem.client_info(
+      ANIMEKO_JSON_TRANSFORMER_ID,
+      ANIMEKO_TRANSFORMER_VERSION,
+      media_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in client.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@sem.ANIMEKO_DAN_ANY_FIELD, @json_ext.jobj(info_fields)))
+  }
+  let root = @json_ext.jobj(root_pairs)
   @utf8.encode(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -243,7 +246,9 @@ pub fn AnimekoJsonExportSession::new_with_state(t : AnimekoJsonTransformer, batc
       None => false
     }
     let needs_carrier = !native_animeko
-    if upgrade_lossy || (needs_carrier && t.embed == @sem.AnimekoEmbedMode::Lossy) {
+    if t.embed == @sem.AnimekoEmbedMode::Pure {
+      ()
+    } else if upgrade_lossy || (needs_carrier && t.embed == @sem.AnimekoEmbedMode::Lossy) {
       add(
         item,
         @sem.ANIMEKO_DAN_ANY_FIELD,
@@ -290,13 +295,17 @@ pub fn AnimekoJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> AnimekoJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Lossy)
-    Some(false) => AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Pure)
     None => t
   }
   AnimekoJsonExportSession::new(effective, batch)

@@ -456,6 +456,7 @@ pub const IQIYI_EXT_MIN_VERSION : String = "iqiyi.min_version"
 pub(all) enum IqiyiEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

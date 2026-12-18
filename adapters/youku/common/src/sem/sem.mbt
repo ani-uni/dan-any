@@ -420,6 +420,7 @@ pub const YOUKU_UPGRADE_TIP_TYPE : String = @dan_any.UPGRADE_TIP_TYPE
 pub(all) enum YoukuEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

@@ -154,20 +154,23 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
 
-  // ---- 产物客户端信息（根级 dan_any，结构化）----
-  let info = @sem.client_info(
-    TENCENT_JSON_TRANSFORMER_ID,
-    TENCENT_JSON_ADAPTER_VERSION,
-    media_id,
-  )
-  let info_fields : Array[(String, @jsonlib.Json)] = []
-  for pair in info.fields() {
-    info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
-  }
-  let root = @json_ext.jobj([
+  let root_pairs : Array[(String, @jsonlib.Json)] = [
     ("barrage_list", @jsonlib.Json::array(items)),
-    (@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)),
-  ])
+  ]
+  if t.embed != @sem.TencentEmbedMode::Pure {
+    // ---- 产物客户端信息（根级 dan_any，结构化）----
+    let info = @sem.client_info(
+      TENCENT_JSON_TRANSFORMER_ID,
+      TENCENT_JSON_ADAPTER_VERSION,
+      media_id,
+    )
+    let info_fields : Array[(String, @jsonlib.Json)] = []
+    for pair in info.fields() {
+      info_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+    }
+    root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
+  }
+  let root = @json_ext.jobj(root_pairs)
   utf8(root.stringify())
   }
   let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
@@ -462,7 +465,9 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
         !o.extensions.any(e => e.payload_type == @sem.TENCENT_EXT_RESTORED)
       None => false
     }
-    let dan_any_value : @jsonlib.Json? = if has_tencent_origin {
+    let dan_any_value : @jsonlib.Json? = if t.embed == @sem.TencentEmbedMode::Pure {
+      None
+    } else if has_tencent_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) =>
           Some(@jsonlib.Json::string(@sem.TENCENT_LOSSY_FLAG))
@@ -474,6 +479,7 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
           Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
         @sem.TencentEmbedMode::Lossy =>
           Some(@jsonlib.Json::string(@sem.TENCENT_LOSSY_FLAG))
+        @sem.TencentEmbedMode::Pure => None
       }
     }
     match dan_any_value {
@@ -615,13 +621,17 @@ pub fn TencentJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> TencentJsonExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Lossy)
-    Some(false) => TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      TencentJsonTransformer::with_options(@sem.TencentEmbedMode::Pure)
     None => t
   }
   TencentJsonExportSession::new(effective, batch)

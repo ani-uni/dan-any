@@ -242,6 +242,7 @@ pub fn format_seconds(ms : UInt32) -> String {
 pub(all) enum ArtplayerEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

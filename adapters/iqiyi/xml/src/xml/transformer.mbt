@@ -181,17 +181,19 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
     }
     break
   }
-  // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
-  let info = @sem.client_info(
-    IQIYI_XML_TRANSFORMER_ID,
-    IQIYI_XML_ADAPTER_VERSION,
-    media_id,
-  )
   // ---- 写出（@x.Writer 负责转义与结构校验）----
   let writer = @x.Writer::new()
   writer.start_element("danmu", [])
   el(writer, "code", head_extra_code)
-  writer.empty_element("dan_any", info.fields())
+  if t.embed != @sem.IqiyiEmbedMode::Pure {
+    // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
+    let info = @sem.client_info(
+      IQIYI_XML_TRANSFORMER_ID,
+      IQIYI_XML_ADAPTER_VERSION,
+      media_id,
+    )
+    writer.empty_element("dan_any", info.fields())
+  }
   writer.start_element("data", [])
   writer.start_element("entry", [])
   el(writer, "int", "0")
@@ -374,7 +376,9 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
         (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
       None => false
     }
-    let dan_any_value : String = if has_iqiyi_origin {
+    let dan_any_value : String = if t.embed == @sem.IqiyiEmbedMode::Pure {
+      ""
+    } else if has_iqiyi_origin {
       match origin {
         Some(o) if @sem.is_upgrade_lossy(o) => "lossy"
         _ => ""
@@ -383,6 +387,7 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
       match t.embed {
         @sem.IqiyiEmbedMode::Embed => @sem.encode_dan_any(r)
         @sem.IqiyiEmbedMode::Lossy => "lossy"
+        @sem.IqiyiEmbedMode::Pure => ""
       }
     }
     // userInfo / minVersion 扩展（导入时各自独立持久化，导出必须回放）
@@ -643,13 +648,17 @@ pub fn IqiyiXmlExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> IqiyiXmlExportSession raise {
-  let lossy = @adapter_api.decode_embed_lossy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let effective = match lossy {
-    Some(true) => IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
-    Some(false) => IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+  let effective = match policy {
+    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
+      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
+      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
+      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Pure)
     None => t
   }
   IqiyiXmlExportSession::new(effective, batch)

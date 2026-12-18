@@ -519,6 +519,7 @@ pub const MGTV_EXT_RESTORED : String = "mgtv.restored_carrier"
 pub(all) enum MgtvEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|

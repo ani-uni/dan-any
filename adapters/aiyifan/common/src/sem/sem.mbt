@@ -342,6 +342,7 @@ pub const AIYIFAN_LOSSY_FLAG : String = @dan_any.LOSSY
 pub(all) enum AiyifanEmbedMode {
   Embed
   Lossy
+  Pure
 }
 
 ///|
