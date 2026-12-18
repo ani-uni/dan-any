@@ -62,10 +62,12 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 - `detect` 的 `processed / total` 为「已测试 / 待尝试」适配器数，`state.componentId` 为当前适配器；命中走适配器的 `<id>:detect`（与 core `detect_all` 同口径），命中后 `import` 只解析一次；detect 组件缺失时由客户端回退到试导入。
 - 可分片导出、`merge` 及可分片插件（`analytics` / `detaolu` 的主要方法）在传 `onProgress` 时按 `progressStepUnits`（缺省 `"auto"`，大批次自动放大步长）分片让出；不传 `onProgress` 时单次调用完成，无额外开销。
 
-### 子路径与插件调用
+### 子路径与配置传参
 
 可用子路径：`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
 
+- **按次配置（并发安全）**：主入口导出 `ass`（`AssOptionsSchema` / `AssFontSizeMode`）与 `adapterOptions`（`AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode`）。`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）均按次传入编码后的 protobuf `Uint8Array`。
+- **子路径直调**：`./adapters/generic/ass` 重导出 `AssOptionsSchema` / `AssFontSizeMode` / `encodeAssOptions`，`exportBytes(bundle, config?)` 接受 `Uint8Array` 或 `AssOptionsInit` 对象；其余适配器子路径重导出 `AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` / `encodeImportOptions` / `encodeExportOptions`，`importBytes(input, seed?, config?)` 与 `exportBytes(bundle, config?)` 均接受 `Uint8Array` 或选项对象。
 - `./adapters/catalog` 导出 `adapterCatalog`（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport`，由 `scripts/packages-manifest.json` 生成）。
 - `./adapters/all` 仅为发行包包含全量适配器的可用性标记，不导出注册表数组。
 - 插件子路径导出 `callPlugin(...)`（返回 `{ bundle?, report? }`，无报告的 method 返回 `report: undefined`）、`PLUGIN_ID`、`PLUGIN_METHODS` 与 `component`。

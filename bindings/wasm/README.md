@@ -63,9 +63,12 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 
 > 固定偏移不反映历史夏令时；需要精确历史本地日历日请提供 TZif 字节。
 
-## 子路径
+## 子路径与配置传参
 
 `./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full` 的组件调用执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
+
+- 主入口同形导出 `ass`（`dan_any/v3/ass_pb`）与 `adapterOptions`（`dan_any/v3/adapter_options_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。
+- `./adapters/generic/ass` 的 `exportBytes(bundle, config?)` 同时接受 `Uint8Array` 或 `AssOptionsInit`；其余适配器子路径的 `importBytes` / `exportBytes` 同时接受 `Uint8Array` 或 `AdapterImportOptionsInit` / `AdapterExportOptionsInit`。
 
 ## 非 JS 宿主（标量 ABI）
 
@@ -86,6 +89,6 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 ### 状态码与 ABI 协议
 
 - `Response.status` 为非负枚举 `AbiStatus`（`proto/dan_any/abi/v1/abi.proto`）：`0=OK`、`1=VALIDATION_ISSUES`、`2=IN_PROGRESS`、`3=REQUEST_DECODE_ERROR`、`4=BUNDLE_DECODE_ERROR`、`5=UNSUPPORTED_OP`、`6=INTERNAL_ERROR`、`7=CONVERT_ERROR`。
-- `Request.payload` 为 `oneof`：`echo` / `validate` / `componentCall` / `mergeBundles` / `batchSummary` / `batchProject` / `splitBatch` / `importOpen` / `importPush` / `importFinish` / `importPull` / `importClose` / `streamOpen` / `streamPush` / `streamFinish` / `streamPull` / `streamClose` / `streamSetStore` / `jobStart` / `jobStep` / `jobAbort` / `envSet` / `progressRegister` / `progressQuery`。
+- `Request.payload` 为 `oneof`：`echo` / `validate` / `componentCall`（支持 `config` 字段按次传递组件配置）/ `mergeBundles` / `batchSummary` / `batchProject` / `splitBatch` / `importOpen`（`WholeImportConfig.adapter_config`）/ `importPush` / `importFinish` / `importPull` / `importClose` / `streamOpen` / `streamPush` / `streamFinish` / `streamPull` / `streamClose` / `streamSetStore` / `jobStart` / `jobStep` / `jobAbort` / `envSet` / `progressRegister` / `progressQuery`。
 - `jobStart.target` 同样为 `oneof`（`componentCall` / `merge` / `importFinish`），对应 `JobStart` / `JobStep` / `JobAbort` 三段式可分片作业；进度结构见 `proto/dan_any/v3/progress.proto`。
 - `batchSummary` / `batchProject` / `splitBatch` 在 wire 层直接扫描与切片，不解码 `DanmakuBundle`。

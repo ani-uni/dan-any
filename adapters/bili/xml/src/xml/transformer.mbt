@@ -393,4 +393,43 @@ pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_b
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
-  }}
+  }
+}
+
+///|
+pub fn BiliXmlExportSession::new_with_config(
+  t : BiliXmlTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> BiliXmlExportSession raise {
+  let (lossy, skip_cmd) = @adapter_api.decode_bili_export_options(
+    BILI_XML_TRANSFORMER_ID,
+    config,
+  )
+  let embed = match lossy {
+    Some(true) => @sem.BiliEmbedMode::Lossy
+    Some(false) => @sem.BiliEmbedMode::Embed
+    None => t.embed
+  }
+  let skip_command = match skip_cmd {
+    Some(v) => v
+    None => t.skip_command
+  }
+  BiliXmlExportSession::new(
+    BiliXmlTransformer::with_options(skip_command, embed),
+    batch,
+  )
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliXmlTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = BiliXmlExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

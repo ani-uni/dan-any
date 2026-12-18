@@ -538,3 +538,34 @@ pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn YoukuJsonExportSession::new_with_config(
+  t : YoukuJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> YoukuJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Lossy)
+    Some(false) => YoukuJsonTransformer::with_options(@sem.YoukuEmbedMode::Embed)
+    None => t
+  }
+  YoukuJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for YoukuJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = YoukuJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

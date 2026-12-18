@@ -384,4 +384,43 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_by
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
-  }}
+  }
+}
+
+///|
+pub fn BiliPbExportSession::new_with_config(
+  t : BiliPbTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> BiliPbExportSession raise {
+  let (lossy, skip_cmd) = @adapter_api.decode_bili_export_options(
+    "dan_any.transformer.bili-pb",
+    config,
+  )
+  let embed = match lossy {
+    Some(true) => @sem.BiliEmbedMode::Lossy
+    Some(false) => @sem.BiliEmbedMode::Embed
+    None => t.embed
+  }
+  let skip_command = match skip_cmd {
+    Some(v) => v
+    None => t.skip_command
+  }
+  BiliPbExportSession::new(
+    BiliPbTransformer::with_options(skip_command, embed),
+    batch,
+  )
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for BiliPbTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = BiliPbExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

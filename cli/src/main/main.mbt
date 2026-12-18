@@ -447,8 +447,8 @@ pub fn usage_error(e : @clap.ParserError) -> CliError {
   CliError::Usage(@clap.ParserError::to_string(e))
 }
 
-///| 解析单条 key=value；若值以 `@` 开头，读取对应文件内容作为 UTF-8 文本（`@@` 转义字面 `@`）。
-pub fn parse_param_entry(raw : String) -> (String, String) raise CliError {
+///| 解析单条 key=value；若值以 `@` 开头，读取对应文件原始字节（`@@` 转义字面 `@`）。
+pub fn parse_param_entry(raw : String) -> (String, @all.ParamValue) raise CliError {
   let eq_idx = match raw.find("=") {
     Some(i) if i > 0 => i
     _ => raise CliError::Usage("无效参数格式（应为 key=value）: \{raw}")
@@ -458,14 +458,13 @@ pub fn parse_param_entry(raw : String) -> (String, String) raise CliError {
     raise CliError::Usage("参数名不能为空: \{raw}")
   }
   let raw_val = raw[eq_idx + 1:].to_owned()
-  let value = if raw_val.has_prefix("@@") {
-    raw_val[1:].to_owned()
+  let value : @all.ParamValue = if raw_val.has_prefix("@@") {
+    @all.ParamValue::Text(raw_val[1:].to_owned())
   } else if raw_val.has_prefix("@") {
     let file_path = raw_val[1:].to_owned()
-    let file_bytes = read_input(file_path)
-    @utf8.decode_lossy(file_bytes[:]).trim().to_owned()
+    @all.ParamValue::Raw(read_input(file_path))
   } else {
-    raw_val
+    @all.ParamValue::Text(raw_val)
   }
   (key, value)
 }
@@ -510,9 +509,10 @@ pub fn extract_repeatable_params(
   (kept, collected)
 }
 
-///| 解析组件配置：先读可选 binpb 文件，再叠加可选 key=value 参数列表。
+///| 解析组件配置：先读可选 binpb 文件，再按导入/导出方向叠加可选 key=value 参数列表。
 pub fn resolve_component_config(
   component_id : String,
+  is_export : Bool,
   config_path : String?,
   raw_params : Array[String],
 ) -> Bytes raise CliError {
@@ -523,12 +523,18 @@ pub fn resolve_component_config(
   if raw_params.length() == 0 {
     return base_bytes
   }
-  let parsed : Array[(String, String)] = []
+  let parsed : Array[(String, @all.ParamValue)] = []
   for raw in raw_params {
     parsed.push(parse_param_entry(raw))
   }
-  try @all.encode_component_params(component_id, base_bytes, parsed) catch {
-    e => raise CliError::Usage(e.to_string())
+  if is_export {
+    try @all.encode_export_params(component_id, base_bytes, parsed) catch {
+      e => raise CliError::Usage(e.to_string())
+    }
+  } else {
+    try @all.encode_import_params(component_id, base_bytes, parsed) catch {
+      e => raise CliError::Usage(e.to_string())
+    }
   }
 }
 
@@ -607,6 +613,7 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
       }
       let adapter_config = resolve_component_config(
         adapter_id,
+        false,
         opt_of(sub, "config"),
         import_params,
       )
@@ -657,6 +664,7 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
       }
       let export_config = resolve_component_config(
         target_id,
+        true,
         opt_of(sub, "config"),
         export_params,
       )
@@ -724,11 +732,13 @@ pub fn run(args : Array[String]) -> Int32 raise CliError {
       }
       let import_config = resolve_component_config(
         from_id,
+        false,
         opt_of(sub, "from-config"),
         from_params,
       )
       let export_config = resolve_component_config(
         output,
+        true,
         opt_of(sub, "to-config"),
         to_params,
       )

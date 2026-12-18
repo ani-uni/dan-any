@@ -636,3 +636,34 @@ fn already_emitted(raw : Map[String, @json.Json], k : String) -> Bool {
   }
   found
 }
+
+///|
+pub fn IqiyiXmlExportSession::new_with_config(
+  t : IqiyiXmlTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> IqiyiXmlExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+    Some(false) => IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+    None => t
+  }
+  IqiyiXmlExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for IqiyiXmlTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = IqiyiXmlExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

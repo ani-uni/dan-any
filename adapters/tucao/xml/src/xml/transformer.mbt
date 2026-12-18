@@ -455,3 +455,34 @@ pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn TucaoXmlExportSession::new_with_config(
+  t : TucaoXmlTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> TucaoXmlExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Lossy)
+    Some(false) => TucaoXmlTransformer::with_options(@sem.TucaoEmbedMode::Embed)
+    None => t
+  }
+  TucaoXmlExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for TucaoXmlTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = TucaoXmlExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

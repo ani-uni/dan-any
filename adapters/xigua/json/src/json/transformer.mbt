@@ -466,3 +466,33 @@ fn export_with_policy(
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn XiguaJsonExportSession::new_with_config(
+  t : XiguaJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> XiguaJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let policy = match lossy {
+    Some(true) => XiguaExportPolicy::Lossy
+    _ => XiguaExportPolicy::Default
+  }
+  XiguaJsonExportSession::new_with_state(t, batch, policy)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for XiguaJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = XiguaJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

@@ -16,9 +16,10 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 ## 导出
 
 - 记录时间取 `Danmaku.time.position_ms`，文本取 `content.body.Text`；`RichText` 拼接文本块，图片显示为 `[图片]`；`Native` 显示为 `[高级弹幕]`（原始内容由 raw 保留）。
-- 颜色取 `appearance.font.color_argb`，字号取 `size_px`，透明度取 `opacity`，粗体取 `bold`；缺省分别用白色、25px、100、样式默认。
+- 颜色取 `appearance.font.color_argb`，字号按 `font_size_mode` 解析（默认仅在 `size_px` 缺失时回退 `base_font_size`，可选 `OVERRIDE` 强制统一或 `SCALE` 以 25px 为基准等比缩放），透明度与粗体默认在记录缺失时回退到配置项（可用 `override_opacity` / `override_bold` 强制覆盖）。
 - 位置：`SCROLL_RTL`/`SCROLL_LTR` 用 `\move`，`TOP`/`BOTTOM` 用 `\an7\pos`；`UNSPECIFIED` 按滚动处理。
-- 布局：按时间排序后为每条弹幕寻找垂直位置；滚动弹幕按“尾巴进屏/头离屏”两个条件判断碰撞，冲突时最多延迟 `max_delay_ms` 起播；仍无位置时输出 `Comment:`，不丢记录。
+- 布局：按时间排序后为每条弹幕寻找垂直位置；滚动弹幕按“尾巴进屏/头离屏”两个条件判断碰撞，并计入描边宽度、`line_gap`（顶/底留白与行距）与 `side_margin`（同轨水平间隔及固定弹幕左右边界）；冲突时最多延迟 `max_delay_ms` 起播；仍无位置时默认输出 `Comment:`（`drop_overflow=true` 时跳过）。
+- 样式与覆盖标签：`[V4+ Styles]` 的 `PrimaryColour` / `SecondaryColour` / `OutlineColour` / `BackColour` 同步写入 `opacity` 对应的 alpha，`Outline` / `Shadow` 支持最多 3 位小数并去尾零；事件行仅在记录透明度或粗体与样式不同时输出 `\alpha` / `\b`。
 - 文本转义：`{`/`}` → `\{`/`\}`, 换行 → `\N`, 反斜杠与首尾空格用 U+200B 保护。时间格式 `H:MM:SS.CS`。
 - 宽度：默认按 Unicode 宽度估算（ASCII 半 em、CJK/emoji 一 em）；宿主可用 `AssTransformer::with_measure` / `with_options_and_measure` 注入字体测量回调。
 
@@ -48,4 +49,22 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 
 ## 配置
 
-`AssOptions` 默认：`1920x1080`、SimHei、25px、滚动 8s、固定 4s、底部留白 60px、最大延迟 2000ms、`width_scale=1.0`、写出 raw。
+通过 `dan_any.v3.AssOptions`（`proto/dan_any/v3/ass.proto`，全部字段 `optional`，未设置即沿用默认）按次传入，支持 ABI / JS / WASM（`client.export` / `client.convert` / 子路径 `exportBytes`）与 CLI（`--config` / `--param`）：
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `play_res_x` / `play_res_y` | `int32` | `1920` / `1080` | 画布分辨率 |
+| `font_name` | `string` | `"SimHei"` | 字体名 |
+| `base_font_size` | `uint32` | `25` | 基准字号（px） |
+| `font_size_mode` | `AssFontSizeMode` | `FALLBACK` | `FALLBACK`（仅记录缺失时回退）/ `OVERRIDE`（全部强制使用 `base_font_size`）/ `SCALE`（按 `base_font_size / 25` 等比缩放） |
+| `bold` / `override_bold` | `bool` | `false` / `false` | 默认粗体；`override_bold=true` 时忽略记录粗体 |
+| `opacity` / `override_opacity` | `uint32` / `bool` | `100` / `false` | 默认不透明度（`0..=100`，`0` 全透明），同步写入样式 alpha；`override_opacity=true` 时忽略记录透明度 |
+| `outline` / `shadow` | `double` | `2.0` / `0.0` | 描边与阴影宽度（支持小数，输出保留最多 3 位小数去尾零） |
+| `bottom_reserve_px` | `int32` | `60` | 底部预留高度（px） |
+| `scroll_time_ms` / `fix_time_ms` | `uint32` | `8000` / `4000` | 滚动 / 顶底固定弹幕时长（ms） |
+| `line_gap` | `double` | `0.0` | 顶/底外留白与相邻轨道垂直间距（px） |
+| `side_margin` | `double` | `0.0` | 滚动同轨水平防贴合间距与固定弹幕左右边界（px） |
+| `width_scale` | `double` | `1.0` | 内置宽度估算缩放因子 |
+| `max_delay_ms` | `uint32` | `2000` | 轨道满时最大起播延迟（`0` 表示不延迟） |
+| `drop_overflow` | `bool` | `false` | 溢出时跳过弹幕（`false` 时写 `Comment:`） |
+| `include_raw` | `bool` | `true` | 是否在 Events 后附加 `;DanAnyV3:` 与 `;RawPb:` 注释 |

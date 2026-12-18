@@ -109,24 +109,63 @@ def adapter_ts(npm_path, has_export_cap):
     """JS 包：直接包装逐包 MoonBit JS 产物。"""
     up = pkg_up(npm_path)
     is_ass = npm_path == "adapters/generic/ass"
-    ass_imports = (
-        f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
-        f'import {{\n'
-        f'  AssOptionsSchema,\n'
-        f'  AssFontSizeMode,\n'
-        f'  type AssOptions,\n'
-        f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
-    ) if is_ass else ""
-    ass_exports = (
-        'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
-        'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
-        '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
-        'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
-        '  if (!options) return new Uint8Array(0);\n'
-        '  if (options instanceof Uint8Array) return options;\n'
-        '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
-        '}\n\n'
-    ) if is_ass else ""
+    if is_ass:
+        opt_imports = (
+            f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+            f'import {{\n'
+            f'  AssOptionsSchema,\n'
+            f'  AssFontSizeMode,\n'
+            f'  type AssOptions,\n'
+            f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
+        )
+        opt_exports = (
+            'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
+            'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
+            '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
+            '}\n\n'
+        )
+        import_sig = "config?: Uint8Array"
+        import_cfg_expr = "config ?? new Uint8Array(0)"
+    else:
+        opt_imports = (
+            f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+            f'import {{\n'
+            f'  AdapterImportOptionsSchema,\n'
+            f'  AdapterExportOptionsSchema,\n'
+            f'  ExportEmbedMode,\n'
+            f'  type AdapterImportOptions,\n'
+            f'  type AdapterExportOptions,\n'
+            f'}} from "{up}../npm-shared/src/gen/dan_any/v3/adapter_options_pb.js";\n'
+        )
+        opt_exports = (
+            'export {\n'
+            '  AdapterImportOptionsSchema,\n'
+            '  AdapterExportOptionsSchema,\n'
+            '  ExportEmbedMode,\n'
+            '  type AdapterImportOptions,\n'
+            '  type AdapterExportOptions,\n'
+            '};\n'
+            'export type AdapterImportOptionsInit = MessageInitShape<typeof AdapterImportOptionsSchema>;\n'
+            'export type AdapterExportOptionsInit = MessageInitShape<typeof AdapterExportOptionsSchema>;\n\n'
+            '/** 将 AdapterImportOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeImportOptions(options?: Uint8Array | AdapterImportOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AdapterImportOptionsSchema, create(AdapterImportOptionsSchema, options));\n'
+            '}\n\n'
+            '/** 将 AdapterExportOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeExportOptions(options?: Uint8Array | AdapterExportOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AdapterExportOptionsSchema, create(AdapterExportOptionsSchema, options));\n'
+            '}\n\n'
+        )
+        import_sig = "config?: Uint8Array | AdapterImportOptionsInit"
+        import_cfg_expr = "encodeImportOptions(config)"
     if is_ass and has_export_cap:
         export_fn = (
             '/** 导出：DanmakuBundle protobuf 二进制 → ASS 文本字节。可传编码后的 AssOptions 或选项对象。 */\n'
@@ -140,13 +179,13 @@ def adapter_ts(npm_path, has_export_cap):
         )
     elif has_export_cap:
         export_fn = (
-            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。 */\n'
+            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。可传编码后的 AdapterExportOptions 或选项对象。 */\n'
             'export function exportBytes(\n'
             '  bundle: Uint8Array | ArrayBuffer,\n'
-            '  config?: Uint8Array,\n'
+            '  config?: Uint8Array | AdapterExportOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return mb.component_export_with_config(bytes, config ?? new Uint8Array(0)) as Uint8Array;\n'
+            '  return mb.component_export_with_config(bytes, encodeExportOptions(config)) as Uint8Array;\n'
             '}\n\n'
         )
     else:
@@ -172,13 +211,13 @@ def adapter_ts(npm_path, has_export_cap):
         "(cb: (processed: number, total: number) => void) => void,\n"
     ) if has_export_cap else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
-{ass_imports}import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
+{opt_imports}import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
 import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 
 export {{ ready }} from "{up}../npm-shared/src/ready.js";
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-{ass_exports}
+{opt_exports}
 /** AdapterInfo（id|platform|carrier）。 */
 export function info(): string {{
   return new TextDecoder().decode(mb.component_info() as Uint8Array);
@@ -194,10 +233,10 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 export async function importBytes(
   input: BinaryInput,
   seed: bigint = 0n,
-  config?: Uint8Array,
+  {import_sig},
 ): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return mb.component_import_with_config(bytes, seed as never, config ?? new Uint8Array(0)) as Uint8Array;
+  return mb.component_import_with_config(bytes, seed as never, {import_cfg_expr}) as Uint8Array;
 }}
 
 {export_fn}{progress_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
@@ -218,24 +257,63 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     up = pkg_up(npm_path)
     key = NPM_KEY_PREFIX + npm_path
     is_ass = npm_path == "adapters/generic/ass"
-    ass_imports = (
-        f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
-        f'import {{\n'
-        f'  AssOptionsSchema,\n'
-        f'  AssFontSizeMode,\n'
-        f'  type AssOptions,\n'
-        f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
-    ) if is_ass else ""
-    ass_exports = (
-        'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
-        'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
-        '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
-        'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
-        '  if (!options) return new Uint8Array(0);\n'
-        '  if (options instanceof Uint8Array) return options;\n'
-        '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
-        '}\n\n'
-    ) if is_ass else ""
+    if is_ass:
+        opt_imports = (
+            f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+            f'import {{\n'
+            f'  AssOptionsSchema,\n'
+            f'  AssFontSizeMode,\n'
+            f'  type AssOptions,\n'
+            f'}} from "{up}../npm-shared/src/gen/dan_any/v3/ass_pb.js";\n'
+        )
+        opt_exports = (
+            'export { AssOptionsSchema, AssFontSizeMode, type AssOptions };\n'
+            'export type AssOptionsInit = MessageInitShape<typeof AssOptionsSchema>;\n\n'
+            '/** 将 AssOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeAssOptions(options?: Uint8Array | AssOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AssOptionsSchema, create(AssOptionsSchema, options));\n'
+            '}\n\n'
+        )
+        import_sig = "config?: Uint8Array"
+        import_cfg_expr = "config ?? new Uint8Array(0)"
+    else:
+        opt_imports = (
+            f'import {{ create, toBinary, type MessageInitShape }} from "@bufbuild/protobuf";\n'
+            f'import {{\n'
+            f'  AdapterImportOptionsSchema,\n'
+            f'  AdapterExportOptionsSchema,\n'
+            f'  ExportEmbedMode,\n'
+            f'  type AdapterImportOptions,\n'
+            f'  type AdapterExportOptions,\n'
+            f'}} from "{up}../npm-shared/src/gen/dan_any/v3/adapter_options_pb.js";\n'
+        )
+        opt_exports = (
+            'export {\n'
+            '  AdapterImportOptionsSchema,\n'
+            '  AdapterExportOptionsSchema,\n'
+            '  ExportEmbedMode,\n'
+            '  type AdapterImportOptions,\n'
+            '  type AdapterExportOptions,\n'
+            '};\n'
+            'export type AdapterImportOptionsInit = MessageInitShape<typeof AdapterImportOptionsSchema>;\n'
+            'export type AdapterExportOptionsInit = MessageInitShape<typeof AdapterExportOptionsSchema>;\n\n'
+            '/** 将 AdapterImportOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeImportOptions(options?: Uint8Array | AdapterImportOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AdapterImportOptionsSchema, create(AdapterImportOptionsSchema, options));\n'
+            '}\n\n'
+            '/** 将 AdapterExportOptions 对象或已编码字节归一为 protobuf 二进制。 */\n'
+            'export function encodeExportOptions(options?: Uint8Array | AdapterExportOptionsInit): Uint8Array {\n'
+            '  if (!options) return new Uint8Array(0);\n'
+            '  if (options instanceof Uint8Array) return options;\n'
+            '  return toBinary(AdapterExportOptionsSchema, create(AdapterExportOptionsSchema, options));\n'
+            '}\n\n'
+        )
+        import_sig = "config?: Uint8Array | AdapterImportOptionsInit"
+        import_cfg_expr = "encodeImportOptions(config)"
     if is_ass and has_export_cap:
         export_fn = (
             '/** 导出：DanmakuBundle protobuf 二进制 → ASS 文本字节。须先 await ready。可传编码后的 AssOptions 或选项对象。 */\n'
@@ -249,13 +327,13 @@ def wasm_adapter_ts(npm_path, has_export_cap):
         )
     elif has_export_cap:
         export_fn = (
-            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。须先 await ready。 */\n'
+            '/** 导出：DanmakuBundle protobuf 二进制 → 目标格式字节。须先 await ready。可传编码后的 AdapterExportOptions 或选项对象。 */\n'
             'export function exportBytes(\n'
             '  bundle: Uint8Array | ArrayBuffer,\n'
-            '  config?: Uint8Array,\n'
+            '  config?: Uint8Array | AdapterExportOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return callComponentSync(`${KEY}:export`, bytes, 0n, config ?? new Uint8Array(0));\n'
+            '  return callComponentSync(`${KEY}:export`, bytes, 0n, encodeExportOptions(config));\n'
             '}\n\n'
         )
     else:
@@ -269,7 +347,7 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     ) if has_export_cap else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
 // 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
-{ass_imports}import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
+{opt_imports}import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
 import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 import {{
   callComponent,
@@ -279,7 +357,7 @@ import {{
 
 export {{ ready }};
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-{ass_exports}
+{opt_exports}
 /** full 辅助表里这个适配器的 npm 路径 key。 */
 const KEY = "{key}";
 
@@ -298,10 +376,10 @@ export async function detect(input: BinaryInput): Promise<boolean> {{
 export async function importBytes(
   input: BinaryInput,
   seed: bigint = 0n,
-  config?: Uint8Array,
+  {import_sig},
 ): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return callComponent(KEY, bytes, seed, config ?? new Uint8Array(0));
+  return callComponent(KEY, bytes, seed, {import_cfg_expr});
 }}
 
 {export_fn}{progress_fn}/**

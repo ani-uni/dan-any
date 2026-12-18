@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+enum ExportEmbedMode {
+  EXPORT_EMBED_MODE_EMBED = 0;
+  EXPORT_EMBED_MODE_LOSSY = 1;
+}
+
+message AdapterImportOptions {
+  optional string media_id = 1;
+  optional bytes wal = 2;
+  optional uint32 row_offset = 3;
+  optional uint32 row_limit = 4;
+  optional string default_domain = 5;
+  optional bool validate = 6;
+  optional string instance_id = 7;
+}
+
+message AdapterExportOptions {
+  optional ExportEmbedMode embed_mode = 1;
+  optional bool skip_command = 2;
+  optional string default_domain = 3;
+  optional string title = 4;
+}

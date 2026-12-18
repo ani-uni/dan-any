@@ -64,6 +64,15 @@ pub fn BiliPbBstarExportSession::new(
 }
 
 ///|
+pub fn BiliPbBstarExportSession::new_with_config(
+  t : BiliPbBstarTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> BiliPbBstarExportSession raise {
+  { inner: @bili_pb.BiliPbExportSession::new_with_config(t.inner, map_batch_export(batch), config) }
+}
+
+///|
 pub fn BiliPbBstarExportSession::step(
   self : BiliPbBstarExportSession,
   budget : Int,
@@ -83,6 +92,19 @@ pub impl @adapter_api.DanmakuTransformer for BiliPbBstarTransformer with fn expo
   let bytes = @adapter_api.DanmakuTransformer::export_bytes(
     self.inner,
     map_batch_export(batch),
+  )
+  rewrite_client_info(bytes)
+}
+
+pub impl @adapter_api.DanmakuTransformer for BiliPbBstarTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let bytes = @adapter_api.DanmakuTransformer::export_bytes_with_config(
+    self.inner,
+    map_batch_export(batch),
+    config,
   )
   rewrite_client_info(bytes)
 }

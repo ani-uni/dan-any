@@ -18,4 +18,8 @@
 - 导入记录必须通过 `@validation.validate_record`；有损转换写 `PreservationReport.field_losses`
   并在 `OriginRecord.fidelity` 标注 `PARTIAL`。
 - 平台原生 ID 有则用作 `DanmakuRecord.id` 并参与 `origin_id_v1`；无则由注入的 `RecordIdProvider` 生成 UUIDv7。
+- 额外配置/关联数据统一经 `DanmakuAdapter::import_bytes_with_config` / `DanmakuTransformer::export_bytes_with_config`
+  （及 `<Stem>ExportSession::new_with_config`）透传 protobuf 字节；通用配置在
+  `proto/dan_any/v3/adapter_options.proto`（`AdapterImportOptions` / `AdapterExportOptions`），ASS 专用配置在
+  `proto/dan_any/v3/ass.proto`（`AssOptions`），解码与字段能力校验复用 `core/.../adapter_api/options.mbt`。
 - 新增 adapter：复制 `templates/adapter-package/`，补最小样本测试（导入映射/原始字节恢复/保真/验证全绿）。

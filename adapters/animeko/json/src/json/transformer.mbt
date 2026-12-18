@@ -283,3 +283,34 @@ pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn expo
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn AnimekoJsonExportSession::new_with_config(
+  t : AnimekoJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> AnimekoJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Lossy)
+    Some(false) => AnimekoJsonTransformer::with_options(@sem.AnimekoEmbedMode::Embed)
+    None => t
+  }
+  AnimekoJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for AnimekoJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = AnimekoJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

@@ -466,3 +466,21 @@ fn sender_identifier(
 pub impl @adapter_api.StreamParsable for DanuniV2JsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  let domain = @adapter_api.decode_default_domain_import_option(
+    DANUNI_V2_JSON_ID,
+    config,
+  )
+  let target : DanuniV2JsonAdapter = match domain {
+    Some(d) => { default_domain: d }
+    None => self
+  }
+  @adapter_api.DanmakuAdapter::import_bytes(target, bytes, idp)
+}

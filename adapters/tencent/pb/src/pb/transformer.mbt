@@ -824,3 +824,33 @@ fn extra_entries(o : @v3.OriginRecord) -> Array[(Int, @tp.Any)] {
   out
 }
 
+///|
+pub fn TencentPbExportSession::new_with_config(
+  t : TencentPbTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> TencentPbExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => TencentPbTransformer::with_options(@sem.TencentEmbedMode::Lossy)
+    Some(false) => TencentPbTransformer::with_options(@sem.TencentEmbedMode::Embed)
+    None => t
+  }
+  TencentPbExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = TencentPbExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

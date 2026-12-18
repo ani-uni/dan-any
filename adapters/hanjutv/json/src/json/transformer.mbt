@@ -424,3 +424,33 @@ fn export_with_policy(
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn HanjutvJsonExportSession::new_with_config(
+  t : HanjutvJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> HanjutvJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let policy = match lossy {
+    Some(true) => HanjutvExportPolicy::Lossy
+    _ => HanjutvExportPolicy::Default
+  }
+  HanjutvJsonExportSession::new_with_state(t, batch, policy)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HanjutvJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = HanjutvJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

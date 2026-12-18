@@ -36,6 +36,36 @@ pub fn DanuniV2PbExportSession::new(t : DanuniV2PbTransformer, batch : @v3.Danma
 }
 
 ///|
+pub fn DanuniV2PbExportSession::new_with_config(
+  t : DanuniV2PbTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> DanuniV2PbExportSession raise {
+  let domain = @adapter_api.decode_default_domain_export_option(
+    "dan_any.transformer.danuni-v2-pb",
+    config,
+  )
+  let effective : DanuniV2PbTransformer = match domain {
+    Some(d) => { default_domain: d }
+    None => t
+  }
+  DanuniV2PbExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = DanuniV2PbExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}
+
+///|
 pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch : @v3.DanmakuBundle) -> DanuniV2PbExportSession raise {
 
   let origin_by_record : Map[String, @v3.OriginRecord] = Map([])

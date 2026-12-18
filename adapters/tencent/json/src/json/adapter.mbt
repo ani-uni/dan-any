@@ -940,3 +940,21 @@ fn import_native(
 pub impl @adapter_api.StreamParsable for TencentJsonAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+///|
+pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  let media_id = @adapter_api.decode_media_id_import_option(
+    @adapter_api.DanmakuAdapter::info(self).id,
+    config,
+  )
+  let target = match media_id {
+    Some(id) => TencentJsonAdapter::with_media_id(id)
+    None => self
+  }
+  @adapter_api.DanmakuAdapter::import_bytes(target, bytes, idp)
+}

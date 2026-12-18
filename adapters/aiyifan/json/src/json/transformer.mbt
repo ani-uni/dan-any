@@ -563,3 +563,34 @@ pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn expo
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn AiyifanJsonExportSession::new_with_config(
+  t : AiyifanJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> AiyifanJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Lossy)
+    Some(false) => AiyifanJsonTransformer::with_options(@sem.AiyifanEmbedMode::Embed)
+    None => t
+  }
+  AiyifanJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for AiyifanJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = AiyifanJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

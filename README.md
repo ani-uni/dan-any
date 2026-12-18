@@ -107,7 +107,55 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 - `detect` / `import` / `importBytes` / `convert` 返回 Promise；`createClient()` 在 JS 包同步返回，同时根入口与所有子路径均导出 `ready`（已完成的 Promise），方便与 WASM 包共用 `await ready` / `await createClient()` 写法。
 - `./adapters/catalog` 导出所有内置适配器的元信息清单（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport`）；`./adapters/all` 为全量包可用性标记。详细接口说明见 [bindings/js/README.md](bindings/js/README.md)。
 
-### 3. 字节路径、合并与插件
+### 3. 适配器与导出配置（按次传参）
+
+导入与导出均支持按次传入 Protobuf 配置字节（并发安全，无共享状态串扰），JS 包与 WASM 包签名完全一致、产物逐字节一致：
+
+- **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw` 等，完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
+- **通用适配器 / 转换器配置**（`dan_any.v3.AdapterImportOptions` / `AdapterExportOptions`，位于主包 `adapterOptions` 命名空间及各适配器子路径）：
+  - 导入侧：`mediaId`（为无内嵌媒体 ID 的 24 个平台适配器注入 `OriginRecord.source_media` 与 `origin_id`，如 `ddplay-json` 的 `episodeId`、`artplayer-json`/`dplayer-json` 的 `playerId`、`iqiyi` 的 `tvid`）、`animeko-sqlite` 的 `wal`/`rowOffset`/`rowLimit`、`danuni-v2-*` 的 `defaultDomain`、`danuni-v3-bundle` 的 `validate`/`instanceId`。
+  - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY`，26 个平台转换器）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。
+
+```js
+import { createClient, create, toBinary, ass, adapterOptions } from "@ani-uni/dan-any";
+import * as assAdapter from "@ani-uni/dan-any/adapters/generic/ass";
+import * as ddplay from "@ani-uni/dan-any/adapters/ddplay/json";
+
+const client = await createClient();
+
+// 1. 导入 ddplay-json 时注入 episodeId（mediaId），并按指定配置导出 ASS
+const importConfig = toBinary(
+  adapterOptions.AdapterImportOptionsSchema,
+  create(adapterOptions.AdapterImportOptionsSchema, { mediaId: "12345" }),
+);
+const assConfig = toBinary(
+  ass.AssOptionsSchema,
+  create(ass.AssOptionsSchema, {
+    playResX: 1280,
+    playResY: 720,
+    fontName: "Microsoft YaHei",
+    baseFontSize: 36,
+    fontSizeMode: ass.AssFontSizeMode.OVERRIDE,
+    outline: 1.333,
+    opacity: 80,
+    lineGap: 2,
+    sideMargin: 4,
+    includeRaw: false,
+  }),
+);
+const { bytes } = await client.convert(ddplayJson, {
+  from: "ddplay-json",
+  to: "generic-ass",
+  importConfig,
+  exportConfig: assConfig,
+});
+
+// 2. 子路径直接传配置对象（内部自动编码）
+const bundleBytes = await ddplay.importBytes(ddplayJson, 0n, { mediaId: "12345" });
+const assBytes = assAdapter.exportBytes(bundleBytes, { playResX: 1280, playResY: 720, includeRaw: false });
+```
+
+### 4. 字节路径、合并与插件
 
 处理大批量弹幕时，推荐全程保持 `Uint8Array`（`DanmakuBundle` 字节），跳过 JS 对象解码开销：
 
@@ -165,15 +213,16 @@ const { bundle, report } = callPlugin(
 
 `client.createStream(adapterId, options)` 提供独立于整批 `import` 的分块路径：通过 `push(chunk)` 逐块喂入，`finish()` 获取记录数，`pull()` 取出 `DanmakuBundle` 字节，`close()` 释放资源；JS 包支持通过 `byteStore` 注入宿主随机读存储。
 
-### 4. CLI
+### 5. CLI
 
 通过 `moon run` 或 `moonx` 运行：
 
 ```sh
 moon run cli/src/main -- detect <file>
-moon run cli/src/main -- import <file> -o bundle.binpb
-moon run cli/src/main -- export bundle.binpb --adapter dan_any.adapter.bili-xml -o out.xml
-moon run cli/src/main -- convert in.xml --from auto --to dan_any.adapter.danuni-v2-json -o out.json
+moon run cli/src/main -- import <file> --param episode_id=12345 -o bundle.binpb
+moon run cli/src/main -- export bundle.binpb --adapter generic-ass --param play_res_x=1280 --param play_res_y=720 --param include_raw=false -o out.ass
+moon run cli/src/main -- convert in.json --from ddplay-json --from-param episode_id=12345 --to generic-ass --to-param base_font_size=40 --to-param font_size_mode=override -o out.ass
+moon run cli/src/main -- import danmu.db --adapter animeko-sqlite --param wal=@danmu.db-wal -o bundle.binpb
 moon run cli/src/main -- merge bundle1.binpb bundle2.binpb --dedupe -o merged.binpb
 moon run cli/src/main -- summary bundle.binpb --include position,advanced,authors
 moon run cli/src/main -- project bundle.binpb --top 1,2,3 -o lean.binpb
@@ -195,9 +244,9 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 | 子命令 | 说明 |
 |---|---|
 | `detect` | 识别文件格式；`--platform` / `--adapter` / `--group` / `--codec` 收窄，`--slow` 允许慢速全量，`--progress` 显示进度 |
-| `import` | 导入为 `DanmakuBundle`；`--attachment none\|original\|normalized` 控制附件策略，`--dedupe` 显式去重，`--seed` 指定 ID 种子 |
-| `export` | 导出目标格式；`--adapter` 缺省或 `auto` 时按 bundle 来源自动匹配 |
-| `convert` | 一步格式转换；`--to` 必填，`--from auto\|platform:<p>\|group:id1,id2\|ID` |
+| `import` | 导入为 `DanmakuBundle`；`--attachment none\|original\|normalized`、`--dedupe`、`--seed`；支持 `--config <binpb>` 与可重复 `--param key=value`（值以 `@path` 读取原始文件，`@@` 转义字面 `@`；支持 `media_id` 及各平台别名如 `episode_id`/`epid`/`player_id`/`tvid`、`wal`/`row_offset`/`row_limit`、`default_domain`、`validate`/`instance_id`） |
+| `export` | 导出目标格式；`--adapter` 缺省或 `auto` 时按 bundle 来源自动匹配；支持 `--config <binpb>` 与可重复 `--param key=value`（`generic-ass` 支持全部 `AssOptions` 字段，其余转换器支持 `embed_mode`/`embed`、`skip_command`、`default_domain`、`title`） |
+| `convert` | 一步格式转换；`--to` 必填，`--from auto\|platform:<p>\|group:id1,id2\|ID`；支持 `--from-config` / `--from-param` 与 `--to-config` / `--to-param` |
 | `merge` | 合并两个及以上 `DanmakuBundle`；`--dedupe` 在合并后再去重 |
 | `validate` | 校验全部记录并输出 JSON 摘要 |
 | `summary` | 字节级摘要（不解码 bundle）；`--include position,advanced,authors` 按需扫描 |

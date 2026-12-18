@@ -767,3 +767,31 @@ pub fn import_db_stream(
     }
   }
 }
+
+///|
+pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  let (wal, row_offset, row_limit) = @adapter_api.decode_sqlite_import_options(
+    ANIMEKO_SQLITE_ID,
+    config,
+  )
+  let target : AnimekoSqliteAdapter = {
+    wal: match wal {
+      Some(w) => Some(w)
+      None => self.wal
+    },
+    row_offset: match row_offset {
+      Some(o) => o.reinterpret_as_int()
+      None => self.row_offset
+    },
+    row_limit: match row_limit {
+      Some(l) => l.reinterpret_as_int()
+      None => self.row_limit
+    },
+  }
+  @adapter_api.DanmakuAdapter::import_bytes(target, bytes, idp)
+}

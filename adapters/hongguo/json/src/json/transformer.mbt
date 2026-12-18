@@ -687,3 +687,33 @@ fn export_with_policy(
 
 ///|
 /// 未使用参数哨兵（media_id 由调用方注入，导出不强制使用）
+
+///|
+pub fn HongguoJsonExportSession::new_with_config(
+  t : HongguoJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> HongguoJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let policy = match lossy {
+    Some(true) => HongguoExportPolicy::Lossy
+    _ => HongguoExportPolicy::Default
+  }
+  HongguoJsonExportSession::new_with_state(t, batch, policy)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for HongguoJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = HongguoJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

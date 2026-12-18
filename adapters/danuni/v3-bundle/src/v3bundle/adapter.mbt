@@ -184,3 +184,44 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn e
 pub impl @adapter_api.StreamParsable for DanuniV3BundleAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
   @adapter_api.ChunkAccumulatingStream::new(self)
 }
+
+///|
+pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  let (validate, instance_id) = @adapter_api.decode_v3_bundle_import_options(
+    DANUNI_V3_ID,
+    config,
+  )
+  let target : DanuniV3BundleAdapter = {
+    validate: match validate {
+      Some(v) => v
+      None => self.validate
+    },
+    instance_id: match instance_id {
+      Some(id) => Some(id)
+      None => self.instance_id
+    },
+  }
+  @adapter_api.DanmakuAdapter::import_bytes(target, bytes, idp)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let title = @adapter_api.decode_title_export_option(
+    @adapter_api.DanmakuTransformer::info(self).id,
+    config,
+  )
+  let target : DanuniV3BundleTransformer = match title {
+    Some(t) => { title: Some(t) }
+    None => self
+  }
+  @adapter_api.DanmakuTransformer::export_bytes(target, batch)
+}

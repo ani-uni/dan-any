@@ -275,3 +275,34 @@ fn json_seconds(ms : UInt32) -> @jsonlib.Json {
   let text = @common.format_seconds(ms)
   @jsonlib.Json::number(ms.to_double() / 1000.0, repr=text)
 }
+
+///|
+pub fn DplayerJsonExportSession::new_with_config(
+  t : DplayerJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> DplayerJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Lossy)
+    Some(false) => DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Embed)
+    None => t
+  }
+  DplayerJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = DplayerJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

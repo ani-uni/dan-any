@@ -346,3 +346,34 @@ pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_b
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn VodJsonExportSession::new_with_config(
+  t : VodJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> VodJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => VodJsonTransformer::with_options(@common.VodEmbedMode::Lossy)
+    Some(false) => VodJsonTransformer::with_options(@common.VodEmbedMode::Embed)
+    None => t
+  }
+  VodJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for VodJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = VodJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

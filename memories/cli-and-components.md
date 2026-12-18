@@ -8,13 +8,20 @@
   `project` / `split` / `plugin`。统一解析器负责解压识别。
 - 输出默认是 stdout 原始字节，`-o` 指定文件，`--hex` 输出十六进制文本；因此可 Unix 管道组合
   （`import ... | export ...`）。`detect --group` 按给定 adapter 列表保序检测。
+- 统一组件传参：`import` / `export` 支持 `--config <binpb>` 与可重复 `--param key=value`，`convert` 区分
+  `--from-config` / `--from-param` 与 `--to-config` / `--to-param`；值以 `@filepath` 读取原始字节（支持 WAL
+  等非文本关联数据，`@@` 转义字面 `@`）。由 `adapters/all` 的 `encode_import_params` / `encode_export_params`
+  按方向路由到 `AssOptions` 或 `AdapterImportOptions` / `AdapterExportOptions`（`media_id` 含各平台常用别名）。
 - 测试文件是白盒 `cli_wbtest.mbt`（同包直接调用，不带 `@main.` 前缀）；主包若用黑盒 `_test.mbt`
   会触发 moon 的 blackbox-only 测试输入告警。
 - 构建：`./scripts/build-cli.sh` → `cli/dist/dan-any`。包坐标：module `ani-uni/dan-any`，package `cli/src/main`。
 
 ## 组件与子路径
 
-- 主包不内置 adapter；组件由宿主通过注册函数注入（`component_info/detect/import/export` 等）。
+- 主包不内置 adapter；组件由宿主通过注册函数注入（`component_info/detect/import/export` 及
+  `component_import_with_config/component_export_with_config/component_export_job_with_config`；原有无 config
+  导出名保留签名兼容直接调用）。组件回调签名 `(payload, seed, config) -> Bytes?`，ABI 经
+  `ComponentCallRequest.config` 与 `WholeImportConfig.adapter_config` 按次透传（并发安全）。
   client 侧用 `client.use(...)` 有状态注册：适配器组件从 `component_info()` 自动推导 id 与平台/载体，
   之后调用不必再传 `adapters`，也无需知道导出 transformer 的 id；**插件组件不导出 `component_info()`，
   经 `client.use()` 注册插件必须传 `{ id: plugin.PLUGIN_ID, component: plugin.component }`**

@@ -628,3 +628,34 @@ fn min_version_number(name : String) -> Int? {
       }
   }
 }
+
+///|
+pub fn IqiyiPbExportSession::new_with_config(
+  t : IqiyiPbTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> IqiyiPbExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+    Some(false) => IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
+    None => t
+  }
+  IqiyiPbExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for IqiyiPbTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = IqiyiPbExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

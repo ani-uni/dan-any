@@ -363,3 +363,34 @@ fn is_all_digits(s : String) -> Bool {
   }
   ok
 }
+
+///|
+pub fn DdplayJsonExportSession::new_with_config(
+  t : DdplayJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> DdplayJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match lossy {
+    Some(true) => DdplayJsonTransformer::with_options(@common.DdplayEmbedMode::Lossy)
+    Some(false) => DdplayJsonTransformer::with_options(@common.DdplayEmbedMode::Embed)
+    None => t
+  }
+  DdplayJsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DdplayJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = DdplayJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

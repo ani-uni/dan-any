@@ -562,3 +562,33 @@ fn export_with_policy(
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
   }}
+
+///|
+pub fn RenrenJsonExportSession::new_with_config(
+  t : RenrenJsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> RenrenJsonExportSession raise {
+  let lossy = @adapter_api.decode_embed_lossy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let policy = match lossy {
+    Some(true) => RenrenExportPolicy::Lossy
+    _ => RenrenExportPolicy::Default
+  }
+  RenrenJsonExportSession::new_with_state(t, batch, policy)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for RenrenJsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = RenrenJsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

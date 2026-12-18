@@ -39,6 +39,36 @@ pub fn DanuniV2JsonExportSession::new(t : DanuniV2JsonTransformer, batch : @v3.D
 }
 
 ///|
+pub fn DanuniV2JsonExportSession::new_with_config(
+  t : DanuniV2JsonTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> DanuniV2JsonExportSession raise {
+  let domain = @adapter_api.decode_default_domain_export_option(
+    "dan_any.transformer.danuni-v2-json",
+    config,
+  )
+  let effective : DanuniV2JsonTransformer = match domain {
+    Some(d) => { default_domain: d }
+    None => t
+  }
+  DanuniV2JsonExportSession::new(effective, batch)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = DanuniV2JsonExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}
+
+///|
 pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, batch : @v3.DanmakuBundle) -> DanuniV2JsonExportSession raise {
 
   // record_id → origin

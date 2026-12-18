@@ -262,9 +262,19 @@ test "extract repeatable params preserves positional file" {
 
 ///| parse_param_entry：普通键值、@@ 转义与非法格式拒绝
 test "parse param entry" {
-  assert_eq(parse_param_entry("font_name=Microsoft YaHei"), ("font_name", "Microsoft YaHei"))
-  assert_eq(parse_param_entry("tag=@@literal"), ("tag", "@literal"))
-  let bad : Result[(String, String), CliError] = try Ok(parse_param_entry("no_equals")) catch {
+  let p1 = parse_param_entry("font_name=Microsoft YaHei")
+  assert_eq(p1.0, "font_name")
+  match p1.1 {
+    @all.ParamValue::Text(s) => assert_eq(s, "Microsoft YaHei")
+    _ => fail("expected text param")
+  }
+  let p2 = parse_param_entry("tag=@@literal")
+  assert_eq(p2.0, "tag")
+  match p2.1 {
+    @all.ParamValue::Text(s) => assert_eq(s, "@literal")
+    _ => fail("expected text param")
+  }
+  let bad : Result[(String, @all.ParamValue), CliError] = try Ok(parse_param_entry("no_equals")) catch {
     e => Err(e)
   }
   assert_true(bad is Err(CliError::Usage(_)))
@@ -272,8 +282,15 @@ test "parse param entry" {
 
 ///| resolve_component_config + ddplay-json → generic-ass 转换配置生效
 test "cli config params convert ddplay to ass" {
+  let import_config = resolve_component_config(
+    "ddplay-json",
+    false,
+    None,
+    ["episode_id=98765"],
+  )
   let export_config = resolve_component_config(
     "generic-ass",
+    true,
     None,
     [
       "play_res_x=1280",
@@ -291,6 +308,42 @@ test "cli config params convert ddplay to ass" {
   let ddplay = @utf8.encode("{\"count\":1,\"comments\":[{\"cid\":1,\"p\":\"1.00,1,16777215,u1\",\"m\":\"hello\"}]}")
   let idp = @identity.DeterministicRecordIdProvider::new(1L)
   let opts : Map[String, String] = Map([])
+  // 先验证 import_config 的 episode_id 写入了 OriginRecord.source_media
+  let imported = try @api.import_bytes(
+    ddplay,
+    { ..@api.ImportOptions::new("dan_any.adapter.ddplay-json"), adapter_config: import_config, seed: 1L, auto_seed: false },
+    make_registry(),
+  ) catch {
+    e => fail(@api.CoreError::message(e))
+  }
+  let bundle = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(imported)) catch {
+    _ => fail("bundle decode failed")
+  }
+  assert_eq(bundle.origins[0].source_media.unwrap().media_id, "98765")
+
+  // 再验证 ddplay-json(episode_id) → ddplay-json(Lossy)
+  let lossy_export_config = resolve_component_config(
+    "ddplay-json",
+    true,
+    None,
+    ["embed=lossy"],
+  )
+  let converted_ddplay = try @converter.convert(
+    ddplay,
+    @converter.InputAdapterSelection::Explicit("dan_any.adapter.ddplay-json"),
+    "ddplay-json",
+    make_registry(),
+    idp,
+    options_of(opts, "sample.json"),
+    import_config~,
+    export_config=lossy_export_config,
+  ) catch {
+    e => fail(@converter.ConvertError::message(e))
+  }
+  let ddplay_out = @utf8.decode(converted_ddplay.bytes[:])
+  assert_true(ddplay_out.contains("\"data\":\"98765\""))
+
+  // 再验证 ddplay-json → generic-ass
   let converted = try @converter.convert(
     ddplay,
     @converter.InputAdapterSelection::Explicit("dan_any.adapter.ddplay-json"),
@@ -298,6 +351,7 @@ test "cli config params convert ddplay to ass" {
     make_registry(),
     idp,
     options_of(opts, "sample.json"),
+    import_config~,
     export_config~,
   ) catch {
     e => fail(@converter.ConvertError::message(e))
@@ -310,10 +364,36 @@ test "cli config params convert ddplay to ass" {
   assert_true(text.contains("\\fs40}hello"))
   assert_true(!text.contains("DanAnyV3"))
 
+  // 非法参数键拒绝
   let unsupported : Result[Bytes, CliError] = try Ok(
-    resolve_component_config("bili-xml", None, ["foo=bar"]),
+    resolve_component_config("bili-xml", true, None, ["foo=bar"]),
   ) catch {
     e => Err(e)
   }
   assert_true(unsupported is Err(CliError::Usage(_)))
+  let wrong_alias : Result[Bytes, CliError] = try Ok(
+    resolve_component_config("artplayer-json", false, None, ["episode_id=1"]),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(wrong_alias is Err(CliError::Usage(_)))
+}
+
+///| animeko-sqlite --param 支持二进制 wal 与行切片参数编码
+test "cli config params animeko sqlite binary wal" {
+  let encoded = @all.encode_import_params(
+    "animeko-sqlite",
+    Bytes::make(0, b'\x00'),
+    [
+      ("wal", @all.ParamValue::Raw(Bytes::from_array([b'\x37', b'\x7f', b'\x06', b'\x82']))),
+      ("row_offset", @all.ParamValue::Text("10")),
+      ("row_limit", @all.ParamValue::Text("50")),
+    ],
+  )
+  let decoded = @v3.AdapterImportOptions::read(@lib.BytesReader::from_bytes(encoded)) catch {
+    _ => fail("decode failed")
+  }
+  assert_eq(decoded.wal, Some(Bytes::from_array([b'\x37', b'\x7f', b'\x06', b'\x82'])))
+  assert_eq(decoded.row_offset, Some(10U))
+  assert_eq(decoded.row_limit, Some(50U))
 }
