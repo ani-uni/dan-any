@@ -32,7 +32,7 @@ pub const IMPL : String = "mbt"
 
 ///|
 /// 客户端实现版本（唯一处；与 moon.mod 各模块 version 同步，发布时统一更新）
-pub const CLIENT_VERSION : String = "3.2.0"
+pub const CLIENT_VERSION : String = "3.3.0"
 
 ///|
 /// 产物标记的载体键名 / per-record 私有键名（XML 元素与属性、PB 字段前缀、JSON 键共用）
