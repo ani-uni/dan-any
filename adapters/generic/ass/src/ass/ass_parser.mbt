@@ -5,6 +5,7 @@ priv struct AssStyle {
   color_argb : UInt
   opacity : UInt
   bold : Bool
+  align : Int?
 }
 
 priv struct AssMove {
@@ -24,6 +25,8 @@ priv struct AssOverride {
   mut color_argb : UInt?
   mut opacity : UInt?
   mut bold : Bool?
+  mut wrap_style : Int?
+  mut drawing_level : Int
 }
 
 ///|
@@ -36,6 +39,23 @@ fn empty_override() -> AssOverride {
     color_argb: None,
     opacity: None,
     bold: None,
+    wrap_style: None,
+    drawing_level: 0,
+  }
+}
+
+///|
+fn copy_override(ov : AssOverride) -> AssOverride {
+  {
+    move_args: ov.move_args,
+    pos_args: ov.pos_args,
+    align: ov.align,
+    font_size: ov.font_size,
+    color_argb: ov.color_argb,
+    opacity: ov.opacity,
+    bold: ov.bold,
+    wrap_style: ov.wrap_style,
+    drawing_level: ov.drawing_level,
   }
 }
 
@@ -180,12 +200,13 @@ fn parse_ass_color(s : String) -> (UInt, UInt)? {
   let alpha = if offset == 2 {
     (digits[0] * 16 + digits[1]).reinterpret_as_uint()
   } else {
-    255U
+    0U
   }
+  let argb_alpha = if offset == 2 { alpha } else { 255U }
   let b = (digits[offset] * 16 + digits[offset + 1]).reinterpret_as_uint()
   let g = (digits[offset + 2] * 16 + digits[offset + 3]).reinterpret_as_uint()
   let r = (digits[offset + 4] * 16 + digits[offset + 5]).reinterpret_as_uint()
-  Some(((alpha << 24) | (r << 16) | (g << 8) | b, alpha))
+  Some(((argb_alpha << 24) | (r << 16) | (g << 8) | b, alpha))
 }
 
 ///| 从 `&H` 后解析颜色标签。
@@ -201,7 +222,114 @@ fn parse_color_tag(s : String, start : Int) -> UInt? {
 }
 
 ///|
-fn parse_override(block : String, into : AssOverride) -> Unit {
+fn parse_signed_int64(s : String) -> Int64? {
+  let t = s.trim()
+  let len = t.length()
+  if len == 0 {
+    return None
+  }
+  let mut i = 0
+  let mut sign = 1L
+  match t.get_char(0) {
+    Some('-') => {
+      sign = 0L - 1L
+      i = 1
+    }
+    Some('+') => i = 1
+    _ => ()
+  }
+  if i >= len {
+    return None
+  }
+  let mut value = 0L
+  while i < len {
+    match t.get_char(i) {
+      Some(ch) if is_digit(ch) => {
+        value = value * 10L + (ch.to_int() - 48).to_int64()
+        i += 1
+      }
+      _ => return None
+    }
+  }
+  Some(sign * value)
+}
+
+///| 样式颜色：`&HAABBGGRR`/`&HBBGGRR` 或十进制 BGR（SSA v4，支持有符号 32 位）。
+fn parse_style_color(s : String) -> (UInt, UInt)? {
+  let t = s.trim()
+  if t.length() == 0 {
+    return None
+  }
+  match parse_ass_color(t.to_owned()) {
+    Some(v) => Some(v)
+    None =>
+      match parse_signed_int64(t.to_owned()) {
+        Some(v) => {
+          let low = ((v % 16777216L) + 16777216L) % 16777216L
+          let r = (low % 256L).to_int().reinterpret_as_uint()
+          let g = ((low / 256L) % 256L).to_int().reinterpret_as_uint()
+          let b = ((low / 65536L) % 256L).to_int().reinterpret_as_uint()
+          let argb = (0xFF000000U | (r << 16) | (g << 8)) | b
+          Some((argb, 0U))
+        }
+        None => None
+      }
+  }
+}
+
+///| SSA v4 旧对齐值 → ASS 数字键盘 `\an` 对齐值。
+fn legacy_align_to_an(value : Int) -> Int? {
+  match value {
+    1 => Some(1)
+    2 => Some(2)
+    3 => Some(3)
+    5 => Some(7)
+    6 => Some(8)
+    7 => Some(9)
+    9 => Some(4)
+    10 => Some(5)
+    11 => Some(6)
+    _ => None
+  }
+}
+
+///| 跳过 `open_index` 处的平衡括号，返回闭合括号后一位（未闭合返回 len）。
+fn skip_parens(s : String, open_index : Int) -> Int {
+  let len = s.length()
+  let mut i = open_index
+  let mut depth = 0
+  while i < len {
+    match s.get_char(i) {
+      Some('(') => depth += 1
+      Some(')') => {
+        depth -= 1
+        if depth == 0 {
+          return i + 1
+        }
+      }
+      _ => ()
+    }
+    i += 1
+  }
+  len
+}
+
+///|
+fn apply_style_reset(into : AssOverride, style : AssStyle) -> Unit {
+  into.font_size = Some(style.font_size)
+  into.color_argb = Some(style.color_argb)
+  into.opacity = Some(style.opacity)
+  into.bold = Some(style.bold)
+  into.align = style.align
+}
+
+///|
+fn parse_override(
+  block : String,
+  into : AssOverride,
+  styles : Map[String, AssStyle],
+  base_style : AssStyle,
+) -> Unit {
   let len = block.length()
   let mut i = 0
   while i < len {
@@ -210,6 +338,25 @@ fn parse_override(block : String, into : AssOverride) -> Unit {
       continue
     }
     i += 1
+    // \r[StyleName]：重置为指定样式（空或未知回退事件基础样式）。
+    if i < len && block.get_char(i) == Some('r') {
+      i += 1
+      let style_start = i
+      while i < len && block.get_char(i) != Some('\\') {
+        i += 1
+      }
+      let requested = block[style_start:i].trim().to_owned()
+      let target = if requested == "" {
+        base_style
+      } else {
+        match styles.get(requested) {
+          Some(style) => style
+          None => base_style
+        }
+      }
+      apply_style_reset(into, target)
+      continue
+    }
     let name_start = i
     if i < len {
       match block.get_char(i) {
@@ -226,43 +373,63 @@ fn parse_override(block : String, into : AssOverride) -> Unit {
     let name = block[name_start:i].to_owned()
     if i < len && block.get_char(i) == Some('(') {
       let args_start = i + 1
-      let mut end = args_start
-      while end < len && block.get_char(end) != Some(')') {
-        end += 1
-      }
-      let args = block[args_start:end].to_owned()
-      let nums : Array[Double] = []
-      let mut p = 0
-      while p < args.length() {
-        let (value, next) = parse_number_token(args, p)
-        match value {
-          Some(v) => nums.push(v)
-          None => ()
-        }
-        if next <= p {
-          p += 1
+      let after = skip_parens(block, i)
+      if name == "t" {
+        i = after
+      } else {
+        let close = if after > i && after <= len && block.get_char(after - 1) == Some(')') {
+          after - 1
         } else {
-          p = next
+          len
         }
-        while p < args.length() && args.get_char(p) == Some(',') {
-          p += 1
+        let args = if args_start <= close { block[args_start:close].to_owned() } else { "" }
+        let nums : Array[Double] = []
+        let mut p = 0
+        while p < args.length() {
+          let (value, next) = parse_number_token(args, p)
+          match value {
+            Some(v) => nums.push(v)
+            None => ()
+          }
+          if next <= p {
+            p += 1
+          } else {
+            p = next
+          }
+          while p < args.length() && args.get_char(p) == Some(',') {
+            p += 1
+          }
         }
+        if name == "move" && nums.length() >= 4 {
+          into.move_args = Some({
+            x1: nums[0].to_int(),
+            x2: nums[2].to_int(),
+          })
+        } else if name == "pos" && nums.length() >= 2 {
+          into.pos_args = Some({ y: nums[1].to_int() })
+        }
+        i = after
       }
-      if name == "move" && nums.length() >= 4 {
-        into.move_args = Some({
-          x1: nums[0].to_int(),
-          x2: nums[2].to_int(),
-        })
-      } else if name == "pos" && nums.length() >= 2 {
-        into.pos_args = Some({ y: nums[1].to_int() })
-      }
-      i = if end < len { end + 1 } else { end }
-    } else if name == "an" || name == "fs" || name == "b" {
+    } else if name == "an" ||
+      name == "a" ||
+      name == "fs" ||
+      name == "b" ||
+      name == "p" ||
+      name == "q" {
       let (value, next) = parse_number_token(block, i)
       match name {
         "an" =>
           match value {
             Some(v) => into.align = Some(v.to_int())
+            None => ()
+          }
+        "a" =>
+          match value {
+            Some(v) =>
+              match legacy_align_to_an(v.to_int()) {
+                Some(a) => into.align = Some(a)
+                None => ()
+              }
             None => ()
           }
         "fs" =>
@@ -274,6 +441,16 @@ fn parse_override(block : String, into : AssOverride) -> Unit {
           match value {
             Some(v) => into.bold = Some(v > 0.0)
             None => ()
+          }
+        "p" =>
+          match value {
+            Some(v) if v >= 0.0 => into.drawing_level = v.to_int()
+            _ => ()
+          }
+        "q" =>
+          match value {
+            Some(v) if v >= 0.0 && v <= 3.0 => into.wrap_style = Some(v.to_int())
+            _ => ()
           }
         _ => ()
       }
@@ -330,7 +507,7 @@ fn parse_override(block : String, into : AssOverride) -> Unit {
 }
 
 ///|
-fn ass_unescape_text(text : String) -> String {
+fn ass_unescape_text(text : String, wrap_style : Int) -> String {
   let sb = StringBuilder()
   let len = text.length()
   let mut i = 0
@@ -339,8 +516,16 @@ fn ass_unescape_text(text : String) -> String {
       Some('\\') =>
         if i + 1 < len {
           match text.get_char(i + 1) {
-            Some('N') | Some('n') => {
+            Some('N') => {
               sb.write_char('\n')
+              i += 2
+            }
+            Some('n') => {
+              if wrap_style == 2 {
+                sb.write_char('\n')
+              } else {
+                sb.write_char(' ')
+              }
               i += 2
             }
             Some('h') => {
@@ -381,8 +566,14 @@ fn ass_unescape_text(text : String) -> String {
 }
 
 ///|
-fn split_event_text(text : String) -> (AssOverride, String) {
+fn split_event_text(
+  text : String,
+  styles : Map[String, AssStyle],
+  base_style : AssStyle,
+  script_wrap_style : Int,
+) -> (AssOverride, String) {
   let ov = empty_override()
+  let mut snapshot : AssOverride? = None
   let sb = StringBuilder()
   let len = text.length()
   let mut i = 0
@@ -390,12 +581,22 @@ fn split_event_text(text : String) -> (AssOverride, String) {
     if text.get_char(i) == Some('\\') && i + 1 < len {
       match text.get_char(i + 1) {
         Some('{') | Some('}') | Some('N') | Some('n') | Some('h') | Some('\\') => {
-          sb.write_char('\\')
-          sb.write_char(text.get_char(i + 1).unwrap())
+          if ov.drawing_level <= 0 {
+            if snapshot is None {
+              snapshot = Some(copy_override(ov))
+            }
+            sb.write_char('\\')
+            sb.write_char(text.get_char(i + 1).unwrap())
+          }
           i += 2
         }
         _ => {
-          sb.write_char('\\')
+          if ov.drawing_level <= 0 {
+            if snapshot is None {
+              snapshot = Some(copy_override(ov))
+            }
+            sb.write_char('\\')
+          }
           i += 1
         }
       }
@@ -405,21 +606,39 @@ fn split_event_text(text : String) -> (AssOverride, String) {
         j += 1
       }
       if j < len {
-        parse_override(text[i + 1:j].to_owned(), ov)
+        parse_override(text[i + 1:j].to_owned(), ov, styles, base_style)
         i = j + 1
       } else {
-        sb.write_char('{')
+        if ov.drawing_level <= 0 {
+          if snapshot is None {
+            snapshot = Some(copy_override(ov))
+          }
+          sb.write_char('{')
+        }
         i += 1
       }
     } else {
-      match text.get_char(i) {
-        Some(ch) => sb.write_char(ch)
-        None => ()
+      if ov.drawing_level <= 0 {
+        if snapshot is None {
+          snapshot = Some(copy_override(ov))
+        }
+        match text.get_char(i) {
+          Some(ch) => sb.write_char(ch)
+          None => ()
+        }
       }
       i += 1
     }
   }
-  (ov, ass_unescape_text(sb.to_string()))
+  let effective_wrap = match ov.wrap_style {
+    Some(q) => q
+    None => script_wrap_style
+  }
+  let effective = match snapshot {
+    Some(s) => s
+    None => ov
+  }
+  (effective, ass_unescape_text(sb.to_string(), effective_wrap))
 }
 
 ///|
@@ -453,6 +672,17 @@ fn infer_placement(
     }
     None => ()
   }
+  match ov.align {
+    Some(a) => {
+      if a >= 1 && a <= 3 {
+        return @v3.Placement::PLACEMENT_BOTTOM
+      }
+      if a >= 4 && a <= 9 {
+        return @v3.Placement::PLACEMENT_TOP
+      }
+    }
+    None => ()
+  }
   let upper = style_name.to_upper()
   if upper.contains("BTM") || upper.contains("BOTTOM") {
     @v3.Placement::PLACEMENT_BOTTOM
@@ -476,7 +706,29 @@ fn field_index(fields : Array[String], name : String, default : Int) -> Int {
 }
 
 ///|
-fn parse_style(line : String) -> (String, AssStyle)? {
+fn field_index_opt(fields : Array[String], name : String) -> Int? {
+  for i in 0..<fields.length() {
+    if fields[i] == name {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+fn field_index_or(fields : Array[String], name : String, default : Int) -> Int {
+  match field_index_opt(fields, name) {
+    Some(i) => i
+    None => default
+  }
+}
+
+///|
+fn parse_style(
+  line : String,
+  format : Array[String],
+  legacy : Bool,
+) -> (String, AssStyle)? {
   let fields : Array[String] = []
   let text = line["Style:".length():].trim().to_owned()
   let mut start = 0
@@ -487,24 +739,98 @@ fn parse_style(line : String) -> (String, AssStyle)? {
     }
   }
   fields.push(text[start:].to_owned())
-  if fields.length() < 8 {
+  let name_index = field_index_or(format, "name", 0)
+  if fields.length() <= name_index {
     return None
   }
-  let font_size = match parse_uint_str(fields[2].trim().to_owned()) {
-    Some(v) => v
-    None => 25U
+  let name = fields[name_index].trim().to_owned()
+  if name.length() == 0 {
+    return None
   }
-  let (color_argb, alpha) = match parse_ass_color(fields[3]) {
-    Some((argb, alpha)) => (argb, alpha)
-    None => (0xFFFFFFFFU, 255U)
+  let font_index = field_index_or(format, "fontsize", 2)
+  let font_size = if font_index < fields.length() {
+    match parse_uint_str(fields[font_index].trim().to_owned()) {
+      Some(v) if v > 0U => v
+      _ => 25U
+    }
+  } else {
+    25U
+  }
+  let primary_index = field_index_or(format, "primarycolour", 3)
+  let (color_argb, color_alpha) = if primary_index < fields.length() {
+    match parse_style_color(fields[primary_index]) {
+      Some((argb, a)) => (argb, a)
+      None => (0xFFFFFFFFU, 255U)
+    }
+  } else {
+    (0xFFFFFFFFU, 255U)
+  }
+  let alpha_field : UInt? = match field_index_opt(format, "alphalevel") {
+    Some(ai) =>
+      if ai < fields.length() {
+        match parse_uint_str(fields[ai].trim().to_owned()) {
+          Some(v) => Some(if v > 255U { 255U } else { v })
+          None => None
+        }
+      } else {
+        None
+      }
+    None =>
+      if format.is_empty() && legacy && 16 < fields.length() {
+        match parse_uint_str(fields[16].trim().to_owned()) {
+          Some(v) => Some(if v > 255U { 255U } else { v })
+          None => None
+        }
+      } else {
+        None
+      }
+  }
+  let alpha = match alpha_field {
+    Some(a) => a
+    None => color_alpha
   }
   let opacity = 100U - (alpha * 100U + 127U) / 255U
-  let bold = fields[7].trim() == "1" || fields[7].trim() == "-1"
-  Some((fields[0].trim().to_owned(), {
+  let bold_index = field_index_or(format, "bold", 7)
+  let bold = if bold_index < fields.length() {
+    let b = fields[bold_index].trim()
+    b == "1" || b == "-1"
+  } else {
+    false
+  }
+  let align_index : Int? = match field_index_opt(format, "alignment") {
+    Some(i) => Some(i)
+    None =>
+      if format.is_empty() {
+        Some(if legacy { 12 } else { 18 })
+      } else {
+        None
+      }
+  }
+  let align : Int? = match align_index {
+    Some(ai) =>
+      if ai < fields.length() {
+        match parse_uint_str(fields[ai].trim().to_owned()) {
+          Some(v) =>
+            if legacy {
+              legacy_align_to_an(v.reinterpret_as_int())
+            } else if v >= 1U && v <= 9U {
+              Some(v.reinterpret_as_int())
+            } else {
+              None
+            }
+          None => None
+        }
+      } else {
+        None
+      }
+    None => None
+  }
+  Some((name, {
     font_size,
     color_argb: (color_argb & 0x00FFFFFFU) | 0xFF000000U,
     opacity,
     bold,
+    align,
   }))
 }
 
@@ -555,8 +881,10 @@ pub fn parse_visible_ass(
   let events : Array[(String, String, String, String, String, String)] = []
   let mut play_res_x = fallback_options.play_res_x
   let mut play_res_y = fallback_options.play_res_y
+  let mut script_wrap_style = 0
   let mut section = ""
   let event_format : Array[String] = []
+  let style_format : Array[String] = []
   for raw_line in text.split("\n") {
     let line = raw_line.trim().to_owned()
     if line.length() == 0 {
@@ -564,6 +892,7 @@ pub fn parse_visible_ass(
     }
     if line.has_prefix("[") && line.has_suffix("]") {
       section = line[1:line.length() - 1].to_lower().to_owned()
+      style_format.clear()
       continue
     }
     if section == "script info" {
@@ -577,10 +906,21 @@ pub fn parse_visible_ass(
           Some(v) => play_res_y = v.reinterpret_as_int()
           None => ()
         }
+      } else if line.has_prefix("WrapStyle:") {
+        match parse_uint_str(line["WrapStyle:".length():].trim().to_owned()) {
+          Some(v) if v <= 3U => script_wrap_style = v.reinterpret_as_int()
+          _ => ()
+        }
       }
-    } else if section == "v4+ styles" {
-      if line.has_prefix("Style:") {
-        match parse_style(line) {
+    } else if section == "v4+ styles" || section == "v4 styles" {
+      let legacy = section == "v4 styles"
+      if line.has_prefix("Format:") {
+        style_format.clear()
+        for field in line["Format:".length():].split(",") {
+          style_format.push(field.trim().to_lower().to_owned())
+        }
+      } else if line.has_prefix("Style:") {
+        match parse_style(line, style_format, legacy) {
           Some((name, style)) => styles[name] = style
           None => ()
         }
@@ -649,10 +989,6 @@ pub fn parse_visible_ass(
       Some(v) => v
       None => continue
     }
-    let (ov, visible_text) = split_event_text(event_text)
-    if visible_text.trim().length() == 0 {
-      continue
-    }
     let style = match styles.get(style_name) {
       Some(s) => s
       None => {
@@ -660,7 +996,12 @@ pub fn parse_visible_ass(
         color_argb: 0xFFFFFFFFU,
         opacity: 100U,
         bold: fallback_options.bold,
+        align: None,
       }
+    }
+    let (ov, visible_text) = split_event_text(event_text, styles, style, script_wrap_style)
+    if visible_text.trim().length() == 0 {
+      continue
     }
     let size_px = match ov.font_size {
       Some(v) => v

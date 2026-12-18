@@ -11,7 +11,10 @@ pub fn AssAdapter::new() -> Self {
 
 ///|
 fn looks_like_ass(text : String) -> Bool {
-  (text.contains("[Script Info]") || text.contains("[Events]")) &&
+  (text.contains("[Script Info]") ||
+    text.contains("[Events]") ||
+    text.contains("[V4 Styles]") ||
+    text.contains("[V4+ Styles]")) &&
   (text.contains("Dialogue:") || text.contains("Comment:"))
 }
 

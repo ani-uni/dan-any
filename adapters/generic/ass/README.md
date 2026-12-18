@@ -11,7 +11,7 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 | carrier | `ass` | `ass` |
 | format_string | `generic.ass` | `generic.ass` |
 
-`detect()` 命中条件：UTF-8 文本同时含 `[Script Info]`/`[Events]` 与 `Dialogue:`/`Comment:`。
+`detect()` 命中条件：UTF-8 文本同时含 `[Script Info]` / `[V4 Styles]` / `[V4+ Styles]` / `[Events]` 与 `Dialogue:` / `Comment:`。
 
 ## 导出
 
@@ -31,19 +31,21 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 2. `;RawPb:` + `;RawConf:`：v2 `ListDanResponse`；支持 `zstd`/`gzip`/`brotli` 与 `base64`/`base16384`（兼容 v2 拼写 `base18384`）。v2 RGB 颜色补 `0xFF` alpha。
 3. `;Raw:`：旧 JSON；带 `extra` 时转成 v2 JSON 交给 `danuni-v2-json`，无 `extra`（biliy）时按 `time/type/fontSizeType/color/content` 直接建记录。
 
-无 raw 时解析可见行：
+无 raw 时解析可见行（兼容 ASS v4+ `[V4+ Styles]` 与 SSA v4 `[V4 Styles]`、`AlphaLevel` 及十进制/十六进制颜色）：
 
 | ASS 字段 | v3 映射 |
 |---|---|
 | 事件 Start | `Danmaku.time.position_ms` |
 | `\move` 方向 | `SCROLL_RTL` / `SCROLL_LTR` |
-| `\pos` + `\an` / y 位置 | `TOP` / `BOTTOM` |
+| `\pos` + `\an` / `\a` / y 位置 | `TOP` / `BOTTOM`（`\a` 按 SSA 规则映射为标准 `\an`） |
 | `\fs` / `Style Fontsize` | `font.size_px` |
-| `\c` / `Style PrimaryColour` | `font.color_argb`（BGR→ARGB） |
-| `\alpha` / style alpha | `font.opacity` |
+| `\c` / `Style PrimaryColour` | `font.color_argb`（BGR→ARGB；`\t(...)` 动画块内标签不覆盖首段初始样式） |
+| `\alpha` / style alpha / `AlphaLevel` | `font.opacity` |
 | `\b` / style Bold | `font.bold` |
+| `\r[Style]` | 样式重置为目标或基础 Style |
+| `\pN` 绘图模式 | `p >= 1` 期间矢量坐标文本被忽略；纯绘图事件跳过 |
 | `Name` | `author.id`（domain=`generic`） |
-| 文本 | `content.body.Text`（反转义 `\N`/`\h`/`\{`/`\}`） |
+| 文本 | `content.body.Text`（`\N` 恒为换行；`\n` 仅在 `WrapStyle=2` 或 `\q2` 时转换行，否则转空格；反转义 `\h`/`\{`/`\}`） |
 
 可见行解析的每条记录都带 `generic` 来源与 `ass.raw` 扩展（原始事件行），文件整体进 `attachments`；`byte_fidelity=EXACT_BYTE`、`semantic_fidelity=PARTIAL`，并报告 `source_danmaku`/`send_time` 不可恢复。
 
