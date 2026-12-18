@@ -38,18 +38,18 @@ pub const ARTPLAYER_JSON_TRANSFORMER_ID : String = "dan_any.transformer.artplaye
 #derive(Eq, Debug)
 pub struct ArtplayerJsonTransformer {
   /// 无 artplayer 来源记录的语义转换模式
-  embed : @common.ArtplayerEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn ArtplayerJsonTransformer::new() -> Self {
-  { embed: @common.ArtplayerEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-/// 指定无来源记录的语义转换模式（Embed/Lossy）
+/// 指定无来源记录的语义转换模式（Embed/Lossy/Pure）
 pub fn ArtplayerJsonTransformer::with_options(
-  embed : @common.ArtplayerEmbedMode,
+  embed : @adapter_api.ExportEmbedPolicy,
 ) -> Self {
   { embed, }
 }
@@ -81,17 +81,11 @@ pub fn ArtplayerJsonExportSession::new(t : ArtplayerJsonTransformer, batch : @v3
 ///|
 pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, batch : @v3.DanmakuBundle) -> ArtplayerJsonExportSession raise {
 
-  // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @common.ARTPLAYER_PLATFORM,
+    "artplayer.json",
+  )
   let mut player_id = ""
   let danmuku : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -99,7 +93,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
   let finish = fn() -> Bytes raise {
 
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @common.ArtplayerEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
     let info = @common.client_info(
       ARTPLAYER_JSON_TRANSFORMER_ID,
@@ -230,24 +224,22 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       _ => @jsonlib.Json::empty_object()
     }
     // ---- 反向转换器 dan_any 字段 ----
-    let has_artplayer_origin = match origin {
-      Some(o) =>
-        o.platform == @common.ARTPLAYER_PLATFORM && o.format == "artplayer.json"
-      None => false
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @common.ARTPLAYER_PLATFORM,
+      "artplayer.json",
+    )
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let dan_any_value : String? = match action {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))
+      @dan_any.CarrierAction::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
     }
-    let dan_any_value : String? = if t.embed == @common.ArtplayerEmbedMode::Pure {
-      None
-    } else if has_artplayer_origin {
-      match origin {
-        Some(o) if @common.is_upgrade_lossy(o) => Some(@common.ARTPLAYER_LOSSY_FLAG)
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @common.ArtplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
-        @common.ArtplayerEmbedMode::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
-        @common.ArtplayerEmbedMode::Pure => None
-      }
+    let write_id = match origin {
+      Some(o) if o.platform == @common.ARTPLAYER_PLATFORM &&
+        o.format == "artplayer.json" =>
+        (o.source_danmaku is Some(_))
+      _ => true
     }
     let fields : Array[(String, @jsonlib.Json)] = [
       ("text", @jsonlib.Json::string(content)),
@@ -256,8 +248,10 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       ("color", @jsonlib.Json::string(color_str)),
       ("border", border_json),
       ("style", style_json),
-      ("id", @jsonlib.Json::string(r.id)),
     ]
+    if write_id {
+      fields.push(("id", @jsonlib.Json::string(r.id)))
+    }
     match dan_any_value {
       Some(v) => fields.push((@common.ARTPLAYER_DAN_ANY_FIELD, @jsonlib.Json::string(v)))
       None => ()
@@ -301,12 +295,7 @@ pub fn ArtplayerJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Pure)
+    Some(p) => ArtplayerJsonTransformer::with_options(p)
     None => t
   }
   ArtplayerJsonExportSession::new(effective, batch)

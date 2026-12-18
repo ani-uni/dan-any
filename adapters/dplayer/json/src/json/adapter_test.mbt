@@ -63,15 +63,19 @@ test "官方五元组导入：字段映射 / 扩展 / 来源" {
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
-  // 来源：确定性 OriginID（媒体编号 + 元素序号 + 作者参与材料）
+  // 来源：确定性 OriginID（媒体编号 + 内容摘要回退 + 作者参与材料）
   assert_eq(batch.origins.length(), 4)
   let o0 = batch.origins[0]
+  let tracker = @identity.DigestOriginTracker::new()
+  let fallback0 = tracker.next_fallback_danmaku_id(
+    batch.records[0].content_digest.unwrap(),
+  )
   assert_eq(
     o0.id,
     @identity.origin_id_v1(
       "dplayer",
       media_id="player-1",
-      danmaku_id="0",
+      danmaku_id=fallback0,
       author_id="author-a",
     ),
   )
@@ -408,9 +412,24 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
     back.records[0].content_digest.unwrap(),
     @digest.semantic_digest(data),
   )
+  let o_back = back.origins[0]
+  assert_true(@dan_any.is_restored_origin(o_back))
+  assert_true(o_back.source_danmaku is None)
+  assert_true(o_back.source_author is None)
+  assert_true(@json_ext.read_platform_id(o_back) is None)
+  assert_eq(
+    o_back.id,
+    @identity.origin_id_v1(
+      "dplayer",
+      danmaku_id="restored:foreign-1",
+      author_id="anonymous",
+    ),
+  )
   // Lossy：显式标记 + 重导入被 LossyReimportRejected 拒绝
   let lossy : &@adapter_api.DanmakuTransformer =
-    @json.DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Lossy)
+    @json.DplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
   let out2 = lossy.export_bytes(foreign)
   let root = @jsonlib.parse(@utf8.decode(out2.clamped_view()))
   guard! root is @jsonlib.Json::Object(m)
@@ -515,4 +534,55 @@ test "原生行（升级产物 + 运行时有损）→ 强制 lossy 标记；原
   guard! m2.get("data") is Some(@jsonlib.Json::Array(arr2))
   guard! arr2[0] is @jsonlib.Json::Array(row2)
   assert_eq(row2.length(), 5)
+}
+
+///|
+test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关/无 ID 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter =
+    @json.DplayerJsonAdapter::with_media_id("player-1")
+  let transformer : &@adapter_api.DanmakuTransformer =
+    @json.DplayerJsonTransformer::new()
+  let bytes = @utf8.encode(sample_main())
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, transformer, bytes)
+  @contract.assert_restored_roundtrip(
+    adapter,
+    transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer =
+    @json.DplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
+  let pure : &@adapter_api.DanmakuTransformer =
+    @json.DplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Pure,
+    )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, bytes)
+  let record = bundle.records[0]
+  let native_origin = bundle.origins[0]
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=@common.DPLAYER_PLATFORM,
+    format="dplayer.json",
+    adapter_id=@json.DPLAYER_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="player-1",
+  )
+  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  @contract.assert_origin_order_invariant(
+    transformer,
+    record,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
 }

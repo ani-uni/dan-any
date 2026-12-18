@@ -226,6 +226,7 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
     platform: @common.ARTPLAYER_PLATFORM,
     media_id: self.player_id,
   }
+  let tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(items.length())
   for item in items {
@@ -305,26 +306,24 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       None => ""
     }
     // ---- 身份 ----
-    let ext_id : String? = match map.get("id") {
-      Some(@jsonlib.Json::String(s)) => Some(s)
+    let official_id : String? = match map.get("id") {
+      Some(@jsonlib.Json::String(s)) =>
+        if s != "" {
+          Some(s)
+        } else {
+          None
+        }
       _ => None
     }
-    let has_stable_id = match ext_id {
-      Some(s) => s != ""
-      None => false
-    }
-    let record_id = if has_stable_id {
-      match ext_id {
-        Some(s) => s
-        None => idp.new_record_id()
-      }
-    } else {
-      idp.new_record_id()
+    let has_stable_id = official_id is Some(_)
+    let item_id = match official_id {
+      Some(s) => s
+      None => ""
     }
     match @common.decode_dan_any(dan_any_str) {
       @common.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
-          "artplayer \{tag} 有损转换产物不允许反向还原（item id=\{record_id}）",
+          "artplayer \{tag} 有损转换产物不允许反向还原（item id=\{item_id}）",
         )
       @common.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("artplayer \{tag} \{reason}")
@@ -336,45 +335,26 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
           Some(t) => extensions.push(t)
           None => ()
         }
-        let origin_id = @identity.origin_id_v1(
-          @common.ARTPLAYER_PLATFORM,
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@common.ARTPLAYER_PLATFORM,
+          format="artplayer.json",
+          adapter_id=ARTPLAYER_JSON_ID,
+          adapter_version=ARTPLAYER_ADAPTER_VERSION,
+          restored=restored,
           media_id=self.player_id,
-          danmaku_id=record_id,
-          author_id="anonymous",
+          ordinal=index,
+          extra_extensions=extensions,
         )
-        origins.push({
-          id: origin_id,
-          platform: @common.ARTPLAYER_PLATFORM,
-          format: "artplayer.json",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @common.ARTPLAYER_PLATFORM, id: record_id, }),
-          source_author: None,
-          adapter_id: ARTPLAYER_JSON_ID,
-          adapter_version: ARTPLAYER_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
       @common.DanAnyDecodeResult::Empty => ()
+    }
+    let record_id = match official_id {
+      Some(s) => s
+      None => idp.new_record_id()
     }
     // ---- 时间（秒 → 毫秒；缺省/falsy 不伪造）----
     let position_ms : UInt32? = match map.get("time") {
@@ -474,10 +454,22 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       content: Some({ body: content_body, }),
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
+    let origin_danmaku_id = if has_stable_id {
+      record_id
+    } else {
+      tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @common.ARTPLAYER_PLATFORM,
+      media_id=self.player_id,
+      danmaku_id=origin_danmaku_id,
+      author_id="anonymous",
+    )
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展 ----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -493,12 +485,6 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       Some(t) => extensions.push(t)
       None => ()
     }
-    let origin_id = @identity.origin_id_v1(
-      @common.ARTPLAYER_PLATFORM,
-      media_id=self.player_id,
-      danmaku_id=record_id,
-      author_id="anonymous",
-    )
     let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".")) {
       @v3.FIDELITY_PARTIAL
     } else {
@@ -509,7 +495,11 @@ pub impl @adapter_api.DanmakuAdapter for ArtplayerJsonAdapter with fn import_byt
       platform: @common.ARTPLAYER_PLATFORM,
       format: "artplayer.json",
       source_media: Some(source_media),
-      source_danmaku: Some({ domain: @common.ARTPLAYER_PLATFORM, id: record_id, }),
+      source_danmaku: if has_stable_id {
+        Some({ domain: @common.ARTPLAYER_PLATFORM, id: record_id, })
+      } else {
+        None
+      },
       source_author: None,
       adapter_id: ARTPLAYER_JSON_ID,
       adapter_version: ARTPLAYER_ADAPTER_VERSION,

@@ -283,6 +283,7 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
     media_id: self.episode_id,
   }
   notes.push("格式无 weight 字段：v2 填默认 0，v3 不发 WeightSignal")
+  let tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(comments.length())
   for item in comments {
@@ -386,22 +387,10 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
         } else {
           ""
         }
-        let restore_author = if restore_uid == "" {
-          "anonymous"
-        } else {
-          restore_uid
-        }
         let raw_mode = match @common.parse_int64_str(seg_at(1)) {
           Some(v) => v.to_int()
           None => 1
         }
-        let origin_id = @identity.origin_id_v1(
-          @common.DDPLAY_PLATFORM,
-          media_id=self.episode_id,
-          danmaku_id=cid_str,
-          author_id=restore_author,
-        )
-        records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
         extensions.push(
           ext(
@@ -429,38 +418,19 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
-        if cid_str != "" && cid_str != "0" {
-          extensions.push(@json_ext.make_platform_id_ext(@common.DDPLAY_PLATFORM, cid_str))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @common.DDPLAY_PLATFORM,
-          format: "ddplay.json",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @common.DDPLAY_PLATFORM, id: cid_str, }),
-          source_author: Some({ domain: @common.DDPLAY_PLATFORM, id: restore_author, }),
-          adapter_id: DDPLAY_JSON_ID,
-          adapter_version: DDPLAY_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        records.push(restored)
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@common.DDPLAY_PLATFORM,
+          format="ddplay.json",
+          adapter_id=DDPLAY_JSON_ID,
+          adapter_version=DDPLAY_ADAPTER_VERSION,
+          restored=restored,
+          media_id=self.episode_id,
+          ordinal=index,
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -590,10 +560,11 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       // 官方 JSON p 为 4 段，无发送时间字段——不伪造（计划 §5.2）
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data)
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展（mode/cid/uid 原始值）----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -624,10 +595,15 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       None => ()
     }
     // ---- 来源 ----
+    let origin_danmaku_id = if cid_str == "" || cid_str == "0" {
+      tracker.next_fallback_danmaku_id(content_digest)
+    } else {
+      cid_str
+    }
     let origin_id = @identity.origin_id_v1(
       @common.DDPLAY_PLATFORM,
       media_id=self.episode_id,
-      danmaku_id=cid_str,
+      danmaku_id=origin_danmaku_id,
       author_id=author_id_str,
     )
     let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".")) {
@@ -643,7 +619,11 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       platform: @common.DDPLAY_PLATFORM,
       format: "ddplay.json",
       source_media: Some(source_media),
-      source_danmaku: Some({ domain: @common.DDPLAY_PLATFORM, id: cid_str, }),
+      source_danmaku: if cid_str == "" || cid_str == "0" {
+        None
+      } else {
+        Some({ domain: @common.DDPLAY_PLATFORM, id: cid_str, })
+      },
       source_author: Some({ domain: @common.DDPLAY_PLATFORM, id: author_id_str, }),
       adapter_id: DDPLAY_JSON_ID,
       adapter_version: DDPLAY_ADAPTER_VERSION,

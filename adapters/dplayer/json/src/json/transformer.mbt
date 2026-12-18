@@ -35,17 +35,17 @@ pub const DPLAYER_JSON_TRANSFORMER_ID : String = "dan_any.transformer.dplayer-js
 #derive(Eq, Debug)
 pub struct DplayerJsonTransformer {
   /// 无 dplayer 来源记录的语义转换模式
-  embed : @common.DplayerEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn DplayerJsonTransformer::new() -> Self {
-  { embed: @common.DplayerEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-/// 指定无来源记录的语义转换模式（Embed/Lossy）
-pub fn DplayerJsonTransformer::with_options(embed : @common.DplayerEmbedMode) -> Self {
+/// 指定无来源记录的语义转换模式（Embed/Lossy/Pure）
+pub fn DplayerJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, }
 }
 
@@ -77,7 +77,7 @@ pub impl @adapter_api.DanmakuTransformer for DplayerJsonTransformer with fn expo
 /// 分片导出会话：逐条投影到 data 数组，跑完后一次性序列化（JSON 需要先收齐数组）。
 pub struct DplayerJsonExportSession {
   batch : @v3.DanmakuBundle
-  embed : @common.DplayerEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
   origin_by_record : Map[String, @v3.OriginRecord]
   mut player_id : String
   rows : Array[@jsonlib.Json]
@@ -90,17 +90,11 @@ pub fn DplayerJsonExportSession::new(
   transformer : DplayerJsonTransformer,
   batch : @v3.DanmakuBundle,
 ) -> DplayerJsonExportSession raise {
-  // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @common.DPLAYER_PLATFORM,
+    "dplayer.json",
+  )
   {
     batch,
     embed: transformer.embed,
@@ -217,24 +211,16 @@ pub fn DplayerJsonExportSession::step(
         }
     }
     // ---- 反向转换器段 ----
-    let has_dplayer_origin = match origin {
-      Some(o) =>
-        o.platform == @common.DPLAYER_PLATFORM && o.format == "dplayer.json"
-      None => false
-    }
-    let dan_any_value : String? = if self.embed == @common.DplayerEmbedMode::Pure {
-      None
-    } else if has_dplayer_origin {
-      match origin {
-        Some(o) if @common.is_upgrade_lossy(o) => Some(@common.DPLAYER_LOSSY_FLAG)
-        _ => None
-      }
-    } else {
-      match self.embed {
-        @common.DplayerEmbedMode::Embed => Some(@common.encode_dan_any(r))
-        @common.DplayerEmbedMode::Lossy => Some(@common.DPLAYER_LOSSY_FLAG)
-        @common.DplayerEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @common.DPLAYER_PLATFORM,
+      "dplayer.json",
+    )
+    let action = @dan_any.resolve_carrier_action(origin, kind, self.embed)
+    let dan_any_value : String? = match action {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))
+      @dan_any.CarrierAction::Lossy => Some(@common.DPLAYER_LOSSY_FLAG)
     }
     let row : Array[@jsonlib.Json] = [
       json_seconds(position_ms),
@@ -253,7 +239,7 @@ pub fn DplayerJsonExportSession::step(
     return @adapter_api.ExportStep::Running(self.cursor, self.total)
   }
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if self.embed != @common.DplayerEmbedMode::Pure {
+  if self.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
     let info = @common.client_info(
       DPLAYER_JSON_TRANSFORMER_ID,
@@ -292,12 +278,7 @@ pub fn DplayerJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      DplayerJsonTransformer::with_options(@common.DplayerEmbedMode::Pure)
+    Some(p) => DplayerJsonTransformer::with_options(p)
     None => t
   }
   DplayerJsonExportSession::new(effective, batch)

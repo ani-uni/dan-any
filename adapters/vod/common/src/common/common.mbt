@@ -298,27 +298,7 @@ pub fn parse_font_size(raw : String) -> UInt32? {
 ///|
 /// 毫秒 → 秒的最短十进制串（严格输出，整数不带小数点）
 pub fn format_seconds(ms : UInt32) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(c) => out = out + c.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
+  @time.format_seconds_text(ms)
 }
 
 ///|
@@ -367,11 +347,3 @@ pub fn skipped_of(exts : Array[@v3.ExtensionPayload]) -> Array[String] {
   out
 }
 
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum VodEmbedMode {
-  Embed
-  Lossy
-  Pure
-}

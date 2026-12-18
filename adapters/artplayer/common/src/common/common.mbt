@@ -203,27 +203,7 @@ pub fn parse_decimal_seconds_ms(s : String) -> UInt32? {
 ///|
 /// 毫秒 → 秒的十进制原文（"65"/"65.5"/"65.012"，对齐 v2 `progress/1000`）
 pub fn format_seconds(ms : UInt32) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(c) => out = out + c.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
+  @time.format_seconds_text(ms)
 }
 
 // ---------------------------------------------------------------------------
@@ -235,15 +215,6 @@ pub fn format_seconds(ms : UInt32) -> String {
 //   `f()` 只遍历 scheme 声明的键，多余键不报错；因此该字段对官方插件透明）。
 // - §23：v1/v2 升级产物（danuni tip）+ 运行时检出有损 → 强制显式有损标记
 // ---------------------------------------------------------------------------
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum ArtplayerEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
 
 ///|
 /// 内嵌记录的 per-item JSON 载体字段名（命名空间统一 dan_any）

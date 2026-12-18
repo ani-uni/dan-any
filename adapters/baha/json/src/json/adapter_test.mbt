@@ -194,6 +194,29 @@ test "导入：非 Baha JSON / 缺 danmu 数组 → 结构化错误" {
 }
 
 ///|
+test "无 sn（缺失/≤0）：origin_id_v1 使用内容摘要回退" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let batch = adapter.import_bytes(
+    @utf8.encode(
+      "{\"data\":{\"danmu\":[{\"text\":\"无id\",\"time\":1,\"color\":\"#FFFFFF\",\"size\":1,\"position\":0,\"userid\":\"u\"}]}}",
+    ),
+    idp,
+  )
+  assert_eq(batch.records.length(), 1)
+  let o = batch.origins[0]
+  let tracker = @identity.DigestOriginTracker::new()
+  let fallback = tracker.next_fallback_danmaku_id(
+    batch.records[0].content_digest.unwrap(),
+  )
+  assert_true(@json_ext.read_platform_id(o) is None)
+  assert_eq(
+    o.id,
+    @identity.origin_id_v1("baha", danmaku_id=fallback, author_id="u"),
+  )
+}
+
+///|
 test "导出：v2 字段序 + color 补零 + time 最近舍入" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::with_media_id("35412")
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -328,6 +351,18 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let o = batch2.origins[0]
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   assert_true(o.fidelity.unwrap().note.unwrap().contains("内嵌无损还原"))
+  assert_true(@dan_any.is_restored_origin(o))
+  assert_true(o.source_danmaku is None)
+  assert_true(o.source_author is None)
+  assert_true(@json_ext.read_platform_id(o) is None)
+  assert_eq(
+    o.id,
+    @identity.origin_id_v1(
+      "baha",
+      danmaku_id="restored:foreign-1",
+      author_id="anonymous",
+    ),
+  )
   assert_eq(batch2.attachments[0].data, out)
   assert_eq(@validation.validate_record(r).length(), 0)
 }
@@ -335,7 +370,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
 ///|
 test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::with_options(
-    @common.BahaEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -757,6 +792,56 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
   guard! d.get("totalCount") is Some(@jsonlib.Json::Number(tc, ..))
   assert_eq(arr.length(), 3002)
   assert_eq(tc, 3002.0)
+}
+
+///|
+test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关" {
+  let adapter : &@adapter_api.DanmakuAdapter =
+    @json.BahaJsonAdapter::with_media_id("35412")
+  let transformer : &@adapter_api.DanmakuTransformer =
+    @json.BahaJsonTransformer::new()
+  let bytes = @utf8.encode(sample_main())
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, transformer, bytes)
+  @contract.assert_restored_roundtrip(
+    adapter,
+    transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer =
+    @json.BahaJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
+  let pure : &@adapter_api.DanmakuTransformer =
+    @json.BahaJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Pure,
+    )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  let record = bundle.records[0]
+  let native_origin = bundle.origins[0]
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=@common.BAHA_PLATFORM,
+    format="baha.json",
+    adapter_id=@json.BAHA_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="35412",
+  )
+  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  @contract.assert_origin_order_invariant(
+    transformer,
+    record,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
 }
 
 // ---------------------------------------------------------------------------

@@ -190,6 +190,32 @@ test "畸形输入：跳过 + FieldLoss + count 不一致 note" {
 }
 
 ///|
+test "无 cid（0/缺失）：origin_id_v1 使用内容摘要回退" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
+  let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
+  let batch = adapter.import_bytes(
+    @utf8.encode("{\"comments\":[{\"cid\":0,\"p\":\"1,1,16777215,42\",\"m\":\"无id\"}]}"),
+    idp,
+  )
+  assert_eq(batch.records.length(), 1)
+  let o = batch.origins[0]
+  let tracker = @identity.DigestOriginTracker::new()
+  let fallback = tracker.next_fallback_danmaku_id(
+    batch.records[0].content_digest.unwrap(),
+  )
+  assert_true(@json_ext.read_platform_id(o) is None)
+  assert_eq(
+    o.id,
+    @identity.origin_id_v1(
+      "ddplay",
+      media_id="0",
+      danmaku_id=fallback,
+      author_id="42",
+    ),
+  )
+}
+
+///|
 test "detect：ddplay JSON 命中，其它格式不命中" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
   assert_true(adapter.detect(@utf8.encode(sample_main())))
@@ -409,6 +435,19 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let o = batch2.origins[0]
   assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   assert_true(o.fidelity.unwrap().note.unwrap().contains("内嵌无损还原"))
+  assert_true(@dan_any.is_restored_origin(o))
+  assert_true(o.source_danmaku is None)
+  assert_true(o.source_author is None)
+  assert_true(@json_ext.read_platform_id(o) is None)
+  assert_eq(
+    o.id,
+    @identity.origin_id_v1(
+      "ddplay",
+      media_id="0",
+      danmaku_id="restored:foreign-1",
+      author_id="anonymous",
+    ),
+  )
   assert_eq(batch2.attachments[0].data, out)
   assert_eq(@validation.validate_record(r).length(), 0)
 }
@@ -416,7 +455,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
 ///|
 test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::with_options(
-    @common.DdplayEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -767,4 +806,54 @@ test "EXPORT_EMBED_MODE_NONE：根与逐条均不写 dan_any；跨格式渐变�
   assert_true(cg.get("dan_any") is None)
   guard! cg.get("color_v2") is Some(@jsonlib.Json::String(vg))
   assert_eq(vg, "16711680,65280")
+}
+
+///|
+test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关" {
+  let adapter : &@adapter_api.DanmakuAdapter =
+    @json.DdplayJsonAdapter::with_episode_id("183980001")
+  let transformer : &@adapter_api.DanmakuTransformer =
+    @json.DdplayJsonTransformer::new()
+  let bytes = @utf8.encode(sample_main())
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, transformer, bytes)
+  @contract.assert_restored_roundtrip(
+    adapter,
+    transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer =
+    @json.DdplayJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
+  let pure : &@adapter_api.DanmakuTransformer =
+    @json.DdplayJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Pure,
+    )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  let record = bundle.records[0]
+  let native_origin = bundle.origins[0]
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=@common.DDPLAY_PLATFORM,
+    format="ddplay.json",
+    adapter_id=@json.DDPLAY_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="183980001",
+  )
+  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  @contract.assert_origin_order_invariant(
+    transformer,
+    record,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
 }

@@ -56,6 +56,16 @@ test "v2/danmu_api 形态导入：code=0 放宽、8 段兼容" {
   let d0 = batch.records[0].data.unwrap()
   assert_eq(d0.time.unwrap().position_ms, 1250U)
   assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
+  let o0 = batch.origins[0]
+  assert_true(o0.source_danmaku is None)
+  let tracker = @identity.DigestOriginTracker::new()
+  let fallback0 = tracker.next_fallback_danmaku_id(
+    batch.records[0].content_digest.unwrap(),
+  )
+  assert_eq(
+    o0.id,
+    @identity.origin_id_v1("vod", danmaku_id=fallback0, author_id=""),
+  )
 }
 
 ///|
@@ -134,4 +144,59 @@ test "审查I4：异常样本导入：未知 mode/坏颜色/空文本 FieldLoss"
   assert_true(losses.iter().any(l => l.field_path == "[2][1]"))
   assert_true(losses.iter().any(l => l.field_path == "[2][2]"))
   assert_true(losses.iter().any(l => l.field_path == "[3][4]"))
+}
+
+///|
+test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关/无 ID 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter =
+    @json.VodJsonAdapter::with_media_id("vod-media")
+  let transformer : &@adapter_api.DanmakuTransformer =
+    @json.VodJsonTransformer::new()
+  let bytes = @utf8.encode(sample_dmku())
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, transformer, bytes)
+  @contract.assert_restored_roundtrip(
+    adapter,
+    transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer =
+    @json.VodJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
+  let pure : &@adapter_api.DanmakuTransformer =
+    @json.VodJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Pure,
+    )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  @contract.assert_no_id_roundtrip_stable(
+    adapter,
+    transformer,
+    @utf8.encode(sample_v2()),
+  )
+  let record = bundle.records[0]
+  let native_origin = bundle.origins[0]
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=@common.VOD_PLATFORM,
+    format="vod.json",
+    adapter_id=@json.VOD_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="vod-media",
+  )
+  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  @contract.assert_origin_order_invariant(
+    transformer,
+    record,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
 }

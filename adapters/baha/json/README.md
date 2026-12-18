@@ -21,7 +21,7 @@ detect 命中依据：字节含 `"danmu"`，且解析后根为 JSON 对象、`da
 
 | 源字段 | v3 目标 |
 |---|---|
-| `sn`（int） | `DanmakuRecord.id`（平台稳定 ID）+ `source_danmaku.id`；≤0/缺失则生成 |
+| `sn`（int） | `DanmakuRecord.id`（平台稳定 ID）+ 有效 sn 时 `source_danmaku.id`；≤0/缺失则生成记录 id，不设 `source_danmaku`，且 `origin_id_v1` 的 `danmaku_id` 回退 `@identity.DigestOriginTracker` 的 `digest:<sha256>:<occ>` |
 | `text` | `content.body = Text`（空文本整条跳过 + FieldLoss；超 60 字节仅 note，不截断） |
 | `time`（100ms 单位） | `time.position_ms = time × 100`（整数精确；负数/溢出置空 + FieldLoss） |
 | `color`（`#RRGGBB`） | `appearance.font.color_argb`；非 6 位 hex 回退 `0xFFFFFF` + FieldLoss，原串进 `baha.raw_color` |
@@ -39,10 +39,13 @@ detect 命中依据：字节含 `"danmu"`，且解析后根为 JSON 对象、`da
 | `baha.extra` | `sn`（原值）、`userid`（原串）、`size`（原始枚举，含越界野生值） |
 | `baha.origin_position` | `position` 原始值 |
 | `baha.raw_color` | `color` 原始串（含畸形形态） |
+| `dan_any.restored_carrier` | 标准恢复载体标记：该 `OriginRecord` 的语义由 dan_any 内嵌载体无损还原（不建立外层平台身份） |
 | `dan_any.upgrade.tip` | core 归属（`platform="danuni"`）；v1/v2 升级产物提示 `{meassage,version,data}` |
 
 ## 导出与有损标记
 
 Transformer 输出 v2 字段序：`{"danuni":{meassage,version,data},"data":{"danmu":[{sn,text,time,color,size,position,userid[,dan_any]}, ...],"totalCount":N}}`，另带根级 `dan_any` 客户端信息。`time` 转回 100ms 单位（最近舍入，半值远离零），`color` 恒 `#`+6 位大写 hex，`size`/`position`/`sn`/`userid` 优先回放扩展原值（需与当前语义一致），`totalCount` 恒为实际导出条数。格式边界：`send_time` 不进导出，SCROLL_LTR 折叠为 `position=0`，`TAG_ADVANCED`/Native 内容按文本原样发送。
 
-`dan_any` 字段（`BAHA_DAN_ANY_FIELD` = `dan_any`）：原生 baha 来源直接还原、不写载体；无来源/跨格式来源默认 Embed 写 `hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原），Lossy 模式写 `"lossy"`；v1/v2 升级产物且运行时检出有损强制写 `"lossy"`。重导入遇到 `dan_any="lossy"` 抛 `AdapterError::LossyReimportRejected`。原始字节整块进 `BlobAttachment`（EXACT_BYTE），记录级 Ordinal 定位。
+导出策略统一为 `@adapter_api.ExportEmbedPolicy`（`Embed`/`Lossy`/`Pure`），按 `Native > Restored > Foreign` 优先级选主来源（`@dan_any.select_primary_origins`），由 `@dan_any.resolve_carrier_action` 决定 `danmu.dan_any`：Native 不写载体（升级产物且运行时检出有损写 `"lossy"`）；Restored/Foreign 在 `Embed` 写 `hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原），`Lossy` 写 `"lossy"`，`Pure` 省略。
+
+恢复还原（`dan_any.restored_carrier`）：内嵌记录为权威（id/语义/digest 全取内嵌值），不写 `source_danmaku`/`source_author`/`dan_any.platform_id`；`origin_id = origin_id_v1(..., danmaku_id="restored:<record.id>", author_id="anonymous")`。Restored 来源在 Embed 模式再次导出时继续内嵌载体，不降级为 Native。重导入遇到 `dan_any="lossy"` 抛 `AdapterError::LossyReimportRejected`。原始字节整块进 `BlobAttachment`（EXACT_BYTE），记录级 Ordinal 定位。

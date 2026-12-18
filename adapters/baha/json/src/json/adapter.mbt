@@ -105,21 +105,6 @@ fn ext(platform : String, payload_type : String, data : String) -> @v3.Extension
 }
 
 ///|
-/// JSON 数值 → Int64（容忍数值与数字字符串两种形态；Baha 官方为 number）
-fn json_to_int64(jv : @jsonlib.Json?) -> Int64? {
-  match jv {
-    Some(@jsonlib.Json::Number(n, ..)) =>
-      if n >= -9.2233720368547758e18 && n <= 9.2233720368547758e18 {
-        Some(n.to_int64())
-      } else {
-        None
-      }
-    Some(@jsonlib.Json::String(s)) => @common.parse_int64_str(s)
-    _ => None
-  }
-}
-
-///|
 /// JSON 数值原样透传（扩展载荷用；缺失时回退 0）
 fn json_number_or_zero(jv : @jsonlib.Json?) -> @jsonlib.Json {
   match jv {
@@ -216,7 +201,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
   // **适用范围（用户 2026-11-28 定案）**：该限制只描述官方源的行为，因此
   // **仅在导入非 dan-any 产物（无根级 danuni 标记）时**才提示；dan-any 自己的产物
   // （v3 导出或 v2 升级产物）的 totalCount 是真实条数，不受此限制，也不报该告警。
-  match json_to_int64(data_map.get("totalCount")) {
+  match @json_ext.json_to_int64(data_map.get("totalCount")) {
     Some(v) => {
       if v.to_int() != danmu.length() {
         notes.push(
@@ -231,6 +216,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
     }
     None => ()
   }
+  let tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   // 官方发送端 60 字节文本上限的**纯提示**计数：只统计，绝不截断/拆分/拒绝
   let mut over_text_limit = 0
@@ -248,7 +234,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
     }
     // ---- sn（平台稳定 ID → 记录 id 与来源身份材料；v2 extra.baha.sn）----
     let sn_raw = map.get("sn")
-    let sn_str = match json_to_int64(sn_raw) {
+    let sn_str = match @json_ext.json_to_int64(sn_raw) {
       Some(v) if v > 0L => v.to_string()
       Some(_) => "" // sn=0/负数：Baha 无此类有效弹幕 ID（v2 导出缺 sn 时也发 0）
       None => ""
@@ -280,16 +266,11 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           Some(@jsonlib.Json::String(s)) => s
           _ => ""
         }
-        let restore_author = if restore_userid == "" {
-          "anonymous"
-        } else {
-          restore_userid
-        }
-        let restore_size = match json_to_int64(map.get("size")) {
+        let restore_size = match @json_ext.json_to_int64(map.get("size")) {
           Some(v) => v.to_int()
           None => 1
         }
-        let restore_position = match json_to_int64(map.get("position")) {
+        let restore_position = match @json_ext.json_to_int64(map.get("position")) {
           Some(v) => v.to_int()
           None => 0
         }
@@ -297,13 +278,6 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           Some(@jsonlib.Json::String(s)) => s
           _ => ""
         }
-        let origin_id = @identity.origin_id_v1(
-          @common.BAHA_PLATFORM,
-          media_id=self.media_id,
-          danmaku_id=sn_str,
-          author_id=restore_author,
-        )
-        records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
         extensions.push(
           ext(
@@ -335,38 +309,19 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
-        if sn_str != "" {
-          extensions.push(@json_ext.make_platform_id_ext(@common.BAHA_PLATFORM, sn_str))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @common.BAHA_PLATFORM,
-          format: "baha.json",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @common.BAHA_PLATFORM, id: sn_str, }),
-          source_author: Some({ domain: @common.BAHA_PLATFORM, id: restore_author, }),
-          adapter_id: BAHA_JSON_ID,
-          adapter_version: BAHA_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        records.push(restored)
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@common.BAHA_PLATFORM,
+          format="baha.json",
+          adapter_id=BAHA_JSON_ID,
+          adapter_version=BAHA_ADAPTER_VERSION,
+          restored=restored,
+          media_id=self.media_id,
+          ordinal=index,
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -399,7 +354,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       over_text_limit += 1
     }
     // ---- 出现时间（time 单位 100ms）----
-    let position_ms : UInt32? = match json_to_int64(map.get("time")) {
+    let position_ms : UInt32? = match @json_ext.json_to_int64(map.get("time")) {
       Some(v) =>
         match @common.time_units_to_ms(v) {
           Some(ms) => Some(ms)
@@ -420,7 +375,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       }
     }
     // ---- 位置 ----
-    let position = match json_to_int64(map.get("position")) {
+    let position = match @json_ext.json_to_int64(map.get("position")) {
       Some(v) => v.to_int()
       None => -1
     }
@@ -435,7 +390,7 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       }
     }
     // ---- 字号 ----
-    let size = match json_to_int64(map.get("size")) {
+    let size = match @json_ext.json_to_int64(map.get("size")) {
       Some(v) => v.to_int()
       None => 1
     }
@@ -498,10 +453,11 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       // 格式无发送时间字段——不伪造（计划 §5.2）
       send_time: None,
     }
+    let content_digest = @digest.semantic_digest(data)
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展（sn/userid/size 原始值 + position + color 原串）----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -536,10 +492,15 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       None => ()
     }
     // ---- 来源 ----
+    let origin_danmaku_id = if sn_str == "" {
+      tracker.next_fallback_danmaku_id(content_digest)
+    } else {
+      sn_str
+    }
     let origin_id = @identity.origin_id_v1(
       @common.BAHA_PLATFORM,
       media_id=self.media_id,
-      danmaku_id=sn_str,
+      danmaku_id=origin_danmaku_id,
       author_id=author_id_str,
     )
     let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".")) {
@@ -555,7 +516,11 @@ pub impl @adapter_api.DanmakuAdapter for BahaJsonAdapter with fn import_bytes(
       platform: @common.BAHA_PLATFORM,
       format: "baha.json",
       source_media: Some(source_media),
-      source_danmaku: Some({ domain: @common.BAHA_PLATFORM, id: sn_str, }),
+      source_danmaku: if sn_str == "" {
+        None
+      } else {
+        Some({ domain: @common.BAHA_PLATFORM, id: sn_str, })
+      },
       source_author: Some({ domain: @common.BAHA_PLATFORM, id: author_id_str, }),
       adapter_id: BAHA_JSON_ID,
       adapter_version: BAHA_ADAPTER_VERSION,

@@ -37,19 +37,19 @@ pub const DDPLAY_JSON_TRANSFORMER_ID : String = "dan_any.transformer.ddplay-json
 pub struct DdplayJsonTransformer {
   /// 无 ddplay 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
-  embed : @common.DdplayEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
   /// 导出 color_v2 渐变扩展字段（默认 false，不改变既有产物）
   emit_color_v2 : Bool
 }
 
 ///|
 pub fn DdplayJsonTransformer::new() -> Self {
-  { embed: @common.DdplayEmbedMode::Embed, emit_color_v2: false, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, emit_color_v2: false, }
 }
 
 ///|
-/// 指定无来源记录的语义转换模式（Embed/Lossy）
-pub fn DdplayJsonTransformer::with_options(embed : @common.DdplayEmbedMode) -> Self {
+/// 指定无来源记录的语义转换模式（Embed/Lossy/Pure）
+pub fn DdplayJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, emit_color_v2: false, }
 }
 
@@ -108,17 +108,11 @@ pub fn DdplayJsonExportSession::new(t : DdplayJsonTransformer, batch : @v3.Danma
 ///|
 pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch : @v3.DanmakuBundle) -> DdplayJsonExportSession raise {
 
-  // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @common.DDPLAY_PLATFORM,
+    "ddplay.json",
+  )
   let mut episode_id = "0"
   let comments : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -126,7 +120,7 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
   let finish = fn() -> Bytes raise {
 
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @common.DdplayEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
     let info = @common.client_info(
       DDPLAY_JSON_TRANSFORMER_ID,
@@ -283,28 +277,17 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
       uid_final,
     ]
     // ---- 反向转换器 dan_any 字段 ----
-    // 带 ddplay 来源 → 直接还原（无字段）；升级产物+运行时有损 → "lossy"；
-    // 无来源 → Embed 内嵌 / Lossy 带标记
-    let has_ddplay_origin = match origin {
-      Some(o) =>
-        o.platform == @common.DDPLAY_PLATFORM && o.format == "ddplay.json"
-      None => false
-    }
-    let dan_any_value : @jsonlib.Json? = if t.embed == @common.DdplayEmbedMode::Pure {
-      None
-    } else if has_ddplay_origin {
-      match origin {
-        Some(o) if @common.is_upgrade_lossy(o) =>
-          Some(@jsonlib.Json::string("lossy"))
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @common.DdplayEmbedMode::Embed =>
-          Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
-        @common.DdplayEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
-        @common.DdplayEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @common.DDPLAY_PLATFORM,
+      "ddplay.json",
+    )
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let dan_any_value : @jsonlib.Json? = match action {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Embed =>
+        Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
+      @dan_any.CarrierAction::Lossy => Some(@jsonlib.Json::string("lossy"))
     }
     let color_v2_value : String? = if t.emit_color_v2 {
       match d.appearance {
@@ -420,9 +403,7 @@ pub fn DdplayJsonExportSession::new_with_config(
     config,
   )
   let embed = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => @common.DdplayEmbedMode::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Embed) => @common.DdplayEmbedMode::Embed
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => @common.DdplayEmbedMode::Pure
+    Some(p) => p
     None => t.embed
   }
   let emit = match emit_color_v2 {

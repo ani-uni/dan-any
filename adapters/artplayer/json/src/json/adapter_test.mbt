@@ -59,13 +59,26 @@ test "官方 danmuku 数组导入：字段映射 / 无字号 / 无发送时间" 
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
-  // 来源：无平台稳定 ID → Provider 生成；author 缺失
+  // 来源：无平台稳定 ID → 摘要回退；author 缺失
   let o0 = batch.origins[0]
   assert_eq(o0.platform, "artplayer")
   assert_eq(o0.format, "artplayer.json")
   assert_eq(o0.source_media.unwrap().media_id, "pid-1")
-  assert_eq(o0.source_danmaku.unwrap().id, batch.records[0].id)
+  assert_true(o0.source_danmaku is None)
   assert_true(o0.source_author is None)
+  let tracker = @identity.DigestOriginTracker::new()
+  let fallback0 = tracker.next_fallback_danmaku_id(
+    batch.records[0].content_digest.unwrap(),
+  )
+  assert_eq(
+    o0.id,
+    @identity.origin_id_v1(
+      "artplayer",
+      media_id="pid-1",
+      danmaku_id=fallback0,
+      author_id="anonymous",
+    ),
+  )
   assert_eq(o0.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 原始字节内嵌 + Ordinal 定位
@@ -258,8 +271,8 @@ test "导出往返：字段序 + 恒 6 位颜色 + 产品标记 + 重导入 dige
   guard! c0.get("border") is Some(@jsonlib.Json::False)
   guard! c0.get("style") is Some(@jsonlib.Json::Object(style0))
   assert_eq(style0.length(), 0)
-  guard! c0.get("id") is Some(@jsonlib.Json::String(id0))
-  assert_eq(id0, batch1.records[0].id)
+  // 原生来源无官方 id → 不回写合成 id
+  assert_true(c0.get("id") is None)
   // 原生来源 → 无 dan_any 字段
   assert_true(c0.get("dan_any") is None)
   // 重导入 digest 一致（官方 id 缺省 → id 由 Provider 生成，按位置对齐比较语义）
@@ -332,6 +345,19 @@ test "导出：无来源 → Embed 内嵌还原（含 send_time / 作者 domain 
   assert_eq(d_back.send_time.unwrap(), { seconds: 1672574400L, nanos: 0 })
   assert_true(d_back.classification.unwrap().tags.contains(@v3.Tag::TAG_ADVANCED))
   assert_eq(back.records[0].content_digest.unwrap(), @digest.semantic_digest(data))
+  let o_back = back.origins[0]
+  assert_true(@dan_any.is_restored_origin(o_back))
+  assert_true(o_back.source_danmaku is None)
+  assert_true(o_back.source_author is None)
+  assert_true(@json_ext.read_platform_id(o_back) is None)
+  assert_eq(
+    o_back.id,
+    @identity.origin_id_v1(
+      "artplayer",
+      danmaku_id="restored:foreign-1",
+      author_id="anonymous",
+    ),
+  )
 }
 
 ///|
@@ -371,7 +397,9 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
     dedupe_report: None
   }
   let lossy : &@adapter_api.DanmakuTransformer =
-    @json.ArtplayerJsonTransformer::with_options(@common.ArtplayerEmbedMode::Lossy)
+    @json.ArtplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
   let out = lossy.export_bytes(foreign)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
   guard! root is @jsonlib.Json::Object(m)
@@ -453,4 +481,55 @@ test "输出颜色保留原始简写形态；与当前语义不一致时重新�
   // 原串可解析且与 color_argb 一致 → 原样保留 "#f00"
   guard! c.get("color") is Some(@jsonlib.Json::String(color))
   assert_eq(color, "#f00")
+}
+
+///|
+test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关/无 ID 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter =
+    @json.ArtplayerJsonAdapter::with_media_id("pid-1")
+  let transformer : &@adapter_api.DanmakuTransformer =
+    @json.ArtplayerJsonTransformer::new()
+  let bytes = @utf8.encode(sample_array())
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, transformer, bytes)
+  @contract.assert_restored_roundtrip(
+    adapter,
+    transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer =
+    @json.ArtplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Lossy,
+    )
+  let pure : &@adapter_api.DanmakuTransformer =
+    @json.ArtplayerJsonTransformer::with_options(
+      @adapter_api.ExportEmbedPolicy::Pure,
+    )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, bytes)
+  let record = bundle.records[0]
+  let native_origin = bundle.origins[0]
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=@common.ARTPLAYER_PLATFORM,
+    format="artplayer.json",
+    adapter_id=@json.ARTPLAYER_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="pid-1",
+  )
+  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  @contract.assert_origin_order_invariant(
+    transformer,
+    record,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
 }

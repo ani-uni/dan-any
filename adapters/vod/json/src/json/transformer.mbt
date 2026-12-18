@@ -19,16 +19,16 @@ pub const VOD_JSON_TRANSFORMER_ID : String = "dan_any.transformer.vod-json"
 ///|
 #derive(Eq, Debug)
 pub struct VodJsonTransformer {
-  embed : @common.VodEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn VodJsonTransformer::new() -> Self {
-  { embed: @common.VodEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-pub fn VodJsonTransformer::with_options(embed : @common.VodEmbedMode) -> Self {
+pub fn VodJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, }
 }
 
@@ -144,11 +144,16 @@ pub fn VodJsonExportSession::new(t : VodJsonTransformer, batch : @v3.DanmakuBund
 ///|
 pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.DanmakuBundle) -> VodJsonExportSession raise {
 
-  // ---- 文档级元数据（首个 origin 的 vod.doc）----
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @common.VOD_PLATFORM,
+    "vod.json",
+  )
+  // ---- 文档级元数据（主来源 origin 的 vod.doc）----
   let mut media_id = ""
   let mut name = ""
   let skipped : Array[@jsonlib.Json] = []
-  for o in batch.origins {
+  let take_meta = fn(o : @v3.OriginRecord) -> Unit {
     match o.source_media {
       Some(m) => if media_id == "" { media_id = m.media_id }
       None => ()
@@ -165,6 +170,23 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
       }
     }
   }
+  for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) => take_meta(o)
+      None => ()
+    }
+  }
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  for o in batch.origins {
+    if !attached.contains(o.id) {
+      take_meta(o)
+    }
+  }
   // ---- 记录 → 行 ----
   let rows : Array[@jsonlib.Json] = []
   // skipped 行先回放（dmku 原生会 array_unshift 两条系统提示）
@@ -176,7 +198,7 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
   let finish = fn() -> Bytes raise {
 
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @common.VodEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let info = @common.client_info(
       VOD_JSON_TRANSFORMER_ID,
       "0.1.0",
@@ -260,25 +282,10 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
       None => None
     }
     // 找对应 origin（决定原生回放 vs 跨格式转换）
-    let mut origin : @v3.OriginRecord? = None
-    for link in batch.origin_links {
-      if link.record_id == r.id {
-        for att in link.origins {
-          for o in batch.origins {
-            if o.id == att.origin_id {
-              origin = Some(o)
-            }
-          }
-        }
-      }
-    }
+    let origin = origin_by_record.get(r.id)
     let raw = match origin {
       Some(o) => parse_line(@common.raw_of(o.extensions))
       None => []
-    }
-    let has_vod_origin = match origin {
-      Some(o) => o.platform == @common.VOD_PLATFORM && o.format == "vod.json"
-      None => false
     }
     let cid = match origin {
       Some(o) =>
@@ -311,20 +318,17 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
         None => ""
       },
     )
-    // 反内嵌载体：有 vod 来源 → 原生还原（无内嵌）；v1/v2 升级有损 → lossy
-    let dan_any_value : String? = if t.embed == @common.VodEmbedMode::Pure {
-      None
-    } else if has_vod_origin {
-      match origin {
-        Some(o) if @common.is_upgrade_lossy(o) => Some(@common.VOD_LOSSY_FLAG)
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @common.VodEmbedMode::Embed => Some(@common.encode_dan_any(r))
-        @common.VodEmbedMode::Lossy => Some(@common.VOD_LOSSY_FLAG)
-        @common.VodEmbedMode::Pure => None
-      }
+    // 反内嵌载体：按主来源分类与统一策略决策
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @common.VOD_PLATFORM,
+      "vod.json",
+    )
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let dan_any_value : String? = match action {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))
+      @dan_any.CarrierAction::Lossy => Some(@common.VOD_LOSSY_FLAG)
     }
     match dan_any_value {
       Some(v) => row.push(@jsonlib.Json::string(v))
@@ -369,12 +373,7 @@ pub fn VodJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      VodJsonTransformer::with_options(@common.VodEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      VodJsonTransformer::with_options(@common.VodEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      VodJsonTransformer::with_options(@common.VodEmbedMode::Pure)
+    Some(p) => VodJsonTransformer::with_options(p)
     None => t
   }
   VodJsonExportSession::new(effective, batch)

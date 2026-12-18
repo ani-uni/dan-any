@@ -251,6 +251,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
   // 文档级身份材料（无平台稳定弹幕 ID；计划 §5.4 允许用定位信息构造：
   // 媒体编号 + 元素序号 → 同一文件同一位置重复导入结果一致）
   notes.push("格式无 weight 字段：v2 填默认 0，v3 不发 WeightSignal")
+  let tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
   @progress.begin_import_batch(data.length())
   for item in data {
@@ -303,12 +304,6 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
     } else {
       author_raw
     }
-    let origin_id = @identity.origin_id_v1(
-      @common.DPLAYER_PLATFORM,
-      media_id=self.player_id,
-      danmaku_id="\{index}",
-      author_id=author_id_str,
-    )
     match @common.decode_dan_any(dan_any_str) {
       @common.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
@@ -326,7 +321,6 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
             }
           None => 0
         }
-        records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
         extensions.push(
           ext(
@@ -343,35 +337,19 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
           Some(t) => extensions.push(t)
           None => ()
         }
-        origins.push({
-          id: origin_id,
-          platform: @common.DPLAYER_PLATFORM,
-          format: "dplayer.json",
-          source_media: Some(source_media),
-          source_danmaku: None,
-          source_author: Some({ domain: @common.DPLAYER_PLATFORM, id: author_id_str, }),
-          adapter_id: DPLAYER_JSON_ID,
-          adapter_version: DPLAYER_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-              }),
-              raw: None,
-            },
-          ],
-        })
+        records.push(restored)
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@common.DPLAYER_PLATFORM,
+          format="dplayer.json",
+          adapter_id=DPLAYER_JSON_ID,
+          adapter_version=DPLAYER_ADAPTER_VERSION,
+          restored=restored,
+          media_id=self.player_id,
+          ordinal=index,
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -490,10 +468,17 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
       send_time: None,
     }
     let record_id = idp.new_record_id()
+    let content_digest = @digest.semantic_digest(data_sem)
+    let origin_id = @identity.origin_id_v1(
+      @common.DPLAYER_PLATFORM,
+      media_id=self.player_id,
+      danmaku_id=tracker.next_fallback_danmaku_id(content_digest),
+      author_id=author_id_str,
+    )
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展（type/author 原始值）----
     let extensions : Array[@v3.ExtensionPayload] = []

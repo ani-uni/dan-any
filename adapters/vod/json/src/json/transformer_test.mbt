@@ -20,7 +20,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 ///|
 fn texport_policy(
   batch : @v3.DanmakuBundle,
-  p : @common.VodEmbedMode,
+  p : @adapter_api.ExportEmbedPolicy,
 ) -> String raise {
   let t : &@adapter_api.DanmakuTransformer = @json.VodJsonTransformer::with_options(
     p,
@@ -101,6 +101,19 @@ test "反向：无来源 Embed 内嵌段可无损还原" {
   guard! back.records[0].data.unwrap().content.unwrap().body
     is @v3.DanmakuContent_Body::Text(t)
   assert_eq(t, "hello")
+  let o_back = back.origins[0]
+  assert_true(@dan_any.is_restored_origin(o_back))
+  assert_true(o_back.source_danmaku is None)
+  assert_true(o_back.source_author is None)
+  assert_true(@json_ext.read_platform_id(o_back) is None)
+  assert_eq(
+    o_back.id,
+    @identity.origin_id_v1(
+      "vod",
+      danmaku_id="restored:\{back.records[0].id}",
+      author_id="anonymous",
+    ),
+  )
 }
 
 ///|
@@ -120,7 +133,7 @@ test "反向：Lossy 有损标记重导入被拒绝" {
     merge_groups: [],
     dedupe_report: None
   }
-  let out = texport_policy(b2, @common.VodEmbedMode::Lossy)
+  let out = texport_policy(b2, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("lossy"))
   let reimport : Result[@v3.DanmakuBundle, Error] = Ok(timport_text(out)) catch {
     e => Err(e)

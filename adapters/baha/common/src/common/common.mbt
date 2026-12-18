@@ -248,15 +248,6 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 // ---------------------------------------------------------------------------
 
 ///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum BahaEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 /// 内嵌记录的 per-danmu JSON 载体字段名（非官方扩展字段；命名空间统一 dan_any）
 pub const BAHA_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

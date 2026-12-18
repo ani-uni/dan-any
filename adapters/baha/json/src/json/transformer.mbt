@@ -45,17 +45,17 @@ pub const BAHA_JSON_TRANSFORMER_ID : String = "dan_any.transformer.baha-json"
 pub struct BahaJsonTransformer {
   /// 无 baha 来源记录的语义转换模式（默认 Embed=内嵌标准弹幕无损还原；
   /// Lossy=有损转换，产物带 dan_any="lossy" 标记，重导入被拒绝）
-  embed : @common.BahaEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn BahaJsonTransformer::new() -> Self {
-  { embed: @common.BahaEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
-/// 指定无来源记录的语义转换模式（Embed/Lossy）
-pub fn BahaJsonTransformer::with_options(embed : @common.BahaEmbedMode) -> Self {
+/// 指定无来源记录的语义转换模式（Embed/Lossy/Pure）
+pub fn BahaJsonTransformer::with_options(embed : @adapter_api.ExportEmbedPolicy) -> Self {
   { embed, }
 }
 
@@ -100,17 +100,11 @@ pub fn BahaJsonExportSession::new(t : BahaJsonTransformer, batch : @v3.DanmakuBu
 ///|
 pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v3.DanmakuBundle) -> BahaJsonExportSession raise {
 
-  // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @common.BAHA_PLATFORM,
+    "baha.json",
+  )
   let mut media_id = ""
   let danmu : Array[@jsonlib.Json] = []
   let total = batch.records.length()
@@ -122,7 +116,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
     ("totalCount", @jsonlib.Json::number(danmu.length().to_double())),
   ])
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if t.embed != @common.BahaEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // ---- 产物客户端信息（根级 dan_any，结构化；core ClientInfo 唯一口径）----
     let info = @common.client_info(
       BAHA_JSON_TRANSFORMER_ID,
@@ -281,23 +275,17 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
         }
     }
     // ---- 反向转换器 dan_any 字段 ----
-    let has_baha_origin = match origin {
-      Some(o) => o.platform == @common.BAHA_PLATFORM && o.format == "baha.json"
-      None => false
-    }
-    let dan_any_value : @jsonlib.Json? = if t.embed == @common.BahaEmbedMode::Pure {
-      None
-    } else if has_baha_origin {
-      match origin {
-        Some(o) if @common.is_upgrade_lossy(o) => Some(@jsonlib.Json::string("lossy"))
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @common.BahaEmbedMode::Embed => Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
-        @common.BahaEmbedMode::Lossy => Some(@jsonlib.Json::string("lossy"))
-        @common.BahaEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt(
+      origin,
+      @common.BAHA_PLATFORM,
+      "baha.json",
+    )
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let dan_any_value : @jsonlib.Json? = match action {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Embed =>
+        Some(@jsonlib.Json::string(@common.encode_dan_any(r)))
+      @dan_any.CarrierAction::Lossy => Some(@jsonlib.Json::string("lossy"))
     }
     let fields : Array[(String, @jsonlib.Json)] = [
       ("sn", @jsonlib.Json::number(sn.to_double())),
@@ -369,12 +357,7 @@ pub fn BahaJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      BahaJsonTransformer::with_options(@common.BahaEmbedMode::Pure)
+    Some(p) => BahaJsonTransformer::with_options(p)
     None => t
   }
   BahaJsonExportSession::new(effective, batch)

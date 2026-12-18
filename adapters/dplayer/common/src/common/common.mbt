@@ -155,27 +155,7 @@ pub fn to_uint32(v : Int64) -> UInt32? {
 /// 毫秒 → 秒的十进制原文（导出用，v2 `progress / 1000` 的最短形态：
 /// 65000→"65"、65500→"65.5"、65012→"65.012"）；负毫秒不可能（UInt32）。
 pub fn format_seconds(ms : UInt32) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(c) => out = out + c.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
+  @time.format_seconds_text(ms)
 }
 
 // ---------------------------------------------------------------------------
@@ -189,15 +169,6 @@ pub fn format_seconds(ms : UInt32) -> String {
 //   或 "lossy"。
 // - §23：v1/v2 升级产物（danuni tip 检测）+ 运行时检出有损 → 强制显式有损标记
 // ---------------------------------------------------------------------------
-
-///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum DplayerEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
 
 ///|
 /// 内嵌记录的段位（data[i][5]，0-based；官方只读 [0..4]）
