@@ -257,6 +257,13 @@ message ProgressRegisterRequest {
 
 message ProgressQueryRequest {}
 
+message NormalizeInputRequest {
+  bytes data = 1;
+  optional string filename = 2;
+  optional dan_any.parser.v1.Codec codec_hint = 3;
+  bool decode_text_encoding = 4;
+}
+
 // 请求：want_progress 控制响应是否携带 progress_state。
 message Request {
   bool want_progress = 1;
@@ -285,6 +292,7 @@ message Request {
     EnvSetRequest env_set = 23;
     ProgressRegisterRequest progress_register = 24;
     ProgressQueryRequest progress_query = 25;
+    NormalizeInputRequest normalize_input = 26;
   }
 }
 
@@ -323,6 +331,14 @@ message JobProgressPayload {
   uint32 job_handle = 1;
 }
 
+message NormalizeInputPayload {
+  bytes data = 1;
+  dan_any.parser.v1.Codec codec = 2;
+  uint64 original_size = 3;
+  uint64 normalized_size = 4;
+  string detected_encoding = 5;
+}
+
 // 响应：payload 与 Request.payload 对应。
 message Response {
   AbiStatus status = 1;
@@ -338,5 +354,6 @@ message Response {
     SessionFinishPayload session_finish = 10;
     SessionPullPayload session_pull = 11;
     JobProgressPayload job_progress = 12;
+    NormalizeInputPayload normalize_input = 13;
   }
 }

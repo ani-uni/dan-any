@@ -612,3 +612,35 @@ test "detect: 文件名提示把同名候选排前" {
   assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.zzz-json")
   assert_eq(result.candidates[1].adapter_id, "dan_any.adapter.aaa-json")
 }
+
+///|
+test "detect/parse_for：UTF-16LE BOM 输入归一化为 UTF-8" {
+  let text = "MAGIC:BILI你好"
+  let raw : Array[Byte] = [b'\xff', b'\xfe']
+  for ch in text {
+    let cp = ch.to_int()
+    raw.push((cp & 0xFF).to_byte())
+    raw.push(((cp >> 8) & 0xFF).to_byte())
+  }
+  let bytes = Bytes::from_iter(raw.iter())
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let result = detect_all(bytes, make_registry(), options)
+  assert_eq(result.candidates.length(), 1)
+  assert_eq(result.candidates[0].adapter_id, "dan_any.adapter.bili-xml")
+  assert_eq(result.original_size, bytes.length())
+  assert_eq(result.normalized_size, @utf8.encode(text).length())
+  let parsed = parse_for(
+    bytes,
+    "dan_any.adapter.bili-xml",
+    make_registry(),
+    options,
+  ).unwrap()
+  assert_eq(parsed.original_bytes, bytes)
+  assert_eq(parsed.normalized_bytes, @utf8.encode(text))
+}

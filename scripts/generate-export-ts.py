@@ -174,7 +174,7 @@ def adapter_ts(npm_path, has_export_cap):
             '  config?: Uint8Array | AssOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return mb.component_export_with_config(bytes, encodeAssOptions(config)) as Uint8Array;\n'
+            '  return callExportStatus(bytes, encodeAssOptions(config));\n'
             '}\n\n'
         )
     elif has_export_cap:
@@ -185,11 +185,30 @@ def adapter_ts(npm_path, has_export_cap):
             '  config?: Uint8Array | AdapterExportOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return mb.component_export_with_config(bytes, encodeExportOptions(config)) as Uint8Array;\n'
+            '  return callExportStatus(bytes, encodeExportOptions(config));\n'
             '}\n\n'
         )
     else:
         export_fn = ""
+    export_status_helper = (
+        'const exportStatusModule = mb as typeof mb & {\n'
+        '  component_export_status?: (b: Uint8Array, config: Uint8Array) => Uint8Array;\n'
+        '};\n\n'
+        '/** 解包导出状态帧：0x01 + payload = 成功，0x00 + utf8 = 失败。 */\n'
+        'function unpackExportStatus(frame: Uint8Array): Uint8Array {\n'
+        '  if (frame.length > 0 && frame[0] === 1) return frame.slice(1);\n'
+        '  if (frame.length > 0 && frame[0] === 0) {\n'
+        '    throw new Error(new TextDecoder().decode(frame.subarray(1)) || "dan-any: export failed");\n'
+        '  }\n'
+        '  return frame;\n'
+        '}\n\n'
+        'function callExportStatus(bytes: Uint8Array, config: Uint8Array): Uint8Array {\n'
+        '  if (exportStatusModule.component_export_status) {\n'
+        '    return unpackExportStatus(exportStatusModule.component_export_status(bytes, config));\n'
+        '  }\n'
+        '  return mb.component_export_with_config(bytes, config) as Uint8Array;\n'
+        '}\n\n'
+    ) if has_export_cap else ""
     progress_fn = (
         '/** 设置导出进度回调（计算过程中同步调用）。 */\n'
         'export function setProgressCallback(cb: (p: { processed: number; total: number }) => void): void {\n'
@@ -199,7 +218,7 @@ def adapter_ts(npm_path, has_export_cap):
     ) if has_export_cap else ""
     component_export = (
         "  component_export: (b: Uint8Array, config?: Uint8Array) => "
-        "mb.component_export_with_config(b, config ?? new Uint8Array(0)) as Uint8Array,\n"
+        "callExportStatus(b, config ?? new Uint8Array(0)),\n"
     ) if has_export_cap else ""
     component_export_job = (
         "  component_export_job: (mb as typeof mb & { component_export_job_with_config?: (b: Uint8Array, config: Uint8Array) => Uint8Array }).component_export_job_with_config\n"
@@ -217,8 +236,7 @@ import {{ normalizeInput }} from "{up}../npm-shared/src/io.js";
 
 export {{ ready }} from "{up}../npm-shared/src/ready.js";
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-{opt_exports}
-/** AdapterInfo（id|platform|carrier）。 */
+{opt_exports}{export_status_helper}/** AdapterInfo（id|platform|carrier）。 */
 export function info(): string {{
   return new TextDecoder().decode(mb.component_info() as Uint8Array);
 }}
@@ -322,7 +340,7 @@ def wasm_adapter_ts(npm_path, has_export_cap):
             '  config?: Uint8Array | AssOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return callComponentSync(`${KEY}:export`, bytes, 0n, encodeAssOptions(config));\n'
+            '  return unpackExportStatus(callComponentSync(`${KEY}:export:checked`, bytes, 0n, encodeAssOptions(config)));\n'
             '}\n\n'
         )
     elif has_export_cap:
@@ -333,17 +351,27 @@ def wasm_adapter_ts(npm_path, has_export_cap):
             '  config?: Uint8Array | AdapterExportOptionsInit,\n'
             '): Uint8Array {\n'
             '  const bytes = bundle instanceof ArrayBuffer ? new Uint8Array(bundle) : bundle;\n'
-            '  return callComponentSync(`${KEY}:export`, bytes, 0n, encodeExportOptions(config));\n'
+            '  return unpackExportStatus(callComponentSync(`${KEY}:export:checked`, bytes, 0n, encodeExportOptions(config)));\n'
             '}\n\n'
         )
     else:
         export_fn = ""
+    export_status_helper = (
+        '/** 解包导出状态帧：0x01 + payload = 成功，0x00 + utf8 = 失败。 */\n'
+        'function unpackExportStatus(frame: Uint8Array): Uint8Array {\n'
+        '  if (frame.length > 0 && frame[0] === 1) return frame.slice(1);\n'
+        '  if (frame.length > 0 && frame[0] === 0) {\n'
+        '    throw new Error(new TextDecoder().decode(frame.subarray(1)) || "dan-any: export failed");\n'
+        '  }\n'
+        '  return frame;\n'
+        '}\n\n'
+    ) if has_export_cap else ""
     progress_fn = (
         '/** 设置导出进度回调。WASM 执行中不能回调宿主，这里是空函数（保留签名以对齐 JS 包）。 */\n'
         'export function setProgressCallback(_cb: (p: { processed: number; total: number }) => void): void {}\n\n'
     ) if has_export_cap else ""
     component_export = (
-        "  component_export: (b, config) => callComponentSync(`${KEY}:export`, b, 0n, config ?? new Uint8Array(0)),\n"
+        "  component_export: (b, config) => unpackExportStatus(callComponentSync(`${KEY}:export:checked`, b, 0n, config ?? new Uint8Array(0))),\n"
     ) if has_export_cap else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
 // 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
@@ -357,8 +385,7 @@ import {{
 
 export {{ ready }};
 export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
-{opt_exports}
-/** full 辅助表里这个适配器的 npm 路径 key。 */
+{opt_exports}{export_status_helper}/** full 辅助表里这个适配器的 npm 路径 key。 */
 const KEY = "{key}";
 
 /** AdapterInfo（id|platform|carrier）。须先 await ready。 */

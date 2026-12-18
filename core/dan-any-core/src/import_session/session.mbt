@@ -147,13 +147,14 @@ pub fn ImportSession::finish_parse(
     filename,
   )
   @progress.enter_phase(@v3.PROGRESS_PHASE_DECODE, "")
-  let normalized = match @parser.decompress(raw, codec) {
+  let decompressed = match @parser.decompress(raw, codec) {
     Ok(b) => b
     Err(e) => {
       ImportSession::fail(self, "解压失败: \{e}")
       return
     }
   }
+  let (normalized, _) = @parser.normalize_text_encoding(decompressed)
   @progress.enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
   let adapter = match registry.get(self.options.adapter_id) {
     Some(a) => a

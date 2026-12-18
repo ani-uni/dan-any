@@ -322,3 +322,30 @@ test "Batch：auto_seed 在 finish 时按原始输入派生 seed" {
   assert_true(auto_ids.length() > 0)
   assert_true(auto_ids == explicit_ids)
 }
+
+///|
+test "Batch：UTF-16LE BOM 输入归一化为 UTF-8，Original 附件保留原始字节" {
+  let text = "a\nb\n"
+  let raw : Array[Byte] = [b'\xff', b'\xfe']
+  for ch in text {
+    let cp = ch.to_int()
+    raw.push((cp & 0xFF).to_byte())
+    raw.push(((cp >> 8) & 0xFF).to_byte())
+  }
+  let bytes = Bytes::from_iter(raw.iter())
+  let session = ImportSession::new({
+    ..ImportOptions::new("test.import"),
+    attachment: ImportAttachmentPolicy::Original,
+  })
+  session.push(bytes)
+  session.finish(import_mock_registry())
+  assert_true(session.peek_error() is None)
+  let batch = decode_batch(session.pull(0))
+  assert_eq(batch.records.length(), 2)
+  assert_eq(batch.attachments.length(), 1)
+  assert_eq(batch.attachments[0].data, bytes)
+  assert_eq(
+    batch.attachments[0].sha256,
+    Bytes::from_array(@crypto.sha256(bytes)),
+  )
+}

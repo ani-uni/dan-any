@@ -36,6 +36,7 @@ import {
   ProgressQueryRequestSchema,
   JobStepRequestSchema,
   JobAbortRequestSchema,
+  NormalizeInputRequestSchema,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -112,6 +113,39 @@ function canonicalAdapterId(value: string): string {
 /** 归一为导出组件 key：内部导出组件是 `${adapterId}:export`。 */
 function exportComponentKey(value: string): string {
   return canonicalAdapterId(value) + ":export";
+}
+
+/** 导出状态帧：0x01 + payload = 成功，0x00 + utf8(error) = 失败。 */
+function frameExportOk(payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(payload.length + 1);
+  out[0] = 1;
+  out.set(payload, 1);
+  return out;
+}
+
+function frameExportError(message: string): Uint8Array {
+  const bytes = new TextEncoder().encode(message);
+  const out = new Uint8Array(bytes.length + 1);
+  out[0] = 0;
+  out.set(bytes, 1);
+  return out;
+}
+
+function unpackExportFrame(frame: Uint8Array, componentId: string): Uint8Array {
+  if (frame.length > 0 && frame[0] === 1) return frame.slice(1);
+  if (frame.length > 0 && frame[0] === 0) {
+    const message = new TextDecoder().decode(frame.subarray(1)) || "export failed";
+    throw new DanAnyError(message, AbiStatus.CONVERT_ERROR, {
+      phase: "export",
+      details: { componentId },
+    });
+  }
+  return frame;
+}
+
+function isUnknownComponentError(error: unknown): boolean {
+  if (!(error instanceof DanAnyError)) return false;
+  return error.code === "NOT_REGISTERED" || error.code === AbiStatus.UNSUPPORTED_OP;
 }
 
 /** 业务状态检查：非成功/非进行中/非校验问题一律抛结构化错误。 */
@@ -592,14 +626,45 @@ export function createDanAnyClient(
     async detect(input: BinaryInput, options?: DetectOptionsInit) {
       const { bytes, filename } = await normalizeInput(input);
       const effectiveFilename = options?.filename ?? filename;
-      const resolvedCodec = options?.codecHint ? (CODEC_MAP[options.codecHint] ?? Codec.NONE) : Codec.NONE;
+      let normalizedBytes = bytes;
+      let resolvedCodec = options?.codecHint ? (CODEC_MAP[options.codecHint] ?? Codec.NONE) : Codec.NONE;
+      let originalSize = bytes.length;
+      let normalizedSize = bytes.length;
+      suppressMainProgress += 1;
+      try {
+        const resp = send({
+          case: "normalizeInput",
+          value: create(NormalizeInputRequestSchema, {
+            data: bytes,
+            filename: effectiveFilename,
+            codecHint: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
+            decodeTextEncoding: true,
+          }),
+        }, "normalizeInput", false);
+        if (resp.payload.case === "normalizeInput") {
+          const p = resp.payload.value;
+          normalizedBytes = p.data;
+          resolvedCodec = p.codec;
+          originalSize = Number(p.originalSize);
+          normalizedSize = Number(p.normalizedSize);
+        }
+      } finally {
+        suppressMainProgress -= 1;
+      }
+      const compressed = resolvedCodec === Codec.GZIP ||
+        resolvedCodec === Codec.ZLIB ||
+        resolvedCodec === Codec.DEFLATE ||
+        resolvedCodec === Codec.BROTLI;
       const rawRegs = effectiveAdapters(options?.adapters);
       let regs = rawRegs.map(buildRegistration);
       const sourceText = `${filename ?? ""} ${options?.filename ?? ""} ${options?.url ?? ""} ${options?.contentType ?? ""}`.toLowerCase();
       if (sourceText.trim() !== "") {
         const pathCandidates = [filename, options?.filename, options?.url]
           .filter((v): v is string => !!v)
-          .map((v) => v.toLowerCase().split(/[?#]/, 1)[0] ?? "");
+          .map((v) => {
+            const clean = v.toLowerCase().split(/[?#]/, 1)[0] ?? "";
+            return compressed ? clean.replace(/\.(gz|zz|z|br)$/, "") : clean;
+          });
         const contentTypeText = (options?.contentType ?? "").toLowerCase();
         const primaryMime = contentTypeText.split(";", 1)[0]?.trim() ?? "";
         const hintScore = (reg: AdapterRegistrationInit): number => {
@@ -663,11 +728,11 @@ export function createDanAnyClient(
       const trialImportHit = (regId: string): boolean => {
         const stream = client.createStream(regId, {
           filename: effectiveFilename,
-          codec: options?.codecHint,
+          codec: "none",
           adapters: options?.adapters,
         });
         try {
-          stream.push(bytes);
+          stream.push(normalizedBytes);
           const count = stream.finish();
           return count > 0;
         } catch {
@@ -687,7 +752,7 @@ export function createDanAnyClient(
           let usedFallback = false;
           if (reg.canDetect && detectId.length > 0) {
             try {
-              const result = callComponent(detectId, bytes, 0n, "detect");
+              const result = callComponent(detectId, normalizedBytes, 0n, "detect");
               hit = result.length > 0 && result[0] === 1;
             } catch {
               usedFallback = true;
@@ -721,8 +786,8 @@ export function createDanAnyClient(
       return {
         candidates,
         codec: resolvedCodec,
-        originalSize: bytes.length,
-        normalizedSize: bytes.length,
+        originalSize,
+        normalizedSize,
         error: undefined,
       } as DetectResult;
     },
@@ -825,6 +890,17 @@ export function createDanAnyClient(
         });
       };
       let result: Uint8Array;
+      const checkedCid = `${cid}:checked`;
+      const callCheckedExport = (): Uint8Array => {
+        try {
+          return unpackExportFrame(callComponent(checkedCid, body, 0n, "export", config), cid);
+        } catch (error) {
+          if (isUnknownComponentError(error)) {
+            return callComponent(cid, body, 0n, "export", config);
+          }
+          throw error;
+        }
+      };
       if (options?.onProgress && transport.jobs) {
         result = runComponentJob(cid, body, 0n, options.progressStepUnits, emit, config);
       } else if (options?.onProgress && mod?.component_export_job && mod.component_export_step) {
@@ -841,21 +917,17 @@ export function createDanAnyClient(
           }
           if (step.length === 0 || step[0] !== 1) {
             mod.component_export_abort?.();
-            throw new DanAnyError(`dan-any: 导出分片失败: ${cid}`, "NOT_REGISTERED", { phase: "export" });
+            throw new DanAnyError(`dan-any: 导出分片失败: ${cid}`, AbiStatus.CONVERT_ERROR, {
+              phase: "export",
+              details: { componentId: cid },
+            });
           }
           result = step.subarray(1);
         } else {
-          result = callComponent(cid, body, 0n, "export", config);
+          result = callCheckedExport();
         }
       } else {
-        result = callComponent(cid, body, 0n, "export", config);
-      }
-      if (result.length === 0) {
-        throw new DanAnyError(
-          `dan-any: transformer 未注册: ${cid}`,
-          "NOT_REGISTERED",
-          { phase: "export", details: { componentId: cid } },
-        );
+        result = callCheckedExport();
       }
       // 单次 componentCall 不带进度快照：补一个 EXPORT/DONE 视图，让 convert 能区分两阶段。
       if (options?.onProgress && !transport.jobs) {
@@ -1250,6 +1322,15 @@ export function createDanAnyClient(
         exportModules.set(reg.exportComponentId!, component);
         transport.registerComponent(reg.exportComponentId!, (payload: Uint8Array, _seed: bigint, config?: Uint8Array) =>
           component.component_export!(payload, config));
+        transport.registerComponent(`${reg.exportComponentId!}:checked`, (payload: Uint8Array, _seed: bigint, config?: Uint8Array) => {
+          try {
+            const out = component.component_export!(payload, config);
+            if (!(out instanceof Uint8Array)) return frameExportError("export returned no bytes");
+            return frameExportOk(out);
+          } catch (error) {
+            return frameExportError(error instanceof Error ? error.message : String(error));
+          }
+        });
       }
       return reg;
     },

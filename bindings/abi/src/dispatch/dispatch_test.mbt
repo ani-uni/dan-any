@@ -272,8 +272,7 @@ test "ProgressQuery carries snapshot" {
   assert_true(resp.progress_state is Some(_))
 }
 
-test "ComponentCall and JobStart forward config" {
-  @dispatch.register_component("cfg.echo", fn(payload, _seed, config) {
+test "ComponentCall and JobStart forward config" {  @dispatch.register_component("cfg.echo", fn(payload, _seed, config) {
     let buf : Buffer = Buffer()
     buf.write_bytesview(payload[:])
     buf.write_byte(b':')
@@ -325,4 +324,59 @@ test "ComponentCall and JobStart forward config" {
     @abiv1.Response_Payload::Bytes(p) => assert_eq(p.data, b"in|cfg")
     _ => abort("job 应返回 Bytes payload")
   }
+}
+
+test "NormalizeInput decompresses and decodes UTF-16LE BOM" {
+  let utf16 = Bytes::from_array([
+    b'\xff', b'\xfe',
+    b'\x68', b'\x00',
+    b'\x69', b'\x00',
+  ])
+  let gz = @gzip.gzip(utf16)
+  let resp = call(req(@abiv1.Request_Payload::NormalizeInput({
+    data: gz,
+    filename: Some("sample.xml.gz"),
+    codec_hint: None,
+    decode_text_encoding: true,
+  })))
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::NormalizeInput(p) => {
+      assert_eq(p.data, b"hi")
+      assert_eq(p.codec, @parserproto.CODEC_GZIP)
+      assert_eq(p.original_size, gz.length().to_uint64())
+      assert_eq(p.normalized_size, 2UL)
+      assert_eq(p.detected_encoding, "utf-16le-bom")
+    }
+    _ => abort("NormalizeInput 应返回 NormalizeInput payload")
+  }
+}
+
+test "NormalizeInput decode_text_encoding=false keeps bytes" {
+  let utf16 = Bytes::from_array([b'\xff', b'\xfe', b'\x68', b'\x00'])
+  let resp = call(req(@abiv1.Request_Payload::NormalizeInput({
+    data: utf16,
+    filename: None,
+    codec_hint: Some(@parserproto.CODEC_NONE),
+    decode_text_encoding: false,
+  })))
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::NormalizeInput(p) => {
+      assert_eq(p.data, utf16)
+      assert_eq(p.detected_encoding, "")
+      assert_eq(p.codec, @parserproto.CODEC_NONE)
+    }
+    _ => abort("NormalizeInput 应返回 NormalizeInput payload")
+  }
+}
+
+test "NormalizeInput decompress failure returns CONVERT_ERROR" {
+  let resp = call(req(@abiv1.Request_Payload::NormalizeInput({
+    data: Bytes::from_array([0x1f, 0x8b, 0x00, 0x00]),
+    filename: None,
+    codec_hint: Some(@parserproto.CODEC_GZIP),
+    decode_text_encoding: true,
+  })))
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_CONVERT_ERROR)
 }

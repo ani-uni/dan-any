@@ -418,7 +418,7 @@ fn detect_candidates(
   sorted : Bool,
 ) -> @parserproto.DetectResult {
   let codec = resolve_codec(bytes, options.codec_hint, options.source_hint)
-  let normalized = match decompress(bytes, codec) {
+  let decompressed = match decompress(bytes, codec) {
     Ok(b) => b
     Err(e) => {
       @progress.begin_detect(0)
@@ -432,6 +432,7 @@ fn detect_candidates(
       }
     }
   }
+  let (normalized, _) = normalize_text_encoding(decompressed)
   let has_hint = match options.source_hint {
     Some(h) => {
       let has_filename = match h.filename {
@@ -565,10 +566,11 @@ pub fn parse_for(
   options : @parserproto.DetectOptions,
 ) -> Result[@parserproto.ParsedInput, String] {
   let codec = resolve_codec(bytes, options.codec_hint, options.source_hint)
-  let normalized = match decompress(bytes, codec) {
+  let decompressed = match decompress(bytes, codec) {
     Ok(b) => b
     Err(e) => return Err(e)
   }
+  let (normalized, _) = normalize_text_encoding(decompressed)
   let adapter = match registry.get(adapter_id) {
     Some(a) => a
     None => return Err("未注册的 adapter: \{adapter_id}")

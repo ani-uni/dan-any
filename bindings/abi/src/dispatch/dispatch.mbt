@@ -123,11 +123,42 @@ fn process(req : @abiv1.Request) -> @abiv1.Response {
     @abiv1.Request_Payload::ProgressQuery(_) => {
       { ..@abiv1.Response::default(), status: @abiv1.AbiStatus::ABI_STATUS_OK, progress_state: Some(@progress.snapshot()), }
     }
+    @abiv1.Request_Payload::NormalizeInput(r) => handle_normalize_input(r)
     @abiv1.Request_Payload::NotSet => error_response(
       @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,
       "unsupported op",
     )
   }
+}
+
+///| NormalizeInput：解压 + 可选文本编码归一化。
+fn handle_normalize_input(
+  req : @abiv1.NormalizeInputRequest,
+) -> @abiv1.Response {
+  let codec = @parser.resolve_codec_from_hint_and_bytes(
+    req.data,
+    req.codec_hint,
+    req.filename,
+  )
+  let decompressed = match @parser.decompress(req.data, codec) {
+    Ok(b) => b
+    Err(msg) =>
+      return error_response(@abiv1.AbiStatus::ABI_STATUS_CONVERT_ERROR, msg)
+  }
+  let (norm, enc) = if req.decode_text_encoding {
+    @parser.normalize_text_encoding(decompressed)
+  } else {
+    (decompressed, "")
+  }
+  ok_response(
+    @abiv1.Response_Payload::NormalizeInput({
+      data: norm,
+      codec,
+      original_size: req.data.length().to_uint64(),
+      normalized_size: norm.length().to_uint64(),
+      detected_encoding: enc,
+    }),
+  )
 }
 
 ///| EnvSet 条目目前只在 EnvSet 请求里传输；StreamOpen/JobStart 无独立 env 字段，

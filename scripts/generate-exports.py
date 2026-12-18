@@ -365,7 +365,7 @@ def export_job_wrappers(
 
 
 def export_base_wrappers(transformer: str) -> list[str]:
-    """transformer 必备包装：component_export / progress。"""
+    """transformer 必备包装：component_export / component_export_status / progress。"""
     return [
         '#export_name("component_export")',
         "pub fn component_export(bytes : Bytes) -> Bytes {",
@@ -388,6 +388,43 @@ def export_base_wrappers(transformer: str) -> list[str]:
         '    Err(_) => {',
         '      @progress.abort_run("export failed")',
         "      Bytes::make(0, b'\\x00')",
+        "    }",
+        "  }",
+        "}",
+        "",
+        "fn export_ok_frame(v : Bytes) -> Bytes {",
+        "  let buf : @buffer.Buffer = Buffer()",
+        "  buf.write_byte(b'\\x01')",
+        "  buf.write_bytesview(v[:])",
+        "  buf.to_bytes()",
+        "}",
+        "",
+        "fn export_err_frame(msg : String) -> Bytes {",
+        "  let buf : @buffer.Buffer = Buffer()",
+        "  buf.write_byte(b'\\x00')",
+        "  let e = @utf8.encode(msg)",
+        "  buf.write_bytesview(e[:])",
+        "  buf.to_bytes()",
+        "}",
+        "",
+        '#export_name("component_export_status")',
+        "pub fn component_export_status(bytes : Bytes, config : Bytes) -> Bytes {",
+        f"  let t : &@adapter_api.DanmakuTransformer = @target.{transformer}::new()",
+        "  let b = try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {",
+        '    _ => return export_err_frame("bundle decode failed")',
+        "  }",
+        "  @progress.begin_export(t.info().id, b.records.length(), false)",
+        "  @progress.begin_batch(b.records.length())",
+        "  let r : Result[Bytes, Error] = try Ok(t.export_bytes_with_config(b, config)) catch { e => Err(e) }",
+        "  @progress.finish_batch()",
+        "  match r {",
+        '    Ok(v) => {',
+        "      @progress.finish_run()",
+        "      export_ok_frame(v)",
+        "    }",
+        "    Err(e) => {",
+        '      @progress.abort_run("export failed")',
+        "      export_err_frame(e.to_string())",
         "    }",
         "  }",
         "}",
@@ -645,13 +682,14 @@ fn handle(input : Bytes) -> Bytes {
   }
 }
 
-///| 注册一个适配器。分发表用 id / <id>:detect / <id>:export；辅助表用 npm key。
+///| 注册一个适配器。分发表用 id / <id>:detect / <id>:export / <id>:export:checked；辅助表用 npm key。
 fn register_adapter(
   npm_key : String,
   info : () -> Bytes,
   imp : (Bytes, UInt64, Bytes) -> Bytes,
   det : ((Bytes) -> Int32)?,
   exp : ((Bytes, Bytes) -> Bytes)?,
+  exp_checked : ((Bytes, Bytes) -> Bytes)?,
   job : ((Bytes, Bytes) -> Bytes, (Int32) -> Bytes, () -> Unit)?,
 ) -> Unit {
   let text = @utf8.decode_lossy(info())
@@ -692,6 +730,14 @@ fn register_adapter(
       let export_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, config) { Some(exp(payload, config)) }
       @abidispatch.register_component(id + ":export", export_handler)
       aux_components.val[npm_key + ":export"] = export_handler
+      match exp_checked {
+        Some(exp_checked) => {
+          let checked_handler : (Bytes, UInt64, Bytes) -> Bytes? = fn(payload, _seed, config) { Some(exp_checked(payload, config)) }
+          @abidispatch.register_component(id + ":export:checked", checked_handler)
+          aux_components.val[npm_key + ":export:checked"] = checked_handler
+        }
+        None => ()
+      }
       match job {
         Some((begin, step, abort)) =>
           @abidispatch.register_component_job(id + ":export", begin, step, abort)
@@ -782,6 +828,11 @@ def write_full(data, target_pkgs):
         a = f"@{alias(npm_path)}"
         det = f"Some({a}.component_detect)" if wrapper_has(npm_path, "component_detect") else "None"
         exp = f"Some({a}.component_export_with_config)" if has_export else "None"
+        exp_checked = (
+            f"Some({a}.component_export_status)"
+            if has_export and wrapper_has(npm_path, "component_export_status")
+            else "None"
+        )
         job = (
             f"Some(({a}.component_export_job_with_config, {a}.component_export_step, {a}.component_export_abort))"
             if has_export and wrapper_has(npm_path, "component_export_job")
@@ -789,7 +840,7 @@ def write_full(data, target_pkgs):
         )
         regs.append(
             f'  register_adapter("{NPM_KEY_PREFIX}{npm_path}", {a}.component_info, '
-            f"{a}.component_import_with_config, {det}, {exp}, {job})"
+            f"{a}.component_import_with_config, {det}, {exp}, {exp_checked}, {job})"
         )
     for npm_path in plugins:
         a = f"@{alias(npm_path)}"
