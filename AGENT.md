@@ -32,6 +32,7 @@ Git hooks（`.vite-hooks/`）在 `pre-commit` / `post-merge` / `post-rewrite` / 
 - 不手改 `generated/`；改 `.proto` 后跑 `./scripts/generate-proto.sh` 与 `./scripts/check-generated.sh`。
 - 修改 adapter 后跑四目标测试（native/js/wasm/wasm-gc）。
 - adapter 只接收已解压字节；解压与识别在 `core/dan-any-core/src/parser`。
+- JS 包 `client.use(...)` 对适配器组件从 `component_info()` 自动推导 ID；插件组件无 `component_info`，注册时必须传 `{ id: plugin.PLUGIN_ID, component: plugin.component }`。
 - 新增文档前先与用户确认；文档只允许 `README.md`（用户）、`CONTRIBUTOR.md`（人类贡献者）、
   `AGENT.md`/`MEMORY.md`/`memories/`（AI）；每个 adapter/plugin 目录下的字段 README 属于用户文档。
 - 文档不写日期、决策过程、发布流程或“为什么这样做”的历史；约束写进注释或 `memories/`。

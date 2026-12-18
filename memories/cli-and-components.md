@@ -15,8 +15,10 @@
 ## 组件与子路径
 
 - 主包不内置 adapter；组件由宿主通过注册函数注入（`component_info/detect/import/export` 等）。
-  client 侧用 `client.use(component)` 有状态注册，从 `component_info()` 推导 id 与平台/载体，
-  之后调用不必再传 `adapters`，也无需知道导出 transformer 的 id。
+  client 侧用 `client.use(...)` 有状态注册：适配器组件从 `component_info()` 自动推导 id 与平台/载体，
+  之后调用不必再传 `adapters`，也无需知道导出 transformer 的 id；**插件组件不导出 `component_info()`，
+  经 `client.use()` 注册插件必须传 `{ id: plugin.PLUGIN_ID, component: plugin.component }`**
+  （否则落入 `dan_any.plugin.anonymous`，调 `client.plugin(PLUGIN_ID, ...)` 报 `unknown component`）。
 - 每个 adapter/plugin 子包由 `scripts/generate-exports.py` 自动生成薄包装，子包清单与元数据
   来自 `scripts/packages-manifest.json`（单一来源）；TS 入口由 `scripts/generate-export-ts.py` 生成。
 - npm 干净子路径：`./core/<name>` / `./adapters/<platform>/<format>` / `./plugins/<name>` /

@@ -1,74 +1,84 @@
 # @dan-uni/dan-any（JS）
 
-dan-any v3 的 JS 绑定。TS 友好对象 API，输入输出支持 `string` / `File` / `Blob` /
-`ArrayBuffer` / `ArrayBufferView` / `Uint8Array`；`File` 的文件名参与格式识别收窄。
-`BinaryInput` 只接受这些原生二进制来源，不接受普通对象（避免静默 `JSON.stringify`）。
-交换类型是 `dan_any.v3.DanmakuBundle`（字节或对象）。失败时抛 `DanAnyError`，
-其 `code` 为 ABI 状态码、插件状态码或 `"INVALID_INPUT"` / `"UNSUPPORTED"` /
-`"NOT_REGISTERED"`，并带 `phase` 与 `details` 上下文。
+dan-any v3 的 JavaScript 绑定：面向需要按需加载单适配器、注册自定义组件或注入宿主 `byteStore` 的场景。提供 TypeScript 友好对象 API，与 WASM 包 `@ani-uni/dan-any` 共用同一 Client 接口与错误类型 `DanAnyError`。
 
-## 使用
+## 安装与使用
+
+```sh
+pnpm add @dan-uni/dan-any
+```
+
+主入口不内置任何适配器；用 `client.use(...)` 注册所需组件即可，之后调用 `detect` / `import` / `export` / `convert` 无需再传 `adapters`：
 
 ```js
 import { createClient } from "@dan-uni/dan-any";
-import * as bili from "@dan-uni/dan-any/adapters/bili/xml";
+import * as biliXml from "@dan-uni/dan-any/adapters/bili/xml";
+import * as ddplay from "@dan-uni/dan-any/adapters/ddplay/json";
+import * as analytics from "@dan-uni/dan-any/plugins/analytics";
 
 const client = createClient();
-client.use(bili.component); // 有状态注册：detect/import/export 一次就绪
+client.use([
+  biliXml.component,
+  ddplay.component,
+  { id: analytics.PLUGIN_ID, component: analytics.component },
+]);
 
 const bundle = await client.import(input, "dan_any.adapter.bili-xml", { codecHint: "none" });
-const out = client.export(bundle, "dan_any.adapter.bili-xml"); // 无需再传 registrations
-const result = await client.convert(input, { from: "bili-xml", to: "bili-xml" });
+const out = client.export(bundle, "dan_any.adapter.ddplay-json");
+const result = await client.convert(input, { from: "bili-xml", to: "ddplay-json" });
 ```
 
-`client.use()` 从组件的 `component_info()` 自动推导 adapter id 与平台/载体，分别注册
-detect/import/export handler；调用 `import`/`convert`/`export` 不必再传 `adapters`，也无需
-知道 `dan_any.transformer.*` id。需要显式 id 时用 `{ id, component }` 形式，也可传数组，
-返回 client 本身可链式调用。底层仍有 `registerAdapter` / `registerComponentModule` /
-`registerPluginModule` / `registerPlugin` / `registerAdapterComponent`。
+- **注册规则**：适配器组件自带 `component_info()`，`client.use(adapter.component)` 自动推导 ID 与平台/载体，一次性注册 detect / import / export 能力；插件组件无 `component_info`，须用 `{ id: plugin.PLUGIN_ID, component: plugin.component }` 传入。`use()` 返回 client 本身，支持链式调用。底层注册接口 `registerAdapter` / `registerPlugin` / `registerComponentModule` / `registerPluginModule` / `registerAdapterComponent` 仍保留。
+- **输入类型**：`BinaryInput` 接受 `string` / `File` / `Blob` / `ArrayBuffer` / `ArrayBufferView` / `Uint8Array`（`File` 的文件名参与格式识别收窄；拒绝普通对象以避免静默 `JSON.stringify`）。
+- **交换类型与错误**：交换类型为 `dan_any.v3.DanmakuBundle`（字节或解码对象）。失败统一抛 `DanAnyError`，其 `code` 为 ABI 状态码、插件状态码或 `"INVALID_INPUT"` / `"UNSUPPORTED"` / `"NOT_REGISTERED"`，附带 `phase` 与 `details`。
+- **`ready` 兼容性**：JS 包无需异步初始化，`createClient()` 同步返回；根入口与每个子路径仍导出已完成的 `ready: Promise<void>`，便于与 WASM 包 `@ani-uni/dan-any` 共用 `await ready` / `await createClient()` 写法。
 
-主入口提供：`abiVersion` / `process`（底层 Request→Response 二进制）、`detect` /
-`import` / `importBytes` / `convert`（异步，支持原生 `File`/`Blob`）、`batchSummary` /
-`projectBatch` / `splitBatch`（字节级摘要/投影/分片，不 Decode）、`merge` / `mergeBytes` /
-`export` / `validate` / `plugin` / `createStream` / `setEnv` / `progress` / `onProgress` /
-`use` / 各类注册函数。
+## 能力总览
 
-`importBytes` 返回 DanmakuBundle 字节，不在客户端解码；`batchSummary` / `projectBatch`
-在 core 里做 wire 级扫描与字节拷贝。`merge` 传 `onProgress` 时按输入批次分片，
-不传时仍是单次调用。
+主入口提供：
 
-底层仍是 ABI v1（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）：
-`Request.payload` 与 `Response.payload` 均为 `oneof`；`Response.status` 用非负枚举
-`AbiStatus`（0=OK、1=VALIDATION_ISSUES、2=IN_PROGRESS、3=REQUEST_DECODE_ERROR、
-4=BUNDLE_DECODE_ERROR、5=UNSUPPORTED_OP、6=INTERNAL_ERROR、7=CONVERT_ERROR），
-没有负值状态码。`process` 与所有 schema 均从主入口导出，供高级用法直接构造二进制请求。
+- **解析与转换**：`detect` / `import` / `importBytes` / `convert`（异步，支持原生 `File`/`Blob`）、`export`、`validate`
+- **字节级批处理（零解码）**：`batchSummary` / `projectBatch` / `splitBatch`（在 core wire 层直接扫描与切片，不解码为 JS 对象）
+- **合并与插件**：`merge` / `mergeBytes`、`plugin`
+- **流式与状态**：`createStream`、`setEnv`、`progress` / `onProgress`、`use` 与底层注册函数、`abiVersion` / `process`（底层 ABI v1 二进制通道）及所有 protobuf schema
 
-进度与 WASM 包共用同一份定义（`dan_any.v3.ProgressState`，见
-`proto/dan_any/v3/progress.proto`）：`client.progress()` 读最近快照，
-`client.onProgress(cb)` 监听；`export` / `plugin` / `detect` / `convert` 的 `onProgress`
-事件里带 `state`（操作、阶段、处理流程与计数）。`detect` 的 `processed/total` 是
-「已测试/待尝试」适配器数，`state.componentId` 是当前适配器；命中用适配器的
-`<id>:detect`（与 core `detect_all` 同口径），命中后 `import` 只解析一次；
-detect 组件缺失时由调用方回退到试导入。可分片导出、合并与可分片插件（analytics /
-detaolu 的主要方法）传 `onProgress` 时按 `progressStepUnits` 让出，单次调用内也能拿到
-真实百分比；缺省 `"auto"`（大批次自动放大步长），不传 `onProgress` 时一次调用完成。
+### 字节路径与合并
 
-### 子路径与清单
+`importBytes` 与 `import` 共用同一导入会话，只跳过最后的 `DanmakuBundle` 解码；`mergeBytes` 与 `merge` 共用去重与分片进度逻辑。处理大批量弹幕时保持 `Uint8Array` 可避免 JS 堆物化大量记录对象：
 
-`./core/*`、`./adapters/<platform>/<format>`、`./plugins/<name>`、`./plugins/all`、
-`./adapters/all`、`./adapters/catalog`、`./gen/*`。`./adapters/catalog` 导出
-`adapterCatalog`（id / 子路径 / 中文名 / 扩展名 / MIME / canExport，由
-`scripts/packages-manifest.json` 生成）；`./adapters/all` 子路径只是可用性标记，
-不导出注册表数组。子路径的插件导出 `callPlugin(...)` 返回 `{ bundle?, report? }`
-（无报告的 method 为 `report: undefined`，不抛错），并导出 `PLUGIN_ID` /
-`PLUGIN_METHODS`；其 `component` 对象可传给 `client.use()`。
+```js
+const bytes = await client.importBytes(file, "bili-xml");
+const summary = client.batchSummary(bytes, { include: ["position", "authors"] });
+const recordsOnly = client.projectBatch(bytes, { topLevelFields: [1] });
+const chunks = client.splitBatch(bytes, { recordsPerChunk: 3000 });
+const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
+```
 
-### 流式会话
+### 进度与分片让出
 
-`client.createStream(adapterId, options)` 是独立于整批 `import` 的 FRAMES 路径：
-`stream.push(chunk)` 逐块喂入，`finish()` 得到记录数，`pull()` 取出 DanmakuBundle 字节，
-`close()` 释放；`onProgress` 每块给出 `readBytes`/`totalBytes` 与阶段快照，`byteStore`
-可注入宿主随机读存储。
+进度与 WASM 包共用 `dan_any.v3.ProgressState`（`proto/dan_any/v3/progress.proto`）：
 
-根入口与每个子路径都导出 `ready`：JS 包没有异步初始化，它是已完成的 Promise，
-只为与 WASM 包 `@ani-uni/dan-any` 的写法一致（`await ready` 在两边都能跑）。
+- `client.progress()` 读取最近快照，`client.onProgress(cb)` 监听进度更新；`detect` / `import` / `export` / `convert` / `merge` / `plugin` 均支持传入 `onProgress`。
+- `detect` 的 `processed / total` 为「已测试 / 待尝试」适配器数，`state.componentId` 为当前适配器；命中走适配器的 `<id>:detect`（与 core `detect_all` 同口径），命中后 `import` 只解析一次；detect 组件缺失时由客户端回退到试导入。
+- 可分片导出、`merge` 及可分片插件（`analytics` / `detaolu` 的主要方法）在传 `onProgress` 时按 `progressStepUnits`（缺省 `"auto"`，大批次自动放大步长）分片让出；不传 `onProgress` 时单次调用完成，无额外开销。
+
+### 子路径与插件调用
+
+可用子路径：`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
+
+- `./adapters/catalog` 导出 `adapterCatalog`（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport`，由 `scripts/packages-manifest.json` 生成）。
+- `./adapters/all` 仅为发行包包含全量适配器的可用性标记，不导出注册表数组。
+- 插件子路径导出 `callPlugin(...)`（返回 `{ bundle?, report? }`，无报告的 method 返回 `report: undefined`）、`PLUGIN_ID`、`PLUGIN_METHODS` 与 `component`。
+
+### 流式会话（FRAMES）
+
+`client.createStream(adapterId, options)` 是独立于整批 `import` 的 FRAMES 路径：`stream.push(chunk)` 逐块喂入，`finish()` 返回记录数，`pull()` 取出 `DanmakuBundle` 字节，`close()` 释放。`onProgress` 每块给出 `readBytes` / `totalBytes` 与阶段快照；支持通过 `byteStore` 注入宿主随机读存储。
+
+## 底层 ABI
+
+`process` 走 ABI v1（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）：`Request.payload` 与 `Response.payload` 均为 `oneof`；`Response.status` 为非负枚举 `AbiStatus`（`0=OK`、`1=VALIDATION_ISSUES`、`2=IN_PROGRESS`、`3=REQUEST_DECODE_ERROR`、`4=BUNDLE_DECODE_ERROR`、`5=UNSUPPORTED_OP`、`6=INTERNAL_ERROR`、`7=CONVERT_ERROR`）。
+
+## 体积与性能
+
+- 根入口体积约 `936.6 KiB`（gzip `178.0 KiB`），按需叠加单个适配器（例如 `bili/xml` gzip `90.7 KiB`、`ddplay/json` gzip `59.5 KiB`）。
+- 若无需按单适配器裁剪或自定义组件，可优先使用 WASM 包 `@ani-uni/dan-any`（重计算路径比 JS 快约 2.1–3.4×，完整对比见仓库根 [README.md](../../README.md)）。

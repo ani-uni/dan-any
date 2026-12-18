@@ -49,7 +49,7 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
 | 范畴 | 规则 | 示例 |
 |---|---|---|
 | MoonBit 模块 | 全仓库单模块 `ani-uni/dan-any`，按目录区分子包 | `ani-uni/dan-any/adapters/bili/xml` |
-| npm 包 | `@ani-uni/<package>` | `@ani-uni/dan-any` |
+| npm 包 | JS `@dan-uni/dan-any`；WASM `@ani-uni/dan-any` | `@dan-uni/dan-any`、`@ani-uni/dan-any` |
 | proto / ID | 产品命名空间 `dan_any` | `dan_any.v3`、`dan_any.adapter.bili-xml` |
 
 ### 模块与包
@@ -101,7 +101,11 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
   全部组件薄包装链成一个模块，对外仍是 7 个标量 ABI，由 `scripts/generate-exports.py` 一并生成，
   `scripts/build-wasm.sh` 构建到 `bindings/wasm/moonbit-dist/full/`（wasm-gc 与线性内存各一个文件）。
 - 两者都以干净路径导出子包：`./core/<name>`、`./adapters/<platform>/<format>`、
-  `./plugins/<name>`、`./plugins/all`、`./adapters/all`（显式注册表，主入口不自动加载）、`./gen/*`。
+  `./adapters/catalog`（由 `scripts/packages-manifest.json` 生成的适配器元信息清单）、
+  `./adapters/all`（发行包包含全量适配器的可用性标记，不导出注册表数组）、
+  `./plugins/<name>`、`./plugins/all`、`./gen/*`。
+- JS 侧 `client.use(...)` 对适配器组件通过 `component_info()` 自动推导 ID；插件组件不导出
+  `component_info()`，通过 `client.use()` 注册插件时须传 `{ id: plugin.PLUGIN_ID, component: plugin.component }`。
 - 子包清单 `scripts/packages-manifest.json`（core / plugins / adapters / adaptersAll 的 npm 路径、
   MoonBit 包、adapter id、展示名、扩展名、MIME、canExport）是子路径导出的单一来源；薄包装由
   `scripts/generate-exports.py`、子路径 TS 入口由 `scripts/generate-export-ts.py` 生成
