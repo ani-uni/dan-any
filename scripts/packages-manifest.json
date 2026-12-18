@@ -73,6 +73,10 @@
     {
       "npmPath": "plugins/weight-formula",
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula"
+    },
+    {
+      "npmPath": "plugins/transform",
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/transform/src/transform"
     }
   ],
   "adaptersAll": {
@@ -366,7 +370,8 @@
         "schema": "dan_any.v3.AdapterExportOptions",
         "fields": [
           "embed_mode",
-          "skip_command"
+          "skip_command",
+          "bili_xml_legacy_p8"
         ],
         "aliases": {
           "embed_mode": [
@@ -480,7 +485,8 @@
       "exportOptions": {
         "schema": "dan_any.v3.AdapterExportOptions",
         "fields": [
-          "embed_mode"
+          "embed_mode",
+          "ddplay_emit_color_v2"
         ],
         "aliases": {
           "embed_mode": [
@@ -1117,6 +1123,33 @@
           "override_opacity",
           "override_bold"
         ]
+      }
+    },
+    {
+      "npmPath": "adapters/generic/delimited",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/generic/delimited/src/delimited",
+      "id": "dan_any.adapter.generic-delimited",
+      "displayName": "通用分隔文本 (CSV/TSV)",
+      "extensions": [
+        ".csv",
+        ".tsv",
+        ".txt"
+      ],
+      "mimes": [
+        "text/csv",
+        "text/tab-separated-values",
+        "text/plain"
+      ],
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "",
+        "fields": []
       }
     }
   ]

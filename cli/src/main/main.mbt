@@ -391,6 +391,7 @@ pub fn plugin_id_of(name : String) -> String? {
     "ad-offset" | "ad_offset" => Some("dan_any.plugin.ad-offset")
     "curation" => Some("dan_any.plugin.curation")
     "federation-dedupe" | "federation_dedupe" => Some("dan_any.plugin.federation-dedupe")
+    "transform" => Some("dan_any.plugin.transform")
     "weight-formula" | "weight_formula" => Some("dan_any.plugin.weight-formula")
     _ => None
   }
@@ -404,6 +405,7 @@ pub fn plugin_manifests() -> Array[@v3.PluginManifest] {
     @curation.plugin_manifest(),
     @detaolu.plugin_manifest(),
     @federation_dedupe.plugin_manifest(),
+    @transform.plugin_manifest(),
     @weight_formula.plugin_manifest(),
   ]
 }
@@ -440,6 +442,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     "dan_any.plugin.curation" => @curation.run_plugin(req)
     "dan_any.plugin.detaolu" => @detaolu.run_plugin(req)
     "dan_any.plugin.federation-dedupe" => @federation_dedupe.run_plugin(req)
+    "dan_any.plugin.transform" => @transform.run_plugin(req)
     "dan_any.plugin.weight-formula" => @weight_formula.run_plugin(req)
     _ => @v3.PluginResponse::PluginResponse(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,

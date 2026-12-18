@@ -82,21 +82,23 @@ test "plugin id resolution" {
   assert_eq(plugin_id_of("ad-offset"), Some("dan_any.plugin.ad-offset"))
   assert_eq(plugin_id_of("curation"), Some("dan_any.plugin.curation"))
   assert_eq(plugin_id_of("federation-dedupe"), Some("dan_any.plugin.federation-dedupe"))
+  assert_eq(plugin_id_of("transform"), Some("dan_any.plugin.transform"))
   assert_eq(plugin_id_of("weight-formula"), Some("dan_any.plugin.weight-formula"))
   assert_eq(plugin_id_of("dan_any.plugin.custom"), Some("dan_any.plugin.custom"))
   assert_eq(plugin_id_of("bogus"), None)
 }
 
-///| 插件清单：6 个内置插件，含短名映射
+///| 插件清单：7 个内置插件，含短名映射
 test "plugin manifest listing" {
   let manifests = plugin_manifests()
-  assert_eq(manifests.length(), 6)
+  assert_eq(manifests.length(), 7)
   let json = plugin_manifests_json()
   assert_true(json.contains("dan_any.plugin.analytics"))
   assert_true(json.contains("dan_any.plugin.detaolu"))
   assert_true(json.contains("dan_any.plugin.ad-offset"))
   assert_true(json.contains("dan_any.plugin.curation"))
   assert_true(json.contains("dan_any.plugin.federation-dedupe"))
+  assert_true(json.contains("dan_any.plugin.transform"))
   assert_true(json.contains("dan_any.plugin.weight-formula"))
 }
 

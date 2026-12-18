@@ -2,7 +2,7 @@
 
 本模块把仓库内全部内置 adapter/transformer 静态登记到一个 `@adapter_api.Registry`，供 CLI 静态链接（`make_registry()`）。本模块不是某个平台的 adapter，也不定义字段表；字段含义看各平台格式目录下的 README。
 
-当前注册表包含 **33 个 adapter** 与 **30 个 transformer**（以下每行按注册名列出，带 T 者同时注册了 transformer）：
+当前注册表包含 **34 个 adapter** 与 **31 个 transformer**（以下每行按注册名列出，带 T 者同时注册了 transformer）：
 
 | 模块（注册名） | adapter | transformer |
 |---|---|---|
@@ -21,6 +21,8 @@
 | danuni-v3-bundle | ✓ | ✓ |
 | ddplay-json | ✓ | ✓ |
 | dplayer-json | ✓ | ✓ |
+| generic-ass | ✓ | ✓ |
+| generic-delimited | ✓ | ✓ |
 | hanjutv-json | ✓ | ✓ |
 | hongguo-json | ✓ | ✓ |
 | iqiyi-pb | ✓ | ✓ |

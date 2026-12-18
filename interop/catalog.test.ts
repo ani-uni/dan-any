@@ -4,12 +4,12 @@ import { test, expect } from "vite-plus/test";
 const jsCat = await import("../bindings/js/dist/exports/adapters/catalog/index.js");
 const wasmCat = await import("../bindings/wasm/dist/exports/adapters/catalog/index.js");
 
-test("adapters/catalog：JS/WASM 一致且含全部 33 个 adapter 及配置能力", async () => {
+test("adapters/catalog：JS/WASM 一致且含全部 34 个 adapter 及配置能力", async () => {
   expect(wasmCat.adapterCatalog).toEqual(jsCat.adapterCatalog);
   const rows = jsCat.adapterCatalog;
-  expect(rows.length).toBe(33);
-  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(33);
-  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(33);
+  expect(rows.length).toBe(34);
+  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(34);
+  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(34);
   for (const r of rows) {
     expect(r.adapterId.startsWith("dan_any.adapter.")).toBe(true);
     expect(r.npmPath.startsWith("adapters/")).toBe(true);
@@ -38,7 +38,7 @@ test("adapters/catalog：JS/WASM 一致且含全部 33 个 adapter 及配置能�
   });
   expect(ddplay.exportOptions).toEqual({
     schema: "dan_any.v3.AdapterExportOptions",
-    fields: ["embed_mode"],
+    fields: ["embed_mode", "ddplay_emit_color_v2"],
     aliases: { embed_mode: ["embed"] },
   });
 
@@ -53,7 +53,7 @@ test("adapters/catalog：JS/WASM 一致且含全部 33 个 adapter 及配置能�
   expect(biliXml.importOptions).toEqual({ schema: "", fields: [] });
   expect(biliXml.exportOptions).toEqual({
     schema: "dan_any.v3.AdapterExportOptions",
-    fields: ["embed_mode", "skip_command"],
+    fields: ["embed_mode", "skip_command", "bili_xml_legacy_p8"],
     aliases: { embed_mode: ["embed"] },
   });
 
@@ -78,4 +78,12 @@ test("adapters/catalog：JS/WASM 一致且含全部 33 个 adapter 及配置能�
   expect(ass.exportOptions.fields).toContain("font_size_mode");
   expect(ass.exportOptions.fields).toContain("override_opacity");
   expect(ass.exportOptions.fields.length).toBe(20);
+
+  const delimited: any = byId.get("dan_any.adapter.generic-delimited");
+  expect(delimited.canExport).toBe(true);
+  expect(delimited.importOptions).toEqual({
+    schema: "dan_any.v3.AdapterImportOptions",
+    fields: ["media_id"],
+  });
+  expect(delimited.exportOptions).toEqual({ schema: "", fields: [] });
 });

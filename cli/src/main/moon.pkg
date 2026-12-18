@@ -20,6 +20,7 @@ import {
   "ani-uni/dan-any/v3/plugins/curation/src/curation" @curation,
   "ani-uni/dan-any/v3/plugins/detaolu/src/detaolu" @detaolu,
   "ani-uni/dan-any/v3/plugins/federation-dedupe/src/federation_dedupe" @federation_dedupe,
+  "ani-uni/dan-any/v3/plugins/transform/src/transform" @transform,
   "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula" @weight_formula,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/env" @env,

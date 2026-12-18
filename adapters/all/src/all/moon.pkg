@@ -27,6 +27,7 @@ import {
   "ani-uni/dan-any/v3/adapters/tencent/json/src/json" @dan_any_adapter_tencent_json,
   "ani-uni/dan-any/v3/adapters/tencent/pb/src/pb" @dan_any_adapter_tencent_pb,
   "ani-uni/dan-any/v3/adapters/generic/ass/src/ass" @dan_any_adapter_generic_ass,
+  "ani-uni/dan-any/v3/adapters/generic/delimited/src/delimited" @dan_any_adapter_generic_delimited,
   "ani-uni/dan-any/v3/adapters/tucao/xml/src/xml" @dan_any_adapter_tucao_xml,
   "ani-uni/dan-any/v3/adapters/vod/json/src/json" @dan_any_adapter_vod_json,
   "ani-uni/dan-any/v3/adapters/xigua/json/src/json" @dan_any_adapter_xigua_json,

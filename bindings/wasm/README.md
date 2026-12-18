@@ -1,6 +1,6 @@
 # @ani-uni/dan-any（WASM）
 
-dan-any v3 的 WebAssembly 绑定：内置 `full` 组合包（核心 + 全部 33 个内置适配器与 6 个插件），**零注册样板**。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
+dan-any v3 的 WebAssembly 绑定：内置 `full` 组合包（核心 + 全部 34 个内置适配器与 7 个插件），**零注册样板**。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
 
 ## 安装与使用
 
@@ -67,7 +67,7 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 
 `./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full` 的组件调用执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
 
-- 主入口同形导出 `ass`（`dan_any/v3/ass_pb`）与 `adapterOptions`（`dan_any/v3/adapter_options_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。
+- 主入口同形导出 `ass`（`dan_any/v3/ass_pb`）、`adapterOptions`（`dan_any/v3/adapter_options_pb`）与 `transform`（`dan_any/v3/transform_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。`client.detect` 自动执行压缩流预解压与 UTF-8/UTF-16 文本编码归一化。
 - `./adapters/catalog` 同形导出 `adapterCatalog`（含每个适配器的 `importOptions` / `exportOptions` 能力声明：`schema`、`fields`（`snake_case`）与可选 `aliases`）。
 - `./adapters/generic/ass` 的 `exportBytes(bundle, config?)` 同时接受 `Uint8Array` 或 `AssOptionsInit`；其余适配器子路径的 `importBytes` / `exportBytes` 同时接受 `Uint8Array` 或 `AdapterImportOptionsInit` / `AdapterExportOptionsInit`。
 
@@ -90,6 +90,6 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 ### 状态码与 ABI 协议
 
 - `Response.status` 为非负枚举 `AbiStatus`（`proto/dan_any/abi/v1/abi.proto`）：`0=OK`、`1=VALIDATION_ISSUES`、`2=IN_PROGRESS`、`3=REQUEST_DECODE_ERROR`、`4=BUNDLE_DECODE_ERROR`、`5=UNSUPPORTED_OP`、`6=INTERNAL_ERROR`、`7=CONVERT_ERROR`。
-- `Request.payload` 为 `oneof`：`echo` / `validate` / `componentCall`（支持 `config` 字段按次传递组件配置）/ `mergeBundles` / `batchSummary` / `batchProject` / `splitBatch` / `importOpen`（`WholeImportConfig.adapter_config`）/ `importPush` / `importFinish` / `importPull` / `importClose` / `streamOpen` / `streamPush` / `streamFinish` / `streamPull` / `streamClose` / `streamSetStore` / `jobStart` / `jobStep` / `jobAbort` / `envSet` / `progressRegister` / `progressQuery`。
+- `Request.payload` 为 `oneof`：`echo` / `validate` / `componentCall`（支持 `config` 字段按次传递组件配置）/ `mergeBundles` / `batchSummary` / `batchProject` / `splitBatch` / `importOpen`（`WholeImportConfig.adapter_config`）/ `importPush` / `importFinish` / `importPull` / `importClose` / `streamOpen` / `streamPush` / `streamFinish` / `streamPull` / `streamClose` / `streamSetStore` / `jobStart` / `jobStep` / `jobAbort` / `envSet` / `progressRegister` / `progressQuery` / `normalizeInput`。
 - `jobStart.target` 同样为 `oneof`（`componentCall` / `merge` / `importFinish`），对应 `JobStart` / `JobStep` / `JobAbort` 三段式可分片作业；进度结构见 `proto/dan_any/v3/progress.proto`。
 - `batchSummary` / `batchProject` / `splitBatch` 在 wire 层直接扫描与切片，不解码 `DanmakuBundle`。

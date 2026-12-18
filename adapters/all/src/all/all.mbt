@@ -56,6 +56,8 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_tencent_pb.TencentPbTransformer::new())
   reg.register(@dan_any_adapter_generic_ass.AssAdapter::new())
   reg.register_transformer(@dan_any_adapter_generic_ass.AssTransformer::new())
+  reg.register(@dan_any_adapter_generic_delimited.DelimitedAdapter::new())
+  reg.register_transformer(@dan_any_adapter_generic_delimited.DelimitedTransformer::new())
   reg.register(@dan_any_adapter_tucao_xml.TucaoXmlAdapter::new())
   reg.register_transformer(@dan_any_adapter_tucao_xml.TucaoXmlTransformer::new())
   reg.register(@dan_any_adapter_vod_json.VodJsonAdapter::new())
@@ -115,6 +117,7 @@ fn param_embed_mode(key : String, val : ParamValue) -> @v3.ExportEmbedMode raise
   match raw.trim().to_owned().to_lower() {
     "embed" | "default" | "0" => @v3.ExportEmbedMode::EXPORT_EMBED_MODE_EMBED
     "lossy" | "1" => @v3.ExportEmbedMode::EXPORT_EMBED_MODE_LOSSY
+    "none" | "pure" | "2" => @v3.ExportEmbedMode::EXPORT_EMBED_MODE_NONE
     _ => raise @adapter_api.AdapterError::MalformedInput("无效导出模式 \{key}=\{raw}")
   }
 }
@@ -142,6 +145,7 @@ fn accepts_media_id_alias(slug : String, key : String) -> Bool {
       | "bili-pb-bstar"
       | "ddplay-json"
       | "dplayer-json"
+      | "generic-delimited"
       | "hanjutv-json"
       | "hongguo-json"
       | "iqiyi-pb"
@@ -277,6 +281,10 @@ pub fn encode_export_params(
     } else if (slug == "bili-xml" || slug == "bili-pb" || slug == "bili-pb-bstar") &&
       key == "skip_command" {
       proto.skip_command = Some(param_bool(key, val))
+    } else if slug == "bili-xml" && key == "bili_xml_legacy_p8" {
+      proto.bili_xml_legacy_p8 = Some(param_bool(key, val))
+    } else if slug == "ddplay-json" && key == "ddplay_emit_color_v2" {
+      proto.ddplay_emit_color_v2 = Some(param_bool(key, val))
     } else if (slug == "danuni-v2-json" || slug == "danuni-v2-pb") &&
       key == "default_domain" {
       proto.default_domain = Some(param_text(val))
@@ -403,10 +411,24 @@ fn export_capability_json(slug : String, can_export : Bool) -> @json.Json {
       [],
     )
   }
-  if slug == "bili-xml" || slug == "bili-pb" || slug == "bili-pb-bstar" {
+  if slug == "bili-xml" {
+    return option_capability_json(
+      "dan_any.v3.AdapterExportOptions",
+      ["embed_mode", "skip_command", "bili_xml_legacy_p8"],
+      [("embed_mode", ["embed"])],
+    )
+  }
+  if slug == "bili-pb" || slug == "bili-pb-bstar" {
     return option_capability_json(
       "dan_any.v3.AdapterExportOptions",
       ["embed_mode", "skip_command"],
+      [("embed_mode", ["embed"])],
+    )
+  }
+  if slug == "ddplay-json" {
+    return option_capability_json(
+      "dan_any.v3.AdapterExportOptions",
+      ["embed_mode", "ddplay_emit_color_v2"],
       [("embed_mode", ["embed"])],
     )
   }

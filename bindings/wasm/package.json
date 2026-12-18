@@ -44,6 +44,7 @@
     "./plugins/detaolu": "./dist/exports/plugins/detaolu/index.js",
     "./plugins/federation-dedupe": "./dist/exports/plugins/federation-dedupe/index.js",
     "./plugins/weight-formula": "./dist/exports/plugins/weight-formula/index.js",
+    "./plugins/transform": "./dist/exports/plugins/transform/index.js",
     "./adapters/all": "./dist/exports/adapters/all/index.js",
     "./adapters/aiyifan/json": "./dist/exports/adapters/aiyifan/json/index.js",
     "./adapters/animeko/json": "./dist/exports/adapters/animeko/json/index.js",
@@ -77,7 +78,8 @@
     "./adapters/xigua/json": "./dist/exports/adapters/xigua/json/index.js",
     "./adapters/xigua/pb": "./dist/exports/adapters/xigua/pb/index.js",
     "./adapters/youku/json": "./dist/exports/adapters/youku/json/index.js",
-    "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js"
+    "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js",
+    "./adapters/generic/delimited": "./dist/exports/adapters/generic/delimited/index.js"
   },
   "publishConfig": {
     "access": "public"

@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **格式解析与互转**：内置 33 个适配器覆盖主流弹幕平台、播放器与字幕格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与格式识别，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
+- **格式解析与互转**：内置 34 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
 - **高保真与来源追踪**：保留样式（滚动/顶/底/高级/渐变/透明度等）、权重信号、原始字节附件与来源链接，同时记录有损映射信息。
 - **导入期去重与跨批合并**：导入后在同一适配器命名空间内按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重；`merge` 支持合并多个 `DanmakuBundle`（保留全部来源，可选再次去重，同 ID 不同摘要直接报错）。
 - **字节级批处理（零解码）**：`batchSummary` / `projectBatch` / `splitBatch` 直接在 Protobuf wire 层扫描与切片，无需在宿主堆中物化海量弹幕对象。
@@ -30,19 +30,21 @@
 | | Animeko 本地数据库 `animeko-sqlite` | SQLite | 仅导入 |
 | | VOD（海洋CMS / XYPlayer）`vod-json` | JSON | 双向 |
 | **播放器 / 字幕** | DPlayer `dplayer-json`、ArtPlayer `artplayer-json` | JSON | 双向 |
-| | ASS 字幕 `generic-ass`（含碰撞布局与可见行解析） | ASS | 双向 |
+| | ASS / SSA 字幕 `generic-ass`（含碰撞布局、SSA v4 与矢量绘图过滤） | ASS | 双向 |
+| | 通用分隔文本 `generic-delimited`（CSV / TSV / `\|`，支持 `#` 注释与 `HH:MM:SS.mmm`） | CSV/TSV | 双向 |
 | **DanUni 标准格式** | `danuni-v3-bundle`、`danuni-v2-json`、`danuni-v2-pb` | PB / JSON | 双向 |
 
 ## 内置插件
 
 | 插件（`plugins/<name>`） | 作用 |
 |---|---|
-| `detaolu` | 弹幕过滤、去重、合并与相似度聚合（`run` / `strict_deduplicate` / `dedupe` / `merge` / `similar`） |
+| `detaolu` | 弹幕过滤、去重、合并与相似度聚合（支持合并计数后缀、独立来源归一与黑名单命中统计） |
 | `analytics` | 时间轴热力图、每日热力分布、高频内容计数与字段分布统计 |
 | `curation` | 跨来源 ID 匹配与时间轴对齐建议 |
-| `ad-offset` | 前置广告时长补偿（负时间记录丢弃并输出报告） |
+| `ad-offset` | 前置广告时长补偿、有符号时间轴偏移与线性缩放 |
 | `federation-dedupe` | DanUni 联邦实例间按内容摘要避免重复缓存外部弹幕 |
-| `weight-formula` | 按配置从权重信号扩展计算 `0..1` 归一化权重 |
+| `transform` | 均匀等间隔采样限流、位置折叠（顶/底/逆向转滚动）与外观去色/色板/周期渐变染色 |
+| `weight-formula` | 按配置从权重信号扩展计算 `0..1` 归一化权重，并提供 `extract_like_counts` 统一提取各平台点赞数 |
 
 `plugins/all` 一次汇总全部内置插件组件；校验、基础过滤与跨批去重键提取位于 `core/dan-any-core/processing`。
 
@@ -114,7 +116,7 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 - **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw` 等，完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
 - **通用适配器 / 转换器配置**（`dan_any.v3.AdapterImportOptions` / `AdapterExportOptions`，位于主包 `adapterOptions` 命名空间及各适配器子路径）：
   - 导入侧：`mediaId`（为无内嵌媒体 ID 的 24 个平台适配器注入 `OriginRecord.source_media` 与 `origin_id`，如 `ddplay-json` 的 `episodeId`、`artplayer-json`/`dplayer-json` 的 `playerId`、`iqiyi` 的 `tvid`）、`animeko-sqlite` 的 `wal`/`rowOffset`/`rowLimit`、`danuni-v2-*` 的 `defaultDomain`、`danuni-v3-bundle` 的 `validate`/`instanceId`。
-  - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY`，26 个平台转换器）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。
+  - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY` / `NONE` 纯净原生导出，26 个平台转换器）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`biliXmlLegacyP8`（`bili-xml` 8 字段 `p` 兼容）、`ddplayEmitColorV2`（`ddplay-json` 写出 `color_v2` 渐变）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。
 
 ```js
 import { createClient, create, toBinary, ass, adapterOptions } from "@ani-uni/dan-any";

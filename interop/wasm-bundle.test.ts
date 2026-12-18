@@ -367,7 +367,7 @@ test("子路径 plugins/all 与只有 available() 的子路径", async () => {
   const w = await sub("wasm", "plugins/all");
   await w.ready;
   expect(Object.keys(w.allPluginComponents)).toEqual(Object.keys(j.allPluginComponents));
-  expect(Object.keys(w.allPluginComponents)).toHaveLength(6);
+  expect(Object.keys(w.allPluginComponents)).toHaveLength(7);
   for (const pkg of ["js", "wasm"] as const) {
     for (const path of ["core/parser", "adapters/all"]) {
       const mod = await sub(pkg, path);
