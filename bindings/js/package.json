@@ -2,12 +2,12 @@
   "name": "@dan-uni/dan-any",
   "version": "3.0.0",
   "description": "dan-any v3 JS bindings: friendly TypeScript API over the MoonBit core (protobuf / DanmakuBundle).",
-  "license": "LGPL-3.0-or-later",
-  "author": "rinne",
   "homepage": "https://github.com/ani-uni/dan-any#readme",
   "bugs": {
     "url": "https://github.com/ani-uni/dan-any/issues"
   },
+  "license": "LGPL-3.0-or-later",
+  "author": "rinne",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ani-uni/dan-any.git"
@@ -90,16 +90,19 @@
     "build:pack": "vp pack"
   },
   "dependencies": {
-    "@bufbuild/protobuf": "^2.14.1"
+    "@bufbuild/protobuf": "^2.17.0"
   },
   "devDependencies": {
-    "@arethetypeswrong/core": "^0.18.3",
-    "@types/node": "^25.9.3",
-    "typescript": "^6.0.3",
-    "vite-plus": "^0.1.24"
+    "@arethetypeswrong/core": "^0.18.5",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite-plus": "catalog:"
   },
-  "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@latest",
-    "vitest": "npm:@voidzero-dev/vite-plus-test@latest"
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "download"
+    }
   }
 }

@@ -28,10 +28,10 @@ const { bytes, bundle } = await client.convert(file, { to: "ddplay-json" });
 
 `createClient({ target })` 支持 `"auto"`（默认）、`"wasm-gc"`、`"wasm"`：
 
-| 目标 | 文件 | 原始 / Gzip 体积 | 说明 |
-|---|---|---|---|
+| 目标      | 文件                                     | 原始 / Gzip 体积    | 说明                                                 |
+| --------- | ---------------------------------------- | ------------------- | ---------------------------------------------------- |
 | `wasm-gc` | `moonbit-dist/full/dan-any-full.gc.wasm` | 1,748.5 / 616.4 KiB | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+ |
-| `wasm` | `moonbit-dist/full/dan-any-full.wasm` | 2,243.0 / 883.5 KiB | 线性内存，兼容更早的运行环境 |
+| `wasm`    | `moonbit-dist/full/dan-any-full.wasm`    | 2,243.0 / 883.5 KiB | 线性内存，兼容更早的运行环境                         |
 
 `"auto"` 按宿主能力选择，不支持 `wasm-gc` 时自动回退 `wasm`；显式指定时不回退。两个 `.wasm` 按需加载，只拉取选中的一份。性能对比见仓库根 [README.md](../../README.md)。
 
@@ -71,15 +71,15 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 
 `moonbit-dist/full/*.wasm` 导出 7 个标量函数并内置全部适配器、插件与 `core/processing` 工具。Rust / Go / Python 等非 JS 宿主可直接加载 `.wasm`，用 protobuf 编码的 `Request` / `Response` 驱动全部 op：
 
-| 函数 | 签名 | 说明 |
-|---|---|---|
-| `dan_any_abi_version` | `() -> Int32` | ABI 版本（当前 `1`） |
-| `dan_any_alloc` | `(len: Int32) -> Int32` | 分配输入缓冲，返回容量；`len < 0` 返回 `0` |
-| `dan_any_input_write_byte` | `(offset, byte: Int32) -> Unit` | 写输入缓冲；越界忽略 |
-| `dan_any_process` | `(input_len: Int32) -> Int32` | 执行 Request，Response 写入输出缓冲；`0`=成功，`-1`=传输失败 |
-| `dan_any_result_len` | `() -> Int32` | 输出缓冲字节长度 |
-| `dan_any_result_read_byte` | `(offset: Int32) -> Int32` | 读输出字节（`0..255`）；越界返回 `-1` |
-| `dan_any_release` | `() -> Unit` | 释放输入/输出缓冲 |
+| 函数                       | 签名                            | 说明                                                         |
+| -------------------------- | ------------------------------- | ------------------------------------------------------------ |
+| `dan_any_abi_version`      | `() -> Int32`                   | ABI 版本（当前 `1`）                                         |
+| `dan_any_alloc`            | `(len: Int32) -> Int32`         | 分配输入缓冲，返回容量；`len < 0` 返回 `0`                   |
+| `dan_any_input_write_byte` | `(offset, byte: Int32) -> Unit` | 写输入缓冲；越界忽略                                         |
+| `dan_any_process`          | `(input_len: Int32) -> Int32`   | 执行 Request，Response 写入输出缓冲；`0`=成功，`-1`=传输失败 |
+| `dan_any_result_len`       | `() -> Int32`                   | 输出缓冲字节长度                                             |
+| `dan_any_result_read_byte` | `(offset: Int32) -> Int32`      | 读输出字节（`0..255`）；越界返回 `-1`                        |
+| `dan_any_release`          | `() -> Unit`                    | 释放输入/输出缓冲                                            |
 
 调用生命周期：`dan_any_release` → `dan_any_alloc(n)` → `input_write_byte(0..n-1)` → `dan_any_process(n)` → `result_len` / `result_read_byte` → `dan_any_release`。空 Response（0 字节）是合法的全默认 protobuf 编码，不得当作传输失败。
 

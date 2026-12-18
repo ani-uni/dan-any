@@ -2,6 +2,12 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   pack: {
+    deps: {
+      // tsdown <0.23 compatibility: resolve external dependency subpaths.
+      // Remove to preserve subpath imports as written (the new default).
+      // https://tsdown.dev/options/dependencies#deps-resolvedepsubpath
+      resolveDepSubpath: true,
+    },
     entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts", "src/ts/gen/**/*.ts"],
     platform: "neutral",
     dts: true,
@@ -14,5 +20,12 @@ export default defineConfig({
     ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"],
   },
   fmt: { ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"] },
-  test: { environment: "edge-runtime" },
+  test: {
+    // Vitest v4 compatibility: preserve mock call history.
+    // Remove after tests no longer rely on calls from setup or earlier tests.
+    // https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
+    // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
+    clearMocks: false,
+    environment: "edge-runtime",
+  },
 });
