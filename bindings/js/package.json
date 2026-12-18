@@ -1,6 +1,6 @@
 {
   "name": "@dan-uni/dan-any",
-  "version": "3.0.0-alpha.0",
+  "version": "3.0.0",
   "description": "dan-any v3 JS bindings: friendly TypeScript API over the MoonBit core (protobuf / DanmakuBundle).",
   "license": "LGPL-3.0-or-later",
   "files": [

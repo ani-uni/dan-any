@@ -1,6 +1,6 @@
 {
   "name": "@ani-uni/dan-any",
-  "version": "3.0.0-alpha.0",
+  "version": "3.0.0",
   "description": "dan-any v3 WebAssembly bindings: friendly TypeScript API equivalent to the JS package.",
   "license": "LGPL-3.0-or-later",
   "files": [
