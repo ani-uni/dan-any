@@ -2,7 +2,7 @@
 
 权重公式插件：从 `OriginRecord.extensions` 的 `<platform>.signals` 读取原始信号，按配置的公式计算 0..1 的 `WeightSignal`，产出信号与报告，不修改输入。
 
-API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。返回的 `signals` 追加到 `DanmakuBundle.weight_signals` 后由后续聚合/过滤消费。
+API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。返回的 `signals` 追加到 `DanmakuBundle.weight_signals` 后由后续聚合/过滤消费。`extract_like_counts(batch, computed_at_ms) -> (DanmakuBundle, LikeCountReport)` 从各平台来源信号提取点赞计数，向 `weight_signals` 追加 `dan_any.signal.like_count` 信号（`clamp01(log2(count + 1) * 0.1)`）并保留已有信号。
 
 ## 字段表
 
@@ -23,8 +23,30 @@ API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。
 | `EffectiveWeight` | `value` | 有效权重 |
 | | `algorithm_id` / `source_algorithm_ids` | 聚合算法与参与信号来源 |
 | `WeightFormulaReport` | `effective` / `signal_count` / `rule_count` | 汇总信息 |
+| `LikeCountEntry` | `record_id` / `like_count` / `platform` / `source_key` | 单条记录的点赞计数及来源字段 |
+| `LikeCountReport` | `entries` / `matched_count` / `algorithm_id` / `algorithm_version` | 提取结果与算法标识（`dan_any.signal.like_count` / `1`） |
 
 权重信号统一为 0..1；各平台原始计数只通过公式进入权重，不由 adapter 直接生成。
+
+## 点赞计数字段
+
+`extract_like_counts` 按来源平台读取（多来源取最大值，缺失或负数跳过）：
+
+| 平台 | payload_type | key |
+|---|---|---|
+| bili | `bili.elem` | `like_count` |
+| iqiyi | `iqiyi.signals` | `likeCount` |
+| tencent | `tencent.signals` | `up_count` |
+| youku | `youku.signals` | `voteUp` |
+| mgtv | `mgtv.signals` | `v2_up_count`，回退 `up` |
+| hanjutv | `hanjutv.signals` | `lc` |
+| migu | `migu.signals` | `praiseCount` |
+| sohu | `sohu.signals` | `fcount` |
+| hongguo | `hongguo.signals` | `digg_count` |
+| xigua | `xigua.signals` | `digg_count` |
+| renren | `renren.signals` | `like_count` |
+| aiyifan | `aiyifan.signals` | `good` |
+| maiduidui | `maiduidui.signals` | `likeNum` |
 
 ## 默认公式
 

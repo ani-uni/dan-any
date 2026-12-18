@@ -4,6 +4,10 @@
 
 const WEIGHT_FORMULA_PLUGIN_ID : String = "dan_any.plugin.weight-formula"
 
+pub const LIKE_COUNT_ALGO_ID : String = "dan_any.signal.like_count"
+
+const LIKE_COUNT_ALGO_VERSION : String = "1"
+
 ///| 从扩展载荷里读取 signal JSON 数值（只支持 JSON number，字符串数字不接）
 fn signal_number(exts : Array[@v3.ExtensionPayload], payload_type : String, key : String) -> Double? {
   for e in exts {
@@ -340,6 +344,120 @@ pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
   })
 }
 
+///| 各平台点赞计数字段：(payload_type, signal_key) 优先顺序。
+fn like_count_specs(platform : String) -> Array[(String, String)] {
+  match platform {
+    "bili" => [("bili.elem", "like_count")]
+    "iqiyi" => [("iqiyi.signals", "likeCount")]
+    "tencent" => [("tencent.signals", "up_count")]
+    "youku" => [("youku.signals", "voteUp")]
+    "mgtv" => [("mgtv.signals", "v2_up_count"), ("mgtv.signals", "up")]
+    "hanjutv" => [("hanjutv.signals", "lc")]
+    "migu" => [("migu.signals", "praiseCount")]
+    "sohu" => [("sohu.signals", "fcount")]
+    "hongguo" => [("hongguo.signals", "digg_count")]
+    "xigua" => [("xigua.signals", "digg_count")]
+    "renren" => [("renren.signals", "like_count")]
+    "aiyifan" => [("aiyifan.signals", "good")]
+    "maiduidui" => [("maiduidui.signals", "likeNum")]
+    _ => []
+  }
+}
+
+///| 记录 ID → 来源记录列表
+fn origins_by_record(batch : @v3.DanmakuBundle) -> Map[String, Array[@v3.OriginRecord]] {
+  let origin_by_id = index_origins(batch)
+  let out : Map[String, Array[@v3.OriginRecord]] = Map([])
+  for link in batch.origin_links {
+    let list : Array[@v3.OriginRecord] = match out.get(link.record_id) {
+      Some(v) => v
+      None => {
+        let fresh : Array[@v3.OriginRecord] = []
+        out[link.record_id] = fresh
+        fresh
+      }
+    }
+    for att in link.origins {
+      match origin_by_id.get(att.origin_id) {
+        Some(o) => list.push(o)
+        None => ()
+      }
+    }
+  }
+  out
+}
+
+///| 从各平台来源信号提取点赞计数，追加 like_count 权重信号并返回报告。
+pub fn extract_like_counts(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+) -> (@v3.DanmakuBundle, @v3.LikeCountReport) {
+  let origins_by_rec = origins_by_record(batch)
+  let entries : Array[@v3.LikeCountEntry] = []
+  let signals : Array[@v3.WeightSignal] = batch.weight_signals.copy()
+  for r in batch.records {
+    let origins : Array[@v3.OriginRecord] = match origins_by_rec.get(r.id) {
+      Some(v) => v
+      None => []
+    }
+    let mut found = false
+    let mut best : UInt64 = 0UL
+    let mut best_platform = ""
+    let mut best_key = ""
+    for o in origins {
+      let specs = like_count_specs(o.platform)
+      let mut hit_count : UInt64? = None
+      let mut hit_key = ""
+      for (payload_type, key) in specs {
+        match signal_number(o.extensions, payload_type, key) {
+          Some(n) =>
+            if !n.is_nan() && !n.is_inf() && n >= 0.0 {
+              hit_count = Some(n.to_uint64())
+              hit_key = key
+              break
+            }
+          None => ()
+        }
+      }
+      match hit_count {
+        Some(c) =>
+          if !found || c > best {
+            found = true
+            best = c
+            best_platform = o.platform
+            best_key = hit_key
+          }
+        None => ()
+      }
+    }
+    if !found {
+      continue
+    }
+    entries.push(@v3.LikeCountEntry::{
+      record_id: r.id,
+      like_count: best,
+      platform: best_platform,
+      source_key: best_key,
+    })
+    let value = clamp01(@math.log2(best.to_double() + 1.0) * 0.1)
+    signals.push({
+      target_record_id: r.id,
+      value,
+      algorithm_id: LIKE_COUNT_ALGO_ID,
+      algorithm_version: LIKE_COUNT_ALGO_VERSION,
+      computed_at_ms,
+    })
+  }
+  let out_batch : @v3.DanmakuBundle = { ..batch, weight_signals: signals }
+  let report : @v3.LikeCountReport = {
+    entries,
+    matched_count: entries.length().reinterpret_as_uint(),
+    algorithm_id: LIKE_COUNT_ALGO_ID,
+    algorithm_version: LIKE_COUNT_ALGO_VERSION,
+  }
+  (out_batch, report)
+}
+
 ///| 构造错误响应（其余字段用默认值）。
 fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
@@ -379,11 +497,19 @@ pub fn plugin_manifest() -> @v3.PluginManifest {
       true,
       false,
     ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "extract_like_counts",
+      "dan_any.v3.DanmakuBundle",
+      "",
+      "dan_any.v3.LikeCountReport",
+      true,
+      false,
+    ),
   ])
 }
 
-///| 统一插件入口：method="apply" / "apply_default"，req.payload = DanmakuBundle。
-///| 产出信号写回 bundle.weight_signals（替换已有派生信号），报告写 resp.report。
+///| 统一插件入口：method="apply" / "apply_default" / "extract_like_counts"，req.payload = DanmakuBundle。
+///| apply/apply_default 产出信号写回 bundle.weight_signals（替换已有派生信号）；extract_like_counts 追加信号。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   if req.plugin_id != WEIGHT_FORMULA_PLUGIN_ID {
     return error_response(
@@ -391,7 +517,8 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       "unknown plugin_id: \{req.plugin_id}",
     )
   }
-  if req.method_ != "apply" && req.method_ != "apply_default" {
+  if req.method_ != "apply" && req.method_ != "apply_default" &&
+    req.method_ != "extract_like_counts" {
     return error_response(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       "unknown method: \{req.method_}",
@@ -401,6 +528,10 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   let batch = match batch_res {
     Ok(v) => v
     Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
+  }
+  if req.method_ == "extract_like_counts" {
+    let (out_batch, report) = extract_like_counts(batch, Some(req.created_at_ms))
+    return ok_response(out_batch, report)
   }
   let outcome = if req.method_ == "apply_default" {
     apply_default_formulas(batch, Some(req.created_at_ms))
@@ -416,11 +547,19 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     }
     apply_formulas(batch, config, Some(req.created_at_ms))
   }
-  let batch_bytes = match encode_message({ ..batch, weight_signals: outcome.signals }) {
+  ok_response({ ..batch, weight_signals: outcome.signals }, outcome.report)
+}
+
+///| 编码成功响应。
+fn[T : @lib.Write, R : @lib.Write] ok_response(
+  out_batch : T,
+  report : R,
+) -> @v3.PluginResponse {
+  let batch_bytes = match encode_message(out_batch) {
     Some(v) => v
     None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "batch encode failed")
   }
-  let report_bytes = match encode_message(outcome.report) {
+  let report_bytes = match encode_message(report) {
     Some(v) => v
     None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
   }

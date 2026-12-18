@@ -1,5 +1,6 @@
 import {
   "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer" @buffer,
 }

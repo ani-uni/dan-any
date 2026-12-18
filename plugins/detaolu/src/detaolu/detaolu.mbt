@@ -160,6 +160,106 @@ fn rule_matches(text : String, rules : Array[@v3.DetaoluRegexRule]) -> Bool {
   false
 }
 
+///| 返回首个命中的黑名单规则下标；未命中返回 -1。
+fn match_blacklist_rule(text : String, rules : Array[@v3.DetaoluRegexRule]) -> Int {
+  let lower = text.to_lower()
+  for i in 0..<rules.length() {
+    let p = rules[i].pattern
+    if p != "" && lower.contains(p.to_lower()) {
+      return i
+    }
+  }
+  -1
+}
+
+///| 记录 ID → 去重后的来源平台列表
+fn origin_platforms_by_record(batch : @v3.DanmakuBundle) -> Map[String, Array[String]] {
+  let platform_by_origin : Map[String, String] = Map([])
+  for o in batch.origins { platform_by_origin[o.id] = o.platform }
+  let out : Map[String, Array[String]] = Map([])
+  for link in batch.origin_links {
+    let list : Array[String] = match out.get(link.record_id) {
+      Some(v) => v
+      None => {
+        let fresh : Array[String] = []
+        out[link.record_id] = fresh
+        fresh
+      }
+    }
+    for att in link.origins {
+      match platform_by_origin.get(att.origin_id) {
+        Some(p) => if !list.contains(p) { list.push(p) }
+        None => ()
+      }
+    }
+  }
+  out
+}
+
+///| 簇成员覆盖的不同来源平台数；无来源时按 1 计。
+fn distinct_source_count(
+  group : Array[@v3.DanmakuRecord],
+  origin_platforms : Map[String, Array[String]],
+) -> Int {
+  let seen : Map[String, Bool] = Map([])
+  let mut count = 0
+  for m in group {
+    match origin_platforms.get(m.id) {
+      Some(plats) =>
+        for p in plats {
+          if !seen.contains(p) {
+            seen[p] = true
+            count += 1
+          }
+        }
+      None => ()
+    }
+  }
+  if count == 0 { 1 } else { count }
+}
+
+///| 合并簇的展示文本：可选追加计数后缀并按不同来源数归一化。
+fn merged_display_text(
+  group : Array[@v3.DanmakuRecord],
+  chosen : String,
+  config : @v3.DetaoluConfig,
+  origin_platforms : Map[String, Array[String]],
+) -> String {
+  if config.append_count_suffix != Some(true) || group.length() <= 1 {
+    return chosen
+  }
+  let member_count = group.length()
+  let distinct = distinct_source_count(group, origin_platforms)
+  let display_count : Int = if config.normalize_by_distinct_origins == Some(true) {
+    let v = (member_count.to_double() / distinct.to_double()).round().to_int()
+    if v < 1 { 1 } else { v }
+  } else {
+    member_count
+  }
+  if display_count <= 1 {
+    return chosen
+  }
+  let fmt = config.count_suffix_format.unwrap_or("{text}\u{200A}x\u{200A}{count}")
+  fmt.replace_all(old="{text}", new=chosen).replace_all(old="{count}", new=display_count.to_string())
+}
+
+///| 构造黑名单规则命中统计（保留配置顺序）。
+fn build_blacklist_stats(
+  rules : Array[@v3.DetaoluRegexRule],
+  hits : Array[UInt],
+  samples : Array[Array[String]],
+) -> Array[@v3.DetaoluRuleHitStats] {
+  let out : Array[@v3.DetaoluRuleHitStats] = []
+  for i in 0..<rules.length() {
+    out.push(@v3.DetaoluRuleHitStats::{
+      pattern: rules[i].pattern,
+      hit_count: hits[i],
+      samples: samples[i],
+    })
+  }
+  out
+}
+
 ///| 编辑距离（Unicode 码点级；阈值截断）
 fn edit_distance(a : String, b : String, limit : UInt) -> UInt {
   let n = a.length()
@@ -269,6 +369,13 @@ pub fn detaolu(
     batch.records, batch.origins, batch.origin_links, batch.weight_signals,
     @processing.WeightPolicy::new(config.weight_prefixes, @processing.WeightAggregation::Max),
   )
+  let origin_platforms = origin_platforms_by_record(batch)
+  let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)
+  let blacklist_samples : Array[Array[String]] = Array::makei(
+    config.blacklist.length(),
+    fn(_) { ([] : Array[String]) },
+  )
+  let sample_limit = config.blacklist_sample_limit.unwrap_or(5U).reinterpret_as_int()
   let mut __pi = 0
   for r in batch.records {
     __pi += 1
@@ -279,7 +386,12 @@ pub fn detaolu(
       None => 0.0
     }
     let low_weight = config.min_weight > 0.0 && weight_value < config.min_weight
-    if rule_matches(text, config.blacklist) {
+    let blacklist_idx = match_blacklist_rule(text, config.blacklist)
+    if blacklist_idx >= 0 {
+      blacklist_hits[blacklist_idx] = blacklist_hits[blacklist_idx] + 1U
+      if blacklist_samples[blacklist_idx].length() < sample_limit {
+        blacklist_samples[blacklist_idx].push(text)
+      }
       dropped_count += 1U
       decisions.push(@v3.FilterDecision::{
         record_id: r.id,
@@ -364,6 +476,7 @@ pub fn detaolu(
         chosen = t
       }
     }
+    let display_text = merged_display_text(group, chosen, config, origin_platforms)
     let base_data = group[0].data.unwrap()
     let mut tags : Array[@v3.Tag] = []
     match base_data.classification {
@@ -371,7 +484,7 @@ pub fn detaolu(
       None => ()
     }
     if !tags.contains(@v3.Tag::TAG_PROTECTED) { tags.push(@v3.Tag::TAG_PROTECTED) }
-    let content : @v3.DanmakuContent = @v3.DanmakuContent::{ body: @v3.DanmakuContent_Body::Text(chosen) }
+    let content : @v3.DanmakuContent = @v3.DanmakuContent::{ body: @v3.DanmakuContent_Body::Text(display_text) }
     let data : @v3.Danmaku = {
       time: base_data.time,
       author: Some({ id: Some({ domain: BOT_DOMAIN, id: BOT_ID, }) }),
@@ -438,6 +551,7 @@ pub fn detaolu(
     merged_count,
     clusters: cluster_stats,
     filter_decisions: decisions,
+    blacklist_stats: build_blacklist_stats(config.blacklist, blacklist_hits, blacklist_samples),
   }
   { batch: out_batch, report }
 }
@@ -629,6 +743,7 @@ fn strict_deduplicate(batch : @v3.DanmakuBundle) -> (@v3.DanmakuBundle, @v3.Deta
     merged_count: 0U,
     clusters: [],
     filter_decisions: [],
+    blacklist_stats: [],
   }
   ({ ..batch, records, origin_links }, report)
 }

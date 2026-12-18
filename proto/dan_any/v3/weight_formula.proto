@@ -47,3 +47,17 @@ message WeightFormulaReport {
   uint32 signal_count = 2;
   uint32 rule_count = 3;
 }
+
+message LikeCountEntry {
+  string record_id = 1;
+  uint64 like_count = 2;
+  string platform = 3;
+  string source_key = 4;
+}
+
+message LikeCountReport {
+  repeated LikeCountEntry entries = 1;
+  uint32 matched_count = 2;
+  string algorithm_id = 3;
+  string algorithm_version = 4;
+}

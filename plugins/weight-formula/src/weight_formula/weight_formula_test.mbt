@@ -107,11 +107,11 @@ fn[T : @lib.Write] to_bytes(msg : T) -> Bytes {
 }
 
 ///|
-test "plugin_manifest：声明 apply 与 apply_default 的精确类型与能力" {
+test "plugin_manifest：声明 apply / apply_default / extract_like_counts 的精确类型与能力" {
   let manifest = plugin_manifest()
   assert_eq(manifest.plugin_id, "dan_any.plugin.weight-formula")
   assert_eq(manifest.version, "0.1.0")
-  assert_eq(manifest.methods.length(), 2)
+  assert_eq(manifest.methods.length(), 3)
   let spec = manifest.methods[0]
   assert_eq(spec.name, "apply")
   assert_eq(spec.input_type, "dan_any.v3.DanmakuBundle")
@@ -126,6 +126,13 @@ test "plugin_manifest：声明 apply 与 apply_default 的精确类型与能力"
   assert_eq(def_spec.report_type, "dan_any.v3.WeightFormulaReport")
   assert_eq(def_spec.returns_bundle, true)
   assert_eq(def_spec.resumable, false)
+  let like_spec = manifest.methods[2]
+  assert_eq(like_spec.name, "extract_like_counts")
+  assert_eq(like_spec.input_type, "dan_any.v3.DanmakuBundle")
+  assert_eq(like_spec.config_type, "")
+  assert_eq(like_spec.report_type, "dan_any.v3.LikeCountReport")
+  assert_eq(like_spec.returns_bundle, true)
+  assert_eq(like_spec.resumable, false)
 }
 
 ///|
@@ -269,4 +276,199 @@ test "apply_formulas 与 apply_default_formulas 大批量线性规模" {
   assert_eq(out1.signals.length(), 2000)
   let out2 = apply_default_formulas(b, None)
   assert_eq(out2.signals.length(), 2000)
+}
+
+///|
+fn mk_like_ext(payload_type : String, key : String, value : Double) -> @v3.ExtensionPayload {
+  let json = "{\"" + key + "\":" + value.to_string() + "}"
+  { platform: "", payload_type, version: 1U, data: @utf8.encode(json) }
+}
+
+///|
+fn mk_like_origin(
+  id : String,
+  platform : String,
+  exts : Array[@v3.ExtensionPayload],
+) -> @v3.OriginRecord {
+  {
+    id, platform, format: "\{platform}.json",
+    source_media: None, source_danmaku: None, source_author: None,
+    adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None,
+    extensions: exts,
+  }
+}
+
+///|
+fn mk_like_record(id : String, pos : UInt) -> @v3.DanmakuRecord {
+  let d : @v3.Danmaku = {
+    time: Some({ position_ms: pos, duration_ms: None }),
+    author: None, classification: None, appearance: None,
+    content: Some({ body: @v3.DanmakuContent_Body::Text("x") }), send_time: None,
+  }
+  { id, data: Some(d), content_digest: None }
+}
+
+///|
+fn mk_like_bundle(
+  records : Array[@v3.DanmakuRecord],
+  origins : Array[@v3.OriginRecord],
+  links : Array[@v3.OriginLink],
+) -> @v3.DanmakuBundle {
+  {
+    records, origins, origin_links: links,
+    attachments: [], preservation: None, weight_signals: [], relations: [],
+    merge_groups: [], dedupe_report: None, header: None,
+  }
+}
+
+///|
+test "extract_like_counts：多平台映射、多来源取最大值、零值保留、负值跳过、保留旧信号" {
+  let records : Array[@v3.DanmakuRecord] = [
+    mk_like_record("r_bili", 1000U),
+    mk_like_record("r_iqiyi", 2000U),
+    mk_like_record("r_mgtv", 3000U),
+    mk_like_record("r_youku", 4000U),
+    mk_like_record("r_multi", 5000U),
+    mk_like_record("r_missing", 6000U),
+    mk_like_record("r_neg", 7000U),
+  ]
+  let origins : Array[@v3.OriginRecord] = [
+    mk_like_origin("o_bili", "bili", [mk_like_ext("bili.elem", "like_count", 31.0)]),
+    mk_like_origin("o_iqiyi", "iqiyi", [mk_like_ext("iqiyi.signals", "likeCount", 3.0)]),
+    mk_like_origin("o_mgtv", "mgtv", [mk_like_ext("mgtv.signals", "up", 15.0)]),
+    mk_like_origin("o_youku", "youku", [mk_like_ext("youku.signals", "voteUp", 0.0)]),
+    mk_like_origin("o_bili2", "bili", [mk_like_ext("bili.elem", "like_count", 7.0)]),
+    mk_like_origin("o_iqiyi2", "iqiyi", [mk_like_ext("iqiyi.signals", "likeCount", 31.0)]),
+    mk_like_origin("o_missing", "bili", [mk_like_ext("bili.elem", "other", 5.0)]),
+    mk_like_origin("o_neg", "iqiyi", [mk_like_ext("iqiyi.signals", "likeCount", -3.0)]),
+  ]
+  let links : Array[@v3.OriginLink] = [
+    { record_id: "r_bili", origins: [{ origin_id: "o_bili", locator: None, raw: None }] },
+    { record_id: "r_iqiyi", origins: [{ origin_id: "o_iqiyi", locator: None, raw: None }] },
+    { record_id: "r_mgtv", origins: [{ origin_id: "o_mgtv", locator: None, raw: None }] },
+    { record_id: "r_youku", origins: [{ origin_id: "o_youku", locator: None, raw: None }] },
+    {
+      record_id: "r_multi",
+      origins: [
+        { origin_id: "o_bili2", locator: None, raw: None },
+        { origin_id: "o_iqiyi2", locator: None, raw: None },
+      ],
+    },
+    { record_id: "r_missing", origins: [{ origin_id: "o_missing", locator: None, raw: None }] },
+    { record_id: "r_neg", origins: [{ origin_id: "o_neg", locator: None, raw: None }] },
+  ]
+  let b = mk_like_bundle(records, origins, links)
+  let existing : @v3.WeightSignal = {
+    target_record_id: "r_bili", value: 0.9, algorithm_id: "existing", algorithm_version: "1", computed_at_ms: None,
+  }
+  let b2 = { ..b, weight_signals: [existing] }
+  let (out, report) = extract_like_counts(b2, Some(123UL))
+  assert_eq(report.entries.length(), 5)
+  assert_eq(report.matched_count, 5U)
+  assert_eq(report.algorithm_id, LIKE_COUNT_ALGO_ID)
+  assert_eq(report.algorithm_version, "1")
+  assert_eq(report.entries[0].record_id, "r_bili")
+  assert_eq(report.entries[0].like_count, 31UL)
+  assert_eq(report.entries[0].platform, "bili")
+  assert_eq(report.entries[0].source_key, "like_count")
+  assert_eq(report.entries[1].record_id, "r_iqiyi")
+  assert_eq(report.entries[1].like_count, 3UL)
+  assert_eq(report.entries[1].platform, "iqiyi")
+  assert_eq(report.entries[1].source_key, "likeCount")
+  assert_eq(report.entries[2].record_id, "r_mgtv")
+  assert_eq(report.entries[2].like_count, 15UL)
+  assert_eq(report.entries[2].platform, "mgtv")
+  assert_eq(report.entries[2].source_key, "up")
+  assert_eq(report.entries[3].record_id, "r_youku")
+  assert_eq(report.entries[3].like_count, 0UL)
+  assert_eq(report.entries[3].platform, "youku")
+  assert_eq(report.entries[3].source_key, "voteUp")
+  assert_eq(report.entries[4].record_id, "r_multi")
+  assert_eq(report.entries[4].like_count, 31UL)
+  assert_eq(report.entries[4].platform, "iqiyi")
+  assert_eq(report.entries[4].source_key, "likeCount")
+  // 保留原有信号，按记录顺序追加 5 条。
+  assert_eq(out.weight_signals.length(), 6)
+  assert_eq(out.weight_signals[0].algorithm_id, "existing")
+  assert_eq(out.weight_signals[1].target_record_id, "r_bili")
+  assert_eq(out.weight_signals[1].value, 0.5)
+  assert_eq(out.weight_signals[1].algorithm_id, LIKE_COUNT_ALGO_ID)
+  assert_eq(out.weight_signals[1].algorithm_version, "1")
+  assert_eq(out.weight_signals[1].computed_at_ms, Some(123UL))
+  assert_true(out.weight_signals[2].value > 0.19 && out.weight_signals[2].value < 0.21)
+  assert_true(out.weight_signals[3].value > 0.39 && out.weight_signals[3].value < 0.41)
+  assert_eq(out.weight_signals[4].value, 0.0)
+  assert_eq(out.weight_signals[5].target_record_id, "r_multi")
+  assert_eq(out.weight_signals[5].value, 0.5)
+}
+
+///|
+test "extract_like_counts：覆盖全部 13 个平台字段映射" {
+  let table : Array[(String, String, String)] = [
+    ("bili", "bili.elem", "like_count"),
+    ("iqiyi", "iqiyi.signals", "likeCount"),
+    ("tencent", "tencent.signals", "up_count"),
+    ("youku", "youku.signals", "voteUp"),
+    ("mgtv", "mgtv.signals", "v2_up_count"),
+    ("hanjutv", "hanjutv.signals", "lc"),
+    ("migu", "migu.signals", "praiseCount"),
+    ("sohu", "sohu.signals", "fcount"),
+    ("hongguo", "hongguo.signals", "digg_count"),
+    ("xigua", "xigua.signals", "digg_count"),
+    ("renren", "renren.signals", "like_count"),
+    ("aiyifan", "aiyifan.signals", "good"),
+    ("maiduidui", "maiduidui.signals", "likeNum"),
+  ]
+  let records : Array[@v3.DanmakuRecord] = []
+  let origins : Array[@v3.OriginRecord] = []
+  let links : Array[@v3.OriginLink] = []
+  for i in 0..<table.length() {
+    let (platform, payload_type, key) = table[i]
+    let rid = "r\{i}"
+    let oid = "o\{i}"
+    records.push(mk_like_record(rid, (i * 1000).reinterpret_as_uint()))
+    origins.push(mk_like_origin(oid, platform, [mk_like_ext(payload_type, key, 15.0)]))
+    links.push({ record_id: rid, origins: [{ origin_id: oid, locator: None, raw: None }] })
+  }
+  let (out, report) = extract_like_counts(mk_like_bundle(records, origins, links), None)
+  assert_eq(report.entries.length(), 13)
+  for i in 0..<table.length() {
+    let (platform, _, key) = table[i]
+    assert_eq(report.entries[i].record_id, "r\{i}")
+    assert_eq(report.entries[i].platform, platform)
+    assert_eq(report.entries[i].source_key, key)
+    assert_eq(report.entries[i].like_count, 15UL)
+    assert_true(out.weight_signals[i].value > 0.39 && out.weight_signals[i].value < 0.41)
+    assert_eq(out.weight_signals[i].algorithm_id, LIKE_COUNT_ALGO_ID)
+  }
+}
+
+///|
+test "run_plugin extract_like_counts：输出 bundle 与 LikeCountReport 往返" {
+  let b = mk_like_bundle(
+    [mk_like_record("r1", 1000U)],
+    [mk_like_origin("o1", "tencent", [mk_like_ext("tencent.signals", "up_count", 15.0)])],
+    [{ record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] }],
+  )
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.weight-formula",
+    method_: "extract_like_counts",
+    payload: b |> to_bytes,
+    config: Bytes::make(0, b'\x00'),
+    created_at_ms: 500UL,
+  }
+  let resp = run_plugin(req)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp.output_bundle))
+  assert_eq(out.weight_signals.length(), 1)
+  assert_eq(out.weight_signals[0].target_record_id, "r1")
+  assert_eq(out.weight_signals[0].computed_at_ms, Some(500UL))
+  let report = @v3.LikeCountReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(report.matched_count, 1U)
+  assert_eq(report.entries[0].like_count, 15UL)
+  assert_eq(report.entries[0].platform, "tencent")
+  assert_eq(report.entries[0].source_key, "up_count")
+  let unknown : @v3.PluginRequest = { ..req, method_: "nope" }
+  assert_eq(run_plugin(unknown).status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD)
 }

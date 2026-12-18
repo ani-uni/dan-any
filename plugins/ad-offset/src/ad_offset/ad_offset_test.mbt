@@ -100,7 +100,7 @@ test "run_plugin：错误 plugin_id 返回 UNKNOWN_PLUGIN" {
 ///|
 test "run_plugin / PluginResponse 往返：apply 产出 bundle 与 report" {
   let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 5000U)] }
-  let config : @v3.AdOffsetConfig = { platform: "renren", ad_duration_ms: 2000U, apply_platforms: [""] }
+  let config : @v3.AdOffsetConfig = { ..Default::default(), platform: "renren", ad_duration_ms: 2000U, apply_platforms: [""] }
   let req : @v3.PluginRequest = {
     ..Default::default(),
     plugin_id: "dan_any.plugin.ad-offset",
@@ -124,4 +124,205 @@ test "run_plugin / PluginResponse 往返：apply 产出 bundle 与 report" {
   assert_eq(resp2.status, resp.status)
   assert_eq(resp2.output_bundle, resp.output_bundle)
   assert_eq(resp2.report, resp.report)
+}
+
+///|
+fn timeline_config() -> @v3.AdOffsetConfig {
+  @v3.AdOffsetConfig::{ ..Default::default() }
+}
+
+///|
+test "apply_timeline_transform：正偏移整体后移并重算 digest" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 2500U)] }
+  let config = timeline_config()
+  config.offset_ms = Some(500L)
+  let out = apply_timeline_transform(batch, config)
+  assert_eq(out.batch.records.length(), 2)
+  guard! out.batch.records[0].data is Some(d0)
+  assert_eq(d0.time.unwrap().position_ms, 1500U)
+  assert_true(out.batch.records[0].content_digest is Some(_))
+  guard! out.batch.records[1].data is Some(d1)
+  assert_eq(d1.time.unwrap().position_ms, 3000U)
+  assert_eq(out.report.kept_count, 2U)
+  assert_eq(out.report.dropped_count, 0U)
+  assert_eq(out.report.decisions[0].decision, @v3.AdOffsetDecision_Decision::KEPT)
+  assert_eq(out.report.decisions[0].adjusted_position_ms, Some(1500U))
+}
+
+///|
+test "apply_timeline_transform：负偏移回退，负位置丢弃并清理关联" {
+  let link_a : @v3.OriginLink = { record_id: "a", origins: [] }
+  let link_b : @v3.OriginLink = { record_id: "b", origins: [] }
+  let sig_a : @v3.WeightSignal = {
+    target_record_id: "a", value: 0.5, algorithm_id: "x", algorithm_version: "1", computed_at_ms: None,
+  }
+  let sig_b : @v3.WeightSignal = {
+    target_record_id: "b", value: 0.5, algorithm_id: "x", algorithm_version: "1", computed_at_ms: None,
+  }
+  let rel_ab : @v3.DanmakuRelation = {
+    source_id: "a", target_id: "b", kind: @v3.RELATION_DERIVED,
+    algorithm_id: None, algorithm_version: None, confidence: None, created_at_ms: None,
+  }
+  let rel_ax : @v3.DanmakuRelation = {
+    source_id: "a", target_id: "c", kind: @v3.RELATION_DERIVED,
+    algorithm_id: None, algorithm_version: None, confidence: None, created_at_ms: None,
+  }
+  let group_a : @v3.MergeGroup = {
+    merged_record_id: "a", member_ids: ["a", "b"], senders: [],
+    member_count: 2U, duration_ms: 0U, algorithm_id: "x", algorithm_version: "1",
+  }
+  let group_b : @v3.MergeGroup = {
+    merged_record_id: "b", member_ids: ["b"], senders: [],
+    member_count: 1U, duration_ms: 0U, algorithm_id: "x", algorithm_version: "1",
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [mk_record("a", 1000U), mk_record("b", 500U)],
+    origin_links: [link_a, link_b],
+    weight_signals: [sig_a, sig_b],
+    relations: [rel_ab, rel_ax],
+    merge_groups: [group_a, group_b],
+  }
+  let config = timeline_config()
+  config.offset_ms = Some(-800L)
+  let out = apply_timeline_transform(batch, config)
+  assert_eq(out.batch.records.length(), 1)
+  assert_eq(out.batch.records[0].id, "a")
+  guard! out.batch.records[0].data is Some(da)
+  assert_eq(da.time.unwrap().position_ms, 200U)
+  assert_eq(out.report.kept_count, 1U)
+  assert_eq(out.report.dropped_count, 1U)
+  assert_eq(out.report.decisions[1].decision, @v3.AdOffsetDecision_Decision::DROPPED)
+  assert_eq(out.report.decisions[1].adjusted_position_ms, None)
+  assert_eq(out.batch.origin_links.length(), 1)
+  assert_eq(out.batch.origin_links[0].record_id, "a")
+  assert_eq(out.batch.weight_signals.length(), 1)
+  assert_eq(out.batch.weight_signals[0].target_record_id, "a")
+  assert_eq(out.batch.relations.length(), 1)
+  assert_eq(out.batch.relations[0].target_id, "c")
+  assert_eq(out.batch.merge_groups.length(), 1)
+  assert_eq(out.batch.merge_groups[0].merged_record_id, "a")
+  assert_eq(out.batch.merge_groups[0].member_ids.length(), 1)
+  assert_eq(out.batch.merge_groups[0].member_ids[0], "a")
+}
+
+///|
+test "apply_timeline_transform：scale_ratio 缩放（0.5 / 1.2）并四舍五入" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 333U), mk_record("b", 2500U)] }
+  let c1 = timeline_config()
+  c1.scale_ratio = Some(0.5)
+  let out1 = apply_timeline_transform(batch, c1)
+  guard! out1.batch.records[0].data is Some(d0)
+  assert_eq(d0.time.unwrap().position_ms, 167U)
+  guard! out1.batch.records[1].data is Some(d1)
+  assert_eq(d1.time.unwrap().position_ms, 1250U)
+  let c2 = timeline_config()
+  c2.scale_ratio = Some(1.2)
+  let out2 = apply_timeline_transform(batch, c2)
+  guard! out2.batch.records[0].data is Some(d2)
+  assert_eq(d2.time.unwrap().position_ms, 400U)
+  guard! out2.batch.records[1].data is Some(d3)
+  assert_eq(d3.time.unwrap().position_ms, 3000U)
+}
+
+///|
+test "apply_timeline_transform：source_duration_ms / target_duration_ms 推导倍率" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 2500U)] }
+  let config = timeline_config()
+  config.source_duration_ms = Some(10000UL)
+  config.target_duration_ms = Some(5000UL)
+  let out = apply_timeline_transform(batch, config)
+  guard! out.batch.records[0].data is Some(d0)
+  assert_eq(d0.time.unwrap().position_ms, 500U)
+  guard! out.batch.records[1].data is Some(d1)
+  assert_eq(d1.time.unwrap().position_ms, 1250U)
+  // 非法 scale_ratio 回退到时长比例。
+  let c2 = timeline_config()
+  c2.scale_ratio = Some(-1.0)
+  c2.source_duration_ms = Some(2000UL)
+  c2.target_duration_ms = Some(3000UL)
+  let out2 = apply_timeline_transform({ ..batch, records: [mk_record("x", 1000U)] }, c2)
+  guard! out2.batch.records[0].data is Some(d2)
+  assert_eq(d2.time.unwrap().position_ms, 1500U)
+}
+
+///|
+test "apply_timeline_transform：缩放与偏移组合" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 500U)] }
+  let config = timeline_config()
+  config.scale_ratio = Some(2.0)
+  config.offset_ms = Some(-1500L)
+  let out = apply_timeline_transform(batch, config)
+  assert_eq(out.batch.records.length(), 1)
+  guard! out.batch.records[0].data is Some(d0)
+  assert_eq(d0.time.unwrap().position_ms, 500U)
+  assert_eq(out.report.dropped_count, 1U)
+}
+
+///|
+test "apply_timeline_transform：平台过滤与超上限夹取" {
+  let origin_renren : @v3.OriginRecord = {
+    id: "o1", platform: "renren", format: "renren.json",
+    source_media: None, source_danmaku: None, source_author: None,
+    adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+  }
+  let origin_bili : @v3.OriginRecord = {
+    id: "o2", platform: "bili", format: "bili.xml",
+    source_media: None, source_danmaku: None, source_author: None,
+    adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [mk_record("a", 1000U), mk_record("b", 1000U)],
+    origins: [origin_renren, origin_bili],
+    origin_links: [
+      { record_id: "a", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "b", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+    ],
+  }
+  let config = timeline_config()
+  config.apply_platforms = ["renren"]
+  config.offset_ms = Some(1000000000000L)
+  let out = apply_timeline_transform(batch, config)
+  guard! out.batch.records[0].data is Some(da)
+  assert_eq(da.time.unwrap().position_ms, 4294967295U)
+  guard! out.batch.records[1].data is Some(db)
+  assert_eq(db.time.unwrap().position_ms, 1000U)
+  assert_eq(out.report.kept_count, 1U)
+  assert_eq(out.report.decisions.length(), 1)
+}
+
+///|
+test "apply_timeline_transform：回退 ad_duration_ms 前移" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 5000U)] }
+  let config = timeline_config()
+  config.ad_duration_ms = 2000U
+  let out = apply_timeline_transform(batch, config)
+  assert_eq(out.batch.records.length(), 1)
+  guard! out.batch.records[0].data is Some(d)
+  assert_eq(d.time.unwrap().position_ms, 3000U)
+  assert_eq(out.report.ad_duration_ms, 2000U)
+}
+
+///|
+test "run_plugin：新字段经 protobuf 往返生效" {
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U)] }
+  let config = timeline_config()
+  config.scale_ratio = Some(2.0)
+  config.offset_ms = Some(250L)
+  config.platform = "renren"
+  config.apply_platforms = [""]
+  let req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.ad-offset",
+    method_: "apply",
+    payload: batch |> to_bytes,
+    config: config |> to_bytes,
+  }
+  let resp = run_plugin(req)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp.output_bundle))
+  assert_eq(out.records.length(), 1)
+  guard! out.records[0].data is Some(d)
+  assert_eq(d.time.unwrap().position_ms, 2250U)
 }

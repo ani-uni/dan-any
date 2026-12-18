@@ -25,9 +25,13 @@ message AdOffsetReport {
   string algorithm_version = 8;
 }
 
-// 插件入口配置：前置广告补偿。
+// 插件入口配置：前置广告补偿与通用时间轴偏移/缩放。
 message AdOffsetConfig {
   string platform = 1;
   uint32 ad_duration_ms = 2;
   repeated string apply_platforms = 3;
+  optional sint64 offset_ms = 4;
+  optional double scale_ratio = 5;
+  optional uint64 source_duration_ms = 6;
+  optional uint64 target_duration_ms = 7;
 }

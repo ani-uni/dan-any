@@ -21,8 +21,14 @@ API：`detaolu(batch, config, idp, created_at_ms) -> DetaoluOutcome`。返回的
 | | `keep_whitelist_untouched` | 白名单记录是否保持原样（不合并） |
 | | `min_weight` / `weight_prefixes` | 可选低权重过滤阈值与参与决议的算法前缀；0 表示不启用 |
 | | `non_strict` | 可选非严格模式；默认 false。开启后只改变去重作用域（按调用方分批、跨批不比对），批内聚类算法不变 |
+| | `append_count_suffix` | 合并簇展示文本是否追加重数后缀（仅 `member_count > 1` 且显示计数 > 1） |
+| | `count_suffix_format` | 后缀模板，默认 `{text}\u{200A}x\u{200A}{count}` |
+| | `normalize_by_distinct_origins` | 为 true 时按簇内不同来源平台数归一化计数 |
+| | `blacklist_sample_limit` | 每条黑名单规则保留的样本数上限，默认 5，0 表示不采样 |
 | `DetaoluRegexRule` | `pattern` / `is_regex` | 规则文本与是否正则；当前按字面子串匹配 |
+| `DetaoluRuleHitStats` | `pattern` / `hit_count` / `samples` | 按黑名单配置顺序统计命中次数与原始文本样本 |
 | `DetaoluReport` | `input_count` / `kept_count` / `dropped_count` / `merged_count` | 输入、保留、删除、合并数 |
+| | `blacklist_stats` | 每条黑名单规则的命中统计（未配置时为空数组） |
 | | `clusters` | 每个合并簇的统计 |
 | | `filter_decisions` | `FilterDecision` 逐条决策（黑/白名单） |
 | | `algorithm_id` / `algorithm_version` | `dan_any.plugin.detaolu` / `1` |

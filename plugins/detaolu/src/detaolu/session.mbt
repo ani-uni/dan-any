@@ -15,6 +15,9 @@ pub struct DetaoluRun {
   mut dropped_count : UInt
   clusters : Array[Array[@v3.DanmakuRecord]]
   reasons : Array[Array[String]]
+  origin_platforms : Map[String, Array[String]]
+  blacklist_hits : Array[UInt]
+  blacklist_samples : Array[Array[String]]
   out_records : Array[@v3.DanmakuRecord]
   merged_records : Array[@v3.DanmakuRecord]
   merge_groups : Array[@v3.MergeGroup]
@@ -41,6 +44,12 @@ pub fn DetaoluRun::new(
       @processing.WeightAggregation::Max,
     ),
   )
+  let origin_platforms = origin_platforms_by_record(batch)
+  let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)
+  let blacklist_samples : Array[Array[String]] = Array::makei(
+    config.blacklist.length(),
+    fn(_) { ([] : Array[String]) },
+  )
   {
     batch,
     config,
@@ -54,6 +63,9 @@ pub fn DetaoluRun::new(
     dropped_count: 0U,
     clusters: [],
     reasons: [],
+    origin_platforms,
+    blacklist_hits,
+    blacklist_samples,
     out_records: [],
     merged_records: [],
     merge_groups: [],
@@ -87,7 +99,13 @@ pub fn DetaoluRun::step(
         None => 0.0
       }
       let low_weight = self.config.min_weight > 0.0 && weight_value < self.config.min_weight
-      if rule_matches(text, self.config.blacklist) {
+      let blacklist_idx = match_blacklist_rule(text, self.config.blacklist)
+      if blacklist_idx >= 0 {
+        self.blacklist_hits[blacklist_idx] = self.blacklist_hits[blacklist_idx] + 1U
+        let sample_limit = self.config.blacklist_sample_limit.unwrap_or(5U).reinterpret_as_int()
+        if self.blacklist_samples[blacklist_idx].length() < sample_limit {
+          self.blacklist_samples[blacklist_idx].push(text)
+        }
         self.dropped_count += 1U
         self.decisions.push(@v3.FilterDecision::{
           record_id: r.id,
@@ -198,6 +216,12 @@ pub fn DetaoluRun::step(
         }
       }
       let base_data = group[0].data.unwrap()
+      let display_text = merged_display_text(
+        group,
+        chosen,
+        self.config,
+        self.origin_platforms,
+      )
       let mut tags : Array[@v3.Tag] = []
       match base_data.classification {
         Some(c) => tags = c.tags.copy()
@@ -207,7 +231,7 @@ pub fn DetaoluRun::step(
         tags.push(@v3.Tag::TAG_PROTECTED)
       }
       let content : @v3.DanmakuContent = @v3.DanmakuContent::{
-        body: @v3.DanmakuContent_Body::Text(chosen),
+        body: @v3.DanmakuContent_Body::Text(display_text),
       }
       let data : @v3.Danmaku = {
         time: base_data.time,
@@ -294,6 +318,11 @@ pub fn DetaoluRun::step(
     merged_count: self.merged_count,
     clusters: self.cluster_stats,
     filter_decisions: self.decisions,
+    blacklist_stats: build_blacklist_stats(
+      self.config.blacklist,
+      self.blacklist_hits,
+      self.blacklist_samples,
+    ),
   }
   let outcome : DetaoluOutcome = { batch: out_batch, report }
   self.done = Some(outcome)

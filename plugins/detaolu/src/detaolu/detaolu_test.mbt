@@ -30,6 +30,10 @@ fn config() -> @v3.DetaoluConfig {
     min_weight: 0.0,
     weight_prefixes: [],
     non_strict: false,
+    append_count_suffix: None,
+    count_suffix_format: None,
+    normalize_by_distinct_origins: None,
+    blacklist_sample_limit: None,
   }
 }
 
@@ -210,4 +214,165 @@ test "run_plugin / PluginResponse 往返：run 产出 bundle 与 report" {
   let req2 = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(req |> to_bytes))
   assert_eq(req2.plugin_id, req.plugin_id)
   assert_eq(req2.created_at_ms, req.created_at_ms)
+}
+
+///|
+fn record_text(r : @v3.DanmakuRecord) -> String {
+  match r.data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Text(t) => t
+            _ => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn mk_origin(id : String, platform : String) -> @v3.OriginRecord {
+  {
+    id,
+    platform,
+    format: "\{platform}.json",
+    source_media: None,
+    source_danmaku: None,
+    source_author: None,
+    adapter_id: "",
+    adapter_version: "",
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [],
+  }
+}
+
+///|
+test "append_count_suffix：默认后缀追加计数" {
+  let c = config()
+  c.append_count_suffix = Some(true)
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.batch.records.length(), 1)
+  assert_eq(record_text(out.batch.records[0]), "同文\u{200A}x\u{200A}2")
+  assert_true(out.batch.records[0].content_digest is Some(_))
+  assert_eq(out.report.clusters[0].representative_text, "同文")
+}
+
+///|
+test "append_count_suffix：自定义格式" {
+  let c = config()
+  c.append_count_suffix = Some(true)
+  c.count_suffix_format = Some("{text} ({count})")
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(record_text(out.batch.records[0]), "同文 (3)")
+}
+
+///|
+test "normalize_by_distinct_origins：按不同来源数归一化计数" {
+  let c = config()
+  c.append_count_suffix = Some(true)
+  c.normalize_by_distinct_origins = Some(true)
+  let recs = [
+    mk("r1", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("r2", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("r3", 3000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("r4", 4000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let b : @v3.DanmakuBundle = {
+    ..batch(recs),
+    origins: [mk_origin("o1", "renren"), mk_origin("o2", "bili")],
+    origin_links: [
+      { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "r2", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "r3", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+      { record_id: "r4", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+    ],
+  }
+  let out = detaolu(b, c, idp(), None)
+  assert_eq(out.batch.records.length(), 1)
+  assert_eq(record_text(out.batch.records[0]), "同文\u{200A}x\u{200A}2")
+  // 无来源时按 1 个来源计，计数不变。
+  let recs2 = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out2 = detaolu(batch(recs2), c, idp(), None)
+  assert_eq(record_text(out2.batch.records[0]), "同文\u{200A}x\u{200A}2")
+  // 归一化结果小于等于 1 时不追加后缀。
+  let recs3 = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let b3 : @v3.DanmakuBundle = {
+    ..batch(recs3),
+    origins: [mk_origin("o1", "renren"), mk_origin("o2", "bili")],
+    origin_links: [
+      { record_id: "a", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "b", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+    ],
+  }
+  let out3 = detaolu(b3, c, idp(), None)
+  assert_eq(record_text(out3.batch.records[0]), "同文")
+}
+
+///|
+test "blacklist_stats：按规则统计命中与样本上限" {
+  let c = config()
+  c.blacklist = [
+    @v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false },
+    @v3.DetaoluRegexRule::{ pattern: "刷屏", is_regex: false },
+    @v3.DetaoluRegexRule::{ pattern: "未命中", is_regex: false },
+  ]
+  c.blacklist_sample_limit = Some(2U)
+  let recs = [
+    mk("a", 1000U, "广告1", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "广告2", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "广告3", @v3.PLACEMENT_SCROLL_RTL),
+    mk("d", 4000U, "刷屏X", @v3.PLACEMENT_SCROLL_RTL),
+    mk("e", 5000U, "正常", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.blacklist_stats.length(), 3)
+  assert_eq(out.report.blacklist_stats[0].pattern, "广告")
+  assert_eq(out.report.blacklist_stats[0].hit_count, 3U)
+  assert_eq(out.report.blacklist_stats[0].samples.length(), 2)
+  assert_eq(out.report.blacklist_stats[0].samples[0], "广告1")
+  assert_eq(out.report.blacklist_stats[0].samples[1], "广告2")
+  assert_eq(out.report.blacklist_stats[1].pattern, "刷屏")
+  assert_eq(out.report.blacklist_stats[1].hit_count, 1U)
+  assert_eq(out.report.blacklist_stats[1].samples.length(), 1)
+  assert_eq(out.report.blacklist_stats[1].samples[0], "刷屏X")
+  assert_eq(out.report.blacklist_stats[2].pattern, "未命中")
+  assert_eq(out.report.blacklist_stats[2].hit_count, 0U)
+  assert_eq(out.report.blacklist_stats[2].samples.length(), 0)
+  // 样本上限为 0 时不收集样本；默认上限为 5。
+  let c0 = config()
+  c0.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false }]
+  c0.blacklist_sample_limit = Some(0U)
+  let out0 = detaolu(batch(recs), c0, idp(), None)
+  assert_eq(out0.report.blacklist_stats[0].hit_count, 3U)
+  assert_eq(out0.report.blacklist_stats[0].samples.length(), 0)
+  let c5 = config()
+  c5.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false }]
+  let many : Array[@v3.DanmakuRecord] = []
+  for i in 0..<7 {
+    many.push(mk("x\{i}", (i * 1000).reinterpret_as_uint(), "广告\{i}", @v3.PLACEMENT_SCROLL_RTL))
+  }
+  let out5 = detaolu(batch(many), c5, idp(), None)
+  assert_eq(out5.report.blacklist_stats[0].hit_count, 7U)
+  assert_eq(out5.report.blacklist_stats[0].samples.length(), 5)
+  // 未配置黑名单时报告为空数组。
+  let out_empty = detaolu(batch(recs), config(), idp(), None)
+  assert_eq(out_empty.report.blacklist_stats.length(), 0)
 }

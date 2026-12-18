@@ -148,6 +148,189 @@ pub fn apply_ad_offset_for_platform(
   apply_ad_offset(batch, platform, ad_duration_ms, fn(p) { p == platform })
 }
 
+///| 从源/目标时长推导缩放倍率；缺失或非正时长回退 1.0。
+fn ratio_from_durations(config : @v3.AdOffsetConfig) -> Double {
+  match config.source_duration_ms {
+    Some(src) =>
+      match config.target_duration_ms {
+        Some(dst) => if src > 0UL && dst > 0UL {
+          dst.to_double() / src.to_double()
+        } else {
+          1.0
+        }
+        None => 1.0
+      }
+    None => 1.0
+  }
+}
+
+///| 生效的缩放倍率。
+fn effective_scale_ratio(config : @v3.AdOffsetConfig) -> Double {
+  match config.scale_ratio {
+    Some(s) => if !s.is_nan() && !s.is_inf() && s > 0.0 { s } else { ratio_from_durations(config) }
+    None => ratio_from_durations(config)
+  }
+}
+
+///| 生效的偏移毫秒。
+fn effective_offset_ms(config : @v3.AdOffsetConfig) -> Int64 {
+  match config.offset_ms {
+    Some(off) => off
+    None => -(config.ad_duration_ms.to_int64())
+  }
+}
+
+///| 时间轴变换：位置按倍率缩放后再加偏移；负位置丢弃并清理关联引用。
+pub fn apply_timeline_transform(
+  batch : @v3.DanmakuBundle,
+  config : @v3.AdOffsetConfig,
+) -> AdOffsetOutcome {
+  let scale_ratio = effective_scale_ratio(config)
+  let offset_ms = effective_offset_ms(config)
+  let use_apply_list = config.apply_platforms.length() > 0
+  let use_platform = config.platform != ""
+  let platform_by_origin : Map[String, String] = Map([])
+  for o in batch.origins {
+    platform_by_origin[o.id] = o.platform
+  }
+  let platform_by_record : Map[String, String] = Map([])
+  for link in batch.origin_links {
+    if !platform_by_record.contains(link.record_id) {
+      for att in link.origins {
+        match platform_by_origin.get(att.origin_id) {
+          Some(p) =>
+            if !platform_by_record.contains(link.record_id) {
+              platform_by_record[link.record_id] = p
+            }
+          None => ()
+        }
+      }
+    }
+  }
+  let records : Array[@v3.DanmakuRecord] = []
+  let decisions : Array[@v3.AdOffsetDecision] = []
+  let dropped : Map[String, Bool] = Map([])
+  let mut kept_count : UInt = 0U
+  let mut dropped_count : UInt = 0U
+  for r in batch.records {
+    let origin_platform = match platform_by_record.get(r.id) {
+      Some(p) => p
+      None => ""
+    }
+    let apply = if use_apply_list {
+      config.apply_platforms.contains(origin_platform)
+    } else if use_platform {
+      origin_platform == config.platform
+    } else {
+      true
+    }
+    if !apply {
+      records.push(r)
+      continue
+    }
+    let original = match r.data {
+      Some(d) =>
+        match d.time {
+          Some(t) => t.position_ms
+          None => 0U
+        }
+      None => 0U
+    }
+    let scaled = (original.to_double() * scale_ratio).round().to_int64() + offset_ms
+    if scaled < 0L {
+      dropped[r.id] = true
+      dropped_count += 1U
+      decisions.push(@v3.AdOffsetDecision::{
+        record_id: r.id,
+        original_position_ms: original,
+        decision: @v3.AdOffsetDecision_Decision::DROPPED,
+        adjusted_position_ms: None,
+      })
+    } else {
+      kept_count += 1U
+      let adjusted : UInt = if scaled > 4294967295L {
+        4294967295U
+      } else {
+        scaled.to_uint()
+      }
+      let new_record : @v3.DanmakuRecord = match r.data {
+        Some(d) => {
+          let time = match d.time {
+            Some(t) => Some({ ..t, position_ms: adjusted })
+            None => None
+          }
+          let new_data : @v3.Danmaku = { ..d, time }
+          let digest = @digest.semantic_digest(new_data)
+          { ..r, data: Some(new_data), content_digest: Some(digest) }
+        }
+        None => r
+      }
+      records.push(new_record)
+      decisions.push(@v3.AdOffsetDecision::{
+        record_id: r.id,
+        original_position_ms: original,
+        decision: @v3.AdOffsetDecision_Decision::KEPT,
+        adjusted_position_ms: Some(adjusted),
+      })
+    }
+  }
+  let links : Array[@v3.OriginLink] = []
+  for link in batch.origin_links {
+    if !dropped.contains(link.record_id) {
+      links.push(link)
+    }
+  }
+  let signals : Array[@v3.WeightSignal] = []
+  for w in batch.weight_signals {
+    if !dropped.contains(w.target_record_id) {
+      signals.push(w)
+    }
+  }
+  let relations : Array[@v3.DanmakuRelation] = []
+  for rel in batch.relations {
+    if !dropped.contains(rel.source_id) && !dropped.contains(rel.target_id) {
+      relations.push(rel)
+    }
+  }
+  let merge_groups : Array[@v3.MergeGroup] = []
+  for g in batch.merge_groups {
+    let members : Array[String] = []
+    for m in g.member_ids {
+      if !dropped.contains(m) { members.push(m) }
+    }
+    if !dropped.contains(g.merged_record_id) && members.length() > 0 {
+      merge_groups.push({ ..g, member_ids: members })
+    }
+  }
+  let out_batch : @v3.DanmakuBundle = {
+    ..batch,
+    records,
+    origin_links: links,
+    weight_signals: signals,
+    relations,
+    merge_groups,
+  }
+  let report : @v3.AdOffsetReport = @v3.AdOffsetReport::AdOffsetReport(
+    config.platform,
+    config.ad_duration_ms,
+    batch.records.length().reinterpret_as_uint(),
+    kept_count,
+    dropped_count,
+    decisions,
+    AD_OFFSET_ALGO_ID,
+    AD_OFFSET_ALGO_VERSION,
+  )
+  { batch: out_batch, report }
+}
+
+///| 配置是否启用时间轴变换新字段。
+fn has_timeline_fields(config : @v3.AdOffsetConfig) -> Bool {
+  config.offset_ms is Some(_) ||
+  config.scale_ratio is Some(_) ||
+  config.source_duration_ms is Some(_) ||
+  config.target_duration_ms is Some(_)
+}
+
 ///| 构造错误响应（其余字段用默认值）。
 fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
@@ -211,11 +394,10 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
     }
   }
-  let duration = config.ad_duration_ms
-  let outcome = if config.apply_platforms.length() > 0 {
-    apply_ad_offset(batch, config.platform, duration, fn(p) { config.apply_platforms.contains(p) })
+  let outcome = if !has_timeline_fields(config) && config.apply_platforms.length() == 0 {
+    apply_ad_offset_for_platform(batch, config.platform, config.ad_duration_ms)
   } else {
-    apply_ad_offset_for_platform(batch, config.platform, duration)
+    apply_timeline_transform(batch, config)
   }
   let batch_bytes = match encode_message(outcome.batch) {
     Some(v) => v

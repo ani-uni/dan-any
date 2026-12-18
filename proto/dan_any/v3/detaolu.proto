@@ -28,6 +28,16 @@ message DetaoluConfig {
   repeated string weight_prefixes = 13;
   // 可选非严格模式：按调用方分批去重，不跨批比对。默认 false（严格）。
   bool non_strict = 14;
+  optional bool append_count_suffix = 15;
+  optional string count_suffix_format = 16;
+  optional bool normalize_by_distinct_origins = 17;
+  optional uint32 blacklist_sample_limit = 18;
+}
+
+message DetaoluRuleHitStats {
+  string pattern = 1;
+  uint32 hit_count = 2;
+  repeated string samples = 3;
 }
 
 message DetaoluClusterStats {
@@ -49,4 +59,5 @@ message DetaoluReport {
   uint32 merged_count = 6;
   repeated DetaoluClusterStats clusters = 7;
   repeated FilterDecision filter_decisions = 8;
+  repeated DetaoluRuleHitStats blacklist_stats = 9;
 }
