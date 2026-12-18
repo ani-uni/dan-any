@@ -278,12 +278,7 @@ test "多 origin 归因：原生 5dm 优先于 restored 与非 5dm（与顺序�
         version: 1U,
         data: @utf8.encode("{\"shape\":\"array\",\"type\":0,\"color\":16777215,\"user\":\"0\"}"),
       },
-      {
-        platform: "5dm",
-        payload_type: "5dm.restored_carrier",
-        version: 1U,
-        data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
-      },
+      @dan_any.make_restored_carrier_ext("5dm", "dan_any"),
     ],
   }
   let att_restored : @v3.OriginAttachment = {
@@ -506,18 +501,23 @@ test "无官方 ID 的原生/跨格式记录导出 records id=null，重导入�
     back_f2.records[0].content_digest.unwrap(),
     back_f.records[0].content_digest.unwrap(),
   )
-  // 旧 bundle（无 restored_carrier 标记）仍识别为恢复来源
+  // 剥离 dan_any.restored_carrier 后不凭 fidelity note 识别为恢复来源：按原生 5dm 导出且无载体
   let stripped_exts = back_f.origins[0]
     .extensions
     .iter()
-    .filter(e => e.payload_type != "5dm.restored_carrier")
+    .filter(e => e.payload_type != @dan_any.RESTORED_CARRIER_EXT_TYPE)
     .collect()
-  let old_bundle : @v3.DanmakuBundle = {
+  let stripped_bundle : @v3.DanmakuBundle = {
     ..back_f,
     origins: [{ ..back_f.origins[0], extensions: stripped_exts }],
   }
-  assert_eq(transformer.export_bytes(old_bundle), out_foreign2)
-  // 旧外层 user 与当前记录作者不一致时输出规范 user（而非盲目回放 extra）
+  let stripped_out = transformer.export_bytes(stripped_bundle)
+  let root_s = @jsonlib.parse(@utf8.decode(stripped_out.clamped_view()))
+  guard! root_s is @jsonlib.Json::Object(ms)
+  guard! ms.get("data") is Some(@jsonlib.Json::Array(rows_s))
+  guard! rows_s[0] is @jsonlib.Json::Array(row_s)
+  assert_eq(row_s.length(), 5)
+  // extra.user 与当前记录作者不一致时输出规范 user（不盲目回放 extra）
   let fixed_exts = back_f.origins[0]
     .extensions
     .map(e =>
@@ -546,7 +546,7 @@ test "无官方 ID 的原生/跨格式记录导出 records id=null，重导入�
 }
 
 ///|
-test "恢复记录忽略外层不可信 id/user；重复记录 ID 跳过" {
+test "恢复记录忽略外层不可信 id/user；重复记录 ID 导入保留并由 import_dedupe 折叠" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
   let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
   let out_f = transformer.export_bytes(foreign_batch())
@@ -560,6 +560,7 @@ test "恢复记录忽略外层不可信 id/user；重复记录 ID 跳过" {
   let lb = adapter.import_bytes(@utf8.encode(legacy), idp)
   assert_eq(lb.records.length(), 1)
   assert_eq(lb.records[0].id, "foreign-1")
+  @contract.assert_bundle_contract(lb)
   assert_true(lb.origins[0].source_danmaku is None)
   assert_true(lb.origins[0].source_author is None)
   assert_true(
@@ -574,23 +575,41 @@ test "恢复记录忽略外层不可信 id/user；重复记录 ID 跳过" {
       author_id="anonymous",
     ),
   )
-  // 重复恢复记录 id：第二条跳过并记 FieldLoss
+  // 重复恢复记录 id：导入保留两条，import_dedupe 折叠为一条
   let dup = "{\"code\":0,\"data\":[[5,1,65280,\"u\",\"<bas>x</bas>\",\"" + emb + "\"],[5,1,65280,\"u\",\"<bas>x</bas>\",\"" + emb + "\"]]}"
   let idp2 = @identity.DeterministicRecordIdProvider::new(1764400000000L)
   let db = adapter.import_bytes(@utf8.encode(dup), idp2)
-  assert_eq(db.records.length(), 1)
+  assert_eq(db.records.length(), 2)
+  assert_eq(db.records[0].id, "foreign-1")
+  assert_eq(db.records[1].id, "foreign-1")
+  @contract.assert_bundle_contract(db)
   assert_true(
-    db.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[1].dan_any"),
+    db.preservation
+      .unwrap()
+      .field_losses
+      .iter()
+      .all(l => l.field_path != "[1].dan_any"),
   )
-  // 重复原生记录 id：第二条跳过并记 FieldLoss
+  let (db_deduped, _) = @processing.import_dedupe(db)
+  assert_eq(db_deduped.records.length(), 1)
+  assert_eq(db_deduped.records[0].id, "foreign-1")
+  @contract.assert_bundle_contract(db_deduped)
+  // 重复原生记录 id：导入保留两条，import_dedupe 折叠为一条
   let dup_native = "{\"code\":0,\"records\":[{\"id\":101,\"time\":1,\"text\":\"A\"},{\"id\":101,\"time\":2,\"text\":\"B\"}],\"data\":[[1,0,16777215,\"u\",\"A\"],[2,0,16777215,\"u\",\"B\"]]}"
   let idp3 = @identity.DeterministicRecordIdProvider::new(1764400000000L)
   let nb = adapter.import_bytes(@utf8.encode(dup_native), idp3)
-  assert_eq(nb.records.length(), 1)
+  assert_eq(nb.records.length(), 2)
   assert_eq(nb.records[0].id, "101")
+  assert_eq(nb.records[1].id, "101")
+  @contract.assert_bundle_contract(nb)
   assert_true(
-    nb.preservation.unwrap().field_losses.iter().any(l => l.field_path == "[1].id"),
+    nb.preservation.unwrap().field_losses.iter().all(l => l.field_path != "[1].id"),
   )
+  let (nb_deduped, _) = @processing.import_dedupe(nb)
+  assert_eq(nb_deduped.records.length(), 1)
+  assert_eq(nb_deduped.records[0].id, "101")
+  guard! nb_deduped.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(bt)
+  assert_eq(bt, "B")
 }
 
 ///|
@@ -1066,7 +1085,7 @@ test "跨格式 Embed / Lossy / Pure 与配置导出" {
   assert_eq(@validation.validate_record(back.records[0]).length(), 0)
   // Lossy：第 6 段 "lossy"，重导入被拒绝
   let lossy : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::with_options(
-    @json.FiveDmEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out_lossy = lossy.export_bytes(batch)
   let root_l = @jsonlib.parse(@utf8.decode(out_lossy.clamped_view()))
@@ -1091,7 +1110,7 @@ test "跨格式 Embed / Lossy / Pure 与配置导出" {
   }
   // Pure：根 dan_any 与第 6 段均省略
   let pure : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::with_options(
-    @json.FiveDmEmbedMode::Pure,
+    @adapter_api.ExportEmbedPolicy::Pure,
   )
   let out_pure = pure.export_bytes(batch)
   let root_p = @jsonlib.parse(@utf8.decode(out_pure.clamped_view()))
@@ -1186,4 +1205,146 @@ test "FiveDmJsonExportSession：分片预算与单次导出逐字节一致" {
       none_cfg,
     ),
   )
+}
+
+///|
+test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::with_media_id(
+    "m-1",
+  )
+  let native_transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  @contract.assert_native_roundtrip(
+    adapter,
+    native_transformer,
+    @utf8.encode(mixed_sample()),
+  )
+  @contract.assert_restored_roundtrip(
+    adapter,
+    native_transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Lossy,
+  )
+  let pure : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Pure,
+  )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  let base = adapter.import_bytes(
+    @utf8.encode(
+      "{\"code\":0,\"records\":[{\"id\":101,\"time\":1,\"text\":\"A\"}],\"data\":[[1,0,16777215,\"u\",\"A\"]]}",
+    ),
+    @identity.DeterministicRecordIdProvider::new(1764400000000L),
+  )
+  let native_origin : @v3.OriginRecord = {
+    ..base.origins[0],
+    source_media: Some({ platform: "5dm", media_id: "native-media-1" }),
+  }
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform="5dm",
+    format="5dm.json",
+    adapter_id=@json.FIVEDM_JSON_ID,
+    adapter_version="0.1.0",
+    restored=base.records[0],
+    media_id="m-1",
+    ordinal=0,
+  )
+  let foreign_origin : @v3.OriginRecord = {
+    ..native_origin,
+    id: "foreign-origin",
+    platform: "bili",
+    format: "bili.json",
+    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    source_danmaku: None,
+    source_author: None,
+    extensions: [],
+  }
+  @contract.assert_origin_order_invariant(
+    native_transformer,
+    base.records[0],
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
+  let no_id_adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
+  @contract.assert_no_id_roundtrip_stable(
+    no_id_adapter,
+    native_transformer,
+    @utf8.encode(
+      "{\"code\":0,\"data\":[[1,0,16777215,\"u\",\"无 id 甲\"],[2,0,16777215,\"u\",\"无 id 乙\"]]}",
+    ),
+  )
+}
+
+///|
+test "恢复来源忽略外层 5dm.extra：按记录语义导出 type/color/user" {
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 2000U, duration_ms: None }),
+    author: None,
+    classification: Some({ tags: [] }),
+    appearance: Some({
+      placement: @v3.PLACEMENT_TOP,
+      font: Some({
+        size_px: None,
+        color_argb: Some(0xFFFF0000U),
+        opacity: None,
+        gradient: None,
+        bold: None,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("恢复正文") }),
+    send_time: None,
+  }
+  let record : @v3.DanmakuRecord = {
+    id: "restored-1",
+    data: Some(data),
+    content_digest: Some(@digest.semantic_digest(data)),
+  }
+  let extra : @v3.ExtensionPayload = {
+    platform: "5dm",
+    payload_type: "5dm.extra",
+    version: 1U,
+    data: @utf8.encode(
+      "{\"shape\":\"array\",\"type\":\"top\",\"color\":\"#ff0000\",\"user\":\"stale-user\"}",
+    ),
+  }
+  let (origin, link) = @dan_any.build_restored_origin(
+    platform="5dm",
+    format="5dm.json",
+    adapter_id=@json.FIVEDM_JSON_ID,
+    adapter_version="0.1.0",
+    restored=record,
+    media_id="",
+    ordinal=0,
+    extra_extensions=[extra],
+  )
+  let batch : @v3.DanmakuBundle = {
+    records: [record],
+    origins: [origin],
+    origin_links: [link],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+  let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
+  let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, batch)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Array(rows))
+  guard! rows[0] is @jsonlib.Json::Array(row)
+  guard! row[1] is @jsonlib.Json::Number(type_val, ..)
+  assert_eq(type_val, 1.0)
+  guard! row[2] is @jsonlib.Json::Number(color_val, ..)
+  assert_eq(color_val, 16711680.0)
+  guard! row[3] is @jsonlib.Json::String(user_val)
+  assert_eq(user_val, "0")
 }

@@ -19,9 +19,6 @@ const LANERC_ADAPTER_VERSION : String = "0.1.0"
 const LANERC_EXT_EXTRA : String = "lanerc.extra"
 
 ///|
-const LANERC_EXT_RESTORED : String = "lanerc.restored_carrier"
-
-///|
 const LANERC_FORMAT : String = "lanerc.json"
 
 ///|
@@ -149,28 +146,6 @@ fn raw_json_or_null(
   match map.get(key) {
     Some(v) => v
     None => @jsonlib.Json::null()
-  }
-}
-
-///|
-fn bucket_scoped_id(bucket : String, id_str : String) -> String {
-  if id_str == "" {
-    ""
-  } else {
-    "\{bucket}:\{id_str}"
-  }
-}
-
-///|
-fn json_id_text(jv : @jsonlib.Json?) -> String {
-  match jv {
-    Some(@jsonlib.Json::Number(n, repr~)) =>
-      match repr {
-        Some(r) => r.to_string()
-        None => n.to_string()
-      }
-    Some(@jsonlib.Json::String(s)) => s
-    _ => ""
   }
 }
 
@@ -383,7 +358,7 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
   notes.push("格式无 weight 字段：不发 WeightSignal")
   notes.push("格式无字号字段：不发 size_px")
   notes.push("bcolor 官方为 #AARRGGBB（实测 alpha 恒 ff）；另容忍 #RRGGBB/8-hex/6-hex 与 0..0xFFFFFF 数字，alpha<255 映射为 opacity")
-  notes.push("old_barrages/new_barrages 为独立 ID 空间，身份采用 <bucket>:<id>，跨桶同 id 不去重")
+  notes.push("old_barrages/new_barrages 为独立 ID 空间，身份采用 <bucket>:<id>，跨桶同 id 不去重；重复 ID 不在适配器内去重（由 import_dedupe 处理）")
   if target.get("dan_any") is Some(_) {
     notes.push("检测到 dan_any 产物标记（根级 dan_any 键）：不改变导入行为")
   }
@@ -392,8 +367,7 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
   } else {
     None
   }
-  let seen_ids : Map[String, Bool] = Map([])
-  let emitted_ids : Map[String, Bool] = Map([])
+  let tracker = @identity.DigestOriginTracker::new()
   let buckets : Array[(String, String, Array[@jsonlib.Json])] = [
     ("old", "old_barrages", old_items),
     ("new", "new_barrages", new_items),
@@ -421,8 +395,8 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
           continue
         }
       }
-      let id_str = json_id_text(map.get("id"))
-      let identity = bucket_scoped_id(bucket, id_str)
+      let id_str = @json_ext.json_scalar_text(map.get("id")).unwrap_or("")
+      let identity = @identity.scoped_danmaku_id(bucket, id_str)
       let extra_json = @json_ext.jobj([
         ("bucket", @jsonlib.Json::string(bucket)),
         ("position", raw_json_or_null(map, "position")),
@@ -430,12 +404,6 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
         ("id", raw_json_or_null(map, "id")),
       ])
       .stringify()
-      let origin_id = @identity.origin_id_v1(
-        LANERC_PLATFORM,
-        media_id=self.media_id,
-        danmaku_id=if identity != "" { identity } else { records.length().to_string() },
-        author_id="anonymous",
-      )
       // ---- 反向转换器：dan_any 内嵌字段（内嵌记录为权威）----
       let dan_any_str = match map.get("dan_any") {
         Some(@jsonlib.Json::String(s)) => s
@@ -455,69 +423,22 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
             "lanerc \{tag} \{reason}",
           )
         @dan_any.DanAnyDecodeResult::Restored(restored) => {
-          if emitted_ids.contains(restored.id) {
-            losses.push({
-              field_path: "\{tag}.dan_any",
-              reason: "内嵌恢复记录 id 与已导入记录重复（\{restored.id}），已跳过该条",
-            })
-            continue
-          }
-          emitted_ids[restored.id] = true
-          records.push(restored)
-          let restored_origin_id = @identity.origin_id_v1(
-            LANERC_PLATFORM,
+          let (origin, link) = @dan_any.build_restored_origin(
+            platform=LANERC_PLATFORM,
+            format=LANERC_FORMAT,
+            adapter_id=LANERC_JSON_ID,
+            adapter_version=LANERC_ADAPTER_VERSION,
+            restored=restored,
             media_id=self.media_id,
-            danmaku_id="restored:\{restored.id}",
-            author_id="anonymous",
+            ordinal=current_ordinal,
+            extra_extensions=[ext(LANERC_PLATFORM, LANERC_EXT_EXTRA, extra_json)],
           )
-          let extensions : Array[@v3.ExtensionPayload] = []
-          extensions.push(ext(LANERC_PLATFORM, LANERC_EXT_EXTRA, extra_json))
-          extensions.push(
-            ext(LANERC_PLATFORM, LANERC_EXT_RESTORED, "{\"carrier\":\"dan_any\"}"),
-          )
-          origins.push({
-            id: restored_origin_id,
-            platform: LANERC_PLATFORM,
-            format: LANERC_FORMAT,
-            source_media,
-            source_danmaku: None,
-            source_author: Some({ domain: LANERC_PLATFORM, id: "anonymous" }),
-            adapter_id: LANERC_JSON_ID,
-            adapter_version: LANERC_ADAPTER_VERSION,
-            fidelity: Some({
-              byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-              semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-              note: Some(
-                "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
-              ),
-            }),
-            imported_at_ms: None,
-            extensions,
-          })
-          links.push({
-            record_id: restored.id,
-            origins: [
-              {
-                origin_id: restored_origin_id,
-                locator: Some({
-                  locator: @v3.RecordLocator_Locator::Ordinal(
-                    current_ordinal.reinterpret_as_uint(),
-                  ),
-                }),
-                raw: None,
-              },
-            ],
-          })
+          records.push(restored)
+          origins.push(origin)
+          links.push(link)
           continue
         }
         @dan_any.DanAnyDecodeResult::Empty => ()
-      }
-      if identity != "" && seen_ids.contains(identity) {
-        losses.push({
-          field_path: "\{tag}.id",
-          reason: "同桶内重复 id（\{identity}），已跳过该条",
-        })
-        continue
       }
       // ---- second（秒）----
       let position_ms = match parse_second_ms(map.get("second")) {
@@ -583,26 +504,26 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
         content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
         send_time: None,
       }
+      let content_digest = @digest.semantic_digest(data)
       let record_id = if identity != "" {
         identity
       } else {
         idp.new_record_id()
       }
-      if emitted_ids.contains(record_id) {
-        losses.push({
-          field_path: "\{tag}.id",
-          reason: "记录 id 与已导入记录重复（\{record_id}），已跳过该条",
-        })
-        continue
-      }
-      if identity != "" {
-        seen_ids[identity] = true
-      }
-      emitted_ids[record_id] = true
+      let origin_id = @identity.origin_id_v1(
+        LANERC_PLATFORM,
+        media_id=self.media_id,
+        danmaku_id=if identity != "" {
+          identity
+        } else {
+          tracker.next_fallback_danmaku_id(content_digest)
+        },
+        author_id="anonymous",
+      )
       records.push({
         id: record_id,
         data: Some(data),
-        content_digest: Some(@digest.semantic_digest(data)),
+        content_digest: Some(content_digest),
       })
       let extensions : Array[@v3.ExtensionPayload] = []
       extensions.push(ext(LANERC_PLATFORM, LANERC_EXT_EXTRA, extra_json))

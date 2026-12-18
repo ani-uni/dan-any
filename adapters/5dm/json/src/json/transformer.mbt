@@ -4,25 +4,19 @@
 pub const FIVEDM_JSON_TRANSFORMER_ID : String = "dan_any.transformer.5dm-json"
 
 ///|
-#derive(Eq, Debug)
-pub(all) enum FiveDmEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 pub struct FiveDmJsonTransformer {
-  embed : FiveDmEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn FiveDmJsonTransformer::new() -> Self {
-  { embed: FiveDmEmbedMode::Embed }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn FiveDmJsonTransformer::with_options(embed : FiveDmEmbedMode) -> Self {
+pub fn FiveDmJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -42,33 +36,8 @@ pub impl @adapter_api.DanmakuTransformer for FiveDmJsonTransformer with fn info(
 }
 
 ///|
-fn format_seconds_text(ms : UInt32) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(c) => out = out + c.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
-}
-
-///|
 fn json_seconds(ms : UInt32) -> @jsonlib.Json {
-  let text = format_seconds_text(ms)
+  let text = @time.format_seconds_text(ms)
   @jsonlib.Json::number(ms.to_double() / 1000.0, repr=text)
 }
 
@@ -184,47 +153,26 @@ fn export_record_id_json(id : String) -> @jsonlib.Json {
 }
 
 ///|
-fn origin_is_restored_carrier(o : @v3.OriginRecord) -> Bool {
-  let has_marker = o.extensions.iter().any(e => e.payload_type == FIVEDM_EXT_RESTORED)
-  let has_note = match o.fidelity {
-    Some(f) =>
-      match f.note {
-        Some(n) => n.contains("内嵌无损还原")
-        None => false
-      }
-    None => false
-  }
-  has_marker || has_note
-}
-
-///|
-fn is_native_origin(origin : @v3.OriginRecord?) -> Bool {
-  match origin {
-    Some(o) =>
-      o.platform == FIVEDM_PLATFORM &&
-      o.format == "5dm.json" &&
-      !origin_is_restored_carrier(o)
-    None => false
-  }
-}
-
-///|
-fn official_5dm_source_id(origin : @v3.OriginRecord?) -> String? {
-  if !is_native_origin(origin) {
-    return None
-  }
-  match origin {
-    Some(o) =>
-      match o.source_danmaku {
-        Some(sd) =>
-          if sd.domain == FIVEDM_PLATFORM && sd.id != "" {
-            Some(sd.id)
-          } else {
-            None
+fn official_5dm_source_id(
+  origin : @v3.OriginRecord?,
+  kind : @dan_any.OriginKind,
+) -> String? {
+  match kind {
+    @dan_any.OriginKind::Native =>
+      match origin {
+        Some(o) =>
+          match o.source_danmaku {
+            Some(sd) =>
+              if sd.domain == FIVEDM_PLATFORM && sd.id != "" {
+                Some(sd.id)
+              } else {
+                None
+              }
+            None => None
           }
         None => None
       }
-    None => None
+    _ => None
   }
 }
 
@@ -232,7 +180,7 @@ fn official_5dm_source_id(origin : @v3.OriginRecord?) -> String? {
 /// 分片导出会话：逐条投影到 data 数组，完成后序列化根对象。
 pub struct FiveDmJsonExportSession {
   batch : @v3.DanmakuBundle
-  embed : FiveDmEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
   origin_by_record : Map[String, @v3.OriginRecord]
   mut media_id : String
   rows : Array[@jsonlib.Json]
@@ -242,39 +190,15 @@ pub struct FiveDmJsonExportSession {
 }
 
 ///|
-fn fivedm_origin_rank(o : @v3.OriginRecord) -> Int {
-  if o.platform == FIVEDM_PLATFORM && o.format == "5dm.json" {
-    if origin_is_restored_carrier(o) {
-      1
-    } else {
-      2
-    }
-  } else {
-    0
-  }
-}
-
-///|
 pub fn FiveDmJsonExportSession::new(
   transformer : FiveDmJsonTransformer,
   batch : @v3.DanmakuBundle,
 ) -> FiveDmJsonExportSession raise {
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          match origin_by_record.get(link.record_id) {
-            Some(existing) =>
-              if fivedm_origin_rank(o) > fivedm_origin_rank(existing) {
-                origin_by_record[link.record_id] = o
-              }
-            None => origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    FIVEDM_PLATFORM,
+    "5dm.json",
+  )
   {
     batch,
     embed: transformer.embed,
@@ -319,9 +243,15 @@ pub fn FiveDmJsonExportSession::step(
         }
       None => ()
     }
-    let ext_map : Map[String, @jsonlib.Json] = match origin {
-      Some(o) => @json_ext.read_ext_object(o, FIVEDM_EXT_EXTRA)
-      None => Map([])
+    let kind = @dan_any.classify_origin_opt(origin, FIVEDM_PLATFORM, "5dm.json")
+    let is_native_5dm = kind is @dan_any.OriginKind::Native
+    let ext_map : Map[String, @jsonlib.Json] = if is_native_5dm {
+      match origin {
+        Some(o) => @json_ext.read_ext_object(o, FIVEDM_EXT_EXTRA)
+        None => Map([])
+      }
+    } else {
+      Map([])
     }
     let position_ms = match d.time {
       Some(t) => t.position_ms
@@ -340,20 +270,14 @@ pub fn FiveDmJsonExportSession::step(
       None => None
     }
     let content = @text.content_text(d.content)
-    let has_native_origin = is_native_origin(origin)
-    let carrier : String? = if self.embed == FiveDmEmbedMode::Pure {
-      None
-    } else if has_native_origin {
-      match origin {
-        Some(o) if @dan_any.is_upgrade_lossy(o) => Some(@dan_any.LOSSY)
-        _ => None
-      }
-    } else {
-      match self.embed {
-        FiveDmEmbedMode::Embed => Some(@dan_any.encode_embedded(r))
-        FiveDmEmbedMode::Lossy => Some(@dan_any.LOSSY)
-        FiveDmEmbedMode::Pure => None
-      }
+    let carrier : String? = match @dan_any.resolve_carrier_action(
+      origin,
+      kind,
+      self.embed,
+    ) {
+      @dan_any.CarrierAction::Embed => Some(@dan_any.encode_embedded(r))
+      @dan_any.CarrierAction::Lossy => Some(@dan_any.LOSSY)
+      @dan_any.CarrierAction::Omit => None
     }
     let time_json = json_seconds(position_ms)
     let row : Array[@jsonlib.Json] = [
@@ -368,7 +292,7 @@ pub fn FiveDmJsonExportSession::step(
       None => ()
     }
     self.rows.push(@jsonlib.Json::array(row))
-    let record_id_json = match official_5dm_source_id(origin) {
+    let record_id_json = match official_5dm_source_id(origin, kind) {
       Some(id) => export_record_id_json(id)
       None => @jsonlib.Json::null()
     }
@@ -384,7 +308,7 @@ pub fn FiveDmJsonExportSession::step(
     return @adapter_api.ExportStep::Running(self.cursor, self.total)
   }
   let root_pairs : Array[(String, @jsonlib.Json)] = []
-  if self.embed != FiveDmEmbedMode::Pure {
+  if self.embed != @adapter_api.ExportEmbedPolicy::Pure {
     let info = @dan_any.ClientInfo::for_transformer(
       FIVEDM_JSON_TRANSFORMER_ID,
       FIVEDM_ADAPTER_VERSION,
@@ -413,13 +337,11 @@ pub fn FiveDmJsonExportSession::new_with_config(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let embed = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => FiveDmEmbedMode::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Embed) => FiveDmEmbedMode::Embed
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => FiveDmEmbedMode::Pure
-    None => t.embed
+  let effective = match policy {
+    Some(p) => FiveDmJsonTransformer::with_options(p)
+    None => t
   }
-  FiveDmJsonExportSession::new(FiveDmJsonTransformer::with_options(embed), batch)
+  FiveDmJsonExportSession::new(effective, batch)
 }
 
 ///|

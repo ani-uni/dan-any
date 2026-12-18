@@ -7,6 +7,8 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/dan_any" @dan_any,
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
   "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/processing" @processing,
+  "ani-uni/dan-any/v3/utils/adapter-common/src/contract" @contract,
   "ani-uni/dan-any/v3/core/dan-any-core/src/time" @time,
   "ani-uni/dan-any/v3/utils/adapter-common/src/color" @color,
   "ani-uni/dan-any/v3/utils/adapter-common/src/jsonutil" @jsonutil,

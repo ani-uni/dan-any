@@ -11,27 +11,21 @@
 pub const LANERC_JSON_TRANSFORMER_ID : String = "dan_any.transformer.lanerc-json"
 
 ///|
-#derive(Eq, Debug)
-pub(all) enum LanercEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 pub struct LanercJsonTransformer {
   /// 无 lanerc 来源记录的语义转换模式
-  embed : LanercEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn LanercJsonTransformer::new() -> Self {
-  { embed: LanercEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed, }
 }
 
 ///|
 /// 指定无来源记录的语义转换模式（Embed/Lossy/Pure）
-pub fn LanercJsonTransformer::with_options(embed : LanercEmbedMode) -> Self {
+pub fn LanercJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -51,34 +45,8 @@ pub impl @adapter_api.DanmakuTransformer for LanercJsonTransformer with fn info(
 }
 
 ///|
-/// 毫秒 → 最短十进制秒字符串（65000→"65"、65500→"65.5"、65012→"65.012"）
-fn lanerc_format_seconds(ms : UInt32) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(c) => out = out + c.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
-}
-
-///|
 fn lanerc_json_seconds(ms : UInt32) -> @jsonlib.Json {
-  let text = lanerc_format_seconds(ms)
+  let text = @time.format_seconds_text(ms)
   @jsonlib.Json::number(ms.to_double() / 1000.0, repr=text)
 }
 
@@ -174,54 +142,15 @@ fn read_lanerc_extra(o : @v3.OriginRecord) -> Map[String, @jsonlib.Json] {
 }
 
 ///|
-fn origin_is_restored_carrier(o : @v3.OriginRecord) -> Bool {
-  let has_marker = o.extensions.iter().any(e => e.payload_type == LANERC_EXT_RESTORED)
-  let has_note = match o.fidelity {
-    Some(f) =>
-      match f.note {
-        Some(n) => n.contains("内嵌无损还原")
-        None => false
-      }
-    None => false
-  }
-  has_marker || has_note
-}
-
-///|
-fn lanerc_origin_rank(o : @v3.OriginRecord) -> Int {
-  if o.platform == LANERC_PLATFORM && o.format == LANERC_FORMAT {
-    if origin_is_restored_carrier(o) {
-      1
-    } else {
-      2
-    }
-  } else {
-    0
-  }
-}
-
-///|
 fn LanercJsonExportSession::new_with_state(
   t : LanercJsonTransformer,
   batch : @v3.DanmakuBundle,
 ) -> LanercJsonExportSession raise {
-  // record_id → origin（原生 lanerc > restored lanerc > 非 lanerc；同级保留先出现者）
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          match origin_by_record.get(link.record_id) {
-            Some(existing) =>
-              if lanerc_origin_rank(o) > lanerc_origin_rank(existing) {
-                origin_by_record[link.record_id] = o
-              }
-            None => origin_by_record[link.record_id] = o
-          }
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    LANERC_PLATFORM,
+    LANERC_FORMAT,
+  )
   let mut media_id = "0"
   let old_items : Array[@jsonlib.Json] = []
   let new_items : Array[@jsonlib.Json] = []
@@ -229,7 +158,7 @@ fn LanercJsonExportSession::new_with_state(
   let mut cursor = 0
   let finish = fn() -> Bytes raise {
     let root_pairs : Array[(String, @jsonlib.Json)] = []
-    if t.embed != LanercEmbedMode::Pure {
+    if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
       let info = @dan_any.ClientInfo::for_transformer(
         LANERC_JSON_TRANSFORMER_ID,
         LANERC_ADAPTER_VERSION,
@@ -289,23 +218,18 @@ fn LanercJsonExportSession::new_with_state(
         None => 0U
       }
       let second_json = lanerc_json_seconds(position_ms)
-      let has_lanerc_origin = match origin {
-        Some(o) =>
-          o.platform == LANERC_PLATFORM && o.format == LANERC_FORMAT
-        None => false
-      }
-      let is_restored_origin = match origin {
-        Some(o) => origin_is_restored_carrier(o)
-        None => false
-      }
+      let kind = @dan_any.classify_origin_opt(
+        origin,
+        LANERC_PLATFORM,
+        LANERC_FORMAT,
+      )
       let mut bucket = "new"
       let mut position_json = @jsonlib.Json::number(
         lanerc_placement_position(d).to_double(),
       )
       let mut bcolor_json = lanerc_cross_bcolor(d)
       let mut id_json = @jsonlib.Json::null()
-      let mut dan_any_json : @jsonlib.Json? = None
-      let is_native_lanerc = has_lanerc_origin && !is_restored_origin
+      let is_native_lanerc = kind is @dan_any.OriginKind::Native
       if is_native_lanerc {
         let extra = match origin {
           Some(o) => read_lanerc_extra(o)
@@ -343,14 +267,16 @@ fn LanercJsonExportSession::new_with_state(
             }
         }
       }
-      if !is_native_lanerc && t.embed != LanercEmbedMode::Pure {
-        dan_any_json = match t.embed {
-          LanercEmbedMode::Embed =>
-            Some(@jsonlib.Json::string(@dan_any.encode_embedded(r)))
-          LanercEmbedMode::Lossy =>
-            Some(@jsonlib.Json::string(@dan_any.LOSSY))
-          LanercEmbedMode::Pure => None
-        }
+      let dan_any_json : @jsonlib.Json? = match @dan_any.resolve_carrier_action(
+        origin,
+        kind,
+        t.embed,
+      ) {
+        @dan_any.CarrierAction::Embed =>
+          Some(@jsonlib.Json::string(@dan_any.encode_embedded(r)))
+        @dan_any.CarrierAction::Lossy =>
+          Some(@jsonlib.Json::string(@dan_any.LOSSY))
+        @dan_any.CarrierAction::Omit => None
       }
       let fields : Array[(String, @jsonlib.Json)] = [
         ("id", id_json),
@@ -409,12 +335,7 @@ pub fn LanercJsonExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      LanercJsonTransformer::with_options(LanercEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      LanercJsonTransformer::with_options(LanercEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      LanercJsonTransformer::with_options(LanercEmbedMode::Pure)
+    Some(p) => LanercJsonTransformer::with_options(p)
     None => t
   }
   LanercJsonExportSession::new(effective, batch)

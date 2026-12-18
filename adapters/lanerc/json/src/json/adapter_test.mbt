@@ -405,22 +405,31 @@ test "import_bytes_with_config 注入 media_id" {
 }
 
 ///|
-test "同桶重复 id 跳过并记 FieldLoss；跨桶同 id 保留" {
+test "同桶重复 id 导入保留；跨桶同 id 保留；import_dedupe 折叠重复" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
     1764312000000L,
   )
   let text = "{\"old_barrages\":[{\"id\":1,\"second\":1,\"content\":\"first\",\"position\":0,\"bcolor\":\"#ffffffff\"},{\"id\":1,\"second\":2,\"content\":\"dup\",\"position\":0,\"bcolor\":\"#ffffffff\"}],\"new_barrages\":[{\"id\":1,\"second\":3,\"content\":\"new\",\"position\":0,\"bcolor\":\"#ffffffff\"}]}"
   let batch = adapter.import_bytes(@utf8.encode(text), idp)
-  assert_eq(batch.records.length(), 2)
+  assert_eq(batch.records.length(), 3)
   assert_eq(batch.records[0].id, "old:1")
-  assert_eq(batch.records[1].id, "new:1")
-  guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
-  assert_eq(t0, "first")
-  guard! batch.records[1].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
-  assert_eq(t1, "new")
+  assert_eq(batch.records[1].id, "old:1")
+  assert_eq(batch.records[2].id, "new:1")
+  @contract.assert_bundle_contract(batch)
   let losses = batch.preservation.unwrap().field_losses
-  assert_true(losses.iter().any(l => l.field_path == "old_barrages[1].id"))
+  assert_true(
+    losses.iter().all(l => l.field_path != "old_barrages[1].id"),
+  )
+  let (deduped, _) = @processing.import_dedupe(batch)
+  assert_eq(deduped.records.length(), 2)
+  assert_eq(deduped.records[0].id, "old:1")
+  assert_eq(deduped.records[1].id, "new:1")
+  guard! deduped.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
+  assert_eq(t0, "dup")
+  guard! deduped.records[1].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
+  assert_eq(t1, "new")
+  assert_true(deduped.dedupe_report is Some(_))
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
@@ -632,7 +641,7 @@ test "跨格式 Embed：进入 new_barrages 并内嵌无损还原；bcolor 支�
 }
 
 ///|
-test "旧版恢复记录（外层 id 非空）导出强制 id:null 且不回放 lanerc.extra" {
+test "恢复记录导出忽略外层不可信 id/字段；无载体标记的来源不按恢复来源处理" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
   let base_out = transformer.export_bytes(foreign_batch())
   let base_root = @jsonlib.parse(@utf8.decode(base_out.clamped_view()))
@@ -646,7 +655,9 @@ test "旧版恢复记录（外层 id 非空）导出强制 id:null 且不回放 
   let legacy_batch = adapter.import_bytes(@utf8.encode(legacy), idp)
   assert_eq(legacy_batch.records.length(), 1)
   assert_eq(legacy_batch.records[0].id, "foreign-1")
+  @contract.assert_bundle_contract(legacy_batch)
   assert_true(legacy_batch.origins[0].source_danmaku is None)
+  assert_true(legacy_batch.origins[0].source_author is None)
   assert_true(
     legacy_batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
   )
@@ -668,18 +679,26 @@ test "旧版恢复记录（外层 id 非空）导出强制 id:null 且不回放 
   assert_true(
     back.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
   )
-  // 旧已持久化 bundle（无 restored_carrier 标记，仅 fidelity note）按同样规则识别
+  // 无 dan_any.restored_carrier 标记的来源不凭 fidelity note 识别为恢复来源
   let stripped_exts = legacy_batch.origins[0]
     .extensions
     .iter()
-    .filter(e => e.payload_type != "lanerc.restored_carrier")
+    .filter(e => e.payload_type != @dan_any.RESTORED_CARRIER_EXT_TYPE)
     .collect()
-  let old_bundle : @v3.DanmakuBundle = {
+  let stripped_bundle : @v3.DanmakuBundle = {
     ..legacy_batch,
     origins: [{ ..legacy_batch.origins[0], extensions: stripped_exts }],
   }
-  assert_eq(transformer.export_bytes(old_bundle), out)
-  // 旧 old_barrages 恢复记录默认导出到 new_barrages
+  let stripped_out = transformer.export_bytes(stripped_bundle)
+  let stripped_root = @jsonlib.parse(@utf8.decode(stripped_out.clamped_view()))
+  guard! stripped_root is @jsonlib.Json::Object(ms)
+  guard! ms.get("old_barrages") is Some(@jsonlib.Json::Array(old_s))
+  guard! ms.get("new_barrages") is Some(@jsonlib.Json::Array(new_s))
+  assert_true(old_s.is_empty())
+  assert_eq(new_s.length(), 1)
+  guard! new_s[0] is @jsonlib.Json::Object(ditem)
+  assert_true(ditem.get("dan_any") is None)
+  // 位于 old_barrages 的恢复记录默认导出到 new_barrages
   let legacy_old = "{\"old_barrages\":[{\"id\":\"foreign-1\",\"second\":65,\"content\":\"跨格式一\",\"position\":0,\"bcolor\":\"#00FF00\",\"dan_any\":\"" + embedded + "\"}]}"
   let idp3 = @identity.DeterministicRecordIdProvider::new(1764312000000L)
   let old_batch = adapter.import_bytes(@utf8.encode(legacy_old), idp3)
@@ -693,7 +712,7 @@ test "旧版恢复记录（外层 id 非空）导出强制 id:null 且不回放 
 }
 
 ///|
-test "内嵌恢复记录 id 重复时跳过并记 FieldLoss" {
+test "内嵌恢复记录 id 重复时导入保留并由 import_dedupe 折叠" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -705,12 +724,21 @@ test "内嵌恢复记录 id 重复时跳过并记 FieldLoss" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
   let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
   let batch = adapter.import_bytes(@utf8.encode(dup), idp)
-  assert_eq(batch.records.length(), 1)
+  assert_eq(batch.records.length(), 2)
   assert_eq(batch.records[0].id, "foreign-1")
-  let losses = batch.preservation.unwrap().field_losses
+  assert_eq(batch.records[1].id, "foreign-1")
+  @contract.assert_bundle_contract(batch)
   assert_true(
-    losses.iter().any(l => l.field_path == "new_barrages[1].dan_any"),
+    batch.preservation
+      .unwrap()
+      .field_losses
+      .iter()
+      .all(l => l.field_path != "new_barrages[1].dan_any"),
   )
+  let (deduped, _) = @processing.import_dedupe(batch)
+  assert_eq(deduped.records.length(), 1)
+  assert_eq(deduped.records[0].id, "foreign-1")
+  @contract.assert_bundle_contract(deduped)
 }
 
 ///|
@@ -734,12 +762,7 @@ test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与�
         version: 1U,
         data: @utf8.encode("{\"bucket\":\"new\",\"position\":0,\"bcolor\":\"#ffffffff\",\"id\":\"x\"}"),
       },
-      {
-        platform: "lanerc",
-        payload_type: "lanerc.restored_carrier",
-        version: 1U,
-        data: @utf8.encode("{\"carrier\":\"dan_any\"}"),
-      },
+      @dan_any.make_restored_carrier_ext("lanerc", "dan_any"),
     ],
   }
   let att_restored : @v3.OriginAttachment = {
@@ -798,7 +821,7 @@ test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与�
 ///|
 test "跨格式 Lossy 导出带 lossy；重导入抛 LossyReimportRejected" {
   let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::with_options(
-    @json.LanercEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = transformer.export_bytes(foreign_batch())
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -996,4 +1019,117 @@ test "分片导出会话：budget 1/7/1000 与单次导出逐字节一致" {
     }
   }
   assert_eq(out2, one_shot_cfg)
+}
+
+///|
+test "恢复记录位于无 ID 原生记录之前时 origin 往返稳定" {
+  let transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  let out = transformer.export_bytes(@contract.sample_foreign_bundle())
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("new_barrages") is Some(@jsonlib.Json::Array(arr))
+  assert_eq(arr.length(), 1)
+  let restored_item = arr[0].stringify()
+  let input = "{\"old_barrages\":[" + restored_item + ",{\"second\":2,\"content\":\"无 id 原生\",\"position\":0,\"bcolor\":\"#ffffff\"}]}"
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::new()
+  let batch1 = adapter.import_bytes(
+    @utf8.encode(input),
+    @identity.DeterministicRecordIdProvider::new(1764312000000L),
+  )
+  assert_eq(batch1.records.length(), 2)
+  assert_eq(batch1.records[0].id, "foreign-rec-1")
+  let native_id = batch1.records[1].id
+  assert_true(batch1.origins[1].source_danmaku is None)
+  @contract.assert_bundle_contract(batch1)
+  let out2 = transformer.export_bytes(batch1)
+  let batch2 = adapter.import_bytes(
+    out2,
+    @identity.DeterministicRecordIdProvider::new(1764312000000L),
+  )
+  assert_eq(batch2.records.length(), 2)
+  @contract.assert_bundle_contract(batch2)
+  let origin_of = fn(b : @v3.DanmakuBundle, rid : String) -> String {
+    match @contract.first_origin_of(b, rid) {
+      Some(o) => o.id
+      None => abort("missing origin for \{rid}")
+    }
+  }
+  assert_eq(
+    origin_of(batch2, "foreign-rec-1"),
+    origin_of(batch1, "foreign-rec-1"),
+  )
+  assert_eq(origin_of(batch2, native_id), origin_of(batch1, native_id))
+}
+
+///|
+test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.LanercJsonAdapter::with_media_id(
+    "media-42",
+  )
+  let native_transformer : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::new()
+  @contract.assert_native_roundtrip(
+    adapter,
+    native_transformer,
+    @utf8.encode(sample_lanerc()),
+  )
+  @contract.assert_restored_roundtrip(
+    adapter,
+    native_transformer,
+    @contract.sample_foreign_bundle(),
+  )
+  let lossy : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Lossy,
+  )
+  let pure : &@adapter_api.DanmakuTransformer = @json.LanercJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Pure,
+  )
+  @contract.assert_lossy_and_pure(
+    adapter,
+    lossy,
+    pure,
+    @contract.sample_foreign_bundle(),
+  )
+  let base = adapter.import_bytes(
+    @utf8.encode(
+      "{\"old_barrages\":[{\"id\":101,\"second\":1,\"content\":\"A\",\"position\":0,\"bcolor\":\"#ffffffff\"}]}",
+    ),
+    @identity.DeterministicRecordIdProvider::new(1764312000000L),
+  )
+  let native_origin : @v3.OriginRecord = {
+    ..base.origins[0],
+    source_media: Some({ platform: "lanerc", media_id: "native-media-1" }),
+  }
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform="lanerc",
+    format="lanerc.json",
+    adapter_id=@json.LANERC_JSON_ID,
+    adapter_version="0.1.0",
+    restored=base.records[0],
+    media_id="media-42",
+    ordinal=0,
+  )
+  let foreign_origin : @v3.OriginRecord = {
+    ..native_origin,
+    id: "foreign-origin",
+    platform: "bili",
+    format: "bili.json",
+    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    source_danmaku: None,
+    source_author: None,
+    extensions: [],
+  }
+  @contract.assert_origin_order_invariant(
+    native_transformer,
+    base.records[0],
+    native_origin,
+    restored_origin,
+    foreign_origin,
+  )
+  @contract.assert_no_id_roundtrip_stable(
+    adapter,
+    native_transformer,
+    @utf8.encode(
+      "{\"old_barrages\":[{\"second\":1,\"content\":\"无 id 甲\"},{\"second\":2,\"content\":\"无 id 乙\"}]}",
+    ),
+  )
 }
