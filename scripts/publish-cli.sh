@@ -18,6 +18,6 @@ moon publish $FLAGS
 
 echo
 echo "发布完成后使用："
-echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.1.1 detect <file>"
-echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.1.1 import <file> -o out.binpb"
-echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.1.1 export out.binpb --adapter dan_any.adapter.bili-xml -o out.xml"
+echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.2.0 detect <file>"
+echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.2.0 import <file> -o out.binpb"
+echo "  moonx ani-uni/dan-any/v3/cli/src/main@3.2.0 export out.binpb --adapter dan_any.adapter.bili-xml -o out.xml"
