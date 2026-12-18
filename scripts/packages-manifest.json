@@ -1181,6 +1181,36 @@
           ]
         }
       }
+    },
+    {
+      "npmPath": "adapters/5dm/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/5dm/json/src/json",
+      "id": "dan_any.adapter.5dm-json",
+      "displayName": "5dm",
+      "extensions": [
+        ".json"
+      ],
+      "mimes": [
+        "application/json"
+      ],
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     }
   ]
 }

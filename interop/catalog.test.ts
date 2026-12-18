@@ -4,12 +4,12 @@ import { test, expect } from "vite-plus/test";
 const jsCat = await import("../bindings/js/dist/exports/adapters/catalog/index.js");
 const wasmCat = await import("../bindings/wasm/dist/exports/adapters/catalog/index.js");
 
-test("adapters/catalog：JS/WASM 一致且含全部 35 个 adapter 及配置能力", async () => {
+test("adapters/catalog：JS/WASM 一致且含全部 36 个 adapter 及配置能力", async () => {
   expect(wasmCat.adapterCatalog).toEqual(jsCat.adapterCatalog);
   const rows = jsCat.adapterCatalog;
-  expect(rows.length).toBe(35);
-  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(35);
-  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(35);
+  expect(rows.length).toBe(36);
+  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(36);
+  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(36);
   for (const r of rows) {
     expect(r.adapterId.startsWith("dan_any.adapter.")).toBe(true);
     expect(r.npmPath.startsWith("adapters/")).toBe(true);
@@ -86,4 +86,18 @@ test("adapters/catalog：JS/WASM 一致且含全部 35 个 adapter 及配置能�
     fields: ["media_id"],
   });
   expect(delimited.exportOptions).toEqual({ schema: "", fields: [] });
+
+  for (const id of ["dan_any.adapter.lanerc-json", "dan_any.adapter.5dm-json"]) {
+    const entry: any = byId.get(id);
+    expect(entry.canExport).toBe(true);
+    expect(entry.importOptions).toEqual({
+      schema: "dan_any.v3.AdapterImportOptions",
+      fields: ["media_id"],
+    });
+    expect(entry.exportOptions).toEqual({
+      schema: "dan_any.v3.AdapterExportOptions",
+      fields: ["embed_mode"],
+      aliases: { embed_mode: ["embed"] },
+    });
+  }
 });

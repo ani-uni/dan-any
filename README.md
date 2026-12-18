@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **格式解析与互转**：内置 35 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
+- **格式解析与互转**：内置 36 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
 - **高保真与来源追踪**：保留样式（滚动/顶/底/高级/渐变/透明度等）、权重信号、原始字节附件与来源链接，同时记录有损映射信息。
 - **导入期去重与跨批合并**：导入后在同一适配器命名空间内按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重；`merge` 支持合并多个 `DanmakuBundle`（保留全部来源，可选再次去重，同 ID 不同摘要直接报错）。
 - **字节级批处理（零解码）**：`batchSummary` / `projectBatch` / `splitBatch` 直接在 Protobuf wire 层扫描与切片，无需在宿主堆中物化海量弹幕对象。
@@ -24,7 +24,7 @@
 | | 优酷 `youku-json`、芒果TV `mgtv-json`、搜狐视频 `sohu-json`、乐视视频 `leshi-json` | JSON | 双向 |
 | | 西瓜视频 `xigua-json` / `xigua-pb` | JSON / PB | 双向 |
 | | 咪咕视频 `migu-json`、人人视频 `renren-json`、红果短剧 `hongguo-json` | JSON | 双向 |
-| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json` | JSON | 双向 |
+| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json`、5dm `5dm-json` | JSON | 双向 |
 | | 巴哈姆特動畫瘋 `baha-json`、吐槽弹幕网 `tucao-xml` | JSON / XML | 双向 |
 | **弹幕库 / 客户端** | 弹弹Play `ddplay-json`、Animeko `animeko-json` | JSON | 双向 |
 | | Animeko 本地数据库 `animeko-sqlite` | SQLite | 仅导入 |

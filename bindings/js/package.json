@@ -78,7 +78,8 @@
     "./adapters/youku/json": "./dist/exports/adapters/youku/json/index.js",
     "./adapters/generic/ass": "./dist/exports/adapters/generic/ass/index.js",
     "./adapters/generic/delimited": "./dist/exports/adapters/generic/delimited/index.js",
-    "./adapters/lanerc/json": "./dist/exports/adapters/lanerc/json/index.js"
+    "./adapters/lanerc/json": "./dist/exports/adapters/lanerc/json/index.js",
+    "./adapters/5dm/json": "./dist/exports/adapters/5dm/json/index.js"
   },
   "publishConfig": {
     "access": "public"

@@ -3,6 +3,8 @@
 ///| 构造包含全体内置实现的注册表。
 pub fn make_registry() -> @adapter_api.Registry {
   let reg = @adapter_api.Registry::new()
+  reg.register(@dan_any_adapter_5dm_json.FiveDmJsonAdapter::new())
+  reg.register_transformer(@dan_any_adapter_5dm_json.FiveDmJsonTransformer::new())
   reg.register(@dan_any_adapter_aiyifan_json.AiyifanJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_aiyifan_json.AiyifanJsonTransformer::new())
   reg.register(@dan_any_adapter_animeko_json.AnimekoJsonAdapter::new())
@@ -140,7 +142,8 @@ fn canonical_slug(component_id : String) -> String {
 fn accepts_media_id_alias(slug : String, key : String) -> Bool {
   if key == "media_id" {
     return match slug {
-      "aiyifan-json"
+      "5dm-json"
+      | "aiyifan-json"
       | "animeko-json"
       | "artplayer-json"
       | "baha-json"
@@ -185,7 +188,8 @@ fn accepts_media_id_alias(slug : String, key : String) -> Bool {
 ///|
 fn supports_embed_mode(slug : String) -> Bool {
   match slug {
-    "aiyifan-json"
+    "5dm-json"
+    | "aiyifan-json"
     | "animeko-json"
     | "artplayer-json"
     | "baha-json"

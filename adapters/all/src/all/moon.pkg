@@ -1,4 +1,5 @@
 import {
+  "ani-uni/dan-any/v3/adapters/5dm/json/src/json" @dan_any_adapter_5dm_json,
   "ani-uni/dan-any/v3/adapters/aiyifan/json/src/json" @dan_any_adapter_aiyifan_json,
   "ani-uni/dan-any/v3/adapters/animeko/json/src/json" @dan_any_adapter_animeko_json,
   "ani-uni/dan-any/v3/adapters/animeko/sqlite/src/db" @dan_any_adapter_animeko_sqlite,
