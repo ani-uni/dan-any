@@ -370,9 +370,16 @@ test "边界样本：跳过/损失/颜色/时间/ID 兜底" {
   // 只有 dd 时 send_time 兜底（2 位小数 → 250ms）
   assert_eq(send_ts_of(by_text(batch, "只有 dd")), Some((1700000005L, 250000000)))
   assert_eq(send_ts_of(by_text(batch, "坏 created")), None)
-  // 缺 i：记录 id 由 Provider 生成，origin.source_danmaku.id 为空
+  // 缺 i：记录 id 由 Provider 生成，source_danmaku / platform_id 均不设置
   let no_id = by_text(batch, "缺 id")
   assert_eq(no_id.id.length(), 36)
+  match @contract.first_origin_of(batch, no_id.id) {
+    Some(o) => {
+      assert_true(o.source_danmaku is None)
+      assert_true(@json_ext.read_platform_id(o) is None)
+    }
+    None => fail("no_id origin 缺失")
+  }
   // 全部记录 validate 通过
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)

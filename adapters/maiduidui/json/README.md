@@ -43,7 +43,7 @@ Transformer：`dan_any.transformer.maiduidui-json`（同为 `maiduidui.json`）�
 | `MAIDUIDUI_EXT_EMOJI` | `maiduidui.emoji` | `isBarrageEmoji`、`emojiUuidList`（合法数值数组，原值保留） |
 | `MAIDUIDUI_EXT_SIGNALS` | `maiduidui.signals` | `likeNum`、`unLikeNum`（合法非负计数镜像） |
 | `MAIDUIDUI_EXT_ROLE` | `maiduidui.role` | `roleUuid`/`roleName`/`roleImage`（非空串才写） |
-| `MAIDUIDUI_EXT_RESTORED` | `maiduidui.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
 | `MAIDUIDUI_DAN_ANY_FIELD` | `dan_any` | 每条 item 的反向载体字段名 |
 
 形态不符的值（如 `colorList:"abc"`、`barrageUuid:2.5`）按"专用载荷是否真的收下"动态回落到 `maiduidui.raw`，不静默丢弃。
@@ -52,7 +52,7 @@ Transformer：`dan_any.transformer.maiduidui-json`（同为 `maiduidui.json`）�
 
 Transformer 输出官方桶状 JSON：`{"msgType":0,"msg":"操作成功","data":[{"times":N,"barrageList":[...]}, ...]}`，按记录时间重建每秒一桶、升序；原值优先取扩展（含颜色双色完整回放）。三条路由：
 
-- 原生还原：`platform=maiduidui`、`format=maiduidui.json` 且无 `restored_carrier` → 不写 `dan_any`，逐字回放 item。
+- 原生还原：`platform=maiduidui`、`format=maiduidui.json` 且无 `dan_any.restored_carrier` → 不写 `dan_any`，逐字回放 item。
 - 跨格式嵌入：无来源/内嵌还原/其它格式来源 → 默认 `Embed` 写 `dan_any=hex(DanmakuRecord)`（经 `content_digest` 复核无损还原）；还原载体来源每次导出强制重嵌。
 - 有损：`Lossy` 模式或升级产物有损 → `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。
 

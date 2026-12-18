@@ -7,5 +7,6 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation",
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer",
+  "ani-uni/dan-any/v3/utils/adapter-common/src/contract" @contract,
 }
 warnings = "-test_unqualified_package-unused_package"

@@ -50,14 +50,14 @@ Transformer：`dan_any.transformer.renren-json`（同为 `renren.json`）。
 | `RENREN_EXT_AUTHOR` | `renren.author` | `avatar`（`a` 原值） |
 | `RENREN_EXT_DOC` | `renren.doc` | 动态信封元数据（`requestId`/`code`/`msg`/`recordsTotal`/`guide` 等）+ envelope 形态标识 |
 | `RENREN_EXT_SKIPPED` | `renren.skipped` | 被跳过条目（空文本/非对象/d 缺失）的序位与原始 JSON，导出按原序合并回放 |
-| `RENREN_EXT_RESTORED` | `renren.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
 | `RENREN_DAN_ANY_FIELD` | `dan_any` | 每条 item 的反向载体字段名 |
 
 ## 导出与有损标记
 
 Transformer 默认输出静态根级裸数组 `[{d,p,a,e}, ...]`；导入动态/`danmuList` 包装时按 `renren.doc` 的 envelope 形态重建对应动态根对象（含空列表导出静态 `[]`）。三条路由：
 
-- 原生还原：`platform=renren`、`format=renren.json` 且无 `restored_carrier` → 直接回放原始 `p` 原串，不写 `dan_any`；升级产物有损强制 `"lossy"`。
+- 原生还原：`platform=renren`、`format=renren.json` 且无 `dan_any.restored_carrier` → 直接回放原始 `p` 原串，不写 `dan_any`；升级产物有损强制 `"lossy"`。
 - 跨格式嵌入：无来源/内嵌还原/其它格式来源 → 默认 `Embed` 写 `dan_any=hex(DanmakuRecord)`（经 `content_digest` 复核无损还原）。
 - 有损：`Lossy` 模式或升级产物有损 → `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。
 

@@ -72,6 +72,16 @@ test "delimited：元信息与 CSV 导入字段映射" {
     @v3.DanmakuContent_Body::Text("with,comma"),
   )
   let o0 = batch.origins[0]
+  let origin_tracker = @identity.DigestOriginTracker::new()
+  assert_eq(
+    o0.id,
+    @identity.origin_id_v1(
+      "generic",
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(
+        batch.records[0].content_digest.unwrap(),
+      ),
+    ),
+  )
   assert_eq(o0.platform, "generic")
   assert_eq(o0.format, "generic.delimited")
   assert_true(o0.source_media is None)

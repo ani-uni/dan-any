@@ -11,43 +11,8 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum MiguExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
 fn num(j : Double) -> @jsonlib.Json {
   @jsonlib.Json::number(j)
-}
-
-///|
-/// 判定一条记录的导出路由。
-/// 原生条件：origin.platform == "migu" 且 format == "migu.json" 且无 restored_carrier 标记。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.MIGU_EXT_RESTORED)
-      let native = o.platform == @sem.MIGU_PLATFORM &&
-        o.format == "migu.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
 }
 
 ///|
@@ -84,11 +49,8 @@ fn id_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 fn item_of(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : MiguExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Array[(String, @jsonlib.Json)] raise {
-  let info = route_of(origin)
-  let force_lossy = policy is MiguExportPolicy::Lossy
-  let lossy = force_lossy || info.lossy
   let out : Array[(String, @jsonlib.Json)] = []
   let exts = match origin {
     Some(o) => o.extensions
@@ -222,12 +184,23 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  if policy == MiguExportPolicy::Pure {
-    ()
-  } else if lossy {
-    out.push((@sem.MIGU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.MIGU_LOSSY_FLAG)))
-  } else if !info.is_native {
-    out.push((@sem.MIGU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
+  let kind = @dan_any.classify_origin_opt(origin, @sem.MIGU_PLATFORM, "migu.json")
+  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+    @dan_any.CarrierAction::Omit => ()
+    @dan_any.CarrierAction::Lossy =>
+      out.push(
+        (
+          @sem.MIGU_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.MIGU_LOSSY_FLAG),
+        ),
+      )
+    @dan_any.CarrierAction::Embed =>
+      out.push(
+        (
+          @sem.MIGU_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.encode_dan_any(rec)),
+        ),
+      )
   }
   out
 }
@@ -236,11 +209,20 @@ fn item_of(
 ///|
 /// migu json 弹幕导出转换器。
 #derive(Eq)
-pub struct MiguJsonTransformer {}
+pub struct MiguJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn MiguJsonTransformer::new() -> Self {
-  MiguJsonTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn MiguJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -266,25 +248,13 @@ pub struct MiguJsonExportSession {
 pub fn MiguJsonExportSession::new_with_state(
   t : MiguJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MiguExportPolicy,
 ) -> MiguJsonExportSession raise {
 
-  // record_id → origin
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-      }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.MIGU_PLATFORM,
+    "migu.json",
+  )
   // ---- 扁平条目数组：严格按 DanmakuBundle.records 顺序回放 ----
   // 咪咕 result 是扁平数组且官方响应本身不保证按 playtime 排序（实测样本 22→54→43→17→36），
   // 排序会破坏逐字节保真。记录顺序即官方顺序（Ordinal），导出不得重排。
@@ -315,15 +285,8 @@ pub fn MiguJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    item_json.push(obj_of(item_of(rec, origin, policy)))
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
+    item_json.push(obj_of(item_of(rec, origin, t.embed)))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)
@@ -343,14 +306,14 @@ pub fn MiguJsonExportSession::step(
 
 ///|
 pub fn MiguJsonExportSession::new(t : MiguJsonTransformer, batch : @v3.DanmakuBundle) -> MiguJsonExportSession raise {
-  MiguJsonExportSession::new_with_state(t, batch, MiguExportPolicy::Default)
+  MiguJsonExportSession::new_with_state(t, batch)
 }
 
 pub impl @adapter_api.DanmakuTransformer for MiguJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  MiguJsonTransformer::export_with_policy(self, batch, MiguExportPolicy::Default)
+  export_batch(self, batch)
 }
 
 ///|
@@ -358,22 +321,23 @@ pub impl @adapter_api.DanmakuTransformer for MiguJsonTransformer with fn export_
 pub fn MiguJsonTransformer::export_with_policy(
   self : MiguJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MiguExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
-  export_with_policy(self, batch, policy)
+  ignore(self)
+  export_batch(MiguJsonTransformer::with_options(policy), batch)
 }
 
 ///|
-fn export_with_policy(
+fn export_batch(
   t : MiguJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MiguExportPolicy,
 ) -> Bytes raise {
-  let session = MiguJsonExportSession::new_with_state(t, batch, policy)
+  let session = MiguJsonExportSession::new(t, batch)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
-  }}
+  }
+}
 
 ///|
 pub fn MiguJsonExportSession::new_with_config(
@@ -381,16 +345,15 @@ pub fn MiguJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> MiguJsonExportSession raise {
-  let policy_opt = @adapter_api.decode_embed_policy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => MiguExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => MiguExportPolicy::Pure
-    _ => MiguExportPolicy::Default
+  let effective = match policy {
+    Some(p) => MiguJsonTransformer::with_options(p)
+    None => t
   }
-  MiguJsonExportSession::new_with_state(t, batch, policy)
+  MiguJsonExportSession::new(effective, batch)
 }
 
 ///|

@@ -42,14 +42,14 @@ Transformer：`dan_any.transformer.migu-json`（同为 `migu.json`）。
 | `MIGU_EXT_STYLE` | `migu.style` | `textcolor`/`colorList`/`CStart`/`CEnd`/`SPointX`/`SPointY`/`EPointX`/`EPointY`（大小写两种写法成对处理，非法形态回落 raw） |
 | `MIGU_EXT_SIGNALS` | `migu.signals` | `praiseCount`/`hp`/`priority` 原值 |
 | `MIGU_EXT_META` | `migu.meta` | `numid`/`ts`/`vipLevel`/`pic`/`aiScore`/`l`/`z`/`hasLike`/`isComment`/`uname`/`curtime`/`contentstarttime`/`level`/`gift*` 等 |
-| `MIGU_EXT_RESTORED` | `migu.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier="dan_any"`，标记语义来自内嵌还原 |
 | `MIGU_DAN_ANY_FIELD` | `dan_any` | 每条 item 的反向载体字段名 |
 
 ## 导出与有损标记
 
 Transformer 输出官方解密后形态：`{"code":200,"message":null,"body":{"result":[...]}}`；`result` 为扁平数组（非分桶），按 `playtime` 升序；`commentId` 按字符串形态原样回放。三条路由：
 
-- 原生还原：`platform=migu`、`format=migu.json` 且无 `restored_carrier` → 原值优先回放，不写 `dan_any`。
+- 原生还原：`platform=migu`、`format=migu.json` 且无 `dan_any.restored_carrier` → 原值优先回放，不写 `dan_any`。
 - 跨格式嵌入：无来源/内嵌还原/其它格式来源 → 默认 `Embed` 写 `dan_any=hex(DanmakuRecord)`（经 `content_digest` 复核无损还原）。
 - 有损：`Lossy` 模式或升级产物有损 → `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。
 

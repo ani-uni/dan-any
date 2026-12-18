@@ -11,40 +11,6 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum SohuExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
-/// 判定一条记录的导出路由。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.SOHU_EXT_RESTORED)
-      let native = o.platform == @sem.SOHU_PLATFORM &&
-        o.format == "sohu.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
-}
-
-///|
 fn color_decimal(rec : @v3.DanmakuRecord) -> String? {
   match rec.data {
     Some(d) =>
@@ -101,14 +67,19 @@ fn send_time_of(rec : @v3.DanmakuRecord) -> @protobuf.Timestamp? {
 }
 
 ///|
-fn source_id(origin : @v3.OriginRecord?, rec : @v3.DanmakuRecord) -> String {
+/// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
+fn source_id(origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match o.source_danmaku {
-        Some(sd) => if sd.id == "" { rec.id } else { sd.id }
-        None => rec.id
+      match @dan_any.classify_origin(o, @sem.SOHU_PLATFORM, "sohu.json") {
+        @dan_any.OriginKind::Native =>
+          match o.source_danmaku {
+            Some(sd) if sd.id != "" => sd.id
+            _ => ""
+          }
+        _ => ""
       }
-    None => rec.id
+    None => ""
   }
 }
 
@@ -163,9 +134,8 @@ fn author_text(exts : Array[@v3.ExtensionPayload], key : String) -> String {
 fn id_json(
   exts : Array[@v3.ExtensionPayload],
   origin : @v3.OriginRecord?,
-  rec : @v3.DanmakuRecord,
 ) -> @jsonlib.Json {
-  let sid = source_id(origin, rec)
+  let sid = source_id(origin)
   match ext_value(exts, @sem.SOHU_EXT_RAW, "i") {
     Some(v) =>
       if value_text(v) == sid {
@@ -201,12 +171,11 @@ fn uid_json(
 /// `t` 原值：原生记录优先 raw；跨格式按官方默认重建。
 fn t_json(
   rec : @v3.DanmakuRecord,
-  origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
   default_color : String,
+  is_native : Bool,
 ) -> @jsonlib.Json {
-  let info = route_of(origin)
-  if info.is_native {
+  if is_native {
     match ext_value(exts, @sem.SOHU_EXT_RAW, "t") {
       Some(v) => return v
       None => return @jsonlib.Json::string("df")
@@ -233,11 +202,10 @@ fn t_json(
 /// 原生导出的 created：raw 优先；缺失时由 send_time 重建。
 fn created_json(
   rec : @v3.DanmakuRecord,
-  origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
+  is_native : Bool,
 ) -> @jsonlib.Json {
-  let info = route_of(origin)
-  if info.is_native {
+  if is_native {
     match ext_value(exts, @sem.SOHU_EXT_RAW, "created") {
       Some(v) => return v
       None => ()
@@ -253,11 +221,10 @@ fn created_json(
 /// 原生导出的 dd：raw 优先；缺失时与 created 同值。
 fn dd_json(
   rec : @v3.DanmakuRecord,
-  origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
+  is_native : Bool,
 ) -> @jsonlib.Json {
-  let info = route_of(origin)
-  if info.is_native {
+  if is_native {
     match ext_value(exts, @sem.SOHU_EXT_RAW, "dd") {
       Some(v) => return v
       None => ()
@@ -294,8 +261,8 @@ fn native_item(
   if has_time {
     out["v"] = num_int(position_seconds(rec))
   }
-  // i 是身份锚点：raw 缺失时补生成的记录 id（否则重导入身份会再变）
-  out["i"] = id_json(exts, origin, rec)
+  // i 是身份锚点：仅原生来源且有官方 ID 时写出；无官方 ID 写空串，不把本地记录 id 当平台 ID
+  out["i"] = id_json(exts, origin)
   // uid：raw 原值优先（保留空串/非字符串/数字形态）；raw 缺失且无作者时不补
   match uid_json(exts, rec) {
     Some(v) => out["uid"] = v
@@ -312,21 +279,22 @@ fn rebuilt_item(
   origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
   default_color : String,
+  is_native : Bool,
 ) -> @jsonlib.Json {
-  let created = created_json(rec, origin, exts)
+  let created = created_json(rec, exts, is_native)
   let created_text = match created {
     @jsonlib.Json::String(s) => s
     _ => "0.000"
   }
-  let dd = dd_json(rec, origin, exts)
+  let dd = dd_json(rec, exts, is_native)
   let uid = author_id(rec)
-  let sid = source_id(origin, rec)
+  let sid = source_id(origin)
   obj_of([
     ("dd", dd),
     ("uid", @jsonlib.Json::string(uid)),
     ("c", @jsonlib.Json::string(@text.record_text(rec))),
     ("star", signal_json(exts, "star")),
-    ("t", t_json(rec, origin, exts, default_color)),
+    ("t", t_json(rec, exts, default_color, is_native)),
     ("v", num_int(position_seconds(rec))),
     ("created", @jsonlib.Json::string(created_text)),
     ("name", @jsonlib.Json::string(author_text(exts, "name"))),
@@ -345,30 +313,35 @@ fn rebuilt_item(
 fn item_of(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : SohuExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
   default_color : String,
 ) -> @jsonlib.Json raise {
-  let info = route_of(origin)
-  let force_lossy = policy is SohuExportPolicy::Lossy
-  let lossy = force_lossy || info.lossy
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.SOHU_PLATFORM,
+    "sohu.json",
+  )
+  let is_native = kind is @dan_any.OriginKind::Native
   let exts = match origin {
     Some(o) => o.extensions
     None => []
   }
   // 原生 origin 但 raw 缺失/损坏时退回官方 15 键重建（不让半截 item 流出去）
-  let base = if info.is_native && raw_item_of(exts).length() > 0 {
+  let base = if is_native && raw_item_of(exts).length() > 0 {
     native_item(rec, origin, exts)
   } else {
-    rebuilt_item(rec, origin, exts, default_color)
+    rebuilt_item(rec, origin, exts, default_color, is_native)
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      if policy == SohuExportPolicy::Pure {
-        ()
-      } else if lossy {
-        m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.SOHU_LOSSY_FLAG)
-      } else if !info.is_native {
-        m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.encode_dan_any(rec))
+      match @dan_any.resolve_carrier_action(origin, kind, policy) {
+        @dan_any.CarrierAction::Omit => ()
+        @dan_any.CarrierAction::Lossy =>
+          m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.SOHU_LOSSY_FLAG)
+        @dan_any.CarrierAction::Embed =>
+          m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(
+            @sem.encode_dan_any(rec),
+          )
       }
       obj_of_map(m)
     }
@@ -377,13 +350,53 @@ fn item_of(
 }
 
 ///|
-/// 从 batch 中找 doc 扩展（只挂第一条 origin）
-fn doc_from_batch(batch : @v3.DanmakuBundle) -> Map[String, @jsonlib.Json] {
+fn primary_origins_in_order(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Array[@v3.OriginRecord] {
+  let out : Array[@v3.OriginRecord] = []
+  for r in batch.records {
+    match selected.get(r.id) {
+      Some(o) => out.push(o)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+fn unattached_origins_in_batch(
+  batch : @v3.DanmakuBundle,
+) -> Array[@v3.OriginRecord] {
+  let attached : Map[String, Bool] = Map([])
+  for link in batch.origin_links {
+    for att in link.origins {
+      attached[att.origin_id] = true
+    }
+  }
+  let out : Array[@v3.OriginRecord] = []
   for o in batch.origins {
-    for e in o.extensions {
-      if e.payload_type == @sem.SOHU_EXT_DOC {
-        return read_doc(o.extensions)
-      }
+    if !attached.contains(o.id) {
+      out.push(o)
+    }
+  }
+  out
+}
+
+///|
+/// 从选中主来源取 doc 扩展（无主来源时回退未挂载来源）
+fn doc_from_batch(
+  batch : @v3.DanmakuBundle,
+  selected : Map[String, @v3.OriginRecord],
+) -> Map[String, @jsonlib.Json] {
+  let candidates = primary_origins_in_order(batch, selected)
+  for o in unattached_origins_in_batch(batch) {
+    candidates.push(o)
+  }
+  for o in candidates {
+    let d = read_doc(o.extensions)
+    if d.length() > 0 {
+      return d
     }
   }
   Map([])
@@ -538,11 +551,20 @@ fn build_root(
 ///|
 /// sohu json 弹幕导出转换器。
 #derive(Eq)
-pub struct SohuJsonTransformer {}
+pub struct SohuJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn SohuJsonTransformer::new() -> Self {
-  SohuJsonTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn SohuJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -568,52 +590,72 @@ pub struct SohuJsonExportSession {
 pub fn SohuJsonExportSession::new_with_state(
   t : SohuJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : SohuExportPolicy,
 ) -> SohuJsonExportSession raise {
 
-  let _ = t
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.SOHU_PLATFORM,
+    "sohu.json",
+  )
+  let primary_origins = primary_origins_in_order(batch, origin_by_record)
+  let extraction_origins : Array[@v3.OriginRecord] = []
+  for o in primary_origins {
+    extraction_origins.push(o)
+  }
+  for o in unattached_origins_in_batch(batch) {
+    extraction_origins.push(o)
+  }
   // 媒体标识取来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
   let mut media_id = ""
-  for o in batch.origins {
+  for o in extraction_origins {
     match o.source_media {
-      Some(m) => if media_id == "" { media_id = m.media_id }
+      Some(m) => if media_id == "" && m.media_id != "" { media_id = m.media_id }
       None => ()
     }
   }
-  let doc = doc_from_batch(batch)
+  let doc = doc_from_batch(batch, origin_by_record)
   let default_color = match doc_dfopt_color(doc) {
     Some(c) => c
     None => @sem.SOHU_DEFAULT_COLOR
   }
-  let link_map : Map[String, String] = Map([])
   let ordinal_map : Map[String, Int] = Map([])
   for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-        match first[0].locator {
-          Some(r) =>
-            match r.locator {
-              @v3.RecordLocator_Locator::Ordinal(u) =>
-                if !ordinal_map.contains(l.record_id) {
-                  ordinal_map[l.record_id] = u.reinterpret_as_int()
+    match origin_by_record.get(l.record_id) {
+      Some(primary) => {
+        for att in l.origins {
+          if att.origin_id == primary.id {
+            match att.locator {
+              Some(r) =>
+                match r.locator {
+                  @v3.RecordLocator_Locator::Ordinal(u) =>
+                    if !ordinal_map.contains(l.record_id) {
+                      ordinal_map[l.record_id] = u.reinterpret_as_int()
+                    }
+                  _ => ()
                 }
-              _ => ()
+              None => ()
             }
-          None => ()
+          }
         }
+      }
+      None => ()
+    }
+  }
+  let skipped : Array[(Int, @jsonlib.Json)] = []
+  let seen_primary : Map[String, Bool] = Map([])
+  for o in primary_origins {
+    if !seen_primary.contains(o.id) {
+      seen_primary[o.id] = true
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
       }
     }
   }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  let skipped : Array[(Int, @jsonlib.Json)] = []
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-    for s in read_skipped(o.extensions) {
-      skipped.push(s)
+  if skipped.length() == 0 {
+    for o in unattached_origins_in_batch(batch) {
+      for s in read_skipped(o.extensions) {
+        skipped.push(s)
+      }
     }
   }
   let by_index : Map[Int, @jsonlib.Json] = Map([])
@@ -652,7 +694,7 @@ pub fn SohuJsonExportSession::new_with_state(
   }
   let info_extra = doc_object(doc, "info_extra")
   let info_order = doc_info_order(doc)
-  let strip = policy == SohuExportPolicy::Pure
+  let strip = t.embed == @adapter_api.ExportEmbedPolicy::Pure
   let info = build_info(info_extra, info_order, item_json, media_id, strip)
   let root = if doc_envelope(doc) == "info" {
     info
@@ -674,15 +716,8 @@ pub fn SohuJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    let item = item_of(rec, origin, policy, default_color)
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
+    let item = item_of(rec, origin, t.embed, default_color)
     match ordinal_map.get(rec.id) {
       Some(i) => {
         // 多分片合并时 Ordinal 冲突：后来者追加到尾部，绝不静默丢
@@ -716,14 +751,14 @@ pub fn SohuJsonExportSession::step(
 
 ///|
 pub fn SohuJsonExportSession::new(t : SohuJsonTransformer, batch : @v3.DanmakuBundle) -> SohuJsonExportSession raise {
-  SohuJsonExportSession::new_with_state(t, batch, SohuExportPolicy::Default)
+  SohuJsonExportSession::new_with_state(t, batch)
 }
 
 pub impl @adapter_api.DanmakuTransformer for SohuJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  SohuJsonTransformer::export_with_policy(self, batch, SohuExportPolicy::Default)
+  export_batch(self, batch)
 }
 
 ///|
@@ -731,9 +766,10 @@ pub impl @adapter_api.DanmakuTransformer for SohuJsonTransformer with fn export_
 pub fn SohuJsonTransformer::export_with_policy(
   self : SohuJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : SohuExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
-  export_with_policy(self, batch, policy)
+  ignore(self)
+  export_batch(SohuJsonTransformer::with_options(policy), batch)
 }
 
 ///|
@@ -751,16 +787,16 @@ fn doc_dfopt_color(doc : Map[String, @jsonlib.Json]) -> String? {
 }
 
 ///|
-fn export_with_policy(
+fn export_batch(
   t : SohuJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : SohuExportPolicy,
 ) -> Bytes raise {
-  let session = SohuJsonExportSession::new_with_state(t, batch, policy)
+  let session = SohuJsonExportSession::new(t, batch)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
-  }}
+  }
+}
 
 ///|
 pub fn SohuJsonExportSession::new_with_config(
@@ -768,16 +804,15 @@ pub fn SohuJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> SohuJsonExportSession raise {
-  let policy_opt = @adapter_api.decode_embed_policy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => SohuExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => SohuExportPolicy::Pure
-    _ => SohuExportPolicy::Default
+  let effective = match policy {
+    Some(p) => SohuJsonTransformer::with_options(p)
+    None => t
   }
-  SohuJsonExportSession::new_with_state(t, batch, policy)
+  SohuJsonExportSession::new(effective, batch)
 }
 
 ///|

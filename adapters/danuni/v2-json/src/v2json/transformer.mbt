@@ -71,17 +71,10 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
 ///|
 pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, batch : @v3.DanmakuBundle) -> DanuniV2JsonExportSession raise {
 
-  // record_id → origin
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins_by(
+    batch,
+    o => o.format == "danuni.v2.json",
+  )
   // weight：record_id → 最新 signal 值（computed_at 缺省视为最早）
   let weight_by_record : Map[String, UInt32] = Map([])
   for s in batch.weight_signals {

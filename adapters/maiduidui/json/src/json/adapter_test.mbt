@@ -762,13 +762,24 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
 
 ///|
 test "反向：lossy 标记重导入抛 LossyReimportRejected" {
-  let a = MaiduiduiJsonTransformer::new()
-  let batch = import_text(real_envelope)
-  let out = MaiduiduiJsonTransformer::export_with_policy(
-    a,
-    batch,
-    MaiduiduiExportPolicy::Lossy,
+  let a = MaiduiduiJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
+  let batch = import_text(real_envelope)
+  // 去掉来源，使记录走 Foreign 载体路径
+  let foreign : @v3.DanmakuBundle = {
+    records: batch.records,
+    origins: [],
+    origin_links: [],
+    attachments: batch.attachments,
+    header: None,
+    preservation: batch.preservation,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None
+  }
+  let out = @adapter_api.DanmakuTransformer::export_bytes(a, foreign)
   let text = @utf8.decode(out)
   assert_true(text.contains("\"lossy\""))
   match try_import(text) {

@@ -14,45 +14,8 @@
 // 3. 升级产物有损 / Lossy 模式 → 写 "lossy"，重导入抛 LossyReimportRejected
 
 ///|
-/// 导出策略
-#derive(Eq)
-pub(all) enum MaiduiduiExportPolicy {
-  /// 默认：原生记录直转，非原生记录内嵌（Embed）
-  Default
-  /// 强制有损：所有记录写 "lossy" 标记（不可逆）
-  Lossy
-  /// 纯原生输出：不写任何 dan_any 载体
-  Pure
-}
-
-///|
-priv struct RouteInfo {
-  is_native : Bool
-  lossy : Bool
-}
-
-///|
 fn num(j : Double) -> @jsonlib.Json {
   @jsonlib.Json::number(j)
-}
-
-///|
-/// 判定一条记录的导出路由。
-///
-/// 原生条件：origin.platform == "maiduidui" 且 extensions 里**没有** restored_carrier 标记。
-/// 与 aiyifan / mgtv / hanjutv 同款：平台 + 格式双条件，避免把同平台其它格式的来源误判为原生。
-fn route_of(origin : @v3.OriginRecord?) -> RouteInfo {
-  match origin {
-    None => { is_native: false, lossy: false }
-    Some(o) => {
-      let restored = o.extensions.any(e => e.payload_type == @sem.MAIDUIDUI_EXT_RESTORED)
-      let native = o.platform == @sem.MAIDUIDUI_PLATFORM &&
-        o.format == "maiduidui.json" &&
-        !restored
-      let lossy = @sem.is_upgrade_lossy(o)
-      { is_native: native, lossy }
-    }
-  }
 }
 
 ///|
@@ -96,11 +59,8 @@ fn uuid_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 fn item_of(
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
-  policy : MaiduiduiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Array[(String, @jsonlib.Json)] raise {
-  let info = route_of(origin)
-  let force_lossy = policy is MaiduiduiExportPolicy::Lossy
-  let lossy = force_lossy || info.lossy
   let out : Array[(String, @jsonlib.Json)] = []
   let exts = match origin {
     Some(o) => o.extensions
@@ -289,12 +249,27 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  if policy == MaiduiduiExportPolicy::Pure {
-    ()
-  } else if lossy {
-    out.push((@sem.MAIDUIDUI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.MAIDUIDUI_LOSSY_FLAG)))
-  } else if !info.is_native {
-    out.push((@sem.MAIDUIDUI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(rec))))
+  let kind = @dan_any.classify_origin_opt(
+    origin,
+    @sem.MAIDUIDUI_PLATFORM,
+    "maiduidui.json",
+  )
+  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+    @dan_any.CarrierAction::Omit => ()
+    @dan_any.CarrierAction::Lossy =>
+      out.push(
+        (
+          @sem.MAIDUIDUI_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.MAIDUIDUI_LOSSY_FLAG),
+        ),
+      )
+    @dan_any.CarrierAction::Embed =>
+      out.push(
+        (
+          @sem.MAIDUIDUI_DAN_ANY_FIELD,
+          @jsonlib.Json::string(@sem.encode_dan_any(rec)),
+        ),
+      )
   }
   out
 }
@@ -327,11 +302,20 @@ fn bucket_second_of(
 ///|
 /// maiduidui json 弹幕导出转换器。
 #derive(Eq)
-pub struct MaiduiduiJsonTransformer {}
+pub struct MaiduiduiJsonTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
 
 ///|
 pub fn MaiduiduiJsonTransformer::new() -> Self {
-  MaiduiduiJsonTransformer::{ }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn MaiduiduiJsonTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
 }
 
 ///|
@@ -357,25 +341,13 @@ pub struct MaiduiduiJsonExportSession {
 pub fn MaiduiduiJsonExportSession::new_with_state(
   t : MaiduiduiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MaiduiduiExportPolicy,
 ) -> MaiduiduiJsonExportSession raise {
 
-  // record_id → origin
-  let link_map : Map[String, String] = Map([])
-  for l in batch.origin_links {
-    match l.origins {
-      [] => ()
-      first => {
-        if !link_map.contains(l.record_id) {
-          link_map[l.record_id] = first[0].origin_id
-        }
-      }
-    }
-  }
-  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
-  for o in batch.origins {
-    origin_by_id[o.id] = o
-  }
+  let origin_by_record = @dan_any.select_primary_origins(
+    batch,
+    @sem.MAIDUIDUI_PLATFORM,
+    "maiduidui.json",
+  )
   // ---- 按秒分桶（官方 data 结构）----
   let buckets : Array[(Int64, Array[@jsonlib.Json])] = []
   let total = batch.records.length()
@@ -412,15 +384,8 @@ pub fn MaiduiduiJsonExportSession::new_with_state(
       cursor = cursor + 1
 
     @progress.report_advance()
-    let origin : @v3.OriginRecord? = match link_map.get(rec.id) {
-      Some(oid) =>
-        match origin_by_id.get(oid) {
-          Some(o) => Some(o)
-          None => None
-        }
-      None => None
-    }
-    let item = obj_of(item_of(rec, origin, policy))
+    let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
+    let item = obj_of(item_of(rec, origin, t.embed))
     let sec = bucket_second_of(rec, origin)
     // 线性查找桶（记录数在单集量级，桶数 ≤ 秒数；不引入排序依赖）
     let mut placed = false
@@ -454,14 +419,14 @@ pub fn MaiduiduiJsonExportSession::step(
 
 ///|
 pub fn MaiduiduiJsonExportSession::new(t : MaiduiduiJsonTransformer, batch : @v3.DanmakuBundle) -> MaiduiduiJsonExportSession raise {
-  MaiduiduiJsonExportSession::new_with_state(t, batch, MaiduiduiExportPolicy::Default)
+  MaiduiduiJsonExportSession::new_with_state(t, batch)
 }
 
 pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonTransformer with fn export_bytes(
   self,
   batch : @v3.DanmakuBundle,
 ) -> Bytes raise {
-  MaiduiduiJsonTransformer::export_with_policy(self, batch, MaiduiduiExportPolicy::Default)
+  export_batch(self, batch)
 }
 
 ///|
@@ -469,22 +434,23 @@ pub impl @adapter_api.DanmakuTransformer for MaiduiduiJsonTransformer with fn ex
 pub fn MaiduiduiJsonTransformer::export_with_policy(
   self : MaiduiduiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MaiduiduiExportPolicy,
+  policy : @adapter_api.ExportEmbedPolicy,
 ) -> Bytes raise {
-  export_with_policy(self, batch, policy)
+  ignore(self)
+  export_batch(MaiduiduiJsonTransformer::with_options(policy), batch)
 }
 
 ///|
-fn export_with_policy(
+fn export_batch(
   t : MaiduiduiJsonTransformer,
   batch : @v3.DanmakuBundle,
-  policy : MaiduiduiExportPolicy,
 ) -> Bytes raise {
-  let session = MaiduiduiJsonExportSession::new_with_state(t, batch, policy)
+  let session = MaiduiduiJsonExportSession::new(t, batch)
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
-  }}
+  }
+}
 
 ///|
 pub fn MaiduiduiJsonExportSession::new_with_config(
@@ -492,16 +458,15 @@ pub fn MaiduiduiJsonExportSession::new_with_config(
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> MaiduiduiJsonExportSession raise {
-  let policy_opt = @adapter_api.decode_embed_policy_export_option(
+  let policy = @adapter_api.decode_embed_policy_export_option(
     @adapter_api.DanmakuTransformer::info(t).id,
     config,
   )
-  let policy = match policy_opt {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) => MaiduiduiExportPolicy::Lossy
-    Some(@adapter_api.ExportEmbedPolicy::Pure) => MaiduiduiExportPolicy::Pure
-    _ => MaiduiduiExportPolicy::Default
+  let effective = match policy {
+    Some(p) => MaiduiduiJsonTransformer::with_options(p)
+    None => t
   }
-  MaiduiduiJsonExportSession::new_with_state(t, batch, policy)
+  MaiduiduiJsonExportSession::new(effective, batch)
 }
 
 ///|

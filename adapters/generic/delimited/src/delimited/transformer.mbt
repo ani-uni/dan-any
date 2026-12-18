@@ -41,31 +41,6 @@ fn record_export_time_ms(r : @v3.DanmakuRecord) -> UInt {
 }
 
 ///|
-fn format_seconds_text(ms : UInt) -> String {
-  let sec = ms / 1000U
-  let rem = ms % 1000U
-  if rem == 0U {
-    return sec.to_string()
-  }
-  let mut frac = rem.to_string()
-  while frac.length() < 3 {
-    frac = "0" + frac
-  }
-  let mut end = frac.length()
-  while end > 1 && frac.get_char(end - 1) == Some('0') {
-    end -= 1
-  }
-  let mut out = ""
-  for i in 0..<end {
-    match frac.get_char(i) {
-      Some(ch) => out = out + ch.to_string()
-      None => ()
-    }
-  }
-  "\{sec}.\{out}"
-}
-
-///|
 fn escape_delimited_text(text : String) -> String {
   let sb = StringBuilder()
   for ch in text {
@@ -115,7 +90,7 @@ pub fn DelimitedExportSession::new(
       if escaped.trim().length() == 0 {
         continue
       }
-      out.write_string(format_seconds_text(record_export_time_ms(record)))
+      out.write_string(@time.format_seconds_text(record_export_time_ms(record)))
       out.write_char(',')
       out.write_string(escaped)
       out.write_char('\n')

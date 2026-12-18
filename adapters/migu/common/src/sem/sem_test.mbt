@@ -4,7 +4,7 @@ test "平台常量与载荷键带平台前缀" {
   assert_eq(@sem.MIGU_EXT_STYLE, "migu.style")
   assert_eq(@sem.MIGU_EXT_SIGNALS, "migu.signals")
   assert_eq(@sem.MIGU_EXT_META, "migu.meta")
-  assert_eq(@sem.MIGU_EXT_RESTORED, "migu.restored_carrier")
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
 }
 
 test "type 位置映射：4底 5顶 其余滚动" {

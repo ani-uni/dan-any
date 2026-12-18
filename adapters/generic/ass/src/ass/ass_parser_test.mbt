@@ -13,9 +13,21 @@ test "ass parser：时间" {
 test "ass parser：滚动/顶部/底部与样式" {
   let idp = @identity.DeterministicRecordIdProvider::new(0L)
   let batch = parse_visible_ass(ASS_SAMPLE, @utf8.encode(ASS_SAMPLE), idp, AssOptions::default())
+  @contract.assert_bundle_contract(batch)
   assert_eq(batch.records.length(), 4)
   assert_eq(batch.origins.length(), 4)
   assert_eq(batch.origin_links.length(), 4)
+  assert_true(batch.origins[0].id != batch.origins[1].id)
+  let origin_tracker = @identity.DigestOriginTracker::new()
+  assert_eq(
+    batch.origins[0].id,
+    @identity.origin_id_v1(
+      "generic",
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(
+        batch.records[0].content_digest.unwrap(),
+      ),
+    ),
+  )
   let d0 = batch.records[0].data.unwrap()
   assert_eq(d0.time.unwrap().position_ms, 1000U)
   assert_eq(d0.appearance.unwrap().placement, @v3.Placement::PLACEMENT_SCROLL_RTL)

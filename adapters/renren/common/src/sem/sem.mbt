@@ -487,10 +487,6 @@ pub const RENREN_EXT_DOC : String = "renren.doc"
 pub const RENREN_EXT_SKIPPED : String = "renren.skipped"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const RENREN_EXT_RESTORED : String = "renren.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item）
 pub const RENREN_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

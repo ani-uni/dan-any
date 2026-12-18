@@ -8,7 +8,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.DanmakuBundle, p : SohuExportPolicy) -> String raise {
+fn texport_policy(batch : @v3.DanmakuBundle, p : @adapter_api.ExportEmbedPolicy) -> String raise {
   let a = SohuJsonTransformer::new()
   let bytes = SohuJsonTransformer::export_with_policy(a, batch, p)
   @utf8.decode(bytes)
@@ -87,7 +87,19 @@ test "跨格式：无来源记录 Embed 内嵌 hex，重导入无损还原" {
 
 test "有损策略：写 lossy 标记，重导入抛 LossyReimportRejected" {
   let batch = import_text(real_response)
-  let out = texport_policy(batch, SohuExportPolicy::Lossy)
+  let foreign : @v3.DanmakuBundle = {
+    records: batch.records,
+    origins: [],
+    origin_links: [],
+    attachments: batch.attachments,
+    header: None,
+    preservation: batch.preservation,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None
+  }
+  let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
   match try_import(out) {
     Ok(_) => fail("lossy 产物应当拒绝")

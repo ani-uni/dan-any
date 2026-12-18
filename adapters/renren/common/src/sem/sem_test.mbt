@@ -7,7 +7,7 @@ test "平台常量与载荷键" {
   assert_eq(@sem.RENREN_EXT_AUTHOR, "renren.author")
   assert_eq(@sem.RENREN_EXT_DOC, "renren.doc")
   assert_eq(@sem.RENREN_EXT_SKIPPED, "renren.skipped")
-  assert_eq(@sem.RENREN_EXT_RESTORED, "renren.restored_carrier")
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
 }
 
 test "p 11 段解析" {

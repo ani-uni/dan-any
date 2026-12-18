@@ -201,6 +201,7 @@ test "ass transformer：无 raw 的可见 ASS 往返" {
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(6L)
   let adapter : &@adapter_api.DanmakuAdapter = AssAdapter::new()
   let back = adapter.import_bytes(bytes, idp)
+  @contract.assert_bundle_contract(back)
   assert_eq(back.records.length(), 2)
   assert_eq(
     back.records[0].data.unwrap().content.unwrap().body,

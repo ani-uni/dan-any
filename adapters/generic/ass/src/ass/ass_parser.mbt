@@ -983,7 +983,7 @@ pub fn parse_visible_ass(
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
-  let mut index = 0
+  let origin_tracker = @identity.DigestOriginTracker::new()
   for (start_text, _end_text, style_name, author_name, event_text, raw_line) in events {
     let start_ms = match parse_ass_time_ms(start_text) {
       Some(v) => v
@@ -1030,7 +1030,12 @@ pub fn parse_visible_ass(
     let record = build_record(
       idp, visible_text, placement, start_ms, size_px, color_argb, opacity, bold, author,
     )
-    let origin_id = @identity.origin_id_v1(ASS_PLATFORM, danmaku_id="ass-line:\{index}")
+    let origin_id = @identity.origin_id_v1(
+      ASS_PLATFORM,
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(
+        record.content_digest.unwrap(),
+      ),
+    )
     origins.push({
       id: origin_id,
       platform: ASS_PLATFORM,
@@ -1060,7 +1065,6 @@ pub fn parse_visible_ass(
       origins: [{ origin_id, locator: None, raw: None }],
     })
     records.push(record)
-    index += 1
   }
   ignore(play_res_x)
   let batch : @v3.DanmakuBundle = {

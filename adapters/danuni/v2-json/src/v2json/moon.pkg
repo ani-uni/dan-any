@@ -7,6 +7,7 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/identity" @identity,
   "ani-uni/dan-any/v3/core/dan-any-core/src/import_session" @import_session,
   "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/dan_any" @dan_any,
   "ani-uni/dan-any/v3/adapters/danuni/common/src/common" @common,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/encoding/utf8" @utf8,
@@ -16,5 +17,6 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
   "moonbitlang/core/buffer" @buffer,
   "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,
+  "ani-uni/dan-any/v3/utils/adapter-common/src/contract" @contract,
 }
 warnings = "-test_unqualified_package-unused_package-unused_error_type"

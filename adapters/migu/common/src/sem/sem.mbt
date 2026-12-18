@@ -328,10 +328,6 @@ pub const MIGU_EXT_SIGNALS : String = "migu.signals"
 pub const MIGU_EXT_META : String = "migu.meta"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const MIGU_EXT_RESTORED : String = "migu.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item）
 pub const MIGU_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

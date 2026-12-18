@@ -432,6 +432,7 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
   } else {
     None
   }
+  let origin_tracker = @identity.DigestOriginTracker::new()
   for entry in entries {
     let data : @v3.Danmaku = {
       time: Some({ position_ms: entry.position_ms, duration_ms: None }),
@@ -451,10 +452,11 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
       send_time: None,
     }
     let record_id = idp.new_record_id()
+    let content_digest = @digest.semantic_digest(data)
     let record : @v3.DanmakuRecord = {
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     }
     let issues = @validation.validate_record(record)
     if issues.length() > 0 {
@@ -466,7 +468,7 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
     let origin_id = @identity.origin_id_v1(
       DELIMITED_PLATFORM,
       media_id=self.media_id,
-      danmaku_id="delimited-line:\{entry.line_index}",
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(content_digest),
     )
     origins.push({
       id: origin_id,

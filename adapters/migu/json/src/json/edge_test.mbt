@@ -124,4 +124,11 @@ test "缺陷10：缺 commentId 不坍缩 origin id" {
   let batch = eimport(text)
   assert_eq(batch.records.length(), 2)
   assert_true(batch.origins[0].id != batch.origins[1].id)
+  for o in batch.origins {
+    assert_true(o.source_danmaku is None)
+    assert_true(@json_ext.read_platform_id(o) is None)
+  }
+  let adapter : &@adapter_api.DanmakuAdapter = MiguJsonAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = MiguJsonTransformer::new()
+  @contract.assert_no_id_roundtrip_stable(adapter, transformer, @utf8.encode(text))
 }

@@ -185,8 +185,9 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
   notes.push("颜色 0 视为未设置（App u0(0) 映射默认色；Web 退回继承色），原值仍在 raw")
   notes.push("空分片没有记录可承载 sohu.doc，导出回落为默认空响应；原始字节在附件")
   notes.push("跨分片重复的 i 由宿主去重（本适配器只处理单个响应）")
-  notes.push("缺 i 的原生条目导出会写入生成的记录 id（保证重导入身份稳定）")
+  notes.push("缺 i 的原生条目导出写空串（不把本地记录 id 当作官方 i）")
   let mut index = 0
+  let origin_tracker = @identity.DigestOriginTracker::new()
   @progress.begin_import_batch(items.length())
   for item in items {
     @progress.report_advance()
@@ -220,50 +221,19 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("sohu \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
-        let src_id = src_danmaku_id(map)
-        let origin_id = @identity.origin_id_v1(
-          @sem.SOHU_PLATFORM,
+        let exts = build_extensions(map, [])
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.SOHU_PLATFORM,
+          format="sohu.json",
+          adapter_id=SOHU_JSON_ID,
+          adapter_version=SOHU_ADAPTER_VERSION,
+          restored~,
           media_id=media_id,
-          danmaku_id=if src_id == "" { restored.id } else { src_id },
-          author_id="",
+          ordinal=index,
+          extra_extensions=exts,
         )
-        let restored_tip = sohu_ext(
-          @sem.SOHU_EXT_RESTORED,
-          obj_of([
-            ("carrier", @jsonlib.Json::string(@sem.SOHU_DAN_ANY_FIELD)),
-          ]).stringify(),
-        )
-        let exts = build_extensions(map, [restored_tip])
-        if src_id != "" {
-          exts.push(@json_ext.make_platform_id_ext(@sem.SOHU_PLATFORM, src_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.SOHU_PLATFORM,
-          format: "sohu.json",
-          source_media: Some({ platform: @sem.SOHU_PLATFORM, media_id }),
-          source_danmaku: Some({ domain: @sem.SOHU_PLATFORM, id: src_id }),
-          source_author: None,
-          adapter_id: SOHU_JSON_ID,
-          adapter_version: SOHU_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
-            note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-          }),
-          imported_at_ms: None,
-          extensions: exts,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({ locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()) }),
-              raw: None,
-            },
-          ],
-        })
+        origins.push(origin)
+        links.push(link)
         records.push(restored)
         index += 1
         continue
@@ -440,15 +410,21 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
       content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data_sem)
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
+    let origin_danmaku_id = if src_id != "" {
+      src_id
+    } else {
+      origin_tracker.next_fallback_danmaku_id(content_digest)
+    }
     let origin_id = @identity.origin_id_v1(
       @sem.SOHU_PLATFORM,
       media_id=media_id,
-      danmaku_id=if src_id == "" { record_id } else { src_id },
+      danmaku_id=origin_danmaku_id,
       author_id="",
     )
     let semantic_fidelity = if losses
@@ -467,7 +443,11 @@ pub impl @adapter_api.DanmakuAdapter for SohuJsonAdapter with fn import_bytes(
       platform: @sem.SOHU_PLATFORM,
       format: "sohu.json",
       source_media: Some({ platform: @sem.SOHU_PLATFORM, media_id }),
-      source_danmaku: Some({ domain: @sem.SOHU_PLATFORM, id: src_id }),
+      source_danmaku: if src_id != "" {
+        Some({ domain: @sem.SOHU_PLATFORM, id: src_id })
+      } else {
+        None
+      },
       source_author: if author_id == "" {
         None
       } else {

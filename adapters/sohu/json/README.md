@@ -40,7 +40,7 @@
 | `SOHU_EXT_AUTHOR` | `sohu.author` | `name/photo`（字符串原值） |
 | `SOHU_EXT_DOC` | `sohu.doc` | `envelope`、`root_extra`、`info_extra`、`root_order`、`info_order`（含 `dfopt`、`recommend_comments`） |
 | `SOHU_EXT_SKIPPED` | `sohu.skipped` | `items[]`：`index` 原始序位 + `item` 原始 JSON（空文本/畸形条目） |
-| `SOHU_EXT_RESTORED` | `sohu.restored_carrier` | `carrier=dan_any`，标记语义来自内嵌载体 |
+| `@dan_any.RESTORED_CARRIER_EXT_TYPE` | `dan_any.restored_carrier` | `carrier=dan_any`，标记语义来自内嵌载体 |
 
 ## 导出与有损标记
 
@@ -48,5 +48,5 @@
 
 - 原生路径（platform=`sohu`、format=`sohu.json`、无还原标记）：以 `sohu.raw` 为底回放，仅覆盖正文 `c` 与记录确有标准值的 `v/i/uid`；`t/created/dd` 缺失不伪造键。
 - 跨格式/无来源：按官方 15 键重建，`dan_any` 写 `hex(DanmakuRecord)`，重导入经 `content_digest` 复核无损还原。
-- 升级产物有损或 `SohuExportPolicy::Lossy`：写 `dan_any="lossy"`；重导入抛 `LossyReimportRejected`。
+- 升级产物有损或 `@adapter_api.ExportEmbedPolicy::Lossy`：写 `dan_any="lossy"`；重导入抛 `LossyReimportRejected`。
 - 原始字节整块内嵌 BlobAttachment（`EXACT_BYTE`），记录级 `Ordinal` 定位；`sohu.skipped` 按原序位合并回放，Ordinal 冲突追加尾部不静默丢。

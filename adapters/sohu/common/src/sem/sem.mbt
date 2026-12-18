@@ -477,10 +477,6 @@ pub const SOHU_EXT_DOC : String = "sohu.doc"
 pub const SOHU_EXT_SKIPPED : String = "sohu.skipped"
 
 ///|
-/// 反向转换器内嵌还原标记
-pub const SOHU_EXT_RESTORED : String = "sohu.restored_carrier"
-
-///|
 /// 内嵌载体字段名（per-item）
 pub const SOHU_DAN_ANY_FIELD : String = @dan_any.DAN_ANY_KEY
 

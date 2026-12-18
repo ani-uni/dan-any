@@ -237,7 +237,7 @@ fn restore_biliy_raw(
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
-  let mut index = 0
+  let origin_tracker = @identity.DigestOriginTracker::new()
   for item in list {
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -303,7 +303,12 @@ fn restore_biliy_raw(
       false,
       None,
     )
-    let origin_id = @identity.origin_id_v1(ASS_PLATFORM, danmaku_id="v2raw-line:\{index}")
+    let origin_id = @identity.origin_id_v1(
+      ASS_PLATFORM,
+      danmaku_id=origin_tracker.next_fallback_danmaku_id(
+        record.content_digest.unwrap(),
+      ),
+    )
     origins.push({
       id: origin_id,
       platform: ASS_PLATFORM,
@@ -333,7 +338,6 @@ fn restore_biliy_raw(
       origins: [{ origin_id, locator: None, raw: None }],
     })
     records.push(record)
-    index += 1
   }
   if records.length() == 0 {
     return None

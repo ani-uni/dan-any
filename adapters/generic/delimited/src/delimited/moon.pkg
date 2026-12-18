@@ -10,5 +10,6 @@ import {
   "moonbitlang/x/crypto" @crypto,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/protobuf" @lib,
+  "ani-uni/dan-any/v3/utils/adapter-common/src/contract" @contract,
 }
 warnings = "-test_unqualified_package-unused_package-unused_error_type"

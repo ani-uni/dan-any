@@ -181,7 +181,6 @@ test "载荷常量互斥且带平台前缀" {
     MAIDUIDUI_EXT_STYLE,
     MAIDUIDUI_EXT_EMOJI,
     MAIDUIDUI_EXT_ROLE,
-    MAIDUIDUI_EXT_RESTORED,
   ]
   for i = 0; i < payloads.length(); i = i + 1 {
     assert_true(payloads[i].has_prefix("maiduidui."))
@@ -194,6 +193,6 @@ test "载荷常量互斥且带平台前缀" {
   assert_eq("maiduidui.style", MAIDUIDUI_EXT_STYLE)
   assert_eq("maiduidui.emoji", MAIDUIDUI_EXT_EMOJI)
   assert_eq("maiduidui.role", MAIDUIDUI_EXT_ROLE)
-  assert_eq("maiduidui.restored_carrier", MAIDUIDUI_EXT_RESTORED)
+  assert_eq(@dan_any.RESTORED_CARRIER_EXT_TYPE, "dan_any.restored_carrier")
   assert_eq("maiduidui", MAIDUIDUI_PLATFORM)
 }

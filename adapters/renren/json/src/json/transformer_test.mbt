@@ -23,7 +23,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.DanmakuBundle, p : RenrenExportPolicy) -> String raise {
+fn texport_policy(batch : @v3.DanmakuBundle, p : @adapter_api.ExportEmbedPolicy) -> String raise {
   let a = RenrenJsonTransformer::new()
   let bytes = RenrenJsonTransformer::export_with_policy(a, batch, p)
   try {
@@ -149,7 +149,19 @@ test "短 p 原样回放，不补成 11 段" {
 
 test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
   let batch = timport(real_static)
-  let out = texport_policy(batch, RenrenExportPolicy::Lossy)
+  let foreign : @v3.DanmakuBundle = {
+    records: batch.records,
+    origins: [],
+    origin_links: [],
+    attachments: batch.attachments,
+    header: None,
+    preservation: batch.preservation,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None
+  }
+  let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
   match ttry_import(out) {
     Ok(_) => fail("lossy 产物应当拒绝")
@@ -217,7 +229,7 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
     dedupe_report: None
   }
   let out = texport(batch)
-  assert_true(out.contains("\"p\":\"5.000,1,25,255,0,0,u1,foreign-1,0,0,0\""))
+  assert_true(out.contains("\"p\":\"5.000,1,25,255,0,0,u1,,0,0,0\""))
   assert_true(out.contains("dan_any"))
   let back = timport(out)
   assert_eq(back.records.length(), 1)
@@ -242,6 +254,10 @@ test "缺 ID 的两条记录：两次导出字节一致（origin 不坍缩）" {
     @utf8.encode(text),
     @identity.DeterministicRecordIdProvider::new(1L),
   )
+  for o in b1.origins {
+    assert_true(o.source_danmaku is None)
+    assert_true(@json_ext.read_platform_id(o) is None)
+  }
   let o1 = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, b1))
   let b2 = @adapter_api.DanmakuAdapter::import_bytes(
     a,

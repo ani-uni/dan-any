@@ -421,10 +421,6 @@ pub const MAIDUIDUI_EXT_EMOJI : String = "maiduidui.emoji"
 /// 角色弹幕载荷：roleUuid / roleName / roleImage（本剧恒空，有值时保留）
 pub const MAIDUIDUI_EXT_ROLE : String = "maiduidui.role"
 
-///|
-/// 反向转换器内嵌还原标记
-pub const MAIDUIDUI_EXT_RESTORED : String = "maiduidui.restored_carrier"
-
 // ---------------------------------------------------------------------------
 // 反向转换器载体（与 tencent/mgtv/youku/aiyifan/hanjutv 同构）
 // ---------------------------------------------------------------------------

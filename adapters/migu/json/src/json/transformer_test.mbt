@@ -23,7 +23,7 @@ fn texport(batch : @v3.DanmakuBundle) -> String raise {
 }
 
 ///|
-fn texport_policy(batch : @v3.DanmakuBundle, p : MiguExportPolicy) -> String raise {
+fn texport_policy(batch : @v3.DanmakuBundle, p : @adapter_api.ExportEmbedPolicy) -> String raise {
   let a = MiguJsonTransformer::new()
   let bytes = MiguJsonTransformer::export_with_policy(a, batch, p)
   try {
@@ -112,7 +112,19 @@ test "往返：bare 数组导出为官方形状后可再导入" {
 
 test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
   let batch = timport_text(real_envelope)
-  let out = texport_policy(batch, MiguExportPolicy::Lossy)
+  let foreign : @v3.DanmakuBundle = {
+    records: batch.records,
+    origins: [],
+    origin_links: [],
+    attachments: batch.attachments,
+    header: None,
+    preservation: batch.preservation,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None
+  }
+  let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
   let r : Result[@v3.DanmakuBundle, Error] = try {
     Ok(timport_text(out))

@@ -68,16 +68,10 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
 ///|
 pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch : @v3.DanmakuBundle) -> DanuniV2PbExportSession raise {
 
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins_by(
+    batch,
+    o => o.format == "danuni.v2.binpb",
+  )
   let weight_by_record : Map[String, UInt32] = Map([])
   for s in batch.weight_signals {
     match weight_by_record.get(s.target_record_id) {
