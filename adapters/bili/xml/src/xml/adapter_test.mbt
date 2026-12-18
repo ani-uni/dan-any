@@ -38,9 +38,10 @@ test "XML 导入：dmid=0 占位符不作为严格去重键，多条弹幕全部
   assert_true(batch.records[0].id != "0")
   assert_true(batch.records[1].id != "0")
   assert_true(batch.records[2].id != "0")
-  // 占位 ID 同样不能进 dan_any.platform_id 严格去重键。
+  // 占位 ID 同样不能进 dan_any.platform_id 严格去重键，也不伪造平台来源 danmaku ID。
   for o in batch.origins {
     assert_true(@json_ext.read_platform_id(o) != Some("0"))
+    assert_true(o.source_danmaku is None)
   }
 }
 
@@ -287,8 +288,9 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
   let out = transformer.export_bytes(foreign_batch())
   let text = @utf8.decode(out.clamped_view())
-  // 语义转换结果：placement TOP → mode 5、SUBTITLE → pool 1、作者/时间写入 p
-  assert_true(text.contains("1.23400,5,18,0,1672574400,1,sn123,foreign-1,0"))
+  // 语义转换结果：placement TOP → mode 5、SUBTITLE → pool 1、作者/时间写入 p；
+  // 无官方 bili 来源不泄漏合成 record.id 作为 dmid（占位 "0"）
+  assert_true(text.contains("1.23400,5,18,0,1672574400,1,sn123,0,0"))
   // 内嵌 dan_any attr 存在（非 lossy）
   assert_true(text.contains("dan_any=\""))
   assert_true(!text.contains("dan_any=\"lossy\""))
@@ -316,9 +318,10 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
   }
   // 摘要与原值一致（无损证据）
   assert_eq(r.content_digest.unwrap(), @digest.semantic_digest(d))
-  // origin 注明还原路径；validate 全绿
-  let note = batch2.origins[0].fidelity.unwrap().note.unwrap()
-  assert_true(note.contains("内嵌无损还原"))
+  // origin 标记为内嵌载体还原来源；validate 全绿
+  assert_true(@dan_any.is_restored_origin(batch2.origins[0]))
+  assert_true(batch2.origins[0].source_danmaku is None)
+  assert_true(batch2.origins[0].source_author is None)
   assert_eq(@validation.validate_record(r).length(), 0)
 }
 
@@ -326,7 +329,7 @@ test "反向转换器：无来源记录 Embed 内嵌 → 重导入无损还原" 
 test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" {
   let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::with_options(
     true,
-    @sem.BiliEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = transformer.export_bytes(foreign_batch())
   let text = @utf8.decode(out.clamped_view())

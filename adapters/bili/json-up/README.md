@@ -45,4 +45,4 @@
 
 ## 导出与有损标记
 
-本模块无独立 transformer；`bili.xml` / `bili.pb` 转换器遇到 `bili.up` 来源时按“无可回放原生行”处理：默认 `Embed` 把标准 `DanmakuRecord` 内嵌到目标载体（PB `dan_any_ext`=1000 / XML `dan_any=HEX`），重导入经 `content_digest` 校验无损还原；`Lossy` 写 PB `dan_any_lossy`=1001=true / XML `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。PB 产物另写 `dan_any_client`=1000 产品标记。原始输入字节整块内嵌附件（byte fidelity=EXACT_BYTE），有 FieldLoss 时 semantic fidelity=PARTIAL，否则 EXACT_SEMANTIC。
+本模块无独立 transformer；`bili.xml` / `bili.pb` 转换器遇到 `bili.up` 来源时按“无可回放原生行”处理：默认 `Embed` 把标准 `DanmakuRecord` 内嵌到目标载体（PB `dan_any_ext`=1000 / XML `dan_any=HEX`），重导入经 `content_digest` 校验无损还原并生成带 `dan_any.restored_carrier` 的统一 Restored origin（无外层平台身份，`origin_id` 按 `restored:<record.id>` / `anonymous` 构造）；`Lossy` 写 PB `dan_any_lossy`=1001=true / XML `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。PB 产物另写 `dan_any_client`=1000 产品标记。原始输入字节整块内嵌附件（byte fidelity=EXACT_BYTE），有 FieldLoss 时 semantic fidelity=PARTIAL，否则 EXACT_SEMANTIC。

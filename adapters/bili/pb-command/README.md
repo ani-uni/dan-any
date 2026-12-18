@@ -49,4 +49,4 @@
 
 ## 导出与有损标记
 
-本模块无独立 transformer。携带 `bili.command` 扩展的记录不可映射回 `DmSegMobileReply` 普通弹幕：`bili-pb` / `bili-xml` 转换器默认 `skip_command=true` 跳过；若关闭跳过，则按“无可回放原生行”处理：默认 `Embed` 把标准 `DanmakuRecord` 内嵌（`dan_any_ext`(1000) / `dan_any=HEX`），重导入经 `content_digest` 无损还原；`Lossy` 写 `dan_any_lossy`(1001)=true / `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。byte fidelity=EXACT_BYTE（原始字节附件），有 FieldLoss 则 semantic fidelity=PARTIAL，否则 EXACT_SEMANTIC。
+本模块无独立 transformer。携带 `bili.command` 扩展的记录不可映射回 `DmSegMobileReply` 普通弹幕：`bili-pb` / `bili-xml` 转换器默认 `skip_command=true` 跳过；若关闭跳过，则按“无可回放原生行”处理：默认 `Embed` 把标准 `DanmakuRecord` 内嵌（`dan_any_ext`(1000) / `dan_any=HEX`），重导入经 `content_digest` 无损还原并生成带 `dan_any.restored_carrier` 的统一 Restored origin（无外层平台身份，`origin_id` 按 `restored:<record.id>` / `anonymous` 构造）；`Lossy` 写 `dan_any_lossy`(1001)=true / `dan_any="lossy"`，重导入抛 `AdapterError::LossyReimportRejected`。byte fidelity=EXACT_BYTE（原始字节附件），有 FieldLoss 则 semantic fidelity=PARTIAL，否则 EXACT_SEMANTIC。

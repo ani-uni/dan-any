@@ -5,23 +5,6 @@
 // 本模块不包含任何 PB 解析或字段映射逻辑。
 
 ///|
-#derive(Eq)
-pub(all) enum BiliPbBstarEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
-fn map_mode(m : BiliPbBstarEmbedMode) -> @bilisem.BiliEmbedMode {
-  match m {
-    BiliPbBstarEmbedMode::Embed => @bilisem.BiliEmbedMode::Embed
-    BiliPbBstarEmbedMode::Lossy => @bilisem.BiliEmbedMode::Lossy
-    BiliPbBstarEmbedMode::Pure => @bilisem.BiliEmbedMode::Pure
-  }
-}
-
-///|
 /// bstar PB 转换器（薄翻译层）
 pub struct BiliPbBstarTransformer {
   inner : @bili_pb.BiliPbTransformer
@@ -35,9 +18,9 @@ pub fn BiliPbBstarTransformer::new() -> Self {
 ///|
 pub fn BiliPbBstarTransformer::with_options(
   skip_command : Bool,
-  embed : BiliPbBstarEmbedMode,
+  embed : @adapter_api.ExportEmbedPolicy,
 ) -> Self {
-  { inner: @bili_pb.BiliPbTransformer::with_options(skip_command, map_mode(embed)) }
+  { inner: @bili_pb.BiliPbTransformer::with_options(skip_command, embed) }
 }
 
 ///|

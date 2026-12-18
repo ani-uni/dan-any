@@ -360,9 +360,10 @@ test "反向转换器：无来源记录 dan_any_ext 内嵌 → 重导入无损�
     _ => assert_true(false)
   }
   assert_eq(r.content_digest.unwrap(), @digest.semantic_digest(d))
-  // origin 注明还原路径；validate 全绿
-  let note = batch2.origins[0].fidelity.unwrap().note.unwrap()
-  assert_true(note.contains("内嵌无损还原"))
+  // origin 标记为内嵌载体还原来源；validate 全绿
+  assert_true(@dan_any.is_restored_origin(batch2.origins[0]))
+  assert_true(batch2.origins[0].source_danmaku is None)
+  assert_true(batch2.origins[0].source_author is None)
   assert_eq(@validation.validate_record(r).length(), 0)
 }
 
@@ -370,7 +371,7 @@ test "反向转换器：无来源记录 dan_any_ext 内嵌 → 重导入无损�
 test "反向转换器：Lossy 导出 → 重导入返回 LossyReimportRejected" {
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::with_options(
     true,
-    @sem.BiliEmbedMode::Lossy,
+    @adapter_api.ExportEmbedPolicy::Lossy,
   )
   let out = transformer.export_bytes(foreign_batch())
   let adapter : &@adapter_api.DanmakuAdapter = @pb.BiliPbAdapter::new()
@@ -461,7 +462,7 @@ test "反向转换器：command 来源记录导出默认跳过" {
   // 关闭跳过 → command 记录按无 bili seg 语义走语义转换（内嵌）
   let t2 : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::with_options(
     false,
-    @sem.BiliEmbedMode::Embed,
+    @adapter_api.ExportEmbedPolicy::Embed,
   )
   let out2 = t2.export_bytes(batch)
   let reply2 = @bilidm.DmSegMobileReply::read(@lib.BytesReader::from_bytes(out2))

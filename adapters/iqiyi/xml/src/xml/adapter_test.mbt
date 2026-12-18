@@ -528,7 +528,7 @@ test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）"
 test "反向转换器：Lossy 标记的重导入被拒绝" {
   let src = import_ok(EDGE_XML, "t")
   let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
-  let tf = @xml.IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+  let tf = @xml.IqiyiXmlTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let text = @utf8.decode(out)
   assert_true(text.contains("<danAny>lossy</danAny>"))

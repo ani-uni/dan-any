@@ -163,7 +163,23 @@ fn map_origin(
   let should_recompute = recompute_id &&
     o.platform == @bilisem.BILI_PLATFORM &&
     o.format == "bili.pb"
-  let id = if should_recompute {
+  let is_restored = @dan_any.is_restored_origin(o)
+  let restored_media_id = if media_override != "" {
+    media_override
+  } else {
+    match source_media {
+      Some(m) => m.media_id
+      None => ""
+    }
+  }
+  let id = if recompute_id && is_restored {
+    @identity.origin_id_v1(
+      platform,
+      media_id=restored_media_id,
+      danmaku_id="restored:" + fallback_danmaku_id,
+      author_id="anonymous",
+    )
+  } else if should_recompute {
     let dmid = ident_id(source_danmaku)
     let danmaku_material = if dmid != "" { dmid } else { fallback_danmaku_id }
     if media_override != "" {
@@ -195,9 +211,18 @@ fn map_origin(
     fidelity: o.fidelity,
     imported_at_ms: o.imported_at_ms,
     extensions: o.extensions.map(e => {
+      let payload_type = if e.payload_type.has_prefix("dan_any.") {
+        e.payload_type
+      } else {
+        swap_prefix(
+          e.payload_type,
+          if to_bstar { "bili." } else { "bstar." },
+          if to_bstar { "bstar." } else { "bili." },
+        )
+      }
       {
         platform: map_platform_name(e.platform, to_bstar),
-        payload_type: swap_prefix(e.payload_type, if to_bstar { "bili." } else { "bstar." }, if to_bstar { "bstar." } else { "bili." }),
+        payload_type,
         version: e.version,
         data: e.data,
       }

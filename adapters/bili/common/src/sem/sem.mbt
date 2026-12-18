@@ -27,12 +27,6 @@
 pub const BILI_PLATFORM : String = "bili"
 
 ///|
-/// 反向转换器还原载体标记（2026-11-30）：PB restored 导入路径写入；
-/// 导出时据此排除「原生回放」并强制重新内嵌 dan_any_ext，
-/// 避免“跨格式导入一次后第二次导出静默丢载体”。
-pub const BILI_EXT_RESTORED : String = "bili.restored_carrier"
-
-///|
 /// v2 对齐权重算法 id
 pub const BILI_WEIGHT_ALGO : String = "dan_any.bili.convert"
 
@@ -286,17 +280,6 @@ pub fn ts_from_seconds(s : Int64) -> @protobuf.Timestamp {
 /// 实现已收拢至 core `json_ext` 包（唯一归属处），此处保留薄转发以免调用点大改。
 pub fn parse_int64_str(s : String) -> Int64? {
   @json_ext.parse_int64_str(s)
-}
-
-///|
-/// 反向转换器内嵌模式（2026-11-28 定案）：
-/// - Embed：语义转换时内嵌标准 dan-any DanmakuRecord（无损，可还原）
-/// - Lossy：不携带标准信息，有损转换；产物带标记，重导入被拒绝
-#derive(Eq, Debug)
-pub(all) enum BiliEmbedMode {
-  Embed
-  Lossy
-  Pure
 }
 
 ///|

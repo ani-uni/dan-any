@@ -46,9 +46,10 @@ detect 命中依据：UTF-8 文本含 `<i>` 根且含 `<d ` / `<d>` / `<d\n` 起
 | `bili.origin_mode` | `mode` / `pool` 原始整数（导出时与当前语义一致才回放；非标 pool 也在此保留） |
 | `bili.xml.header` | `chatserver` / `mission` / `maxlimit` / `state` / `real_name` / `source`（文档级，批内共享） |
 | `dan_any.upgrade.tip` | core 归属（`platform="danuni"`）；v1/v2 升级产物 `<danuni>` 的 `{meassage,version,data}` |
+| `dan_any.restored_carrier` | 标准恢复载体标记：Restored origin 无 `source_danmaku`/`source_author`/`dan_any.platform_id`，`origin_id` 固定按 `restored:<record.id>` / `anonymous` 构造 |
 
 ## 导出与有损标记
 
 Transformer 输出 v2 字段序：`<i><chatserver>chat.bilibili.com</chatserver><chatid>…</chatid><mission>0</mission><maxlimit>{条数}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source><dan_any client="dan-any" … data="{chatid}" /><d p="秒,模式,字号,颜色,ctime,pool,发送者,dmid,weight"[ dan_any="…"]>正文</d>…</i>`。`p[0]` 按 5 位小数零填充写回；`mode`/`pool` 优先回放 `bili.origin_mode`（Native 要求 mode 为 7/8/9，否则回退 1），`size_px`/`color_argb` 缺省写 25/`0xFFFFFF`，`send_time` 缺失写 `0`（不伪造当前时刻），weight 取首个匹配 `WeightSignal` 否则写 0；`skip_command`（默认 true）跳过携带 `bili.command` 的记录。
 
-`dan_any` 字段（`<d>` 属性）：带 bili 来源（`bili.xml` / `bili.pb`）→ 直接还原、不写载体；command/up 等非 seg 来源或无来源走语义转换，默认 Embed 写 `hex(DanmakuRecord)`（重导入经 `content_digest` 复核无损还原），Lossy 模式写 `"lossy"`；v1/v2 升级产物且运行时检出有损强制写 `"lossy"`。重导入遇到 `dan_any="lossy"` 抛 `AdapterError::LossyReimportRejected`。文档级 `<dan_any … />` 仅作产物客户端信息注记。原始 XML 字节整块进 `BlobAttachment`（EXACT_BYTE），记录级 `ByteRange` 定位。
+导出按 Native > Restored > Foreign 选择主来源。`dan_any` 字段（`<d>` 属性）：原生 bili 来源（`platform="bili"` 且 `format` 为 `bili.xml` / `bili.pb`）直接还原、不写载体；带 `dan_any.restored_carrier` 的 Restored 来源及 command/up 等外部来源按统一策略处理，`Embed` 写 `hex(DanmakuRecord)`、`Lossy` 写 `"lossy"`、`Pure` 省略（重导入经 `content_digest` 复核无损还原并构造统一 Restored origin：无外层平台身份、`origin_id` 按 `restored:<record.id>` / `anonymous` 构造）；v1/v2 升级产物且运行时检出有损强制写 `"lossy"`。重导入遇到 `dan_any="lossy"` 抛 `AdapterError::LossyReimportRejected`。文档级 `<dan_any … />` 仅作产物客户端信息注记。原始 XML 字节整块进 `BlobAttachment`（EXACT_BYTE），记录级 `ByteRange` 定位。

@@ -23,19 +23,27 @@
 pub const IQIYI_PB_TRANSFORMER_ID : String = "dan_any.transformer.iqiyi-pb"
 
 ///|
+fn is_iqiyi_origin(o : @v3.OriginRecord) -> Bool {
+  o.platform == @sem.IQIYI_PLATFORM &&
+  (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
+}
+
+///|
 #derive(Eq, Debug)
 pub struct IqiyiPbTransformer {
   /// 无 iqiyi 来源记录的语义转换模式
-  embed : @sem.IqiyiEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn IqiyiPbTransformer::new() -> Self {
-  { embed: @sem.IqiyiEmbedMode::Embed }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn IqiyiPbTransformer::with_options(embed : @sem.IqiyiEmbedMode) -> Self {
+pub fn IqiyiPbTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -200,26 +208,11 @@ pub fn IqiyiPbExportSession::new(t : IqiyiPbTransformer, batch : @v3.DanmakuBund
 ///|
 pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.DanmakuBundle) -> IqiyiPbExportSession raise {
 
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins_by(
+    batch,
+    o => is_iqiyi_origin(o),
+  )
   let mut media_id = "0"
-  for o in batch.origins {
-    match o.source_media {
-      Some(m) => {
-        media_id = m.media_id
-        break
-      }
-      None => ()
-    }
-  }
   // ---- 文档级元数据（优先来源扩展）----
   let mut code = "A00000"
   let mut sum = ""
@@ -227,37 +220,51 @@ pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.
   let mut duration = "0"
   let mut ts = ""
   let mut make_version = "106"
-  for o in batch.origins {
-    match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
-      Some(m) => {
-        match jstr(m, "code") {
-          Some(v) if v != "" => code = v
-          _ => ()
+  let mut doc_loaded = false
+  for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) => {
+        if media_id == "0" {
+          match o.source_media {
+            Some(m) => media_id = m.media_id
+            None => ()
+          }
         }
-        match jstr(m, "sum") {
-          Some(v) if v != "" => sum = v
-          _ => ()
-        }
-        match jstr(m, "valid_sum") {
-          Some(v) if v != "" => valid_sum = v
-          _ => ()
-        }
-        match jstr(m, "duration") {
-          Some(v) if v != "" => duration = v
-          _ => ()
-        }
-        match jstr(m, "ts") {
-          Some(v) => ts = v
-          None => ()
-        }
-        match jstr(m, "make_version") {
-          Some(v) if v != "" => make_version = v
-          _ => ()
+        if !doc_loaded {
+          doc_loaded = true
+          match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
+            Some(m) => {
+              match jstr(m, "code") {
+                Some(v) if v != "" => code = v
+                _ => ()
+              }
+              match jstr(m, "sum") {
+                Some(v) if v != "" => sum = v
+                _ => ()
+              }
+              match jstr(m, "valid_sum") {
+                Some(v) if v != "" => valid_sum = v
+                _ => ()
+              }
+              match jstr(m, "duration") {
+                Some(v) if v != "" => duration = v
+                _ => ()
+              }
+              match jstr(m, "ts") {
+                Some(v) => ts = v
+                None => ()
+              }
+              match jstr(m, "make_version") {
+                Some(v) if v != "" => make_version = v
+                _ => ()
+              }
+            }
+            None => ()
+          }
         }
       }
       None => ()
     }
-    break
   }
   // ---- 逐条 ----
   // 桶号（showTime/60）→ bulletInfo 序列。官方 Entry.int 是 60 秒桶编号。
@@ -490,32 +497,22 @@ pub fn IqiyiPbExportSession::new_with_state(t : IqiyiPbTransformer, batch : @v3.
       write_bytes_field(bi_body, 20, mv_body.to_bytes())
     }
     // 反向转换器载体（字段 1000）
-    let has_iqiyi_origin = match origin {
-      Some(o) =>
-        o.platform == @sem.IQIYI_PLATFORM &&
-        (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
-      None => false
-    }
-    let carrier : Bytes? = if t.embed == @sem.IqiyiEmbedMode::Pure {
-      None
-    } else if has_iqiyi_origin {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => Some(@utf8.encode("lossy"))
-        _ => None
-      }
-    } else {
-      match t.embed {
-        @sem.IqiyiEmbedMode::Embed => Some(@sem.encode_dan_any_bytes(r))
-        @sem.IqiyiEmbedMode::Lossy => Some(@utf8.encode("lossy"))
-        @sem.IqiyiEmbedMode::Pure => None
-      }
+    let kind = @dan_any.classify_origin_opt_with(
+      origin,
+      o => is_iqiyi_origin(o),
+    )
+    let carrier : Bytes? = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Omit => None
+      @dan_any.CarrierAction::Lossy => Some(@utf8.encode("lossy"))
+      @dan_any.CarrierAction::Embed => Some(@sem.encode_dan_any_bytes(r))
     }
     match carrier {
       Some(c) => write_bytes_field(bi_body, 1000, c)
       None => ()
     }
     // 产物客户端信息（字段 1001，只写首个）
-    if !client_written && t.embed != @sem.IqiyiEmbedMode::Pure {
+    if !client_written && t.embed != @adapter_api.ExportEmbedPolicy::Pure {
       let info = @sem.client_info(
         IQIYI_PB_TRANSFORMER_ID,
         IQIYI_PB_ADAPTER_VERSION,
@@ -643,12 +640,7 @@ pub fn IqiyiPbExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Pure)
+    Some(p) => IqiyiPbTransformer::with_options(p)
     None => t
   }
   IqiyiPbExportSession::new(effective, batch)

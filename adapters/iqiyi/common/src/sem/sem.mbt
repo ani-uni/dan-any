@@ -451,15 +451,6 @@ pub const IQIYI_EXT_MIN_VERSION : String = "iqiyi.min_version"
 // ---------------------------------------------------------------------------
 
 ///|
-/// 反向转换器内嵌模式
-#derive(Eq, Debug)
-pub(all) enum IqiyiEmbedMode {
-  Embed
-  Lossy
-  Pure
-}
-
-///|
 /// 内嵌 carrier 的有损标记串
 pub const IQIYI_LOSSY_FLAG : String = @dan_any.LOSSY
 

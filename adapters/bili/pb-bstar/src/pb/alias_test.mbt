@@ -135,7 +135,10 @@ test "Lossy 策略：重导入被拒绝" {
     header: None,
     dedupe_report: None
   }
-  let t = BiliPbBstarTransformer::with_options(true, BiliPbBstarEmbedMode::Lossy)
+  let t = BiliPbBstarTransformer::with_options(
+    true,
+    @adapter_api.ExportEmbedPolicy::Lossy,
+  )
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   let raised = Ref(false)
   let r : Result[Unit, Error] = try {
@@ -180,10 +183,11 @@ test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" 
   let t = BiliPbBstarTransformer::new()
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   let b1 = import_pb(out1)
-  // 第一跳导入后 origin 应带 bstar.restored_carrier 标记
+  // 第一跳导入后 origin 应带标准 dan_any.restored_carrier 标记
   assert_true(
-    b1.origins[0].extensions.any(e => e.payload_type == "bstar.restored_carrier"),
+    b1.origins[0].extensions.any(e => e.payload_type == "dan_any.restored_carrier"),
   )
+  assert_true(@dan_any.is_restored_origin(b1.origins[0]))
   let out2 = @adapter_api.DanmakuTransformer::export_bytes(t, b1)
   let reply2 = read_reply(out2)
   assert_true(reply2.elems[0].dan_any_ext is Some(_))

@@ -59,6 +59,7 @@
 
 ## 导出与有损标记
 
-- 输出形态：官方 `Danmu` PB 结构，全部字段从 `iqiyi.raw`/`iqiyi.user`/`iqiyi.min_version`/`iqiyi.doc` 按号回放，再用标准语义覆盖 `content`(2)/`showTime`(6)/`contentType`(12)/`color`(8)/`addTime`(60)/`userInfo.uid`；按 60 秒桶分组写出。
-- 带 iqiyi 来源（`format=iqiyi.xml`/`iqiyi.pb`）→ 直转无 1000；升级产物/运行时有损 → 字段 1000 写 `"lossy"`。无来源记录：`Embed` 写 `hex(DanmakuRecord)`，`Lossy` 写 `"lossy"`；字段 1001 恒写产物客户端信息。
-- 跨格式嵌入：内嵌记录经 `content_digest` 复核无损还原；`"lossy"` 载体（含被误写为 hex 的 lossy 哨兵）重导入抛 `AdapterError::LossyReimportRejected`。
+- 输出形态：官方 `Danmu` PB 结构，全部字段从 `iqiyi.raw`/`iqiyi.user`/`iqiyi.min_version`/`iqiyi.doc` 按号回放，再用标准语义覆盖 `content`(2)/`showTime`(6)/`contentType`(12)/`color`(8)/`addTime`(60)/`userInfo.uid`；按 60 秒桶分组写出。导出按 Native > Restored > Foreign 选择主来源。
+- 带 iqiyi 原生来源（`format=iqiyi.xml`/`iqiyi.pb` 且不带 `dan_any.restored_carrier`）→ 直转无 1000；升级产物/运行时有损 → 字段 1000 写 `"lossy"`。带 `dan_any.restored_carrier` 的 Restored 来源及其他外部来源按策略处理：`Embed` 写内嵌记录字节，`Lossy` 写 `"lossy"`，`Pure` 省略；字段 1001 在非 Pure 策略下写产物客户端信息。
+- 还原身份：重导入内嵌记录经 `content_digest` 复核无损还原，生成统一 Restored origin（无 `source_danmaku`/`source_author`/`dan_any.platform_id`，`origin_id` 按 `restored:<record.id>` / `anonymous` 构造，`ByteRange` 定位）。
+- 跨格式嵌入：`"lossy"` 载体（含被误写为 hex 的 lossy 哨兵）重导入抛 `AdapterError::LossyReimportRejected`。

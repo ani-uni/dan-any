@@ -175,6 +175,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   let header_ext_data = header.header_ext_data
   let upgrade_tip_ext = header.upgrade_tip_ext
   let mut index = 0
+  let id_tracker = @identity.DigestOriginTracker::new()
   @progress.begin_import_batch(doc.danmakus.length())
   for d in doc.danmakus {
     @progress.report_advance()
@@ -190,13 +191,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         raise @adapter_api.AdapterError::MalformedInput("XML \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
         // 无损还原：内嵌记录为权威；p 供来源定位
-        let record_id = restored.id
-        let origin_id = @identity.origin_id_v1(
-          @sem.BILI_PLATFORM,
-          media_id~,
-          danmaku_id=pp.dmid,
-          author_id=pp.mid_hash,
-        )
         records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
         extensions.push(
@@ -216,48 +210,24 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
-        if pp.dmid != "" && pp.dmid != "0" {
-          extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, pp.dmid))
-        }
-        // 还原路径：p[8] 为导出填充（如 "0"）时不发信号——weight 是内嵌记录的 sidecar，不入内嵌
-        origins.push({
-          id: origin_id,
-          platform: @sem.BILI_PLATFORM,
-          format: "bili.xml",
-          source_media,
-          source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: pp.dmid, }),
-          source_author: if pp.mid_hash != "" {
-            Some({ domain: @sem.BILI_PLATFORM, id: pp.mid_hash, })
-          } else {
-            None
-          },
-          adapter_id: BILI_XML_ID,
-          adapter_version: XML_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some(
-              "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
-            ),
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.BILI_PLATFORM,
+          format="bili.xml",
+          adapter_id=BILI_XML_ID,
+          adapter_version=XML_ADAPTER_VERSION,
+          restored~,
+          media_id=media_id,
+          ordinal=index,
+          locator=Some({
+            locator: @v3.RecordLocator_Locator::ByteRange({
+              offset: d.byte_offset.to_uint64(),
+              length: d.byte_length.to_uint64(),
+            }),
           }),
-          imported_at_ms: None,
-          extensions,
-        })
-        links.push({
-          record_id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::ByteRange({
-                  offset: d.byte_offset.to_uint64(),
-                  length: d.byte_length.to_uint64(),
-                }),
-              }),
-              raw: None,
-            },
-          ],
-        })
+          extra_extensions=extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -352,13 +322,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     let dmid = pp.dmid
     let has_reliable_dmid = dmid != "" && dmid != "0"
     let record_id = if has_reliable_dmid { dmid } else { idp.new_record_id() }
-    let identity_dmid = if has_reliable_dmid { dmid } else { "" }
-    let origin_id = @identity.origin_id_v1(
-      @sem.BILI_PLATFORM,
-      media_id~,
-      danmaku_id=identity_dmid,
-      author_id=pp.mid_hash,
-    )
     // ---- 语义体 ----
     let tags = @sem.pool_to_tags(pool)
     let content_body : @v3.DanmakuContent_Body = if is_advanced {
@@ -396,10 +359,22 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       content: Some({ body: content_body, }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data)
+    let identity_dmid = if has_reliable_dmid {
+      dmid
+    } else {
+      id_tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @sem.BILI_PLATFORM,
+      media_id~,
+      danmaku_id=identity_dmid,
+      author_id=pp.mid_hash,
+    )
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展（mode/pool 原始值 + XML 头部）----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -445,7 +420,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       platform: @sem.BILI_PLATFORM,
       format: "bili.xml",
       source_media,
-      source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: dmid, }),
+      source_danmaku: if has_reliable_dmid {
+        Some({ domain: @sem.BILI_PLATFORM, id: dmid })
+      } else {
+        None
+      },
       source_author: author_id,
       adapter_id: BILI_XML_ID,
       adapter_version: XML_ADAPTER_VERSION,

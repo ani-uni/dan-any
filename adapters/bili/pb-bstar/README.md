@@ -47,10 +47,10 @@
 | `bstar.origin_mode` | `mode` / `pool` | 原始 mode/pool，导出前翻回 `bili.origin_mode` 供 bili-pb 回放 |
 | `bstar.attr` | `attr` | 原始属性位整数 |
 | `bstar.elem` | `like_count` / `action` / `animation` / `extra` / `type` / `dm_from` | 非标准语义行字段 |
-| `bstar.restored_carrier` | `carrier` | 还原载体标记，导出时强制重嵌 |
+| `dan_any.restored_carrier` | `carrier` | 标准内嵌还原载体标记；`dan_any.*` 标准扩展不随 `bili.`/`bstar.` 前缀互换，仅 platform 字段随身份翻译，导出时按 Restored 来源处理 |
 
 扩展版本号均为 1。
 
 ## 导出与有损标记
 
-`BiliPbBstarTransformer` 先 `map_batch_export`（只翻 origins 身份），再委托 `BiliPbTransformer` 输出 binpb，最后把产物里的 `dan_any_client` 改写为 bstar transformer 身份（保留原 `data` 迁移提示）。三条路由（原生还原 / 跨格式 `dan_any_ext`(1000) 内嵌 / `dan_any_lossy`(1001)=true 有损）完全由 bili-pb 决定；有损产物重导入抛 `AdapterError::LossyReimportRejected`。产物中 records 与内嵌 `DanmakuRecord` 保持 bstar 身份。byte fidelity=EXACT_BYTE，semantic fidelity 随继承的损失报告为 PARTIAL/EXACT_SEMANTIC。
+`BiliPbBstarTransformer` 先 `map_batch_export`（只翻 origins 身份），再委托 `BiliPbTransformer` 输出 binpb，最后把产物里的 `dan_any_client` 改写为 bstar transformer 身份（保留原 `data` 迁移提示）。三条路由（原生还原 / 跨格式 `dan_any_ext`(1000) 内嵌 / `dan_any_lossy`(1001)=true 有损）完全由 bili-pb 决定；有损产物重导入抛 `AdapterError::LossyReimportRejected`。产物中 records 与内嵌 `DanmakuRecord` 保持 bstar 身份；带 `dan_any.restored_carrier` 的 Restored 来源保持统一还原身份（无 `source_danmaku`/`source_author`/`dan_any.platform_id`，`origin_id` 按 `restored:<record.id>` / `anonymous` 构造）。byte fidelity=EXACT_BYTE，semantic fidelity 随继承的损失报告为 PARTIAL/EXACT_SEMANTIC。

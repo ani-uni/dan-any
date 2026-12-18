@@ -46,15 +46,15 @@ Reply 级元数据 `state`、`segment_rules`、`colorful_src` 写入批内共享
 | `bili.origin_mode` | `bili` | `mode` / `pool` | 原始 mode/pool 数值，供导出回放；还原路径也写入 |
 | `bili.attr` | `bili` | `attr` | 原始属性位整数（`attr != 0` 时写） |
 | `bili.elem` | `bili` | `like_count` / `action` / `animation` / `extra` / `type` / `dm_from` | 非标准语义行字段，导出时读回 like_count/dm_from |
-| `bili.restored_carrier` | `bili` | `carrier` | 内嵌还原路径标记（`carrier="dan_any"`），导出时据此强制重新内嵌 |
+| `dan_any.restored_carrier` | 标准扩展 | `carrier` | 内嵌还原来源标记（`carrier="dan_any"`）；带此标记的 origin 无外层平台身份（`source_danmaku`/`source_author` 为空、无 `dan_any.platform_id`，`origin_id` 固定按 `restored:<record.id>` / `anonymous` 构造），导出时按 Restored 来源与 Embed/Lossy/Pure 策略处理 |
 
 扩展版本号均为 1。
 
 ## 导出与有损标记
 
-`BiliPbTransformer` 输出 `DmSegMobileReply` binpb，三条路由：
-- **原生还原**：有 `bili.xml` / `bili.pb` 来源且非还原载体时，直接回放原始 mode/pool/attr/like_count 等行字段；v1/v2 升级产物且运行时有损（`is_upgrade_lossy`）强制走有损标记。
-- **跨格式内嵌**：`command`/`up` 等来源或无来源记录，默认 `Embed` 把标准 `DanmakuRecord` 序列化进 `dan_any_ext`(1000)，重导入经 `content_digest` 校验无损还原；还原载体来源每次导出都强制重嵌，避免二次导出丢载体。
+`BiliPbTransformer` 输出 `DmSegMobileReply` binpb，按 Native > Restored > Foreign 选择主来源：
+- **原生还原**：有 `bili.xml` / `bili.pb` 原生格式来源时，直接回放原始 mode/pool/attr/like_count 等行字段；v1/v2 升级产物且运行时有损（`is_upgrade_lossy`）强制走有损标记。
+- **跨格式内嵌**：`command`/`up` 等来源或无来源记录，默认 `Embed` 把标准 `DanmakuRecord` 序列化进 `dan_any_ext`(1000)，重导入经 `content_digest` 校验无损还原；带 `dan_any.restored_carrier` 的 Restored 来源在 `Embed` 策略下重新内嵌，避免二次导出丢载体。
 - **有损**：`Lossy` 模式写 `dan_any_lossy`(1001)=true，重导入抛 `AdapterError::LossyReimportRejected`。
 
 `skip_command=true` 时跳过携带 `bili.command` 扩展的记录。产物写 `dan_any_client`(1000) 产品标记（含 transformer id 与 chatid）；导入时检出该标记仅记 note。byte fidelity=EXACT_BYTE（原始字节附件），有 FieldLoss 则 semantic fidelity=PARTIAL，否则 EXACT_SEMANTIC。

@@ -147,6 +147,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
     .stringify(),
   )
   let mut index = 0
+  let id_tracker = @identity.DigestOriginTracker::new()
   @progress.begin_import_batch(view.command_dms.length())
   for c in view.command_dms {
     @progress.report_advance()
@@ -159,17 +160,12 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
     } else {
       ""
     }
-    let record_id = if dmid_str == "" {
-      idp.new_record_id()
-    } else {
+    let has_reliable_dmid = dmid_str != "" && dmid_str != "0"
+    let record_id = if has_reliable_dmid {
       dmid_str
+    } else {
+      idp.new_record_id()
     }
-    let origin_id = @identity.origin_id_v1(
-      @sem.BILI_PLATFORM,
-      media_id=c.oid.to_string(),
-      danmaku_id=dmid_str,
-      author_id=c.mid.to_string(),
-    )
     // ---- 时间 ----
     let position_ms : UInt32? = if c.progress < 0 {
       losses.push({ field_path: "\{tag}.progress", reason: "progress 为负，time 置空", })
@@ -218,10 +214,22 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
       content: Some({ body: @v3.DanmakuContent_Body::Native(utf8(c.content)), }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data)
+    let identity_dmid = if has_reliable_dmid {
+      dmid_str
+    } else {
+      id_tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @sem.BILI_PLATFORM,
+      media_id=c.oid.to_string(),
+      danmaku_id=identity_dmid,
+      author_id=c.mid.to_string(),
+    )
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展 ----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -242,7 +250,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
       )
     }
     extensions.push(view_meta_ext)
-    if dmid_str != "" {
+    if has_reliable_dmid {
       extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid_str))
     }
     // ---- 来源 ----
@@ -260,7 +268,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbCommandAdapter with fn import_byt
       } else {
         None
       },
-      source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: dmid_str, }),
+      source_danmaku: if has_reliable_dmid {
+        Some({ domain: @sem.BILI_PLATFORM, id: dmid_str })
+      } else {
+        None
+      },
       source_author: if c.mid != 0L {
         Some({ domain: @sem.BILI_PLATFORM, id: c.mid.to_string(), })
       } else {

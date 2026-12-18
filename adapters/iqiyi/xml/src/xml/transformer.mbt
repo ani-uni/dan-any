@@ -33,19 +33,27 @@
 pub const IQIYI_XML_TRANSFORMER_ID : String = "dan_any.transformer.iqiyi-xml"
 
 ///|
+fn is_iqiyi_origin(o : @v3.OriginRecord) -> Bool {
+  o.platform == @sem.IQIYI_PLATFORM &&
+  (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
+}
+
+///|
 #derive(Eq, Debug)
 pub struct IqiyiXmlTransformer {
   /// 无 iqiyi 来源记录的语义转换模式
-  embed : @sem.IqiyiEmbedMode
+  embed : @adapter_api.ExportEmbedPolicy
 }
 
 ///|
 pub fn IqiyiXmlTransformer::new() -> Self {
-  { embed: @sem.IqiyiEmbedMode::Embed, }
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
 }
 
 ///|
-pub fn IqiyiXmlTransformer::with_options(embed : @sem.IqiyiEmbedMode) -> Self {
+pub fn IqiyiXmlTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
   { embed, }
 }
 
@@ -122,16 +130,10 @@ pub fn IqiyiXmlExportSession::new(t : IqiyiXmlTransformer, batch : @v3.DanmakuBu
 ///|
 pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v3.DanmakuBundle) -> IqiyiXmlExportSession raise {
 
-  let origin_by_record : Map[String, @v3.OriginRecord] = Map([])
-  for link in batch.origin_links {
-    for att in link.origins {
-      for o in batch.origins {
-        if o.id == att.origin_id {
-          origin_by_record[link.record_id] = o
-        }
-      }
-    }
-  }
+  let origin_by_record = @dan_any.select_primary_origins_by(
+    batch,
+    o => is_iqiyi_origin(o),
+  )
   let mut media_id = "0"
   let mut found_media = false
   let rows : Array[BulletRow] = []
@@ -149,43 +151,48 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
   let mut head_ts = ""
   let mut head_make_version = "106"
   // 优先采用来源文档元数据（round-trip 保真）
-  for o in batch.origins {
-    match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
-      Some(m) => {
-        match jstr(m, "code") {
-          Some(v) if v != "" => head_extra_code = v
-          _ => ()
-        }
-        match jstr(m, "sum") {
-          Some(v) if v != "" => head_sum = v
-          _ => ()
-        }
-        match jstr(m, "valid_sum") {
-          Some(v) if v != "" => head_valid = v
-          _ => ()
-        }
-        match jstr(m, "duration") {
-          Some(v) if v != "" => head_duration = v
-          _ => ()
-        }
-        match jstr(m, "ts") {
-          Some(v) => head_ts = v
+  for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) => {
+        match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
+          Some(m) => {
+            match jstr(m, "code") {
+              Some(v) if v != "" => head_extra_code = v
+              _ => ()
+            }
+            match jstr(m, "sum") {
+              Some(v) if v != "" => head_sum = v
+              _ => ()
+            }
+            match jstr(m, "valid_sum") {
+              Some(v) if v != "" => head_valid = v
+              _ => ()
+            }
+            match jstr(m, "duration") {
+              Some(v) if v != "" => head_duration = v
+              _ => ()
+            }
+            match jstr(m, "ts") {
+              Some(v) => head_ts = v
+              None => ()
+            }
+            match jstr(m, "make_version") {
+              Some(v) if v != "" => head_make_version = v
+              _ => ()
+            }
+          }
           None => ()
         }
-        match jstr(m, "make_version") {
-          Some(v) if v != "" => head_make_version = v
-          _ => ()
-        }
+        break
       }
       None => ()
     }
-    break
   }
   // ---- 写出（@x.Writer 负责转义与结构校验）----
   let writer = @x.Writer::new()
   writer.start_element("danmu", [])
   el(writer, "code", head_extra_code)
-  if t.embed != @sem.IqiyiEmbedMode::Pure {
+  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
     // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
     let info = @sem.client_info(
       IQIYI_XML_TRANSFORMER_ID,
@@ -370,25 +377,15 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
       None => Map([])
     }
     // ---- 反向转换器载体 ----
-    let has_iqiyi_origin = match origin {
-      Some(o) =>
-        o.platform == @sem.IQIYI_PLATFORM &&
-        (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
-      None => false
-    }
-    let dan_any_value : String = if t.embed == @sem.IqiyiEmbedMode::Pure {
-      ""
-    } else if has_iqiyi_origin {
-      match origin {
-        Some(o) if @sem.is_upgrade_lossy(o) => "lossy"
-        _ => ""
-      }
-    } else {
-      match t.embed {
-        @sem.IqiyiEmbedMode::Embed => @sem.encode_dan_any(r)
-        @sem.IqiyiEmbedMode::Lossy => "lossy"
-        @sem.IqiyiEmbedMode::Pure => ""
-      }
+    let kind = @dan_any.classify_origin_opt_with(
+      origin,
+      o => is_iqiyi_origin(o),
+    )
+    let dan_any_value : String = match
+      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.CarrierAction::Omit => ""
+      @dan_any.CarrierAction::Lossy => "lossy"
+      @dan_any.CarrierAction::Embed => @sem.encode_dan_any(r)
     }
     // userInfo / minVersion 扩展（导入时各自独立持久化，导出必须回放）
     let user_map : Map[String, @json.Json] = match origin {
@@ -653,12 +650,7 @@ pub fn IqiyiXmlExportSession::new_with_config(
     config,
   )
   let effective = match policy {
-    Some(@adapter_api.ExportEmbedPolicy::Lossy) =>
-      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
-    Some(@adapter_api.ExportEmbedPolicy::Embed) =>
-      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Embed)
-    Some(@adapter_api.ExportEmbedPolicy::Pure) =>
-      IqiyiXmlTransformer::with_options(@sem.IqiyiEmbedMode::Pure)
+    Some(p) => IqiyiXmlTransformer::with_options(p)
     None => t
   }
   IqiyiXmlExportSession::new(effective, batch)

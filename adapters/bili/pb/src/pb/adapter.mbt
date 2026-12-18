@@ -140,6 +140,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     }
   }
   let mut index = 0
+  let id_tracker = @identity.DigestOriginTracker::new()
   for e in reply.elems {
     let tag = "[\{index}]"
     // ---- 反向转换器：dan-any 私有扩展处理 ----
@@ -153,22 +154,8 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
         match @sem.decode_dan_any_bytes(bytes) {
           @sem.DanAnyDecodeResult::Restored(restored) => {
             // 无损还原：内嵌记录为权威；行字段供来源定位
-            let record_id = restored.id
-            let origin_id = @identity.origin_id_v1(
-              @sem.BILI_PLATFORM,
-              media_id=e.id_str,
-              author_id=e.mid_hash,
-            )
             records.push(restored)
             let extensions : Array[@v3.ExtensionPayload] = []
-            // 还原载体标记：导出时据此强制重新内嵌，避免第二次导出丢 dan_any_ext
-            extensions.push(
-              ext(
-                @sem.BILI_PLATFORM,
-                @sem.BILI_EXT_RESTORED,
-                @json_ext.jobj([("carrier", @json.Json::string("dan_any"))]).stringify(),
-              ),
-            )
             extensions.push(
               ext(
                 @sem.BILI_PLATFORM,
@@ -193,42 +180,22 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
                 @json_ext.jobj([("weight", jnum(e.weight))]).stringify(),
               ))
             }
-            if e.id_str != "" {
-              extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, e.id_str))
+            let restored_media_id : String = match source_media {
+              Some(m) => m.media_id
+              None => ""
             }
-            origins.push({
-              id: origin_id,
-              platform: @sem.BILI_PLATFORM,
-              format: "bili.pb",
-              source_media,
-              source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: e.id_str, }),
-              source_author: if e.mid_hash != "" {
-                Some({ domain: @sem.BILI_PLATFORM, id: e.mid_hash, })
-              } else {
-                None
-              },
-              adapter_id: BILI_PB_ID,
-              adapter_version: PB_ADAPTER_VERSION,
-              fidelity: Some({
-                byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-                semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-                note: Some("标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）"),
-              }),
-              imported_at_ms: None,
-              extensions,
-            })
-            links.push({
-              record_id,
-              origins: [
-                {
-                  origin_id,
-                  locator: Some({
-                    locator: @v3.RecordLocator_Locator::Ordinal(index.reinterpret_as_uint()),
-                  }),
-                  raw: None,
-                },
-              ],
-            })
+            let (origin, link) = @dan_any.build_restored_origin(
+              platform=@sem.BILI_PLATFORM,
+              format="bili.pb",
+              adapter_id=BILI_PB_ID,
+              adapter_version=PB_ADAPTER_VERSION,
+              restored~,
+              media_id=restored_media_id,
+              ordinal=index,
+              extra_extensions=extensions,
+            )
+            origins.push(origin)
+            links.push(link)
             index += 1
             continue
           }
@@ -247,16 +214,12 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     } else {
       ""
     }
-    let record_id = if dmid_str == "" {
-      idp.new_record_id()
-    } else {
+    let has_reliable_dmid = dmid_str != "" && dmid_str != "0"
+    let record_id = if has_reliable_dmid {
       dmid_str
+    } else {
+      idp.new_record_id()
     }
-    let origin_id = @identity.origin_id_v1(
-      @sem.BILI_PLATFORM,
-      media_id=if dmid_str == "" { record_id } else { dmid_str },
-      author_id=e.mid_hash,
-    )
     // ---- 时间 ----
     let position_ms : UInt32? = if e.progress < 0 {
       losses.push({ field_path: "\{tag}.progress", reason: "progress 为负，time 置空", })
@@ -332,10 +295,21 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       content: Some({ body: content_body, }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data)
+    let identity_dmid = if has_reliable_dmid {
+      dmid_str
+    } else {
+      id_tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @sem.BILI_PLATFORM,
+      media_id=identity_dmid,
+      author_id=e.mid_hash,
+    )
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展载荷 ----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -380,7 +354,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       )
     }
     extensions.push(seg_meta_ext)
-    if dmid_str != "" {
+    if has_reliable_dmid {
       extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid_str))
     }
     // ---- 来源 ----
@@ -394,7 +368,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
       platform: @sem.BILI_PLATFORM,
       format: "bili.pb",
       source_media,
-      source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: dmid_str, }),
+      source_danmaku: if has_reliable_dmid {
+        Some({ domain: @sem.BILI_PLATFORM, id: dmid_str })
+      } else {
+        None
+      },
       source_author: if e.mid_hash != "" {
         Some({ domain: @sem.BILI_PLATFORM, id: e.mid_hash, })
       } else {

@@ -268,6 +268,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
   let p3 = @sem.percentile_950(sort_ints(s3))
   // ---- 第二遍：逐条映射 ----
   let mut index = 0
+  let id_tracker = @identity.DigestOriginTracker::new()
   for b in doc.bullets {
     let tag = "[\{index}]"
     let content_id = f(b, "contentId")
@@ -278,12 +279,6 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
     }
     let uid = fu(b, "uid")
     let author_id_str = if uid == "" { "anonymous" } else { uid }
-    let origin_id = @identity.origin_id_v1(
-      @sem.IQIYI_PLATFORM,
-      media_id=self.tvid,
-      danmaku_id=content_id,
-      author_id=author_id_str,
-    )
     let base_extensions : Array[@v3.ExtensionPayload] = []
     base_extensions.push(doc_ext)
     match upgrade_tip_ext {
@@ -302,46 +297,24 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Restored(restored) => {
         records.push(restored)
         let origin_extensions = restore_origin_extensions(b, base_extensions)
-        if content_id != "" {
-          origin_extensions.push(@json_ext.make_platform_id_ext(@sem.IQIYI_PLATFORM, content_id))
-        }
-        origins.push({
-          id: origin_id,
-          platform: @sem.IQIYI_PLATFORM,
-          format: "iqiyi.xml",
-          source_media: Some(source_media),
-          source_danmaku: Some({ domain: @sem.IQIYI_PLATFORM, id: content_id, }),
-          source_author: Some({
-            domain: @sem.IQIYI_PLATFORM,
-            id: author_id_str,
+        let (origin, link) = @dan_any.build_restored_origin(
+          platform=@sem.IQIYI_PLATFORM,
+          format="iqiyi.xml",
+          adapter_id=IQIYI_XML_ID,
+          adapter_version=IQIYI_XML_ADAPTER_VERSION,
+          restored~,
+          media_id=self.tvid,
+          ordinal=index,
+          locator=Some({
+            locator: @v3.RecordLocator_Locator::ByteRange({
+              offset: b.byte_offset.to_uint64(),
+              length: b.byte_length.to_uint64(),
+            }),
           }),
-          adapter_id: IQIYI_XML_ID,
-          adapter_version: IQIYI_XML_ADAPTER_VERSION,
-          fidelity: Some({
-            byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-            semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-            note: Some(
-              "标准语义由 dan-any 内嵌无损还原（content_digest 复核通过）",
-            ),
-          }),
-          imported_at_ms: None,
-          extensions: origin_extensions,
-        })
-        links.push({
-          record_id: restored.id,
-          origins: [
-            {
-              origin_id,
-              locator: Some({
-                locator: @v3.RecordLocator_Locator::ByteRange({
-                  offset: b.byte_offset.to_uint64(),
-                  length: b.byte_length.to_uint64(),
-                }),
-              }),
-              raw: None,
-            },
-          ],
-        })
+          extra_extensions=origin_extensions,
+        )
+        origins.push(origin)
+        links.push(link)
         index += 1
         continue
       }
@@ -453,10 +426,22 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       send_time,
     }
     let record_id = idp.new_record_id()
+    let content_digest = @digest.semantic_digest(data_sem)
+    let identity_cid = if content_id != "" {
+      content_id
+    } else {
+      id_tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @sem.IQIYI_PLATFORM,
+      media_id=self.tvid,
+      danmaku_id=identity_cid,
+      author_id=author_id_str,
+    )
     records.push({
       id: record_id,
       data: Some(data_sem),
-      content_digest: Some(@digest.semantic_digest(data_sem)),
+      content_digest: Some(content_digest),
     })
     // ---- weight（v2 阈值表）----
     let like_count = int_or(f(b, "likeCount"), 0)
@@ -490,7 +475,11 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiXmlAdapter with fn import_bytes(
       platform: @sem.IQIYI_PLATFORM,
       format: "iqiyi.xml",
       source_media: Some(source_media),
-      source_danmaku: Some({ domain: @sem.IQIYI_PLATFORM, id: content_id, }),
+      source_danmaku: if content_id != "" {
+        Some({ domain: @sem.IQIYI_PLATFORM, id: content_id })
+      } else {
+        None
+      },
       source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
       adapter_id: IQIYI_XML_ID,
       adapter_version: IQIYI_XML_ADAPTER_VERSION,

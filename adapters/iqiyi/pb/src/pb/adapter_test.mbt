@@ -436,7 +436,7 @@ test "反向转换器：Lossy 1000 重导入被拒绝" {
   ])
   let src = import_ok(build_seg_from_hex([a]), "t")
   let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
-  let tf = IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy)
+  let tf = IqiyiPbTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   let out = @adapter_api.DanmakuTransformer::export_bytes(tf, stripped)
   let idp = @identity.DeterministicRecordIdProvider::new(9L)
   let r : Result[@v3.DanmakuBundle, Error] = try {
@@ -606,7 +606,7 @@ test "回归：PB lossy 载体抛 LossyReimportRejected 而不是 MalformedInput
   let src = import_ok(build_seg_from_hex([a]), "t")
   let stripped : @v3.DanmakuBundle = { ..src, origins: [], origin_links: [], }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
-    @pb.IqiyiPbTransformer::with_options(@sem.IqiyiEmbedMode::Lossy),
+    @pb.IqiyiPbTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy),
     stripped,
   )
   let idp = @identity.DeterministicRecordIdProvider::new(9L)

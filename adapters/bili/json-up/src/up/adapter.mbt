@@ -152,6 +152,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
   notes.push("up 源发送时间 ctime 为秒级：send_time 归一 nanos=0")
   notes.push("like_count/user_like 无 v2 换算公式——不发明权重；原始值整行保留在 bili.up 扩展")
   let mut index = 0
+  let id_tracker = @identity.DigestOriginTracker::new()
   @progress.begin_import_batch(result.length())
   for item in result {
     @progress.report_advance()
@@ -173,10 +174,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
           None => ""
         }
     }
-    let record_id = if dmid == "" {
-      idp.new_record_id()
-    } else {
+    let has_reliable_dmid = dmid != "" && dmid != "0"
+    let record_id = if has_reliable_dmid {
       dmid
+    } else {
+      idp.new_record_id()
     }
     let mid = match jint64(m, "mid") {
       Some(v) => v.to_string()
@@ -186,12 +188,6 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
       Some(v) => v.to_string()
       None => ""
     }
-    let origin_id = @identity.origin_id_v1(
-      @sem.BILI_PLATFORM,
-      media_id=oid,
-      danmaku_id=dmid,
-      author_id=mid,
-    )
     // ---- 时间 ----
     let position_ms : UInt32? = match jint(m, "progress") {
       Some(v) if v >= 0 && v <= 2147483647 => Some(v.reinterpret_as_uint())
@@ -297,10 +293,22 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
       content: Some({ body: content_body, }),
       send_time,
     }
+    let content_digest = @digest.semantic_digest(data)
+    let identity_dmid = if has_reliable_dmid {
+      dmid
+    } else {
+      id_tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      @sem.BILI_PLATFORM,
+      media_id=oid,
+      danmaku_id=identity_dmid,
+      author_id=mid,
+    )
     records.push({
       id: record_id,
       data: Some(data),
-      content_digest: Some(@digest.semantic_digest(data)),
+      content_digest: Some(content_digest),
     })
     // ---- 扩展（整行原样 + attrs 原始串）----
     let extensions : Array[@v3.ExtensionPayload] = []
@@ -321,7 +329,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
         ),
       )
     }
-    if dmid != "" {
+    if has_reliable_dmid {
       extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
     }
     // ---- 来源 ----
@@ -339,7 +347,11 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
       } else {
         None
       },
-      source_danmaku: Some({ domain: @sem.BILI_PLATFORM, id: dmid, }),
+      source_danmaku: if has_reliable_dmid {
+        Some({ domain: @sem.BILI_PLATFORM, id: dmid })
+      } else {
+        None
+      },
       source_author: if mid != "" {
         Some({ domain: @sem.BILI_PLATFORM, id: mid, })
       } else {
