@@ -154,8 +154,6 @@ pub fn ImportSession::finish_parse(
       return
     }
   }
-  let (normalized, _) = @parser.normalize_text_encoding(decompressed)
-  @progress.enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
   let adapter = match registry.get(self.options.adapter_id) {
     Some(a) => a
     None => {
@@ -166,6 +164,13 @@ pub fn ImportSession::finish_parse(
       return
     }
   }
+  let normalized = if @parser.is_binary_adapter(adapter.info()) {
+    decompressed
+  } else {
+    let (norm, _) = @parser.normalize_text_encoding(decompressed)
+    norm
+  }
+  @progress.enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
   let bundle = adapter.import_bytes_with_config(
     normalized,
     self.idp,

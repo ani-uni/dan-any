@@ -472,3 +472,57 @@ test "run_plugin extract_like_counts：输出 bundle 与 LikeCountReport 往返"
   let unknown : @v3.PluginRequest = { ..req, method_: "nope" }
   assert_eq(run_plugin(unknown).status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD)
 }
+
+///|
+test "extract_like_counts 与 apply_default_formulas：iqiyi.raw 回退读取字符串与数字 likeCount，iqiyi.signals 优先" {
+  let raw_str_ext : @v3.ExtensionPayload = {
+    platform: "iqiyi",
+    payload_type: "iqiyi.raw",
+    version: 1U,
+    data: @utf8.encode("{\"likeCount\":\"9\",\"content\":\"hi\"}"),
+  }
+  let raw_num_ext : @v3.ExtensionPayload = {
+    platform: "iqiyi",
+    payload_type: "iqiyi.raw",
+    version: 1U,
+    data: @utf8.encode("{\"likeCount\":15}"),
+  }
+  let sig_ext = mk_like_ext("iqiyi.signals", "likeCount", 21.0)
+  let raw_lower_ext : @v3.ExtensionPayload = {
+    platform: "iqiyi",
+    payload_type: "iqiyi.raw",
+    version: 1U,
+    data: @utf8.encode("{\"likeCount\":\"3\"}"),
+  }
+  let b = mk_like_bundle(
+    [
+      mk_like_record("r_raw_str", 1000U),
+      mk_like_record("r_raw_num", 2000U),
+      mk_like_record("r_sig_first", 3000U),
+    ],
+    [
+      mk_like_origin("o_raw_str", "iqiyi", [raw_str_ext]),
+      mk_like_origin("o_raw_num", "iqiyi", [raw_num_ext]),
+      mk_like_origin("o_sig_first", "iqiyi", [raw_lower_ext, sig_ext]),
+    ],
+    [
+      { record_id: "r_raw_str", origins: [{ origin_id: "o_raw_str", locator: None, raw: None }] },
+      { record_id: "r_raw_num", origins: [{ origin_id: "o_raw_num", locator: None, raw: None }] },
+      { record_id: "r_sig_first", origins: [{ origin_id: "o_sig_first", locator: None, raw: None }] },
+    ],
+  )
+  let (_, report) = extract_like_counts(b, None)
+  assert_eq(report.entries.length(), 3)
+  assert_eq(report.entries[0].record_id, "r_raw_str")
+  assert_eq(report.entries[0].like_count, 9UL)
+  assert_eq(report.entries[0].source_key, "likeCount")
+  assert_eq(report.entries[1].record_id, "r_raw_num")
+  assert_eq(report.entries[1].like_count, 15UL)
+  assert_eq(report.entries[2].record_id, "r_sig_first")
+  assert_eq(report.entries[2].like_count, 21UL)
+
+  let def_out = apply_default_formulas(b, None)
+  assert_eq(def_out.signals.length(), 3)
+  assert_true(def_out.signals[0].value > 0.0)
+  assert_true(def_out.signals[1].value > 0.15 && def_out.signals[1].value < 0.17)
+}

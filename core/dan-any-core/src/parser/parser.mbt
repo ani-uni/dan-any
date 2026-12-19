@@ -385,10 +385,12 @@ fn magic_carriers(bytes : Bytes) -> Array[String] {
 
 ///|
 /// 交集合并：优先取允许集合内的 adapter；若文件头提示为空则不过滤。
+/// `keep_binary` 为真时保留全部二进制适配器，避免编码转码产物的前导字符误删二进制候选。
 fn narrow_by_magic(
   ids : Array[String],
   bytes : Bytes,
   registry : @adapter_api.Registry,
+  keep_binary : Bool,
 ) -> Array[String] {
   let carriers = magic_carriers(bytes)
   if carriers.length() == 0 {
@@ -397,7 +399,13 @@ fn narrow_by_magic(
   let out : Array[String] = []
   for id in ids {
     match registry.get(id) {
-      Some(a) => if carriers.contains(a.info().carrier) { out.push(id) }
+      Some(a) => {
+        let info = a.info()
+        if carriers.contains(info.carrier) ||
+          (keep_binary && is_binary_adapter(info)) {
+          out.push(id)
+        }
+      }
       None => ()
     }
   }
@@ -432,7 +440,8 @@ fn detect_candidates(
       }
     }
   }
-  let (normalized, _) = normalize_text_encoding(decompressed)
+  let (normalized, enc) = normalize_text_encoding(decompressed)
+  let encoding_changed = enc != "utf-8" && enc != "binary"
   let has_hint = match options.source_hint {
     Some(h) => {
       let has_filename = match h.filename {
@@ -461,7 +470,7 @@ fn detect_candidates(
   } else {
     adapter_ids
   }
-  let ids = narrow_by_magic(ids, normalized, registry)
+  let ids = narrow_by_magic(ids, normalized, registry, encoding_changed)
   // 预过滤 adapter_id / 平台不符的，total 才是「实际会尝试」的数量。
   let testable = ids.filter(fn(id) {
     let passes_adapter = match options.adapter_id {
@@ -490,7 +499,12 @@ fn detect_candidates(
         let info = adapter.info()
         @progress.detect_adapter(info.id)
         @progress.report_progress("detect", tested, total)
-        if adapter.detect(normalized) {
+        let detect_input = if is_binary_adapter(info) {
+          decompressed
+        } else {
+          normalized
+        }
+        if adapter.detect(detect_input) {
           candidates.push({
             adapter_id: info.id,
             format: info.format_string(),
@@ -570,12 +584,17 @@ pub fn parse_for(
     Ok(b) => b
     Err(e) => return Err(e)
   }
-  let (normalized, _) = normalize_text_encoding(decompressed)
   let adapter = match registry.get(adapter_id) {
     Some(a) => a
     None => return Err("未注册的 adapter: \{adapter_id}")
   }
   let info = adapter.info()
+  let normalized = if is_binary_adapter(info) {
+    decompressed
+  } else {
+    let (norm, _) = normalize_text_encoding(decompressed)
+    norm
+  }
   if !adapter.detect(normalized) {
     return Err("指定 adapter 的格式检测未命中: \{adapter_id}")
   }

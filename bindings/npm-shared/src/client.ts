@@ -627,6 +627,8 @@ export function createDanAnyClient(
       const { bytes, filename } = await normalizeInput(input);
       const effectiveFilename = options?.filename ?? filename;
       let normalizedBytes = bytes;
+      let rawDecompressedBytes: Uint8Array | undefined;
+      let detectedEncoding = "";
       let resolvedCodec = options?.codecHint ? (CODEC_MAP[options.codecHint] ?? Codec.NONE) : Codec.NONE;
       let originalSize = bytes.length;
       let normalizedSize = bytes.length;
@@ -644,13 +646,54 @@ export function createDanAnyClient(
         if (resp.payload.case === "normalizeInput") {
           const p = resp.payload.value;
           normalizedBytes = p.data;
+          detectedEncoding = p.detectedEncoding;
           resolvedCodec = p.codec;
           originalSize = Number(p.originalSize);
           normalizedSize = Number(p.normalizedSize);
+          if (detectedEncoding === "" || detectedEncoding === "utf-8" || detectedEncoding === "binary") {
+            rawDecompressedBytes = p.data;
+          }
         }
       } finally {
         suppressMainProgress -= 1;
       }
+      const isBinaryAdapter = (id: string, carrier: string): boolean =>
+        carrier === "pb" ||
+        carrier === "binpb" ||
+        carrier === "sqlite" ||
+        carrier === "bundle" ||
+        id === "dan_any.adapter.bili-pb" ||
+        id === "dan_any.adapter.bili-pb-bstar" ||
+        id === "dan_any.adapter.bili-pb-command" ||
+        id === "dan_any.adapter.iqiyi-pb" ||
+        id === "dan_any.adapter.tencent-pb" ||
+        id === "dan_any.adapter.xigua-pb" ||
+        id === "dan_any.adapter.danuni-v2-pb" ||
+        id === "dan_any.adapter.danuni-v3-bundle" ||
+        id === "dan_any.adapter.animeko-sqlite";
+      const detectBytesFor = (id: string, carrier: string): Uint8Array => {
+        if (!isBinaryAdapter(id, carrier)) return normalizedBytes;
+        if (!rawDecompressedBytes) {
+          suppressMainProgress += 1;
+          try {
+            const resp = send({
+              case: "normalizeInput",
+              value: create(NormalizeInputRequestSchema, {
+                data: bytes,
+                filename: effectiveFilename,
+                codecHint: options?.codecHint ? CODEC_MAP[options.codecHint] : undefined,
+                decodeTextEncoding: false,
+              }),
+            }, "normalizeInput", false);
+            rawDecompressedBytes = resp.payload.case === "normalizeInput"
+              ? resp.payload.value.data
+              : bytes;
+          } finally {
+            suppressMainProgress -= 1;
+          }
+        }
+        return rawDecompressedBytes;
+      };
       const compressed = resolvedCodec === Codec.GZIP ||
         resolvedCodec === Codec.ZLIB ||
         resolvedCodec === Codec.DEFLATE ||
@@ -725,14 +768,14 @@ export function createDanAnyClient(
         for (const listener of progressListeners) listener(state);
         options?.onProgress?.({ processed: args.processed, total: args.total, state });
       };
-      const trialImportHit = (regId: string): boolean => {
+      const trialImportHit = (regId: string, carrier: string): boolean => {
         const stream = client.createStream(regId, {
           filename: effectiveFilename,
           codec: "none",
           adapters: options?.adapters,
         });
         try {
-          stream.push(normalizedBytes);
+          stream.push(detectBytesFor(regId, carrier));
           const count = stream.finish();
           return count > 0;
         } catch {
@@ -752,7 +795,7 @@ export function createDanAnyClient(
           let usedFallback = false;
           if (reg.canDetect && detectId.length > 0) {
             try {
-              const result = callComponent(detectId, normalizedBytes, 0n, "detect");
+              const result = callComponent(detectId, detectBytesFor(reg.id, reg.carrier), 0n, "detect");
               hit = result.length > 0 && result[0] === 1;
             } catch {
               usedFallback = true;
@@ -760,7 +803,7 @@ export function createDanAnyClient(
           } else {
             usedFallback = true;
           }
-          if (usedFallback) hit = trialImportHit(reg.id);
+          if (usedFallback) hit = trialImportHit(reg.id, reg.carrier);
           if (hit) {
             candidates.push({
               adapterId: reg.id,

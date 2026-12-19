@@ -349,3 +349,87 @@ test "Batch：UTF-16LE BOM 输入归一化为 UTF-8，Original 附件保留原�
     Bytes::from_array(@crypto.sha256(bytes)),
   )
 }
+
+///|
+struct BinaryEchoAdapter {
+  id : String
+  carrier : String
+  seen : Ref[Bytes]
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryEchoAdapter with fn info(self) {
+  {
+    id: self.id,
+    version: "1",
+    platform: "test",
+    carrier: self.carrier,
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryEchoAdapter with fn detect(self, bytes) {
+  ignore(self)
+  bytes.length() > 0
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryEchoAdapter with fn import_bytes(
+  self,
+  bytes,
+  _idp,
+) raise {
+  self.seen.val = bytes
+  {
+    records: [],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+}
+
+///|
+impl @adapter_api.StreamParsable for BinaryEchoAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///|
+test "Batch：二进制载体跳过文本编码归一（含 UTF-16 BOM 前缀与 ABI 空 carrier 兜底）" {
+  let raw = Bytes::from_array([
+    b'\xff', b'\xfe', b'\x0a', b'\x00', b'\x41', b'\x00', b'\x42', b'\x00',
+  ])
+  let seen : Ref[Bytes] = Ref(Bytes::make(0, b'\x00'))
+  let reg = @adapter_api.Registry::new()
+  reg.register(BinaryEchoAdapter::{ id: "test.pb", carrier: "pb", seen })
+  let session = ImportSession::new(ImportOptions::new("test.pb"))
+  session.push(raw)
+  session.finish(reg)
+  assert_true(session.peek_error() is None)
+  assert_eq(seen.val, raw)
+
+  // ABI 自动注册 carrier="" 时，按内置二进制适配器 ID 仍跳过文本编码归一
+  let seen_abi : Ref[Bytes] = Ref(Bytes::make(0, b'\x00'))
+  let reg_abi = @adapter_api.Registry::new()
+  reg_abi.register(
+    BinaryEchoAdapter::{
+      id: "dan_any.adapter.iqiyi-pb",
+      carrier: "",
+      seen: seen_abi,
+    },
+  )
+  let session_abi = ImportSession::new(
+    ImportOptions::new("dan_any.adapter.iqiyi-pb"),
+  )
+  session_abi.push(raw)
+  session_abi.finish(reg_abi)
+  assert_true(session_abi.peek_error() is None)
+  assert_eq(seen_abi.val, raw)
+}

@@ -644,3 +644,121 @@ test "detect/parse_for：UTF-16LE BOM 输入归一化为 UTF-8" {
   assert_eq(parsed.original_bytes, bytes)
   assert_eq(parsed.normalized_bytes, @utf8.encode(text))
 }
+
+///|
+struct BinaryPrefixAdapter {
+  id : String
+  prefix : Bytes
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryPrefixAdapter with fn info(self) {
+  {
+    id: self.id,
+    version: "1",
+    platform: "iqiyi",
+    carrier: "pb",
+    format_version: None,
+    source: None,
+  }
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryPrefixAdapter with fn detect(
+  self,
+  bytes,
+) {
+  if bytes.length() < self.prefix.length() {
+    return false
+  }
+  for i in 0..<self.prefix.length() {
+    if bytes[i] != self.prefix[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+impl @adapter_api.DanmakuAdapter for BinaryPrefixAdapter with fn import_bytes(
+  self,
+  _bytes,
+  _idp,
+) raise {
+  ignore(self)
+  {
+    records: [],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+  }
+}
+
+///|
+impl @adapter_api.StreamParsable for BinaryPrefixAdapter with fn new_stream(self) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///|
+test "detect/parse_for：二进制载体不走文本编码归一（含 NUL 序列与 BOM 前缀原样透传）" {
+  let options : @parserproto.DetectOptions = {
+    source_hint: None,
+    platform_hint: None,
+    adapter_id: None,
+    codec_hint: None,
+    allow_slow: None,
+  }
+  let pb_bytes = Bytes::from_array([
+    b'\x0a', b'\x06', b'A', b'0', b'0', b'0', b'0', b'0',
+    b'\x00', b'\x12', b'\x00', b'\x12', b'\x00', b'\x12', b'\x00', b'\x12',
+    b'\x3a',
+  ])
+  let reg = @adapter_api.Registry::new()
+  reg.register(
+    BinaryPrefixAdapter::{
+      id: "dan_any.adapter.iqiyi-pb",
+      prefix: Bytes::from_array([b'\x0a', b'\x06', b'A', b'0', b'0', b'0', b'0', b'0']),
+    },
+  )
+  let detected = detect_all(pb_bytes, reg, options)
+  assert_eq(detected.candidates.length(), 1)
+  assert_eq(detected.candidates[0].adapter_id, "dan_any.adapter.iqiyi-pb")
+  assert_eq(detected.normalized_size, pb_bytes.length())
+  let parsed = parse_for(
+    pb_bytes,
+    "dan_any.adapter.iqiyi-pb",
+    reg,
+    options,
+  ).unwrap()
+  assert_eq(parsed.normalized_bytes, pb_bytes)
+
+  let bom_pb = Bytes::from_array([
+    b'\xff', b'\xfe', b'\x3c', b'\x00', b'\x64', b'\x00',
+  ])
+  let reg_bom = @adapter_api.Registry::new()
+  reg_bom.register(
+    TestAdapter::new("dan_any.adapter.bili-xml", "bili", "xml", "MAGIC:XML"),
+  )
+  reg_bom.register(
+    BinaryPrefixAdapter::{
+      id: "dan_any.adapter.iqiyi-pb",
+      prefix: Bytes::from_array([b'\xff', b'\xfe', b'\x3c', b'\x00']),
+    },
+  )
+  let det_bom = detect_all(bom_pb, reg_bom, options)
+  assert_eq(det_bom.candidates.length(), 1)
+  assert_eq(det_bom.candidates[0].adapter_id, "dan_any.adapter.iqiyi-pb")
+  let parsed_bom = parse_for(
+    bom_pb,
+    "dan_any.adapter.iqiyi-pb",
+    reg_bom,
+    options,
+  ).unwrap()
+  assert_eq(parsed_bom.normalized_bytes, bom_pb)
+}

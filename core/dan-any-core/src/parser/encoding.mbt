@@ -108,6 +108,78 @@ fn decode_utf16(bytes : Bytes, start : Int, little_endian : Bool) -> Bytes {
 }
 
 ///|
+/// 是否为二进制载体（不应做文本编码归一）。
+pub fn is_binary_carrier(carrier : String) -> Bool {
+  carrier == "pb" ||
+  carrier == "binpb" ||
+  carrier == "sqlite" ||
+  carrier == "bundle"
+}
+
+///|
+/// 是否为内置二进制适配器 ID（供 ABI 自动注册未填 carrier 时兜底）。
+pub fn is_binary_adapter_id(adapter_id : String) -> Bool {
+  adapter_id == "dan_any.adapter.bili-pb" ||
+  adapter_id == "dan_any.adapter.bili-pb-bstar" ||
+  adapter_id == "dan_any.adapter.bili-pb-command" ||
+  adapter_id == "dan_any.adapter.iqiyi-pb" ||
+  adapter_id == "dan_any.adapter.tencent-pb" ||
+  adapter_id == "dan_any.adapter.xigua-pb" ||
+  adapter_id == "dan_any.adapter.danuni-v2-pb" ||
+  adapter_id == "dan_any.adapter.danuni-v3-bundle" ||
+  adapter_id == "dan_any.adapter.animeko-sqlite"
+}
+
+///|
+/// 是否为二进制适配器（按 carrier 或内置 ID 判定）。
+pub fn is_binary_adapter(info : @adapter_api.AdapterInfo) -> Bool {
+  is_binary_carrier(info.carrier) || is_binary_adapter_id(info.id)
+}
+
+///|
+fn looks_like_utf16(bytes : Bytes, little_endian : Bool) -> Bool {
+  let n = bytes.length()
+  if n < 4 || n % 2 != 0 {
+    return false
+  }
+  let limit = if n < 512 { n } else { 512 }
+  let pairs = limit / 2
+  let mut ascii_text = 0
+  let mut low_nul = 0
+  let mut i = 0
+  while i < limit {
+    let u = read_u16(bytes, i, little_endian)
+    if u == 0 || u == 0xFFFE || u == 0xFFFF {
+      return false
+    }
+    if u < 0x20 && u != 0x09 && u != 0x0A && u != 0x0D {
+      return false
+    }
+    if u >= 0xD800 && u <= 0xDBFF {
+      if i + 2 < limit {
+        let u2 = read_u16(bytes, i + 2, little_endian)
+        if u2 < 0xDC00 || u2 > 0xDFFF {
+          return false
+        }
+        i += 4
+        continue
+      } else if limit == n {
+        return false
+      }
+    } else if u >= 0xDC00 && u <= 0xDFFF {
+      return false
+    }
+    if u == 0x09 || u == 0x0A || u == 0x0D || (u >= 0x20 && u <= 0x7E) {
+      ascii_text += 1
+    } else if (u & 0xFF) == 0 {
+      low_nul += 1
+    }
+    i += 2
+  }
+  ascii_text >= 4 && ascii_text * 4 >= pairs && ascii_text > low_nul * 2
+}
+
+///|
 /// 归一化输入文本编码：二进制/空输入原样返回 "binary"；BOM 与 BOM-less UTF-16
 /// 转成 UTF-8，否则返回原字节与 "utf-8"。
 pub fn normalize_text_encoding(bytes : Bytes) -> (Bytes, String) {
@@ -124,25 +196,11 @@ pub fn normalize_text_encoding(bytes : Bytes) -> (Bytes, String) {
   if n >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
     return (decode_utf16(bytes, 2, false), "utf-16be-bom")
   }
-  if n >= 4 {
-    let limit = if n < 512 { n } else { 512 }
-    let mut even_nul = 0
-    let mut odd_nul = 0
-    for i in 0..<limit {
-      if bytes[i] == 0 {
-        if i % 2 == 0 {
-          even_nul += 1
-        } else {
-          odd_nul += 1
-        }
-      }
-    }
-    if odd_nul > 3 && odd_nul > even_nul * 2 {
-      return (decode_utf16(bytes, 0, true), "utf-16le")
-    }
-    if even_nul > 3 && even_nul > odd_nul * 2 {
-      return (decode_utf16(bytes, 0, false), "utf-16be")
-    }
+  if looks_like_utf16(bytes, true) {
+    return (decode_utf16(bytes, 0, true), "utf-16le")
+  }
+  if looks_like_utf16(bytes, false) {
+    return (decode_utf16(bytes, 0, false), "utf-16be")
   }
   (bytes, "utf-8")
 }

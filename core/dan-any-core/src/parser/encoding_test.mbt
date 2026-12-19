@@ -104,3 +104,85 @@ test "normalize_text_encoding: 二进制魔数 / 空输入原样透传" {
   assert_eq(pb_out, protobuf)
   assert_true(pb_enc != "utf-16le" && pb_enc != "utf-16be")
 }
+
+///|
+test "normalize_text_encoding: 含多处偶/奇位 NUL 的二进制 protobuf 不误判为 UTF-16" {
+  // 模拟 iqiyi-pb Embed 导出：前 512 字节含 >=4 个偶位 NUL，且包含奇数长度与偶数长度两种形态
+  let odd_pb_arr : Array[Byte] = [b'\x0a', b'\x06', b'A', b'0', b'0', b'0', b'0', b'0']
+  for i in 0..<40 {
+    if i % 8 == 0 {
+      odd_pb_arr.push(b'\x00')
+      odd_pb_arr.push(b'\x12')
+    } else {
+      odd_pb_arr.push(b'\x32')
+      odd_pb_arr.push(b'\x41')
+    }
+  }
+  odd_pb_arr.push(b'\x3a')
+  let odd_pb = Bytes::from_iter(odd_pb_arr.iter())
+  let (odd_out, odd_enc) = normalize_text_encoding(odd_pb)
+  assert_eq(odd_out, odd_pb)
+  assert_eq(odd_enc, "utf-8")
+
+  // 偶数长度但 NUL 稀疏（<25%）且含 C0 控制字符的二进制也不应被误判
+  let even_pb_arr : Array[Byte] = [b'\x0a', b'\x06', b'A', b'0', b'0', b'0', b'0', b'0']
+  for i in 0..<40 {
+    if i % 8 == 0 {
+      even_pb_arr.push(b'\x00')
+      even_pb_arr.push(b'\x41')
+    } else {
+      even_pb_arr.push(b'\x32')
+      even_pb_arr.push(b'\x41')
+    }
+  }
+  let even_pb = Bytes::from_iter(even_pb_arr.iter())
+  let (even_out, even_enc) = normalize_text_encoding(even_pb)
+  assert_eq(even_out, even_pb)
+  assert_eq(even_enc, "utf-8")
+}
+
+///|
+test "normalize_text_encoding: BOM-less UTF-16LE 含低字节为 0 的中文字符（如一 U+4E00）仍正常识别" {
+  let text = "<d p=\"1,1,25\">一二三</d>"
+  let bytes : Array[Byte] = []
+  for ch in text {
+    let code = ch.to_int()
+    bytes.push((code & 0xFF).to_byte())
+    bytes.push(((code >> 8) & 0xFF).to_byte())
+  }
+  let (out, enc) = normalize_text_encoding(Bytes::from_iter(bytes.iter()))
+  assert_eq(enc, "utf-16le")
+  assert_eq(out, @utf8.encode(text))
+}
+
+///|
+test "normalize_text_encoding: BOM-less UTF-16LE 含大量 CJK 与低字节为 0 汉字的弹幕文本仍可识别" {
+  let text = "<d p=\"1.5,1,25,16777215\">一二三四五六七八九十甲乙丙丁戊己庚辛壬癸</d>"
+  let bytes : Array[Byte] = []
+  for ch in text {
+    let code = ch.to_int()
+    bytes.push((code & 0xFF).to_byte())
+    bytes.push(((code >> 8) & 0xFF).to_byte())
+  }
+  let (out, enc) = normalize_text_encoding(Bytes::from_iter(bytes.iter()))
+  assert_eq(enc, "utf-16le")
+  assert_eq(out, @utf8.encode(text))
+}
+
+///|
+test "is_binary_carrier 与 is_binary_adapter_id: 二进制判定" {
+  assert_true(is_binary_carrier("pb"))
+  assert_true(is_binary_carrier("binpb"))
+  assert_true(is_binary_carrier("sqlite"))
+  assert_true(is_binary_carrier("bundle"))
+  assert_true(!is_binary_carrier("xml"))
+  assert_true(!is_binary_carrier("json"))
+  assert_true(!is_binary_carrier("ass"))
+  assert_true(!is_binary_carrier("delimited"))
+  assert_true(is_binary_adapter_id("dan_any.adapter.iqiyi-pb"))
+  assert_true(is_binary_adapter_id("dan_any.adapter.danuni-v2-pb"))
+  assert_true(is_binary_adapter_id("dan_any.adapter.danuni-v3-bundle"))
+  assert_true(is_binary_adapter_id("dan_any.adapter.animeko-sqlite"))
+  assert_true(!is_binary_adapter_id("dan_any.adapter.iqiyi-xml"))
+  assert_true(!is_binary_adapter_id("dan_any.adapter.ddplay-json"))
+}

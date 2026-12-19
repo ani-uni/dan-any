@@ -68,6 +68,15 @@ function defaultTarget(): WasmTarget {
   return (autoTarget ??= resolveTarget("auto"));
 }
 
+function carrierOfPath(npmPath: string): string {
+  const tail = npmPath.split("/").slice(2).join("-");
+  if (tail === "v2-pb") return "binpb";
+  if (tail === "v3-bundle") return "bundle";
+  if (tail === "v2-json" || tail === "json-up") return "json";
+  if (tail === "pb-bstar" || tail === "pb-command") return "pb";
+  return tail || "unknown";
+}
+
 /** full 包内置的全部适配器注册信息（零样板：detect/import/export 开箱即用）。 */
 const builtinAdapters = adapterCatalog.map((entry) => ({
   id: entry.adapterId,
@@ -75,7 +84,7 @@ const builtinAdapters = adapterCatalog.map((entry) => ({
   detectComponentId: `${entry.adapterId}:detect`,
   exportComponentId: `${entry.adapterId}:export`,
   platform: entry.npmPath.split("/")[1] ?? "unknown",
-  carrier: entry.npmPath.split("/").slice(2).join("-") || "unknown",
+  carrier: carrierOfPath(entry.npmPath),
   extensions: entry.extensions,
   mimes: entry.mimes,
   canDetect: true,

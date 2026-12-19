@@ -8,6 +8,8 @@ const wasmPkg = await import("../bindings/wasm/dist/index.js");
 const jsBiliXml = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
 const jsDdplay = await import("../bindings/js/dist/exports/adapters/ddplay/json/index.js");
 const jsDanuniV2Pb = await import("../bindings/js/dist/exports/adapters/danuni/v2-pb/index.js");
+const jsIqiyiPb = await import("../bindings/js/dist/exports/adapters/iqiyi/pb/index.js");
+const jsIqiyiXml = await import("../bindings/js/dist/exports/adapters/iqiyi/xml/index.js");
 const jsTencentPb = await import("../bindings/js/dist/exports/adapters/tencent/pb/index.js");
 const jsAss = await import("../bindings/js/dist/exports/adapters/generic/ass/index.js");
 const jsDelimited = await import("../bindings/js/dist/exports/adapters/generic/delimited/index.js");
@@ -27,6 +29,8 @@ function makeJsClient() {
     jsBiliXml.component,
     jsDdplay.component,
     jsDanuniV2Pb.component,
+    jsIqiyiPb.component,
+    jsIqiyiXml.component,
     jsTencentPb.component,
     jsAss.component,
     jsDelimited.component,
@@ -234,4 +238,64 @@ test("D1 + D2: generic-ass SSA/绘图导入与 generic-delimited CSV/TSV 互转�
   const impWasm = await wasmClient.importBytes(csv, "generic-delimited");
   expect(impWasm).toEqual(impJs);
   expect(fromBinary(DanmakuBundleSchema, impJs).records.length).toBe(2);
+});
+
+test("iqiyi-pb 多条记录默认 Embed 导出重导入与 iqiyi.raw 点赞提取（JS/WASM 一致）", async () => {
+  const jsClient = makeJsClient();
+  const wasmClient = await wasmPkg.createClient();
+
+  const dd = JSON.stringify({
+    comments: [
+      { cid: 101, p: "2.50,1,16711680,u1", m: "滚动弹幕" },
+      { cid: 102, p: "5.00,5,65280,u2", m: "顶部弹幕" },
+      { cid: 103, p: "8.25,4,255,u3", m: "底部弹幕" },
+    ],
+  });
+  const ddBundleJs = await jsClient.importBytes(dd, "ddplay-json");
+  const ddBundleWasm = await wasmClient.importBytes(dd, "ddplay-json");
+  expect(ddBundleWasm).toEqual(ddBundleJs);
+
+  // 默认 Embed 模式导出 3 条记录为 iqiyi-pb，detect 与重导入均完整还原 3 条记录
+  const pbJs = jsClient.export(ddBundleJs, "iqiyi-pb");
+  const pbWasm = wasmClient.export(ddBundleWasm, "iqiyi-pb");
+  expect(pbWasm).toEqual(pbJs);
+
+  const detJs = await jsClient.detect(pbJs);
+  const detWasm = await wasmClient.detect(pbWasm);
+  expect(detJs.candidates[0]?.adapterId).toBe("dan_any.adapter.iqiyi-pb");
+  expect(detWasm.candidates[0]?.adapterId).toBe("dan_any.adapter.iqiyi-pb");
+  expect(detJs.normalizedSize).toBe(pbJs.length);
+
+  const reJs = await jsClient.importBytes(pbJs, "iqiyi-pb");
+  const reWasm = await wasmClient.importBytes(pbWasm, "iqiyi-pb");
+  expect(reWasm).toEqual(reJs);
+  const reBundle = fromBinary(DanmakuBundleSchema, reJs);
+  expect(reBundle.records.length).toBe(3);
+
+  // 无 scoreLevel 的 iqiyi-xml 与经 iqiyi-pb 导出重导入的点赞数（位于 iqiyi.raw）可被 extract_like_counts 提取
+  const iqiyiXml = '<danmu><code>A00000</code><data><entry><int>0</int><list><bulletInfo><contentId>1</contentId><content>爱奇艺XML</content><showTime>5</showTime><color>ff0000</color><likeCount>9</likeCount></bulletInfo></list></entry></data></danmu>';
+  const xmlBundleJs = await jsClient.importBytes(iqiyiXml, "iqiyi-xml");
+  const xmlBundleWasm = await wasmClient.importBytes(iqiyiXml, "iqiyi-xml");
+  expect(xmlBundleWasm).toEqual(xmlBundleJs);
+
+  const xmlLikesJs = jsClient.plugin("dan_any.plugin.weight-formula", "extract_like_counts", new Uint8Array(0), xmlBundleJs);
+  const xmlLikesWasm = wasmClient.plugin("dan_any.plugin.weight-formula", "extract_like_counts", new Uint8Array(0), xmlBundleWasm);
+  expect(xmlLikesWasm.outputBundle).toEqual(xmlLikesJs.outputBundle);
+  const xmlReport = fromBinary(LikeCountReportSchema, xmlLikesJs.report);
+  expect(xmlReport.matchedCount).toBe(1);
+  expect(xmlReport.entries[0]?.likeCount).toBe(9n);
+  expect(xmlReport.entries[0]?.sourceKey).toBe("likeCount");
+
+  // 转成 iqiyi-pb 后重导入再提取 likeCount（原生 iqiyi.raw 回放）
+  const nativePb = jsClient.export(xmlBundleJs, "iqiyi-pb");
+  const pbBundleJs = await jsClient.importBytes(nativePb, "iqiyi-pb");
+  const pbBundleWasm = await wasmClient.importBytes(nativePb, "iqiyi-pb");
+  expect(pbBundleWasm).toEqual(pbBundleJs);
+
+  const pbLikesJs = jsClient.plugin("dan_any.plugin.weight-formula", "extract_like_counts", new Uint8Array(0), pbBundleJs);
+  const pbLikesWasm = wasmClient.plugin("dan_any.plugin.weight-formula", "extract_like_counts", new Uint8Array(0), pbBundleWasm);
+  expect(pbLikesWasm.outputBundle).toEqual(pbLikesJs.outputBundle);
+  const pbReport = fromBinary(LikeCountReportSchema, pbLikesJs.report);
+  expect(pbReport.matchedCount).toBe(1);
+  expect(pbReport.entries[0]?.likeCount).toBe(9n);
 });

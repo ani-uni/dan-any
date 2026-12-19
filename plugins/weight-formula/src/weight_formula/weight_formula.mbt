@@ -8,20 +8,20 @@ pub const LIKE_COUNT_ALGO_ID : String = "dan_any.signal.like_count"
 
 const LIKE_COUNT_ALGO_VERSION : String = "1"
 
-///| 从扩展载荷里读取 signal JSON 数值（只支持 JSON number，字符串数字不接）
+///| 从扩展载荷里读取 signal JSON 数值（支持 JSON number 及数值字符串）
 fn signal_number(exts : Array[@v3.ExtensionPayload], payload_type : String, key : String) -> Double? {
   for e in exts {
     if e.payload_type == payload_type {
       let text : String = try @utf8.decode(e.data.clamped_view()) catch {
-        _ => return None
+        _ => continue
       }
-      let parsed : @json.Json = try @json.parse(text) catch { _ => return None }
+      let parsed : @json.Json = try @json.parse(text) catch { _ => continue }
       match parsed {
         @json.Json::Object(m) =>
           match m.get(key) {
             Some(@json.Json::Number(n, ..)) => return Some(n)
             Some(@json.Json::String(s)) => {
-              let parsed : @json.Json = try @json.parse(s) catch { _ => return None }
+              let parsed : @json.Json = try @json.parse(s) catch { _ => continue }
               match parsed {
                 @json.Json::Number(v, ..) => return Some(v)
                 _ => ()
@@ -289,6 +289,8 @@ pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
         scale: 0.333, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
       { kind: @v3.WEIGHT_RULE_LOG2, platform: "iqiyi", signal_key: "likeCount",
         scale: 0.08, offset: 0.0, threshold: 0.0, weight: 0.5, min_value: 0.0, max_value: 1.0 },
+      { kind: @v3.WEIGHT_RULE_LOG2, platform: "iqiyi.raw", signal_key: "likeCount",
+        scale: 0.08, offset: 0.0, threshold: 0.0, weight: 0.5, min_value: 0.0, max_value: 1.0 },
     ]
     "maiduidui" => [
       { kind: @v3.WEIGHT_RULE_LOG2, platform: "maiduidui", signal_key: "likeNum",
@@ -348,7 +350,7 @@ pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
 fn like_count_specs(platform : String) -> Array[(String, String)] {
   match platform {
     "bili" => [("bili.elem", "like_count")]
-    "iqiyi" => [("iqiyi.signals", "likeCount")]
+    "iqiyi" => [("iqiyi.signals", "likeCount"), ("iqiyi.raw", "likeCount")]
     "tencent" => [("tencent.signals", "up_count")]
     "youku" => [("youku.signals", "voteUp")]
     "mgtv" => [("mgtv.signals", "v2_up_count"), ("mgtv.signals", "up")]
