@@ -25,6 +25,7 @@ pub(all) struct AssOptions {
   font_size_mode : @v3.AssFontSizeMode
   override_opacity : Bool
   override_bold : Bool
+  scroll_area : Double
 }
 
 ///|
@@ -50,6 +51,7 @@ pub fn AssOptions::default() -> Self {
     font_size_mode: @v3.AssFontSizeMode::ASS_FONT_SIZE_MODE_FALLBACK,
     override_opacity: false,
     override_bold: false,
+    scroll_area: 1.0,
   }
 }
 
@@ -77,6 +79,16 @@ fn positive_double(v : Double, fallback : Double) -> Double {
     fallback
   } else {
     v
+  }
+}
+
+///|
+fn clamp_scroll_area(v : Double, fallback : Double) -> Double {
+  let positive = positive_double(v, fallback)
+  if positive > 1.0 {
+    1.0
+  } else {
+    positive
   }
 }
 
@@ -171,6 +183,10 @@ pub fn AssOptions::merge_proto(
     Some(v) => v
     None => base.override_bold
   }
+  let scroll_area = match proto.scroll_area {
+    Some(v) => clamp_scroll_area(v, base.scroll_area)
+    None => base.scroll_area
+  }
   {
     play_res_x,
     play_res_y,
@@ -192,6 +208,7 @@ pub fn AssOptions::merge_proto(
     font_size_mode,
     override_opacity,
     override_bold,
+    scroll_area,
   }
 }
 
@@ -299,6 +316,7 @@ pub fn encode_ass_params(
       "font_size_mode" => proto.font_size_mode = Some(parse_font_size_mode(key, value))
       "override_opacity" => proto.override_opacity = Some(parse_param_bool(key, value))
       "override_bold" => proto.override_bold = Some(parse_param_bool(key, value))
+      "scroll_area" => proto.scroll_area = Some(parse_param_double(key, value))
       _ => raise @adapter_api.AdapterError::MalformedInput("未知 ASS 参数: \{key}")
     }
   }
@@ -319,7 +337,7 @@ pub(all) struct AssItem {
   order : Int
 }
 
-///| 布局结果：top/left 以 ASS 左上角（Alignment=7）为基准。
+///| 布局结果：滚动弹幕以左上角（\an7）为基准，固定弹幕以水平中心（top 配合 \an8，top + height 配合 \an2）为基准。
 pub(all) struct AssLayoutItem {
   item : AssItem
   width : Int

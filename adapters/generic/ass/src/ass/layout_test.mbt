@@ -125,3 +125,173 @@ test "layout：前后不重叠的滚动弹幕复用轨道" {
   let result = layout_items(items, options, None)
   assert_eq(result[0].top, result[1].top)
 }
+
+///|
+test "layout：scroll_area 仅限制滚动区域，底部弹幕仍贴底" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_x: 1920,
+    play_res_y: 1080,
+    bottom_reserve_px: 60,
+    scroll_area: 0.4,
+    outline: 2.0,
+    line_gap: 2.0,
+    max_delay_ms: 0U,
+    drop_overflow: false,
+  }
+  let items : Array[AssItem] = []
+  for i in 0..<12 {
+    items.push({
+      text: "scroll-\{i}",
+      placement: @v3.Placement::PLACEMENT_SCROLL_RTL,
+      size_px: 40U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 1000U,
+      order: i,
+    })
+  }
+  items.push({
+    text: "bottom-stay",
+    placement: @v3.Placement::PLACEMENT_BOTTOM,
+    size_px: 40U,
+    color_argb: 0xFFFFFFFFU,
+    opacity: 100U,
+    bold: false,
+    position_ms: 1000U,
+    order: 99,
+  })
+  let result = layout_items(items, options, None)
+  let visible_scroll = result.filter(fn(x) {
+    !x.comment && x.item.placement == @v3.Placement::PLACEMENT_SCROLL_RTL
+  })
+  let overflow_scroll = result.filter(fn(x) {
+    x.comment && x.item.placement == @v3.Placement::PLACEMENT_SCROLL_RTL
+  })
+  assert_true(visible_scroll.length() > 0)
+  assert_true(overflow_scroll.length() > 0)
+  for s in visible_scroll {
+    assert_true(s.top >= 2)
+    assert_true(s.top + s.height <= 432)
+  }
+  let bottom_items = result.filter(fn(x) {
+    x.item.placement == @v3.Placement::PLACEMENT_BOTTOM
+  })
+  assert_eq(bottom_items.length(), 1)
+  assert_true(!bottom_items[0].comment)
+  assert_eq(bottom_items[0].left, 960)
+  assert_eq(bottom_items[0].top + bottom_items[0].height, 1018)
+}
+
+///|
+test "layout：滚动与顶底固定弹幕分层独立，不互挤也不互相丢弃" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_x: 1920,
+    play_res_y: 100,
+    bottom_reserve_px: 0,
+    outline: 0.0,
+    line_gap: 0.0,
+    max_delay_ms: 0U,
+  }
+  let items : Array[AssItem] = [
+    scroll_item("s1", 0U, 0),
+    scroll_item("s2", 0U, 1),
+    scroll_item("s3", 0U, 2),
+    scroll_item("s4", 0U, 3),
+    {
+      text: "top-fixed",
+      placement: @v3.Placement::PLACEMENT_TOP,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 4,
+    },
+    {
+      text: "bottom-fixed",
+      placement: @v3.Placement::PLACEMENT_BOTTOM,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 5,
+    },
+  ]
+  let result = layout_items(items, options, None)
+  let top_item = result.filter(fn(x) { x.item.text == "top-fixed" })[0]
+  let bot_item = result.filter(fn(x) { x.item.text == "bottom-fixed" })[0]
+  assert_true(!top_item.comment)
+  assert_true(!bot_item.comment)
+  assert_eq(top_item.top, 0)
+  assert_eq(bot_item.top, 75)
+}
+
+///|
+test "layout：逆向滚动（LTR）与正向滚动（RTL）独立避让，顶底共享固定层防重叠" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_x: 1920,
+    play_res_y: 50,
+    bottom_reserve_px: 0,
+    outline: 0.0,
+    max_delay_ms: 0U,
+  }
+  let items : Array[AssItem] = [
+    scroll_item("rtl", 0U, 0),
+    {
+      text: "ltr",
+      placement: @v3.Placement::PLACEMENT_SCROLL_LTR,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 1,
+    },
+    {
+      text: "t1",
+      placement: @v3.Placement::PLACEMENT_TOP,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 2,
+    },
+    {
+      text: "b1",
+      placement: @v3.Placement::PLACEMENT_BOTTOM,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 3,
+    },
+    {
+      text: "b2",
+      placement: @v3.Placement::PLACEMENT_BOTTOM,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 0U,
+      order: 4,
+    },
+  ]
+  let result = layout_items(items, options, None)
+  let rtl = result.filter(fn(x) { x.item.text == "rtl" })[0]
+  let ltr = result.filter(fn(x) { x.item.text == "ltr" })[0]
+  let t1 = result.filter(fn(x) { x.item.text == "t1" })[0]
+  let b1 = result.filter(fn(x) { x.item.text == "b1" })[0]
+  let b2 = result.filter(fn(x) { x.item.text == "b2" })[0]
+  assert_eq(rtl.top, 0)
+  assert_eq(ltr.top, 0)
+  assert_eq(t1.top, 0)
+  assert_eq(b1.top, 25)
+  assert_true(b2.comment)
+}

@@ -1121,7 +1121,8 @@
           "drop_overflow",
           "font_size_mode",
           "override_opacity",
-          "override_bold"
+          "override_bold",
+          "scroll_area"
         ]
       }
     },

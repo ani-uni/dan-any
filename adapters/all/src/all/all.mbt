@@ -343,6 +343,7 @@ fn ass_export_fields() -> Array[String] {
     "font_size_mode",
     "override_opacity",
     "override_bold",
+    "scroll_area",
   ]
 }
 

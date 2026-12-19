@@ -17,8 +17,8 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 
 - 记录时间取 `Danmaku.time.position_ms`，文本取 `content.body.Text`；`RichText` 拼接文本块，图片显示为 `[图片]`；`Native` 显示为 `[高级弹幕]`（原始内容由 raw 保留）。
 - 颜色取 `appearance.font.color_argb`，字号按 `font_size_mode` 解析（默认仅在 `size_px` 缺失时回退 `base_font_size`，可选 `OVERRIDE` 强制统一或 `SCALE` 以 25px 为基准等比缩放），透明度与粗体默认在记录缺失时回退到配置项（可用 `override_opacity` / `override_bold` 强制覆盖）。
-- 位置：`SCROLL_RTL`/`SCROLL_LTR` 用 `\move`，`TOP`/`BOTTOM` 用 `\an7\pos`；`UNSPECIFIED` 按滚动处理。
-- 布局：按时间排序后为每条弹幕寻找垂直位置；滚动弹幕按“尾巴进屏/头离屏”两个条件判断碰撞，并计入描边宽度、`line_gap`（顶/底留白与行距）与 `side_margin`（同轨水平间隔及固定弹幕左右边界）；冲突时最多延迟 `max_delay_ms` 起播；仍无位置时默认输出 `Comment:`（`drop_overflow=true` 时跳过）。
+- 位置：`SCROLL_RTL`/`SCROLL_LTR` 用 `\an7\move`，`TOP` 用 `\an8\pos`（水平居中、顶对齐），`BOTTOM` 用 `\an2\pos`（水平居中、底对齐）；`UNSPECIFIED` 按滚动处理。
+- 布局：按时间排序后在独立层（`SCROLL_RTL` / `SCROLL_LTR` / 固定 `TOP`+`BOTTOM`）分别寻找垂直位置；滚动弹幕受 `scroll_area`（从顶部起的画布占比）与 `bottom_reserve_px` 共同约束，顶/底固定弹幕受 `bottom_reserve_px` 约束（底部弹幕贴屏幕底部向上堆叠）；滚动按“尾巴进屏/头离屏”两个条件判断碰撞，并计入描边宽度、`line_gap`（顶/底留白与行距）与 `side_margin`（滚动同轨水平防贴合间隔）；冲突时最多延迟 `max_delay_ms` 起播；仍无位置时默认输出 `Comment:`（`drop_overflow=true` 时跳过）。
 - 样式与覆盖标签：`[V4+ Styles]` 的 `PrimaryColour` / `SecondaryColour` / `OutlineColour` / `BackColour` 同步写入 `opacity` 对应的 alpha，`Outline` / `Shadow` 支持最多 3 位小数并去尾零；事件行仅在记录透明度或粗体与样式不同时输出 `\alpha` / `\b`。
 - 文本转义：`{`/`}` → `\{`/`\}`, 换行 → `\N`, 反斜杠与首尾空格用 U+200B 保护。时间格式 `H:MM:SS.CS`。
 - 宽度：默认按 Unicode 宽度估算（ASCII 半 em、CJK/emoji 一 em）；宿主可用 `AssTransformer::with_measure` / `with_options_and_measure` 注入字体测量回调。
@@ -62,10 +62,11 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 | `bold` / `override_bold` | `bool` | `false` / `false` | 默认粗体；`override_bold=true` 时忽略记录粗体 |
 | `opacity` / `override_opacity` | `uint32` / `bool` | `100` / `false` | 默认不透明度（`0..=100`，`0` 全透明），同步写入样式 alpha；`override_opacity=true` 时忽略记录透明度 |
 | `outline` / `shadow` | `double` | `2.0` / `0.0` | 描边与阴影宽度（支持小数，输出保留最多 3 位小数去尾零） |
-| `bottom_reserve_px` | `int32` | `60` | 底部预留高度（px） |
+| `bottom_reserve_px` | `int32` | `60` | 底部字幕预留高度（px），同时约束滚动与顶/底弹幕 |
+| `scroll_area` | `double` | `1.0` | 滚动弹幕可用高度占画布比例（`(0, 1]`，从顶部起算；不影响底部弹幕贴底） |
 | `scroll_time_ms` / `fix_time_ms` | `uint32` | `8000` / `4000` | 滚动 / 顶底固定弹幕时长（ms） |
 | `line_gap` | `double` | `0.0` | 顶/底外留白与相邻轨道垂直间距（px） |
-| `side_margin` | `double` | `0.0` | 滚动同轨水平防贴合间距与固定弹幕左右边界（px） |
+| `side_margin` | `double` | `0.0` | 滚动同轨水平防贴合间距（px） |
 | `width_scale` | `double` | `1.0` | 内置宽度估算缩放因子 |
 | `max_delay_ms` | `uint32` | `2000` | 轨道满时最大起播延迟（`0` 表示不延迟） |
 | `drop_overflow` | `bool` | `false` | 溢出时跳过弹幕（`false` 时写 `Comment:`） |

@@ -159,19 +159,25 @@ fn is_scroll_placement(placement : @v3.Placement) -> Bool {
 ///|
 fn event_tags(item : AssLayoutItem, options : AssOptions) -> String {
   let sb = StringBuilder()
-  sb.write_string("\\an7")
   if !item.comment {
     if is_scroll_placement(item.item.placement) {
+      sb.write_string("\\an7")
       let (x1, x2) = match item.item.placement {
         @v3.Placement::PLACEMENT_SCROLL_LTR => (-item.width, options.play_res_x)
         _ => (options.play_res_x, -item.width)
       }
       sb.write_string("\\move(\{x1},\{item.top},\{x2},\{item.top})")
     } else {
-      sb.write_string("\\pos(\{item.left},\{item.top})")
+      match item.item.placement {
+        @v3.Placement::PLACEMENT_BOTTOM => {
+          let bottom = item.top + item.height
+          sb.write_string("\\an2\\pos(\{item.left},\{bottom})")
+        }
+        _ => sb.write_string("\\an8\\pos(\{item.left},\{item.top})")
+      }
     }
   } else {
-    sb.write_string("\\pos(0,0)")
+    sb.write_string("\\an7\\pos(0,0)")
   }
   sb.write_string("\\c")
   sb.write_string(ass_color(item.item.color_argb))

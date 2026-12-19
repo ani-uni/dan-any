@@ -202,3 +202,42 @@ test("共享 client 交替使用不同 AssOptions 互不串扰（按次传参并
   expect(dec.decode(defJs)).toContain("PlayResX: 1920");
   expect(dec.decode(defJs)).toContain("DanAnyV3");
 });
+
+test("scrollArea 限制滚动区域同时保持底部弹幕贴底（JS/WASM 逐字节一致）", async () => {
+  await wasmAss.ready;
+  const jsClient = makeJsClient();
+  const wasmClient = await wasmPkg.createClient();
+  const comments = Array.from({ length: 12 }, (_, i) => ({
+    cid: i + 1,
+    p: "1.00,1,16777215,u",
+    m: `scroll-${i}`,
+  }));
+  comments.push({ cid: 100, p: "1.00,5,16711680,u", m: "top-fixed" });
+  comments.push({ cid: 101, p: "1.00,4,65280,u", m: "bottom-fixed" });
+  const input = JSON.stringify({ count: comments.length, comments });
+  const bundleJs = await jsClient.importBytes(input, "ddplay-json");
+  const bundleWasm = await wasmClient.importBytes(input, "ddplay-json");
+  const config = jsAss.encodeAssOptions({
+    playResX: 1920,
+    playResY: 1080,
+    baseFontSize: 40,
+    fontSizeMode: jsAss.AssFontSizeMode.OVERRIDE,
+    outline: 2,
+    lineGap: 2,
+    bottomReservePx: 60,
+    scrollArea: 0.4,
+    maxDelayMs: 0,
+    dropOverflow: true,
+    includeRaw: false,
+  });
+  const outJs = jsClient.export(bundleJs, "generic-ass", undefined, { config });
+  const outWasm = wasmClient.export(bundleWasm, "generic-ass", undefined, { config });
+  expect(outWasm).toEqual(outJs);
+  const text = dec.decode(outJs);
+  expect(text).toContain("\\an8\\pos(960,2)");
+  expect(text).toContain("\\an2\\pos(960,1018)");
+  const scrollYs = [...text.matchAll(/\\move\([^,]+,(\d+),/g)].map((m) => Number(m[1]));
+  expect(scrollYs.length).toBeGreaterThan(0);
+  expect(scrollYs.length).toBeLessThan(12);
+  expect(scrollYs.every((y) => y >= 2 && y + 44 <= 432)).toBe(true);
+});

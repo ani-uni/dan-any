@@ -365,3 +365,33 @@ test "ass parser：WrapStyle 与 \\q / \\n / \\N" {
     @v3.DanmakuContent_Body::Text("r s"),
   )
 }
+
+///|
+test "ass parser：显式 \\an2/\\an8 优先于 \\pos y 中线推断" {
+  let text = test_style_section(
+    "V4+ Styles",
+    [
+      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+      "Style: Default,SimHei,25,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,7,0,0,0,0",
+    ],
+    [
+      "{\\an2\\pos(960,400)}high-bottom",
+      "{\\an8\\pos(960,700)}low-top",
+      "{\\an7\\pos(100,900)}legacy-bottom",
+    ],
+  )
+  let batch = test_parse_visible(text)
+  assert_eq(batch.records.length(), 3)
+  assert_eq(
+    batch.records[0].data.unwrap().appearance.unwrap().placement,
+    @v3.Placement::PLACEMENT_BOTTOM,
+  )
+  assert_eq(
+    batch.records[1].data.unwrap().appearance.unwrap().placement,
+    @v3.Placement::PLACEMENT_TOP,
+  )
+  assert_eq(
+    batch.records[2].data.unwrap().appearance.unwrap().placement,
+    @v3.Placement::PLACEMENT_BOTTOM,
+  )
+}

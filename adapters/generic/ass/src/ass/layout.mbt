@@ -77,6 +77,17 @@ fn better_candidate(
   }
 }
 
+///|
+fn prune_occupied(pool : Array[Occupied], desired : Int64) -> Array[Occupied] {
+  let kept : Array[Occupied] = []
+  for occ in pool {
+    if occ.td > desired {
+      kept.push(occ)
+    }
+  }
+  kept
+}
+
 ///| 对一批弹幕做碰撞布局。
 pub fn layout_items(
   items : Array[AssItem],
@@ -97,7 +108,9 @@ pub fn layout_items(
       0
     }
   })
-  let mut occupied : Array[Occupied] = []
+  let mut rtl_occupied : Array[Occupied] = []
+  let mut ltr_occupied : Array[Occupied] = []
+  let mut fixed_occupied : Array[Occupied] = []
   let result : Array[AssLayoutItem] = []
   let screen_width = options.play_res_x
   let screen_height = options.play_res_y
@@ -106,6 +119,17 @@ pub fn layout_items(
   let margin = non_negative(options.side_margin).round().to_int()
   let top_bound = gap
   let usable_height = screen_height - options.bottom_reserve_px - gap
+  let scroll_area = clamp_scroll_area(options.scroll_area, 1.0)
+  let scroll_usable_height = if scroll_area >= 1.0 {
+    usable_height
+  } else {
+    let area_bottom = (screen_height.to_double() * scroll_area).round().to_int()
+    if area_bottom < usable_height {
+      area_bottom
+    } else {
+      usable_height
+    }
+  }
   let max_delay = options.max_delay_ms.to_int64()
   for item in sorted {
     let width =
@@ -116,6 +140,10 @@ pub fn layout_items(
     let line_count = if line_count < 1 { 1 } else { line_count }
     let height = item.size_px.reinterpret_as_int() * line_count + outline_pad
     let scroll = is_scroll(item.placement)
+    let is_ltr = match item.placement {
+      @v3.Placement::PLACEMENT_SCROLL_LTR => true
+      _ => false
+    }
     let duration_ms = if scroll {
       options.scroll_time_ms
     } else {
@@ -123,21 +151,26 @@ pub fn layout_items(
     }
     let duration = duration_ms.to_int64()
     let desired = item.position_ms.to_int64()
-    // 已结束的占用不再影响布局
-    let kept : Array[Occupied] = []
-    for occ in occupied {
-      if occ.td > desired {
-        kept.push(occ)
+    let occupied = if scroll {
+      if is_ltr {
+        ltr_occupied = prune_occupied(ltr_occupied, desired)
+        ltr_occupied
+      } else {
+        rtl_occupied = prune_occupied(rtl_occupied, desired)
+        rtl_occupied
       }
+    } else {
+      fixed_occupied = prune_occupied(fixed_occupied, desired)
+      fixed_occupied
     }
-    occupied = kept
     let bottom_priority = match item.placement {
       @v3.Placement::PLACEMENT_BOTTOM => true
       _ => false
     }
+    let limit_bottom = if scroll { scroll_usable_height } else { usable_height }
     let candidates : Array[Int] = []
     if bottom_priority {
-      candidates.push(usable_height - height)
+      candidates.push(limit_bottom - height)
       for occ in occupied {
         candidates.push(occ.top - gap - height)
       }
@@ -150,7 +183,7 @@ pub fn layout_items(
     let mut best_delay : Int64? = None
     let mut best_top = top_bound
     for top in candidates {
-      if top < top_bound || top + height > usable_height {
+      if top < top_bound || top + height > limit_bottom {
         continue
       }
       let mut delay : Int64 = 0L
@@ -186,25 +219,7 @@ pub fn layout_items(
         let start = desired + delay
         let end = start + duration
         let top = best_top
-        let left = if scroll {
-          0
-        } else {
-          let centered = (screen_width - width) / 2
-          let max_left = screen_width - width - margin
-          if max_left >= margin {
-            if centered < margin {
-              margin
-            } else if centered > max_left {
-              max_left
-            } else {
-              centered
-            }
-          } else if centered < 0 {
-            0
-          } else {
-            centered
-          }
-        }
+        let left = if scroll { 0 } else { screen_width / 2 }
         result.push({
           item,
           width,

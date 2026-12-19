@@ -658,14 +658,12 @@ fn infer_placement(
   }
   match ov.pos_args {
     Some(pos) => {
-      let align = match ov.align {
-        Some(a) => a
-        None => 7
+      match ov.align {
+        Some(a) if a >= 1 && a <= 3 => return @v3.Placement::PLACEMENT_BOTTOM
+        Some(a) if a == 8 || a == 9 => return @v3.Placement::PLACEMENT_TOP
+        _ => ()
       }
-      if align == 8 || align == 9 || pos.y < play_res_y / 2 {
-        return @v3.Placement::PLACEMENT_TOP
-      }
-      if align == 1 || align == 2 || align == 3 || pos.y > play_res_y / 2 {
+      if pos.y > play_res_y / 2 {
         return @v3.Placement::PLACEMENT_BOTTOM
       }
       return @v3.Placement::PLACEMENT_TOP

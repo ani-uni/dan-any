@@ -29,4 +29,5 @@ message AssOptions {
   optional AssFontSizeMode font_size_mode = 18;
   optional bool override_opacity = 19;
   optional bool override_bold = 20;
+  optional double scroll_area = 21;
 }

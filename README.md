@@ -113,7 +113,7 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 
 导入与导出均支持按次传入 Protobuf 配置字节（并发安全，无共享状态串扰），JS 包与 WASM 包签名完全一致、产物逐字节一致：
 
-- **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw` 等，完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
+- **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、`scroll_area`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw` 等，完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
 - **通用适配器 / 转换器配置**（`dan_any.v3.AdapterImportOptions` / `AdapterExportOptions`，位于主包 `adapterOptions` 命名空间及各适配器子路径）：
   - 导入侧：`mediaId`（为无内嵌媒体 ID 的 24 个平台适配器注入 `OriginRecord.source_media` 与 `origin_id`，如 `ddplay-json` 的 `episodeId`、`artplayer-json`/`dplayer-json` 的 `playerId`、`iqiyi` 的 `tvid`）、`animeko-sqlite` 的 `wal`/`rowOffset`/`rowLimit`、`danuni-v2-*` 的 `defaultDomain`、`danuni-v3-bundle` 的 `validate`/`instanceId`。
   - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY` / `NONE` 纯净原生导出，26 个平台转换器）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`biliXmlLegacyP8`（`bili-xml` 8 字段 `p` 兼容）、`ddplayEmitColorV2`（`ddplay-json` 写出 `color_v2` 渐变）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。

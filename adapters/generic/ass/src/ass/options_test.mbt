@@ -316,3 +316,74 @@ test "AssExportSession::new_with_config 与 encode_ass_params 逐字节一致" {
   assert_true(text.contains("\\fs36}gamma"))
   assert_true(!text.contains("DanAnyV3"))
 }
+
+///|
+test "AssOptions：scroll_area 编解码、边界归一化与固定弹幕居中贴底输出" {
+  let clamped = AssOptions::from_bytes(
+    encode_ass_options({ ..@v3.AssOptions::default(), scroll_area: Some(1.5) }),
+  )
+  assert_eq(clamped.scroll_area, 1.0)
+  let fallback = AssOptions::from_bytes(
+    encode_ass_options({ ..@v3.AssOptions::default(), scroll_area: Some(0.0) }),
+  )
+  assert_eq(fallback.scroll_area, 1.0)
+
+  let cfg = encode_ass_params(Bytes::make(0, b'\x00'), [
+    ("play_res_x", "1920"),
+    ("play_res_y", "1080"),
+    ("base_font_size", "40"),
+    ("font_size_mode", "override"),
+    ("outline", "2"),
+    ("line_gap", "2"),
+    ("bottom_reserve_px", "60"),
+    ("scroll_area", "0.4"),
+    ("max_delay_ms", "0"),
+    ("drop_overflow", "true"),
+    ("include_raw", "false"),
+  ])
+  let records : Array[@v3.DanmakuRecord] = []
+  for i in 0..<12 {
+    records.push(
+      make_styled_record(
+        "s\{i}",
+        "scroll-\{i}",
+        @v3.Placement::PLACEMENT_SCROLL_RTL,
+        1000U,
+        None,
+        None,
+        None,
+      ),
+    )
+  }
+  records.push(
+    make_styled_record("t0", "top-one", @v3.Placement::PLACEMENT_TOP, 1000U, None, None, None),
+  )
+  records.push(
+    make_styled_record("b0", "bot-one", @v3.Placement::PLACEMENT_BOTTOM, 1000U, None, None, None),
+  )
+  let t : &@adapter_api.DanmakuTransformer = AssTransformer::new()
+  let text = @utf8.decode(t.export_bytes_with_config(make_bundle(records), cfg)[:])
+  assert_true(text.contains("\\an8\\pos(960,2)"))
+  assert_true(text.contains("\\an2\\pos(960,1018)"))
+  // 无 raw 往返后顶部与底部弹幕位置语义仍保持准确
+  let adapter : &@adapter_api.DanmakuAdapter = AssAdapter::new()
+  let back = adapter.import_bytes(@utf8.encode(text), @identity.DeterministicRecordIdProvider::new(9L))
+  let mut saw_top = false
+  let mut saw_bottom = false
+  for rec in back.records {
+    let data = rec.data.unwrap()
+    match data.content.unwrap().body {
+      @v3.DanmakuContent_Body::Text("top-one") => {
+        assert_eq(data.appearance.unwrap().placement, @v3.Placement::PLACEMENT_TOP)
+        saw_top = true
+      }
+      @v3.DanmakuContent_Body::Text("bot-one") => {
+        assert_eq(data.appearance.unwrap().placement, @v3.Placement::PLACEMENT_BOTTOM)
+        saw_bottom = true
+      }
+      _ => ()
+    }
+  }
+  assert_true(saw_top)
+  assert_true(saw_bottom)
+}

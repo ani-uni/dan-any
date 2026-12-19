@@ -57,12 +57,32 @@ test "ass writer：头部、样式与事件" {
     left: 100,
     comment: false,
   }
-  let text = write_ass([scroll, fixed], options, [";RawCompressType: zstd"])
+  let bottom = AssLayoutItem::{
+    item: {
+      text: "bottom",
+      placement: @v3.Placement::PLACEMENT_BOTTOM,
+      size_px: 25U,
+      color_argb: 0xFFFFFFFFU,
+      opacity: 100U,
+      bold: false,
+      position_ms: 3000U,
+      order: 2,
+    },
+    width: 60,
+    height: 25,
+    start_ms: 3000U,
+    end_ms: 7000U,
+    top: 995,
+    left: 960,
+    comment: false,
+  }
+  let text = write_ass([scroll, fixed, bottom], options, [";RawCompressType: zstd"])
   assert_true(text.contains("[Script Info]"))
   assert_true(text.contains("PlayResX: 1920"))
   assert_true(text.contains("[Events]"))
-  assert_true(text.contains("\\move(1920,0,-80,0)"))
-  assert_true(text.contains("\\pos(100,25)"))
+  assert_true(text.contains("\\an7\\move(1920,0,-80,0)"))
+  assert_true(text.contains("\\an8\\pos(100,25)"))
+  assert_true(text.contains("\\an2\\pos(960,1020)"))
   assert_true(text.contains("\\c&H0000FF&"))
   assert_true(text.contains("\\3c&HFFFFFF&"))
   assert_true(text.contains("\\fs30"))
