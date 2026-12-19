@@ -308,7 +308,8 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 
 ## Awesome Projects
 
-- [LogVar 弹幕 API](https://github.com/huangxd-/danmu_api) 多格式弹幕输出功能
+- [LogVar 弹幕 API](https://github.com/huangxd-/danmu_api)
+- [弹幕守护 BiLiBiLi历史全弹幕+实时监听](https://github.com/HengXin666/BiLiBiLi_DanMu_Crawling)
 
 ## 贡献
 
