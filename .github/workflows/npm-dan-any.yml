@@ -22,6 +22,45 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve release version from tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          ref="$GITHUB_REF_NAME"
+          version="${ref#v}"
+          version="${version#dan-any@}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "release version: $version"
+
+      - name: Sync version on main (commit bump if drift)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          main_version="$(git show origin/main:moon.mod | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n1)"
+          echo "tag=$VERSION main=$main_version"
+          if [ "$main_version" = "$VERSION" ]; then
+            echo "main already at $VERSION; nothing to commit"
+            exit 0
+          fi
+          newest="$(printf '%s\n%s\n' "$main_version" "$VERSION" | sort -V | tail -n1)"
+          if [ "$newest" = "$main_version" ]; then
+            echo "main ($main_version) is newer than tag ($VERSION); refusing to downgrade"
+            exit 0
+          fi
+          tag_sha="$(git rev-parse HEAD)"
+          git -c advice.detachedHead=false checkout -B _release_sync origin/main
+          ./scripts/bump-version.sh "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add moon.mod core/dan-any-core/src/dan_any/client.mbt bindings/js/package.json bindings/wasm/package.json
+          git commit --no-verify -m "chore(release): bump version to $VERSION"
+          git push origin HEAD:main
+          git -c advice.detachedHead=false checkout "$tag_sha"
+
+      - name: Pin working tree version to release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: ./scripts/bump-version.sh "$VERSION"
+
       - uses: voidzero-dev/setup-vp@v1
         with:
           node-version: "26"
