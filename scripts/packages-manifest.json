@@ -1212,6 +1212,36 @@
           ]
         }
       }
+    },
+    {
+      "npmPath": "adapters/jiongciyuan/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/jiongciyuan/json/src/json",
+      "id": "dan_any.adapter.jiongciyuan-json",
+      "displayName": "囧次元",
+      "extensions": [
+        ".json"
+      ],
+      "mimes": [
+        "application/json"
+      ],
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     }
   ]
 }

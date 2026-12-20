@@ -234,7 +234,7 @@ test "run plugin list" {
   assert_eq(code, 0)
 }
 
-///| run 入口：adapter --list 返回 0 且包含全部 33 个适配器及配置能力
+///| run 入口：adapter --list 返回 0 且包含全部内置适配器及配置能力
 test "run adapter list" {
   let code = try run(["dan-any", "adapter", "--list"]) catch {
     _ => fail("run adapter --list raised")
