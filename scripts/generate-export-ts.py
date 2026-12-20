@@ -229,6 +229,23 @@ def adapter_ts(npm_path, has_export_cap):
         "  set_progress_callback: mb.set_progress_callback as "
         "(cb: (processed: number, total: number) => void) => void,\n"
     ) if has_export_cap else ""
+    has_downgrade = wrapper_has(npm_path, "component_downgrade")
+    downgrade_fn = (
+        "/** 平台 native 降级函数（NativeDowngradeCallRequest -> NativeDowngradeCallResponse）。 */\n"
+        "export function downgradeNative(input: Uint8Array): Uint8Array {\n"
+        "  return (mb as typeof mb & { component_downgrade: (b: Uint8Array) => Uint8Array }).component_downgrade(input);\n"
+        "}\n\n"
+        "/** 本适配器降级对应的平台名。 */\n"
+        "export function downgradePlatform(): string {\n"
+        "  return new TextDecoder().decode(\n"
+        "    (mb as typeof mb & { component_downgrade_platform: () => Uint8Array }).component_downgrade_platform(),\n"
+        "  );\n"
+        "}\n\n"
+    ) if has_downgrade else ""
+    component_downgrade = (
+        "  component_downgrade: (mb as typeof mb & { component_downgrade?: (b: Uint8Array) => Uint8Array }).component_downgrade,\n"
+        "  component_downgrade_platform: (mb as typeof mb & { component_downgrade_platform?: () => Uint8Array }).component_downgrade_platform,\n"
+    ) if has_downgrade else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
 {opt_imports}import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
@@ -257,13 +274,13 @@ export async function importBytes(
   return mb.component_import_with_config(bytes, seed as never, {import_cfg_expr}) as Uint8Array;
 }}
 
-{export_fn}{progress_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
+{export_fn}{progress_fn}{downgrade_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,
   component_import: (b: Uint8Array, seed?: bigint, config?: Uint8Array) =>
     mb.component_import_with_config(b, (seed ?? 0n) as never, config ?? new Uint8Array(0)) as Uint8Array,
-{component_export}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
+{component_export}{component_downgrade}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
 {component_export_job}  component_export_step: (mb as typeof mb & {{ component_export_step?: (n: number) => Uint8Array }}).component_export_step,
   component_export_abort: (mb as typeof mb & {{ component_export_abort?: () => void }}).component_export_abort,
 }};
@@ -373,6 +390,21 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     component_export = (
         "  component_export: (b, config) => unpackExportStatus(callComponentSync(`${KEY}:export:checked`, b, 0n, config ?? new Uint8Array(0))),\n"
     ) if has_export_cap else ""
+    has_downgrade = wrapper_has(npm_path, "component_downgrade")
+    downgrade_fn = (
+        "/** 平台 native 降级函数（NativeDowngradeCallRequest -> NativeDowngradeCallResponse）。须先 await ready。 */\n"
+        "export function downgradeNative(input: Uint8Array): Uint8Array {\n"
+        "  return callComponentSync(`${KEY}:downgrade`, input);\n"
+        "}\n\n"
+        "/** 本适配器降级对应的平台名。须先 await ready。 */\n"
+        "export function downgradePlatform(): string {\n"
+        "  return new TextDecoder().decode(callComponentSync(`${KEY}:downgrade_platform`, new Uint8Array(0)));\n"
+        "}\n\n"
+    ) if has_downgrade else ""
+    component_downgrade = (
+        "  component_downgrade: (b) => callComponentSync(`${KEY}:downgrade`, b),\n"
+        "  component_downgrade_platform: () => callComponentSync(`${KEY}:downgrade_platform`, new Uint8Array(0)),\n"
+    ) if has_downgrade else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
 // 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
 {opt_imports}import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
@@ -409,7 +441,7 @@ export async function importBytes(
   return callComponent(KEY, bytes, seed, {import_cfg_expr});
 }}
 
-{export_fn}{progress_fn}/**
+{export_fn}{progress_fn}{downgrade_fn}/**
  * 作为 ComponentModule 传给 DanAnyClient.registerComponentModule。
  * 注册到本包的 client 是空操作（组件已内置）；注册到 JS 包的 client 时由 JS 核心编排、wasm 执行组件计算。
  * 须先 await ready。
@@ -418,7 +450,7 @@ export const component: ComponentModule = {{
   component_info: () => callComponentSync(`${{KEY}}:info`, new Uint8Array(0)),
   component_detect: (b) => callComponentSync(`${{KEY}}:detect`, b)[0] ?? 0,
   component_import: (b, seed, config) => callComponentSync(KEY, b, seed ?? 0n, config ?? new Uint8Array(0)),
-{component_export}}};
+{component_export}{component_downgrade}}};
 '''
 
 
@@ -426,6 +458,82 @@ def plugin_ts(npm_path):
     """JS 包的插件子路径：直接调用 component_call，不经过主入口 client。"""
     up = pkg_up(npm_path)
     pid, catalog_lines = plugin_catalog_ts(npm_path)
+    has_downgrade_reg = wrapper_has(npm_path, "component_register_downgrade")
+    downgrade_exports = (
+        """
+type DowngradeHandler = (input: Uint8Array) => Uint8Array;
+const downgradeModule = mb as typeof mb & {
+  component_register_downgrade?: (platform: Uint8Array, handler: DowngradeHandler) => void;
+  component_clear_downgrades?: () => void;
+  component_call_with_lookup?: (
+    bytes: Uint8Array,
+    platforms: Uint8Array,
+    dispatch: (platform: Uint8Array, input: Uint8Array) => Uint8Array,
+  ) => Uint8Array;
+};
+
+/** 注入单个平台的降级函数（供函数式通道按需 tree-shake 组合）。 */
+export function registerDowngrade(platform: string, handler: DowngradeHandler): void {
+  if (!platform) return;
+  downgradeModule.component_register_downgrade?.(new TextEncoder().encode(platform), handler);
+}
+
+/** 批量注入适配器降级函数：接受单个适配器 component、数组，或 adapters/all 导出的总表。 */
+export function registerDowngraders(
+  source: ComponentModule | ComponentModule[] | Record<string, DowngradeHandler>,
+): void {
+  const registerOne = (mod: ComponentModule) => {
+    if (mod.component_downgrade) {
+      const platform = mod.component_downgrade_platform
+        ? new TextDecoder().decode(mod.component_downgrade_platform())
+        : (mod.component_info ? (new TextDecoder().decode(mod.component_info()).split("|")[1] ?? "") : "");
+      registerDowngrade(platform, mod.component_downgrade);
+    }
+    if (mod.component_downgrades) {
+      for (const [p, h] of Object.entries(mod.component_downgrades)) {
+        registerDowngrade(p, h);
+      }
+    }
+  };
+  if (Array.isArray(source)) {
+    for (const item of source) registerOne(item);
+    return;
+  }
+  if ("component_downgrade" in source || "component_downgrades" in source || "component_info" in source) {
+    registerOne(source as ComponentModule);
+    return;
+  }
+  for (const [p, h] of Object.entries(source as Record<string, DowngradeHandler>)) {
+    if (typeof h === "function") registerDowngrade(p, h);
+  }
+}
+
+/** 清空函数式通道已注入的平台降级函数。 */
+export function clearDowngrades(): void {
+  downgradeModule.component_clear_downgrades?.();
+}
+
+function callWithLookup(
+  bytes: Uint8Array,
+  handlers: ReadonlyMap<string, DowngradeHandler>,
+): Uint8Array {
+  if (!downgradeModule.component_call_with_lookup) {
+    return runPlugin(bytes);
+  }
+  const platforms = new TextEncoder().encode(Array.from(handlers.keys()).join("\\n"));
+  const dec = new TextDecoder();
+  return downgradeModule.component_call_with_lookup(bytes, platforms, (pBytes, inBytes) => {
+    const fn = handlers.get(dec.decode(pBytes));
+    return fn ? fn(inBytes) : new Uint8Array(0);
+  });
+}
+"""
+    ) if has_downgrade_reg else ""
+    downgrade_component_fields = (
+        "\n  register_downgrade: (platform, handler) => registerDowngrade(platform, handler),"
+        "\n  clear_downgrades: () => clearDowngrades(),"
+        "\n  component_call_with_lookup: (bytes, handlers) => callWithLookup(bytes, handlers),"
+    ) if has_downgrade_reg else ""
     return f'''// 自动生成的插件子路径：{npm_path}
 // 函数式通道：直接调用 MoonBit 导出的 component_call（PluginRequest bytes → PluginResponse bytes）。
 import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
@@ -530,7 +638,7 @@ export const PLUGIN_METHODS: Record<string, {{
 }}> = {{
 {catalog_lines}
 }};
-
+{downgrade_exports}
 /** 作为 ComponentModule 传给主入口 DanAnyClient.registerPluginModule（client 式通道）。 */
 export const component: ComponentModule = {{
   component_call: (bytes) => runPlugin(bytes),
@@ -538,7 +646,7 @@ export const component: ComponentModule = {{
   progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
   component_call_job: (mb as typeof mb & {{ component_call_job?: (b: Uint8Array) => Uint8Array }}).component_call_job,
   component_call_step: (mb as typeof mb & {{ component_call_step?: (n: number) => Uint8Array }}).component_call_step,
-  component_call_abort: (mb as typeof mb & {{ component_call_abort?: () => void }}).component_call_abort,
+  component_call_abort: (mb as typeof mb & {{ component_call_abort?: () => void }}).component_call_abort,{downgrade_component_fields}
 }};
 '''
 
@@ -547,6 +655,23 @@ def wasm_plugin_ts(npm_path):
     """WASM 包的插件子路径：经 full 调用内置插件，导出名与 JS 包一致。"""
     up = pkg_up(npm_path)
     pid, catalog_lines = plugin_catalog_ts(npm_path)
+    has_downgrade_reg = wrapper_has(npm_path, "component_register_downgrade")
+    downgrade_exports = (
+        """
+type DowngradeHandler = (input: Uint8Array) => Uint8Array;
+
+/** WASM full 包已预注入全部内置适配器（no-op，保留同名导出以对齐 JS 包；按平台过滤请用 NativeDowngradeConfig.applyPlatforms）。 */
+export function registerDowngrade(_platform: string, _handler: DowngradeHandler): void {}
+
+/** WASM full 包已预注入全部内置适配器（no-op，保留同名导出以对齐 JS 包；按平台过滤请用 NativeDowngradeConfig.applyPlatforms）。 */
+export function registerDowngraders(
+  _source: ComponentModule | ComponentModule[] | Record<string, DowngradeHandler>,
+): void {}
+
+/** WASM full 包不清空内置预注入表（no-op，按平台过滤请用 NativeDowngradeConfig.applyPlatforms）。 */
+export function clearDowngrades(): void {}
+"""
+    ) if has_downgrade_reg else ""
     return f'''// 自动生成的 WASM 插件子路径：{npm_path}
 // 薄封装：经 full 组合包的 ComponentCall 调用内置插件，导出名与 JS 包一致。
 import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
@@ -643,7 +768,7 @@ export const PLUGIN_METHODS: Record<string, {{
 }}> = {{
 {catalog_lines}
 }};
-
+{downgrade_exports}
 /**
  * 作为 ComponentModule 传给 DanAnyClient.registerPluginModule。
  * 注册到本包的 client 是空操作（插件已内置）；注册到 JS 包的 client 时由 JS 核心编排、wasm 执行插件计算。
@@ -745,6 +870,84 @@ export function filterByKeys(
     FilterByKeysResultSchema,
     callComponentSync("{filter_id}", input),
   ) as FilterByKeysResult;
+}}
+'''
+
+
+def adapters_all_ts(npm_path, wasm):
+    """adapters/all：总打包的平台降级表（仅保留各适配器降级函数，不打包完整解析器）与可用标记。"""
+    up = pkg_up(npm_path)
+    if wasm:
+        return f'''// 自动生成的 WASM 包子路径：{npm_path}
+// 总打包的平台降级表与可用标记；经 full 组合包调用，导出名与 JS 包一致。
+import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
+import {{ callComponentSync, ready }} from "{ts_up(npm_path)}full-loader.js";
+
+export {{ ready }};
+export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
+export type {{ DanAnyClient, BinaryInput, ComponentModule }} from "{up}../npm-shared/src/types.js";
+export function available(): boolean {{ return true; }}
+
+/** 全部内置支持 native 降级的平台名。须先 await ready。 */
+export function nativeDowngradePlatforms(): string[] {{
+  const raw = new TextDecoder().decode(
+    callComponentSync("npm:adapters/all:downgrade_platforms", new Uint8Array(0)),
+  );
+  return raw ? raw.split("\\n").filter(Boolean) : [];
+}}
+
+/** 返回全量平台降级函数表（platform -> handler）。须先 await ready。 */
+export function nativeDowngradeTable(): Record<string, (input: Uint8Array) => Uint8Array> {{
+  const table: Record<string, (input: Uint8Array) => Uint8Array> = {{}};
+  for (const platform of nativeDowngradePlatforms()) {{
+    table[platform] = (input: Uint8Array) =>
+      callComponentSync(`npm:adapters/all:downgrade:${{platform}}`, input);
+  }}
+  return table;
+}}
+
+/** 可直接传给 client.use() 或 nativeDowngrade.registerDowngraders() 的总打包降级组件。须先 await ready。 */
+export function downgradeComponent(): ComponentModule {{
+  return {{ component_downgrades: nativeDowngradeTable() }};
+}}
+'''
+    return f'''// 自动生成的子路径：{npm_path}
+// 总打包的平台降级表（MoonBit DCE 仅保留降级函数，不打包完整适配器解析器）与可用标记。
+import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
+import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
+
+export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
+export {{ ready }} from "{up}../npm-shared/src/ready.js";
+export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
+export type {{ DanAnyClient, BinaryInput, ComponentModule }} from "{up}../npm-shared/src/types.js";
+
+const allModule = mb as typeof mb & {{
+  component_downgrade_platforms?: () => Uint8Array;
+  component_downgrade_call?: (platform: Uint8Array, input: Uint8Array) => Uint8Array;
+}};
+
+/** 全部内置支持 native 降级的平台名。 */
+export function nativeDowngradePlatforms(): string[] {{
+  if (!allModule.component_downgrade_platforms) return [];
+  const raw = new TextDecoder().decode(allModule.component_downgrade_platforms());
+  return raw ? raw.split("\\n").filter(Boolean) : [];
+}}
+
+/** 返回全量平台降级函数表（platform -> handler），可直接注入 native-downgrade 插件。 */
+export function nativeDowngradeTable(): Record<string, (input: Uint8Array) => Uint8Array> {{
+  const table: Record<string, (input: Uint8Array) => Uint8Array> = {{}};
+  if (!allModule.component_downgrade_call) return table;
+  const enc = new TextEncoder();
+  for (const platform of nativeDowngradePlatforms()) {{
+    const pBytes = enc.encode(platform);
+    table[platform] = (input: Uint8Array) => allModule.component_downgrade_call!(pBytes, input);
+  }}
+  return table;
+}}
+
+/** 可直接传给 client.use() 或 nativeDowngrade.registerDowngraders() 的总打包降级组件。 */
+export function downgradeComponent(): ComponentModule {{
+  return {{ component_downgrades: nativeDowngradeTable() }};
 }}
 '''
 
@@ -900,7 +1103,9 @@ def main():
             js, wasm = core_processing_ts(npm_path), wasm_core_processing_ts(npm_path)
         elif npm_path.startswith("plugins/"):
             js, wasm = plugin_ts(npm_path), wasm_plugin_ts(npm_path)
-        elif npm_path.startswith("adapters/") and npm_path != all_entry:
+        elif npm_path == all_entry:
+            js, wasm = adapters_all_ts(npm_path, False), adapters_all_ts(npm_path, True)
+        elif npm_path.startswith("adapters/"):
             cap = has_export(npm_path)
             js, wasm = adapter_ts(npm_path, cap), wasm_adapter_ts(npm_path, cap)
         else:

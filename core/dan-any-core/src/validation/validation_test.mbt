@@ -110,6 +110,54 @@ test "TAG_ADVANCED + native 内容：一致，无 issue" {
 }
 
 ///|
+test "TAG_DOWNGRADED：TAG_ADVANCED + 文本/富文本载体一致，无 issue" {
+  let base = valid_record()
+  for body in [
+    @v3.DanmakuContent_Body::Text("降级文本"),
+    @v3.DanmakuContent_Body::RichText({ blocks: [{ block: @v3.RichTextBlock_Block::Text("降级") }] }),
+  ] {
+    let data : @v3.Danmaku = {
+      ..base.data.unwrap(),
+      classification: Some({
+        tags: [@v3.Tag::TAG_ADVANCED, @v3.Tag::TAG_DOWNGRADED],
+      }),
+      content: Some({ body, }),
+    }
+    let r : @v3.DanmakuRecord = { ..base, data: Some(data), }
+    assert_eq(validate_record(r).length(), 0)
+  }
+}
+
+///|
+test "TAG_DOWNGRADED：载体仍是 native 时 TAG_INCONSISTENT" {
+  let base = valid_record()
+  let data : @v3.Danmaku = {
+    ..base.data.unwrap(),
+    classification: Some({
+      tags: [@v3.Tag::TAG_ADVANCED, @v3.Tag::TAG_DOWNGRADED],
+    }),
+    content: Some({
+      body: @v3.DanmakuContent_Body::Native(Bytes::from_array([0x01, 0x02])),
+    }),
+  }
+  let r : @v3.DanmakuRecord = { ..base, data: Some(data), }
+  let issues = validate_record(r)
+  assert_true(issues.iter().any(i => i.code == "TAG_INCONSISTENT"))
+}
+
+///|
+test "TAG_DOWNGRADED：缺少 TAG_ADVANCED 时 TAG_INCONSISTENT" {
+  let base = valid_record()
+  let data : @v3.Danmaku = {
+    ..base.data.unwrap(),
+    classification: Some({ tags: [@v3.Tag::TAG_DOWNGRADED], }),
+  }
+  let r : @v3.DanmakuRecord = { ..base, data: Some(data), }
+  let issues = validate_record(r)
+  assert_true(issues.iter().any(i => i.code == "TAG_INCONSISTENT"))
+}
+
+///|
 test "DIGEST_LENGTH_MISMATCH：sha256 摘要长度不对" {
   let base = valid_record()
   let r : @v3.DanmakuRecord = {

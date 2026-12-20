@@ -41,6 +41,7 @@
     "./plugins/ad-offset": "./dist/exports/plugins/ad-offset/index.js",
     "./plugins/detaolu": "./dist/exports/plugins/detaolu/index.js",
     "./plugins/federation-dedupe": "./dist/exports/plugins/federation-dedupe/index.js",
+    "./plugins/native-downgrade": "./dist/exports/plugins/native-downgrade/index.js",
     "./plugins/weight-formula": "./dist/exports/plugins/weight-formula/index.js",
     "./plugins/transform": "./dist/exports/plugins/transform/index.js",
     "./adapters/all": "./dist/exports/adapters/all/index.js",

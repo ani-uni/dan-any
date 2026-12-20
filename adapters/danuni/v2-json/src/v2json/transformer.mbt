@@ -223,9 +223,16 @@ fn record_to_json(
       match c.body {
         @v3.DanmakuContent_Body::Text(text) => text
         @v3.DanmakuContent_Body::Native(data) => bytes_to_string(data)
-        @v3.DanmakuContent_Body::RichText(_) =>
-          // RichText 无 v2 等价物：损失报告由调用方（CapabilityReport）处理，此处尽量降级
-          ""
+        @v3.DanmakuContent_Body::RichText(rich) => {
+          let sb = StringBuilder()
+          for block in rich.blocks {
+            match block.block {
+              @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+              _ => ()
+            }
+          }
+          sb.to_string()
+        }
         @v3.DanmakuContent_Body::NotSet => ""
       }
     None => ""
@@ -286,7 +293,14 @@ fn record_to_json(
     Some(p) => @json.Json::string(p)
     None => @json.Json::null()
   }
-  obj["extra"] = extra_json
+  obj["extra"] = if tags.contains(@v3.Tag::TAG_DOWNGRADED) {
+    match @common.strip_advanced_extra(extra_json) {
+      Some(clean) => clean
+      None => @json.Json::empty_object()
+    }
+  } else {
+    extra_json
+  }
   obj["DMID"] = @json.Json::string(r.id)
   @json.Json::object(obj)
 }

@@ -10,5 +10,6 @@ import {
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/encoding/utf8" @utf8,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
 }
 warnings = "-test_unqualified_package-unused_package"

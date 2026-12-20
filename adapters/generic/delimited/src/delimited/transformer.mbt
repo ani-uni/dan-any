@@ -20,6 +20,17 @@ fn record_export_text(r : @v3.DanmakuRecord) -> String? {
         Some(content) =>
           match content.body {
             @v3.DanmakuContent_Body::Text(text) => Some(text)
+            @v3.DanmakuContent_Body::RichText(rich) => {
+              let sb = StringBuilder()
+              for block in rich.blocks {
+                match block.block {
+                  @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+                  _ => ()
+                }
+              }
+              let joined = sb.to_string()
+              if joined.is_empty() { None } else { Some(joined) }
+            }
             _ => None
           }
         None => None

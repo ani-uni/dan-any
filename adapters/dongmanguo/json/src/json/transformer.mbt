@@ -105,7 +105,9 @@ fn record_author_id(d : @v3.Danmaku) -> String? {
 ///|
 fn record_advanced(d : @v3.Danmaku) -> Bool {
   match d.classification {
-    Some(c) => c.tags.iter().any(t => t == @v3.Tag::TAG_ADVANCED)
+    Some(c) =>
+      c.tags.contains(@v3.Tag::TAG_ADVANCED) &&
+      !c.tags.contains(@v3.Tag::TAG_DOWNGRADED)
     None => false
   }
 }

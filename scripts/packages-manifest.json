@@ -71,6 +71,10 @@
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/federation-dedupe/src/federation_dedupe"
     },
     {
+      "npmPath": "plugins/native-downgrade",
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/native-downgrade/src/native_downgrade"
+    },
+    {
       "npmPath": "plugins/weight-formula",
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula"
     },

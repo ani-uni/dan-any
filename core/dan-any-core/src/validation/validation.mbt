@@ -103,9 +103,10 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
         message: "弹幕内容必须设置",
       })
   }
-  // tag 一致性：TAG_ADVANCED 的载体应为原生高级弹幕内容
+  // tag 一致性：TAG_ADVANCED 的载体应为原生高级弹幕内容；已降级（TAG_DOWNGRADED）的记录载体为文本/富文本
   match d.classification {
-    Some(cls) =>
+    Some(cls) => {
+      let downgraded = has_tag(cls, @v3.Tag::TAG_DOWNGRADED)
       if has_tag(cls, @v3.Tag::TAG_ADVANCED) {
         let is_native = match d.content {
           Some(c) =>
@@ -115,14 +116,28 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
             }
           None => false
         }
-        if !is_native {
+        if !is_native && !downgraded {
           issues.push(ValidationIssue::{
             code: CODE_TAG_INCONSISTENT,
             path: "data.classification.tags",
             message: "TAG_ADVANCED 要求 content.body 为 native（计划 §5.3）",
           })
         }
+        if is_native && downgraded {
+          issues.push(ValidationIssue::{
+            code: CODE_TAG_INCONSISTENT,
+            path: "data.classification.tags",
+            message: "TAG_DOWNGRADED 要求 content.body 不再是 native",
+          })
+        }
+      } else if downgraded {
+        issues.push(ValidationIssue::{
+          code: CODE_TAG_INCONSISTENT,
+          path: "data.classification.tags",
+          message: "TAG_DOWNGRADED 必须与 TAG_ADVANCED 共存",
+        })
       }
+    }
     None => ()
   }
   // 渐变色标：至少两个；位置（若设置）必须在 0..1000。

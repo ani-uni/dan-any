@@ -3,5 +3,7 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/identity",
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/json" @json,
+  "moonbitlang/core/encoding/utf8" @utf8,
 }
 warnings = "-unused_package"

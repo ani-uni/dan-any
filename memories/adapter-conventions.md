@@ -23,3 +23,4 @@
   `proto/dan_any/v3/adapter_options.proto`（`AdapterImportOptions` / `AdapterExportOptions`），ASS 专用配置在
   `proto/dan_any/v3/ass.proto`（`AssOptions`），解码与字段能力校验复用 `core/.../adapter_api/options.mbt`。
 - 新增 adapter：复制 `templates/adapter-package/`，补最小样本测试（导入映射/原始字节恢复/保真/验证全绿）。
+- 产出 `content.native` 的 adapter 可导出 `DOWNGRADE_PLATFORM` 与 `downgrade_native(NativeDowngradeInput) -> NativeDowngradeResult?`，并在 `adapters/all` 注册到总打包降级表供 `native-downgrade` 插件按需依赖注入；导出侧遇到 `TAG_DOWNGRADED` 时不得从扩展还原高级池/高级样式，颜色统一用 `0xAARRGGBB`。

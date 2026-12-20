@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+import "dan_any/v3/common.proto";
+
+// 降级目标。
+enum NativeDowngradeTarget {
+  NATIVE_DOWNGRADE_TARGET_UNSPECIFIED = 0;
+  NATIVE_DOWNGRADE_TARGET_TEXT = 1;       // 单个文字块 → content.text（默认）
+  NATIVE_DOWNGRADE_TARGET_RICH_TEXT = 2;  // 文字块序列 + danuni 支持的样式字段 → content.rich_text
+}
+
+// 载荷解释不出可展示文字时的处置。
+enum NativeDowngradeUnparseable {
+  NATIVE_DOWNGRADE_UNPARSEABLE_UNSPECIFIED = 0;
+  NATIVE_DOWNGRADE_UNPARSEABLE_DROP = 1;      // 丢弃该记录（默认）
+  NATIVE_DOWNGRADE_UNPARSEABLE_RAW_TEXT = 2;  // 原始载荷按可打印 UTF-8 解码后视为文本
+}
+
+message NativeDowngradeConfig {
+  NativeDowngradeTarget target = 1;
+  NativeDowngradeUnparseable on_unparseable = 2;
+  repeated string apply_platforms = 3; // 为空 = 全部支持降级的平台
+}
+
+message NativeDowngradeEntry {
+  string record_id = 1;
+  string platform = 2;
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    DOWNGRADED = 1;    // 已降级为文本/富文本
+    RAW_TEXT = 2;      // 解释失败，原始载荷按文本输出
+    DROPPED = 3;       // 解释失败且配置为丢弃
+    UNSUPPORTED = 4;   // 平台无降级函数（记录原样保留）
+    KEPT = 5;          // 不在 apply_platforms 内（记录原样保留）
+  }
+  Outcome outcome = 3;
+}
+
+message NativeDowngradeReport {
+  repeated NativeDowngradeEntry entries = 1;
+  uint32 native_count = 2;      // 输入中 content.body = native 的记录数
+  uint32 downgraded_count = 3;
+  uint32 dropped_count = 4;
+  uint32 raw_text_count = 5;
+  uint32 unsupported_count = 6;
+  uint32 kept_count = 7;
+}
+
+// 跨模块组件 ABI 线缆消息：适配器导出 component_downgrade 的请求/响应。
+message NativeDowngradeCallRequest {
+  bytes payload = 1;
+  repeated ExtensionPayload extensions = 2;
+}
+
+message NativeDowngradeBlockMsg {
+  string text = 1;
+  optional uint32 size_px = 2;
+  optional uint32 color_argb = 3;
+  optional uint32 opacity = 4;
+  optional bool bold = 5;
+}
+
+message NativeDowngradeCallResponse {
+  bool parsed = 1;
+  repeated NativeDowngradeBlockMsg blocks = 2;
+}

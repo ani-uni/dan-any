@@ -209,6 +209,16 @@ fn record_to_pb(
     Some(c) =>
       match c.body {
         @v3.DanmakuContent_Body::Text(text) => text
+        @v3.DanmakuContent_Body::RichText(rich) => {
+          let sb = StringBuilder()
+          for block in rich.blocks {
+            match block.block {
+              @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+              _ => ()
+            }
+          }
+          sb.to_string()
+        }
         @v3.DanmakuContent_Body::Native(data) => bytes_to_string(data)
         _ => ""
       }
@@ -243,7 +253,15 @@ fn record_to_pb(
     None => 0U
   }
   let extra_str = match extra_json {
-    Some(e) => Some(e.stringify())
+    Some(e) =>
+      if tags.contains(@v3.Tag::TAG_DOWNGRADED) {
+        match @common.strip_advanced_extra(e) {
+          Some(clean) => Some(clean.stringify())
+          None => None
+        }
+      } else {
+        Some(e.stringify())
+      }
     None => None
   }
   {

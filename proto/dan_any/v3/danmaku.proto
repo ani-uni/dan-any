@@ -21,6 +21,7 @@ enum Tag {
   TAG_INTERACTIVE = 3; // 交互弹幕标记；关联目标由 processing.RelationKind.RELATION_INTERACTIVE 表达
   TAG_PROTECTED = 4;   // 受保护
   TAG_FROM_LIVE = 5;   // 直播来源
+  TAG_DOWNGRADED = 6;  // 高级弹幕已降级为纯文本/有限富文本（与 TAG_ADVANCED 共存，content.body 不再是 native）
 }
 
 // 分类。tags 可叠加；Semantic Digest 投影需规范化排序。

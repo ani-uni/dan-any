@@ -92,7 +92,7 @@ pub fn pool_to_tags(pool : Int) -> Array[@v3.Tag] {
 
 ///|
 /// tags → bili pool（导出方向；多 tag 时后写覆盖，遍历序确定性）。
-/// 返回 0 表示普通池或无池语义。
+/// 返回 0 表示普通池或无池语义。已降级的高级弹幕（TAG_DOWNGRADED）不再落高级池。
 pub fn tags_to_pool(tags : Array[@v3.Tag]) -> Int {
   let mut pool = 0
   for t in tags {
@@ -103,7 +103,11 @@ pub fn tags_to_pool(tags : Array[@v3.Tag]) -> Int {
       _ => ()
     }
   }
-  pool
+  if tags.contains(@v3.Tag::TAG_DOWNGRADED) && pool == 2 {
+    0
+  } else {
+    pool
+  }
 }
 
 ///|

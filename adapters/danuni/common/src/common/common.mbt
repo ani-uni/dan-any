@@ -58,7 +58,8 @@ pub fn tags_from_pool_attr(
 }
 
 ///|
-/// v3 tags → v2 pool 数字 + attr 名数组（导出方向，映射规范 §3 反向）
+/// v3 tags → v2 pool 数字 + attr 名数组（导出方向，映射规范 §3 反向）。
+/// 已降级的高级弹幕（TAG_DOWNGRADED）不再落高级池。
 pub fn pool_attr_from_tags(
   tags : Array[@v3.Tag],
   semantic_lossy : Bool,
@@ -71,6 +72,9 @@ pub fn pool_attr_from_tags(
       @v3.Tag::TAG_INTERACTIVE => pool = 3
       _ => ()
     }
+  }
+  if tags.contains(@v3.Tag::TAG_DOWNGRADED) && pool == 2 {
+    pool = 0
   }
   let attr = []
   for t in tags {
@@ -223,6 +227,43 @@ pub fn has_advanced_extra(e : @json.Json) -> Bool {
       }
     }
     _ => false
+  }
+}
+
+///|
+/// 剥离 extra 对象中的高级弹幕键（artplayer 与 bili.adv|bas|code|command），
+/// 供 TAG_DOWNGRADED 记录导出时防止重导入被 mode_ext_check 改回 mode 4。
+pub fn strip_advanced_extra(e : @json.Json) -> @json.Json? {
+  match e {
+    @json.Json::Object(map) => {
+      let out : Map[String, @json.Json] = Map([])
+      for k, v in map {
+        if k == "artplayer" {
+          continue
+        }
+        if k == "bili" {
+          match v {
+            @json.Json::Object(bili) => {
+              let clean_bili : Map[String, @json.Json] = Map([])
+              for bk, bv in bili {
+                if bk == "adv" || bk == "bas" || bk == "code" || bk == "command" {
+                  continue
+                }
+                clean_bili[bk] = bv
+              }
+              if clean_bili.length() > 0 {
+                out[k] = @json.Json::object(clean_bili)
+              }
+            }
+            _ => out[k] = v
+          }
+        } else {
+          out[k] = v
+        }
+      }
+      if out.length() > 0 { Some(@json.Json::object(out)) } else { None }
+    }
+    _ => Some(e)
   }
 }
 

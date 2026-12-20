@@ -43,6 +43,7 @@
 | `curation` | 跨来源 ID 匹配与时间轴对齐建议 |
 | `ad-offset` | 前置广告时长补偿、有符号时间轴偏移与线性缩放 |
 | `federation-dedupe` | DanUni 联邦实例间按内容摘要避免重复缓存外部弹幕 |
+| `native-downgrade` | 按平台依赖注入各适配器降级函数，将 `content.native` 高级弹幕投影为纯文本或有限富文本（支持按需 tree-shake 或 `adapters/all` 总打包表） |
 | `transform` | 均匀等间隔采样限流、位置折叠（顶/底/逆向转滚动）与外观去色/色板/周期渐变染色 |
 | `weight-formula` | 按配置从权重信号扩展计算 `0..1` 归一化权重，并提供 `extract_like_counts` 统一提取各平台点赞数 |
 

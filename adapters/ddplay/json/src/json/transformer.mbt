@@ -216,6 +216,16 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
       Some(c) =>
         match c.body {
           @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::RichText(rich) => {
+            let sb = StringBuilder()
+            for block in rich.blocks {
+              match block.block {
+                @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+                _ => ()
+              }
+            }
+            sb.to_string()
+          }
           @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
           _ => ""
         }

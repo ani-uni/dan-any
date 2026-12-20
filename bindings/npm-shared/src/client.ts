@@ -306,6 +306,14 @@ export function createDanAnyClient(
   const pluginModules = new Map<string, ComponentModule>();
   const exportModules = new Map<string, ComponentModule>();
   const importModules = new Map<string, ComponentModule>();
+  const downgradeHandlers = new Map<string, (bytes: Uint8Array) => Uint8Array>();
+  const addDowngradeHandler = (
+    platform: string,
+    handler: (bytes: Uint8Array) => Uint8Array,
+  ): void => {
+    if (!platform) return;
+    downgradeHandlers.set(platform, handler);
+  };
   /** 已注册适配器（id → 注册元数据）；detect/import/export/convert 默认取全部。 */
   const registeredAdapters = new Map<string, AdapterRegistrationInit>();
   let envSnapshot: EnvEntryInit[] = [];
@@ -1159,7 +1167,11 @@ export function createDanAnyClient(
           return decodePlugin(step.subarray(1));
         }
       }
-      const result = decodePlugin(callComponent(pluginId, pluginRequest, 0n, "plugin"));
+      const result = decodePlugin(
+        mod?.component_call_with_lookup
+          ? mod.component_call_with_lookup(pluginRequest, downgradeHandlers)
+          : callComponent(pluginId, pluginRequest, 0n, "plugin"),
+      );
       if (options?.onProgress && !transport.jobs) {
         let records = 1n;
         try {
@@ -1302,6 +1314,12 @@ export function createDanAnyClient(
           }
         } else {
           const component = entry as ComponentModule;
+          if (component.component_downgrades && !component.component_info && !component.component_call) {
+            for (const [platform, handler] of Object.entries(component.component_downgrades)) {
+              addDowngradeHandler(platform, handler);
+            }
+            continue;
+          }
           const first = component.component_info
             ? (() => { try { return new TextDecoder().decode(component.component_info!()).split("|")[0] ?? ""; } catch { return ""; } })()
             : "";
@@ -1375,6 +1393,17 @@ export function createDanAnyClient(
           }
         });
       }
+      if (component.component_downgrade) {
+        const platform = component.component_downgrade_platform
+          ? new TextDecoder().decode(component.component_downgrade_platform())
+          : reg.platform;
+        addDowngradeHandler(platform, component.component_downgrade);
+      }
+      if (component.component_downgrades) {
+        for (const [platform, handler] of Object.entries(component.component_downgrades)) {
+          addDowngradeHandler(platform, handler);
+        }
+      }
       return reg;
     },
     registerPluginModule(id, module) {
@@ -1383,7 +1412,12 @@ export function createDanAnyClient(
       if (!module.component_call) {
         throw new DanAnyError(`dan-any: 插件模块 ${id} 缺少 component_call`, "INVALID_INPUT");
       }
-      transport.registerComponent(pluginId, (payload: Uint8Array) => module.component_call!(payload));
+      if (module.component_call_with_lookup) {
+        transport.registerComponent(pluginId, (payload: Uint8Array) =>
+          module.component_call_with_lookup!(payload, downgradeHandlers));
+      } else {
+        transport.registerComponent(pluginId, (payload: Uint8Array) => module.component_call!(payload));
+      }
     },
     setEnv(entries) {
       envSnapshot = [...entries];

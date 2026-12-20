@@ -201,6 +201,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
     }
     let mut mode = @sem.placement_to_mode(placement)
     let mut pool = @sem.tags_to_pool(tags)
+    let is_downgraded = tags.contains(@v3.Tag::TAG_DOWNGRADED)
     match origin {
       Some(o) =>
         match read_ext_object(o, "bili.origin_mode") {
@@ -216,7 +217,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
               None => ()
             }
             match ext_int(m, "pool") {
-              Some(v) => pool = v
+              Some(v) => if !(is_downgraded && v == 2) { pool = v }
               None => ()
             }
           }
@@ -265,6 +266,16 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
       Some(c) =>
         match c.body {
           @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::RichText(rich) => {
+            let sb = StringBuilder()
+            for block in rich.blocks {
+              match block.block {
+                @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+                _ => ()
+              }
+            }
+            sb.to_string()
+          }
           @v3.DanmakuContent_Body::Native(data) => bytes_to_string(data)
           _ => ""
         }

@@ -145,6 +145,16 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       Some(c) =>
         match c.body {
           @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::RichText(rich) => {
+            let sb = StringBuilder()
+            for block in rich.blocks {
+              match block.block {
+                @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+                _ => ()
+              }
+            }
+            sb.to_string()
+          }
           @v3.DanmakuContent_Body::Native(data) => @utf8.decode(data.clamped_view())
           _ => ""
         }
@@ -205,15 +215,23 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
     let color_str = match raw_color {
       Some(s) =>
         match @common.parse_css_hex_color(s) {
-          Some(c) if c == color_argb => s
+          Some(c) if (c & 0xFFFFFFU) == (color_argb & 0xFFFFFFU) => s
           _ => @common.format_hex_color(color_argb)
         }
       None => @common.format_hex_color(color_argb)
     }
-    // ---- border / style（artplayer.style 扩展还原）----
-    let style_ext = match origin {
-      Some(o) => @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
-      None => Map([])
+    // ---- border / style（artplayer.style 扩展还原；已降级记录不再回放高级样式）----
+    let is_downgraded = match d.classification {
+      Some(c) => c.tags.contains(@v3.Tag::TAG_DOWNGRADED)
+      None => false
+    }
+    let style_ext = if is_downgraded {
+      Map([])
+    } else {
+      match origin {
+        Some(o) => @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
+        None => Map([])
+      }
     }
     let border_json : @jsonlib.Json = match style_ext.get("border") {
       Some(@jsonlib.Json::True) => @jsonlib.Json::boolean(true)

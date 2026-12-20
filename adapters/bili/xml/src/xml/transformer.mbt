@@ -288,15 +288,14 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
         }
       None => @sem.placement_to_mode(placement)
     }
+    let tags = match d.classification {
+      Some(c) => c.tags
+      None => []
+    }
+    let is_downgraded = tags.contains(@v3.Tag::TAG_DOWNGRADED)
     let pool = match orig_pool {
-      Some(p) => p
-      None => {
-        let tags = match d.classification {
-          Some(c) => c.tags
-          None => []
-        }
-        @sem.tags_to_pool(tags)
-      }
+      Some(p) => if is_downgraded && p == 2 { @sem.tags_to_pool(tags) } else { p }
+      None => @sem.tags_to_pool(tags)
     }
     let (size_px, color_argb) = match d.appearance {
       Some(a) =>
@@ -326,6 +325,16 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
       Some(c) =>
         match c.body {
           @v3.DanmakuContent_Body::Text(text) => text
+          @v3.DanmakuContent_Body::RichText(rich) => {
+            let sb = StringBuilder()
+            for block in rich.blocks {
+              match block.block {
+                @v3.RichTextBlock_Block::Text(t) => sb.write_string(t)
+                _ => ()
+              }
+            }
+            sb.to_string()
+          }
           @v3.DanmakuContent_Body::Native(data) =>
             @utf8.decode(data.clamped_view())
           _ => ""

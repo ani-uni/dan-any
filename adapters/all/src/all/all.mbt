@@ -76,7 +76,125 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_xigua_pb.XiguaPbTransformer::new())
   reg.register(@dan_any_adapter_youku_json.YoukuJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_youku_json.YoukuJsonTransformer::new())
+  register_native_downgrades(reg)
   reg
+}
+
+///| 汇总各适配器包导出的 native 降级函数（同 platform 多载体共享同一实现）。
+pub fn register_native_downgrades(reg : @adapter_api.Registry) -> Unit {
+  reg.register_native_downgrade(
+    @dan_any_adapter_bili_xml.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_bili_xml.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_bili_pb.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_bili_pb.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_bili_pb_bstar.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_bili_pb_bstar.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_bili_json_up.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_bili_json_up.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_bili_pb_command.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_bili_pb_command.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_iqiyi_xml.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_iqiyi_xml.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_iqiyi_pb.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_iqiyi_pb.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_mgtv_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_mgtv_json.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_youku_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_youku_json.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_dongmanguo_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_dongmanguo_json.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_artplayer_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_artplayer_json.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_danuni_v2_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_danuni_v2_json.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_danuni_v2_pb.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_danuni_v2_pb.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_tucao_xml.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_tucao_xml.downgrade_native,
+  )
+  reg.register_native_downgrade(
+    @dan_any_adapter_ddplay_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_ddplay_json.downgrade_native,
+  )
+}
+
+///| 内置支持 native 降级的平台列表（不构造完整适配器实例，利于 DCE）。
+pub fn native_downgrade_platforms() -> Array[String] {
+  [
+    @dan_any_adapter_bili_pb.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_iqiyi_pb.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_mgtv_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_youku_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_dongmanguo_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_artplayer_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_danuni_v2_json.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_tucao_xml.DOWNGRADE_PLATFORM,
+    @dan_any_adapter_ddplay_json.DOWNGRADE_PLATFORM,
+  ]
+}
+
+///| 按 platform 查找内置降级函数（不构造完整适配器实例，利于 DCE）。
+pub fn native_downgrade_lookup(
+  platform : String,
+) -> @adapter_api.NativeDowngradeFn? {
+  if platform == @dan_any_adapter_bili_pb.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_bili_pb.downgrade_native)
+  } else if platform == @dan_any_adapter_iqiyi_pb.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_iqiyi_pb.downgrade_native)
+  } else if platform == @dan_any_adapter_mgtv_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_mgtv_json.downgrade_native)
+  } else if platform == @dan_any_adapter_youku_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_youku_json.downgrade_native)
+  } else if platform == @dan_any_adapter_dongmanguo_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_dongmanguo_json.downgrade_native)
+  } else if platform == @dan_any_adapter_artplayer_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_artplayer_json.downgrade_native)
+  } else if platform == @dan_any_adapter_danuni_v2_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_danuni_v2_json.downgrade_native)
+  } else if platform == @dan_any_adapter_tucao_xml.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_tucao_xml.downgrade_native)
+  } else if platform == @dan_any_adapter_ddplay_json.DOWNGRADE_PLATFORM {
+    Some(@dan_any_adapter_ddplay_json.downgrade_native)
+  } else {
+    None
+  }
+}
+
+///| 跨模块二进制调用总打包表中的平台降级函数。
+pub fn native_downgrade_call_bytes(
+  platform : String,
+  input : Bytes,
+) -> Bytes {
+  match native_downgrade_lookup(platform) {
+    Some(f) => @adapter_api.call_downgrade_bytes(f, input)
+    None => Bytes::make(0, b'\x00')
+  }
 }
 
 ///| CLI 参数值：支持文本与原始二进制（用于 @filepath 传入 WAL 等非文本关联数据）。

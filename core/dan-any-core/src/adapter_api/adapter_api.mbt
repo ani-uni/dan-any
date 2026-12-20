@@ -111,11 +111,16 @@ pub(all) enum ExportStep {
 pub struct Registry {
   adapters : Map[String, &DanmakuAdapter]
   transformers : Map[String, &DanmakuTransformer]
+  native_downgrades : Map[String, NativeDowngradeFn]
 }
 
 ///|
 pub fn Registry::new() -> Self {
-  { adapters: Map([]), transformers: Map([]) }
+  {
+    adapters: Map([]),
+    transformers: Map([]),
+    native_downgrades: Map([]),
+  }
 }
 
 ///|

@@ -132,6 +132,20 @@ def has_plugin_session(pkg_path: str) -> bool:
     return "PluginSession" in text and "PluginSession::step(" in text
 
 
+def has_downgrade_native(pkg_path: str) -> bool:
+    mbti = mbti_path(pkg_path)
+    if not mbti.exists():
+        return False
+    return "pub fn downgrade_native(" in mbti.read_text(encoding="utf-8")
+
+
+def has_register_downgrade_bytes(pkg_path: str) -> bool:
+    mbti = mbti_path(pkg_path)
+    if not mbti.exists():
+        return False
+    return "pub fn register_downgrade_bytes(" in mbti.read_text(encoding="utf-8")
+
+
 def plugin_stem(pkg_path: str) -> str:
     mbti = mbti_path(pkg_path)
     m = re.search(r"pub struct (\w+)PluginSession", mbti.read_text(encoding="utf-8"))
@@ -163,6 +177,13 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             '  "ani-uni/dan-any/v3/core/dan-any-core/src/identity" @identity,',
             '  "moonbitlang/core/encoding/utf8" @utf8,',
         ]
+    elif is_plugin and has_register_downgrade_bytes(pkg_path):
+        imports += [
+            '  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,',
+            '  "moonbitlang/core/encoding/utf8" @utf8,',
+        ]
+    elif npm_path == "adapters/all":
+        imports.append('  "moonbitlang/core/encoding/utf8" @utf8,')
     if is_plugin:
         imports.append('  "ani-uni/dan-any/v3/core/dan-any-core/src/env" @env,')
     (d / "moon.pkg").write_text(
@@ -254,8 +275,41 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                     transformer,
                     has_export_session_with_config(pkg_path, transformer),
                 )
+        if adapter and has_downgrade_native(pkg_path):
+            lines += [
+                '#export_name("component_downgrade_platform")',
+                "pub fn component_downgrade_platform() -> Bytes {",
+                "  @utf8.encode(@target.DOWNGRADE_PLATFORM)",
+                "}",
+                "",
+                '#export_name("component_downgrade")',
+                "pub fn component_downgrade(bytes : Bytes) -> Bytes {",
+                "  @adapter_api.call_downgrade_bytes(@target.downgrade_native, bytes)",
+                "}",
+                "",
+            ]
     if is_plugin:
         lines += plugin_wrappers(pkg_path)
+    elif npm_path == "adapters/all":
+        lines += [
+            "// 总打包的平台降级表（仅引用各适配器降级函数，不构造完整解析器以利 DCE）。",
+            '#export_name("component_downgrade_platforms")',
+            "pub fn component_downgrade_platforms() -> Bytes {",
+            '  @utf8.encode(@target.native_downgrade_platforms().join("\\n"))',
+            "}",
+            "",
+            '#export_name("component_downgrade_call")',
+            "pub fn component_downgrade_call(platform_bytes : Bytes, input_bytes : Bytes) -> Bytes {",
+            "  let platform = try @utf8.decode(platform_bytes.clamped_view()) catch {",
+            "    _ => return Bytes::make(0, b'\\x00')",
+            "  }",
+            "  @target.native_downgrade_call_bytes(platform, input_bytes)",
+            "}",
+            "",
+            '#export_name("available")',
+            "pub fn available() -> Int32 { 1 }",
+            "",
+        ]
     elif not adapter and not transformer and npm_path != "core/processing":
         lines += [
             "// 该子包无组件 ABI；通过主入口 DanAnyClient 的对应 ABI op 使用。",
@@ -541,6 +595,52 @@ def plugin_wrappers(pkg_path: str) -> list[str]:
             "    ((x >> 8) & 0xFFU).reinterpret_as_int().to_byte(),",
             "    (x & 0xFFU).reinterpret_as_int().to_byte(),",
             "  ])",
+            "}",
+            "",
+        ]
+    if has_register_downgrade_bytes(pkg_path):
+        lines += [
+            '#export_name("component_call_with_lookup")',
+            "pub fn component_call_with_lookup(",
+            "  bytes : Bytes,",
+            "  platforms_bytes : Bytes,",
+            "  dispatch : (Bytes, Bytes) -> Bytes,",
+            ") -> Bytes {",
+            "  let req = try @v3.PluginRequest::read(@lib.BytesReader::from_bytes(bytes)) catch {",
+            "    _ => return encode_bytes(@v3.PluginResponse::PluginResponse(",
+            '      @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, Bytes::make(0, b\'\\x00\'), Bytes::make(0, b\'\\x00\'), "request decode failed",',
+            "    ))",
+            "  }",
+            "  for entry in req.env_entries {",
+            "    @env.set_env(entry.key, entry.value)",
+            "  }",
+            '  let raw_platforms = try @utf8.decode(platforms_bytes.clamped_view()) catch { _ => "" }',
+            "  let allowed : Map[String, Bool] = Map([])",
+            '  for p in raw_platforms.split("\\n") {',
+            "    let name = p.to_owned()",
+            '    if name != "" { allowed[name] = true }',
+            "  }",
+            "  @progress.begin_plugin(req.plugin_id, req.method_, 0)",
+            "  let resp = @target.run_plugin_with_lookup(req, fn(platform) {",
+            "    if !allowed.contains(platform) {",
+            "      return None",
+            "    }",
+            "    let p_bytes = @utf8.encode(platform)",
+            "    Some(@adapter_api.wrap_downgrade_bytes_fn(fn(in_bytes) { dispatch(p_bytes, in_bytes) }))",
+            "  })",
+            "  @progress.finish_run()",
+            "  encode_bytes(resp)",
+            "}",
+            "",
+            '#export_name("component_register_downgrade")',
+            "pub fn component_register_downgrade(platform_bytes : Bytes, handler : (Bytes) -> Bytes) -> Unit {",
+            "  let platform = try @utf8.decode(platform_bytes.clamped_view()) catch { _ => return }",
+            "  @target.register_downgrade_bytes(platform, handler)",
+            "}",
+            "",
+            '#export_name("component_clear_downgrades")',
+            "pub fn component_clear_downgrades() -> Unit {",
+            "  @target.clear_downgrades()",
             "}",
             "",
         ]
@@ -853,6 +953,24 @@ def write_full(data, target_pkgs):
         regs.append(
             f'  register_plugin("{NPM_KEY_PREFIX}{npm_path}", "{plugin_id(npm_path)}", '
             f"{a}.component_call, {manifest}, {job})"
+        )
+    if "plugins/native-downgrade" in plugins:
+        nd = f"@{alias('plugins/native-downgrade')}"
+        regs.append("  let downgrade_platforms : Array[String] = []")
+        for npm_path, _ in adapters:
+            if wrapper_has(npm_path, "component_downgrade"):
+                a = f"@{alias(npm_path)}"
+                regs.append(
+                    f"  {{ let p_bytes = {a}.component_downgrade_platform(); "
+                    f"let p = try @utf8.decode(p_bytes.clamped_view()) catch {{ _ => \"\" }}; "
+                    f"{nd}.component_register_downgrade(p_bytes, {a}.component_downgrade); "
+                    f'aux_components.val["{NPM_KEY_PREFIX}{npm_path}:downgrade"] = fn(payload, _seed, _config) {{ Some({a}.component_downgrade(payload)) }}; '
+                    f'aux_components.val["{NPM_KEY_PREFIX}{npm_path}:downgrade_platform"] = fn(_payload, _seed, _config) {{ Some(p_bytes) }}; '
+                    f'if p != "" {{ if !downgrade_platforms.contains(p) {{ downgrade_platforms.push(p) }}; '
+                    f'aux_components.val["{NPM_KEY_PREFIX}adapters/all:downgrade:" + p] = fn(payload, _seed, _config) {{ Some({a}.component_downgrade(payload)) }} }} }}'
+                )
+        regs.append(
+            f'  aux_components.val["{NPM_KEY_PREFIX}adapters/all:downgrade_platforms"] = fn(_payload, _seed, _config) {{ Some(@utf8.encode(downgrade_platforms.join("\\n"))) }}'
         )
     p = f"@{alias(processing)}"
     regs.append(f"  register_processing({p}.extract_dedupe_keys_wrap, {p}.filter_by_keys_wrap)")

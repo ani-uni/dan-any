@@ -114,6 +114,19 @@ export interface ComponentModule {
   component_export_job?: (bytes: Uint8Array, config?: Uint8Array) => Uint8Array;
   component_export_step?: (budget: number) => Uint8Array;
   component_export_abort?: () => void;
+  /** 适配器导出的 native 降级函数（NativeDowngradeCallRequest -> NativeDowngradeCallResponse）。 */
+  component_downgrade?: (bytes: Uint8Array) => Uint8Array;
+  /** 适配器导出的降级平台名（UTF-8 字节）。 */
+  component_downgrade_platform?: () => Uint8Array;
+  /** 总打包降级表（adapters/all 导出）：platform -> (input) => response。 */
+  component_downgrades?: Record<string, (bytes: Uint8Array) => Uint8Array>;
+  /** 降级插件接收依赖注入回调（函数式通道）与无全局状态 per-client 调用。 */
+  register_downgrade?: (platform: string, handler: (bytes: Uint8Array) => Uint8Array) => void;
+  clear_downgrades?: () => void;
+  component_call_with_lookup?: (
+    bytes: Uint8Array,
+    handlers: ReadonlyMap<string, (bytes: Uint8Array) => Uint8Array>,
+  ) => Uint8Array;
   set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
   progress_snapshot?: () => Uint8Array;
 }
