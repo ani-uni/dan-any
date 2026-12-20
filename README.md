@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **格式解析与互转**：内置 37 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
+- **格式解析与互转**：内置 38 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
 - **高保真与来源追踪**：保留样式（滚动/顶/底/高级/渐变/透明度等）、权重信号、原始字节附件与来源链接，同时记录有损映射信息。
 - **导入期去重与跨批合并**：导入后在同一适配器命名空间内按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重；`merge` 支持合并多个 `DanmakuBundle`（保留全部来源，可选再次去重，同 ID 不同摘要直接报错）。
 - **字节级批处理（零解码）**：`batchSummary` / `projectBatch` / `splitBatch` 直接在 Protobuf wire 层扫描与切片，无需在宿主堆中物化海量弹幕对象。
@@ -24,7 +24,7 @@
 | | 优酷 `youku-json`、芒果TV `mgtv-json`、搜狐视频 `sohu-json`、乐视视频 `leshi-json` | JSON | 双向 |
 | | 西瓜视频 `xigua-json` / `xigua-pb` | JSON / PB | 双向 |
 | | 咪咕视频 `migu-json`、人人视频 `renren-json`、红果短剧 `hongguo-json` | JSON | 双向 |
-| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json`、5dm `5dm-json`、囧次元 `jiongciyuan-json` | JSON | 双向 |
+| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json`、5dm `5dm-json`、囧次元 `jiongciyuan-json`、动漫共和国 `dongmanguo-json` | JSON | 双向 |
 | | 巴哈姆特動畫瘋 `baha-json`、吐槽弹幕网 `tucao-xml` | JSON / XML | 双向 |
 | **弹幕库 / 客户端** | 弹弹Play `ddplay-json`、Animeko `animeko-json` | JSON | 双向 |
 | | Animeko 本地数据库 `animeko-sqlite` | SQLite | 仅导入 |
@@ -300,8 +300,8 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 | 产物 | 原始大小 | Gzip（level 9） | 说明 |
 |---|---:|---:|---|
 | JS 核心（`@dan-uni/dan-any` 根入口） | 936.6 KiB | 178.0 KiB | 按需叠加单个适配器（如 `bili/xml` gzip `90.7 KiB`、`ddplay/json` gzip `59.5 KiB`） |
-| WASM-GC `full`（`dan-any-full.gc.wasm`） | 1,748.5 KiB | 616.4 KiB | 内置全部 37 个适配器 + 7 个插件；冷初始化约 `68 ms` |
-| WASM 线性内存 `full`（`dan-any-full.wasm`） | 2,243.0 KiB | 883.5 KiB | 内置全部 37 个适配器 + 7 个插件；冷初始化约 `11 ms` |
+| WASM-GC `full`（`dan-any-full.gc.wasm`） | 1,748.5 KiB | 616.4 KiB | 内置全部 38 个适配器 + 7 个插件；冷初始化约 `68 ms` |
+| WASM 线性内存 `full`（`dan-any-full.wasm`） | 2,243.0 KiB | 883.5 KiB | 内置全部 38 个适配器 + 7 个插件；冷初始化约 `11 ms` |
 | Native CLI 可执行文件 | 4,583.5 KiB | 1,742.6 KiB | 单文件静态链接全部适配器与插件 |
 
 > 小结：重计算路径（导入 / 导出 / 转换 / 合并 / 插件）上，WASM-GC 与线性内存普遍比 JS 快 **2.1–3.4×**，Native CLI 快 **3–8.5×**；`batchSummary` / `projectBatch` / `splitBatch` 在 JS 侧免除了跨 WASM 内存拷贝，小开销零解码扫描可压到 `19–39 ms`（Native CLI 为 `3.6–9.2 ms`）。

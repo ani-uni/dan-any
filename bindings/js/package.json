@@ -80,7 +80,8 @@
     "./adapters/generic/delimited": "./dist/exports/adapters/generic/delimited/index.js",
     "./adapters/lanerc/json": "./dist/exports/adapters/lanerc/json/index.js",
     "./adapters/5dm/json": "./dist/exports/adapters/5dm/json/index.js",
-    "./adapters/jiongciyuan/json": "./dist/exports/adapters/jiongciyuan/json/index.js"
+    "./adapters/jiongciyuan/json": "./dist/exports/adapters/jiongciyuan/json/index.js",
+    "./adapters/dongmanguo/json": "./dist/exports/adapters/dongmanguo/json/index.js"
   },
   "publishConfig": {
     "access": "public"

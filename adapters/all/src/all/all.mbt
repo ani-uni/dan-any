@@ -30,6 +30,8 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register_transformer(@dan_any_adapter_danuni_v3_bundle.DanuniV3BundleTransformer::new())
   reg.register(@dan_any_adapter_ddplay_json.DdplayJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_ddplay_json.DdplayJsonTransformer::new())
+  reg.register(@dan_any_adapter_dongmanguo_json.DongmanguoJsonAdapter::new())
+  reg.register_transformer(@dan_any_adapter_dongmanguo_json.DongmanguoJsonTransformer::new())
   reg.register(@dan_any_adapter_dplayer_json.DplayerJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_dplayer_json.DplayerJsonTransformer::new())
   reg.register(@dan_any_adapter_hanjutv_json.HanjutvJsonAdapter::new())
@@ -151,6 +153,7 @@ fn accepts_media_id_alias(slug : String, key : String) -> Bool {
       | "baha-json"
       | "bili-pb-bstar"
       | "ddplay-json"
+      | "dongmanguo-json"
       | "dplayer-json"
       | "generic-delimited"
       | "hanjutv-json"
@@ -200,6 +203,7 @@ fn supports_embed_mode(slug : String) -> Bool {
     | "bili-pb-bstar"
     | "bili-xml"
     | "ddplay-json"
+    | "dongmanguo-json"
     | "dplayer-json"
     | "hanjutv-json"
     | "hongguo-json"

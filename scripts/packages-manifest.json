@@ -1242,6 +1242,36 @@
           ]
         }
       }
+    },
+    {
+      "npmPath": "adapters/dongmanguo/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/dongmanguo/json/src/json",
+      "id": "dan_any.adapter.dongmanguo-json",
+      "displayName": "动漫共和国",
+      "extensions": [
+        ".json"
+      ],
+      "mimes": [
+        "application/json"
+      ],
+      "canExport": true,
+      "importOptions": {
+        "schema": "dan_any.v3.AdapterImportOptions",
+        "fields": [
+          "media_id"
+        ]
+      },
+      "exportOptions": {
+        "schema": "dan_any.v3.AdapterExportOptions",
+        "fields": [
+          "embed_mode"
+        ],
+        "aliases": {
+          "embed_mode": [
+            "embed"
+          ]
+        }
+      }
     }
   ]
 }

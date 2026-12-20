@@ -1,6 +1,6 @@
 # @ani-uni/dan-any（WASM）
 
-dan-any v3 的 WebAssembly 绑定：内置 `full` 组合包（核心 + 全部 37 个内置适配器与 7 个插件），**零注册样板**。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
+dan-any v3 的 WebAssembly 绑定：内置 `full` 组合包（核心 + 全部 38 个内置适配器与 7 个插件），**零注册样板**。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
 
 ## 安装与使用
 

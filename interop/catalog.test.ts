@@ -4,12 +4,12 @@ import { test, expect } from "vite-plus/test";
 const jsCat = await import("../bindings/js/dist/exports/adapters/catalog/index.js");
 const wasmCat = await import("../bindings/wasm/dist/exports/adapters/catalog/index.js");
 
-test("adapters/catalog：JS/WASM 一致且含全部 37 个 adapter 及配置能力", async () => {
+test("adapters/catalog：JS/WASM 一致且含全部 38 个 adapter 及配置能力", async () => {
   expect(wasmCat.adapterCatalog).toEqual(jsCat.adapterCatalog);
   const rows = jsCat.adapterCatalog;
-  expect(rows.length).toBe(37);
-  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(37);
-  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(37);
+  expect(rows.length).toBe(38);
+  expect(new Set(rows.map((r: any) => r.adapterId)).size).toBe(38);
+  expect(new Set(rows.map((r: any) => r.npmPath)).size).toBe(38);
   for (const r of rows) {
     expect(r.adapterId.startsWith("dan_any.adapter.")).toBe(true);
     expect(r.npmPath.startsWith("adapters/")).toBe(true);
@@ -92,6 +92,7 @@ test("adapters/catalog：JS/WASM 一致且含全部 37 个 adapter 及配置能�
     "dan_any.adapter.lanerc-json",
     "dan_any.adapter.5dm-json",
     "dan_any.adapter.jiongciyuan-json",
+    "dan_any.adapter.dongmanguo-json",
   ]) {
     const entry: any = byId.get(id);
     expect(entry.canExport).toBe(true);

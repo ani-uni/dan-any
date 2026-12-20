@@ -3,6 +3,6 @@
 ///|
 test "全体注册表包含所有内置 adapter/transformer" {
   let reg = make_registry()
-  assert_eq(reg.list().length(), 37)
-  assert_true(reg.list_transformers().length() >= 34)
+  assert_eq(reg.list().length(), 38)
+  assert_true(reg.list_transformers().length() >= 35)
 }

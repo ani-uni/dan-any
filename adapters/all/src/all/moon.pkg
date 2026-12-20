@@ -14,6 +14,7 @@ import {
   "ani-uni/dan-any/v3/adapters/danuni/v2-pb/src/v2pb" @dan_any_adapter_danuni_v2_pb,
   "ani-uni/dan-any/v3/adapters/danuni/v3-bundle/src/v3bundle" @dan_any_adapter_danuni_v3_bundle,
   "ani-uni/dan-any/v3/adapters/ddplay/json/src/json" @dan_any_adapter_ddplay_json,
+  "ani-uni/dan-any/v3/adapters/dongmanguo/json/src/json" @dan_any_adapter_dongmanguo_json,
   "ani-uni/dan-any/v3/adapters/dplayer/json/src/json" @dan_any_adapter_dplayer_json,
   "ani-uni/dan-any/v3/adapters/hanjutv/json/src/json" @dan_any_adapter_hanjutv_json,
   "ani-uni/dan-any/v3/adapters/hongguo/json/src/json" @dan_any_adapter_hongguo_json,
