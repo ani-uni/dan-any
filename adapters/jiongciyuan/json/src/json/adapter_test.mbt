@@ -14,9 +14,7 @@ fn extra_of_origin(o : @v3.OriginRecord) -> Map[String, @jsonlib.Json] {
 }
 
 ///|
-fn export_root(
-  bytes : Bytes,
-) -> Map[String, @jsonlib.Json] raise {
+fn export_root(bytes : Bytes) -> Map[String, @jsonlib.Json] raise {
   match @jsonlib.parse(@utf8.decode(bytes.clamped_view())) {
     @jsonlib.Json::Object(m) => m
     _ => abort("export root is not object")
@@ -43,7 +41,9 @@ test "detect：官方信封 / 多层 data / 裸数组命中；其它格式不命
   assert_true(adapter.detect(@utf8.encode(sample_jiongciyuan())))
   assert_true(
     adapter.detect(
-      @utf8.encode("{\"code\":200,\"message\":\"ok\",\"data\":{\"total\":0,\"items\":[]}}"),
+      @utf8.encode(
+        "{\"code\":200,\"message\":\"ok\",\"data\":{\"total\":0,\"items\":[]}}",
+      ),
     ),
   )
   assert_true(
@@ -72,7 +72,8 @@ test "detect：官方信封 / 多层 data / 裸数组命中；其它格式不命
       @utf8.encode(
         "{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"items\":[{\"time_point\":1,\"content\":\"{}\"}]}}}}}}",
       ),
-    ) == false,
+    ) ==
+    false,
   )
   assert_true(
     adapter.detect(
@@ -84,20 +85,27 @@ test "detect：官方信封 / 多层 data / 裸数组命中；其它格式不命
   // 反例：其它平台 JSON / 无信封空分页 / 空数组 / XML / 非 JSON
   assert_true(
     adapter.detect(
-      @utf8.encode("{\"count\":1,\"comments\":[{\"cid\":1,\"p\":\"1,1,1,1\",\"m\":\"x\"}]}"),
-    ) == false,
+      @utf8.encode(
+        "{\"count\":1,\"comments\":[{\"cid\":1,\"p\":\"1,1,1,1\",\"m\":\"x\"}]}",
+      ),
+    ) ==
+    false,
   )
   assert_true(
     adapter.detect(
       @utf8.encode(
         "{\"danmakuList\":[{\"id\":\"u\",\"senderId\":\"s\",\"danmakuInfo\":{\"playTime\":1,\"color\":-1,\"text\":\"x\",\"location\":\"NORMAL\"}}]}",
       ),
-    ) == false,
+    ) ==
+    false,
   )
   assert_true(
     adapter.detect(
-      @utf8.encode("{\"old_barrages\":[{\"id\":1,\"second\":1,\"content\":\"a\"}]}"),
-    ) == false,
+      @utf8.encode(
+        "{\"old_barrages\":[{\"id\":1,\"second\":1,\"content\":\"a\"}]}",
+      ),
+    ) ==
+    false,
   )
   assert_true(
     adapter.detect(@utf8.encode("{\"total\":0,\"items\":[]}")) == false,
@@ -105,7 +113,9 @@ test "detect：官方信封 / 多层 data / 裸数组命中；其它格式不命
   assert_true(
     adapter.detect(@utf8.encode("{\"data\":{\"items\":[]}}")) == false,
   )
-  assert_true(adapter.detect(@utf8.encode("<i><d p=\"1,1,1,1\">x</d></i>")) == false)
+  assert_true(
+    adapter.detect(@utf8.encode("<i><d p=\"1,1,1,1\">x</d></i>")) == false,
+  )
   assert_true(adapter.detect(@utf8.encode("not json")) == false)
   assert_true(adapter.detect(@utf8.encode("{}")) == false)
   assert_true(adapter.detect(@utf8.encode("[1,2]")) == false)
@@ -158,7 +168,10 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
   assert_eq(f0.size_px, None)
   guard! d0.content.unwrap().body is @v3.DanmakuContent_Body::Text(t0)
   assert_eq(t0, "滚动")
-  assert_eq(d0.author.unwrap().id.unwrap(), { domain: "jiongciyuan", id: "1001" })
+  assert_eq(d0.author.unwrap().id.unwrap(), {
+    domain: "jiongciyuan",
+    id: "1001",
+  })
   assert_true(d0.send_time is None)
   // 1：顶部 + uid=0 匿名
   let d1 = batch.records[1].data.unwrap()
@@ -175,7 +188,7 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
   let f2 = d2.appearance.unwrap().font.unwrap()
   assert_eq(f2.color_argb.unwrap(), 0x80000000U)
   assert_eq(f2.opacity.unwrap(), 50U)
-  assert_eq(d2.author.unwrap().id.unwrap(), { domain: "jiongciyuan", id: "42" })
+  assert_eq(d2.author.unwrap().id.unwrap(), { domain: "jiongciyuan", id: "42", })
   // 3：24 位颜色按不透明 RGB
   let f3 = batch.records[3].data.unwrap().appearance.unwrap().font.unwrap()
   assert_eq(f3.color_argb.unwrap(), 0xFF00FFFFU)
@@ -214,9 +227,12 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
       author_id="1001",
     ),
   )
-  assert_eq(o0.source_media.unwrap(), { platform: "jiongciyuan", media_id: "media-42" })
-  assert_eq(o0.source_danmaku.unwrap(), { domain: "jiongciyuan", id: "1" })
-  assert_eq(o0.source_author.unwrap(), { domain: "jiongciyuan", id: "1001" })
+  assert_eq(o0.source_media.unwrap(), {
+    platform: "jiongciyuan",
+    media_id: "media-42",
+  })
+  assert_eq(o0.source_danmaku.unwrap(), { domain: "jiongciyuan", id: "1", })
+  assert_eq(o0.source_author.unwrap(), { domain: "jiongciyuan", id: "1001", })
   let extra0 = extra_of_origin(o0)
   assert_eq(extra0.get("id"), Some(@jsonlib.Json::number(1.0)))
   assert_eq(extra0.get("uid"), Some(@jsonlib.Json::number(1001.0)))
@@ -281,8 +297,14 @@ test "畸形字段：非法时间/空文本/非字符串 content 跳过，颜色
   assert_true(paths.contains("items[3].content.type"))
   assert_true(paths.contains("items[5].time_point"))
   assert_true(paths.contains("items[6]"))
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
-  assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(
+    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_PARTIAL,
+  )
+  assert_eq(
+    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @v3.FIDELITY_EXACT_SEMANTIC,
+  )
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
@@ -317,13 +339,19 @@ test "非法输入报 MalformedInput；缺失 id 时生成记录 ID 且 origin �
   assert_true(batch.origins[0].source_danmaku is None)
   assert_true(batch.origins[1].source_danmaku is None)
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+    batch.origins[0].extensions
+    .iter()
+    .all(e => e.payload_type != "dan_any.platform_id"),
   )
   assert_true(batch.origins[0].id != batch.origins[1].id)
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
   }
-  @contract.assert_no_id_roundtrip_stable(adapter, @json.JiongciyuanJsonTransformer::new(), @utf8.encode(input))
+  @contract.assert_no_id_roundtrip_stable(
+    adapter,
+    @json.JiongciyuanJsonTransformer::new(),
+    @utf8.encode(input),
+  )
 }
 
 ///|
@@ -414,17 +442,14 @@ test "原生记录被编辑后：content 按语义重生成并保留原 content 
   let d = batch.records[0].data.unwrap()
   let edited : @v3.Danmaku = {
     ..d,
-    content: Some({ body: @v3.DanmakuContent_Body::Text("新") }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("新"), }),
   }
   let rec2 : @v3.DanmakuRecord = {
     ..batch.records[0],
     data: Some(edited),
     content_digest: Some(@digest.semantic_digest(edited)),
   }
-  let edited_batch : @v3.DanmakuBundle = {
-    ..batch,
-    records: [rec2],
-  }
+  let edited_batch : @v3.DanmakuBundle = { ..batch, records: [rec2], }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
     @json.JiongciyuanJsonTransformer::new(),
     edited_batch,
@@ -456,8 +481,14 @@ test "跨格式 Embed：生成规范 content 与内嵌载体并还原；二次�
   assert_eq(item.get("time_point"), Some(@jsonlib.Json::number(12345.0)))
   guard! item.get("content") is Some(@jsonlib.Json::String(content_str))
   guard! @jsonlib.parse(content_str) is @jsonlib.Json::Object(cm)
-  assert_eq(cm.get("content"), Some(@jsonlib.Json::string("跨格式测试弹幕")))
-  assert_eq(cm.get("color"), Some(@jsonlib.Json::number(0xCC66CCFFU.to_double())))
+  assert_eq(
+    cm.get("content"),
+    Some(@jsonlib.Json::string("跨格式测试弹幕")),
+  )
+  assert_eq(
+    cm.get("color"),
+    Some(@jsonlib.Json::number(0xCC66CCFFU.to_double())),
+  )
   assert_eq(cm.get("type"), Some(@jsonlib.Json::number(2.0)))
   guard! item.get("dan_any") is Some(@jsonlib.Json::String(embedded))
   assert_true(embedded != "lossy")
@@ -471,15 +502,19 @@ test "跨格式 Embed：生成规范 content 与内嵌载体并还原；二次�
     batch2.records[0].content_digest.unwrap(),
     foreign.records[0].content_digest.unwrap(),
   )
-  assert_eq(
-    batch2.records[0].data.unwrap().author.unwrap().id.unwrap(),
-    { domain: "foreign", id: "u-foreign" },
+  assert_eq(batch2.records[0].data.unwrap().author.unwrap().id.unwrap(), {
+    domain: "foreign",
+    id: "u-foreign",
+  })
+  assert_true(
+    batch2.origins[0].fidelity.unwrap().note
+    .unwrap()
+    .contains("内嵌无损还原"),
   )
   assert_true(
-    batch2.origins[0].fidelity.unwrap().note.unwrap().contains("内嵌无损还原"),
-  )
-  assert_true(
-    batch2.origins[0].extensions.iter().any(e => e.payload_type == "jiongciyuan.extra"),
+    batch2.origins[0].extensions
+    .iter()
+    .any(e => e.payload_type == "jiongciyuan.extra"),
   )
   @contract.assert_bundle_contract(batch2)
   let out2 = transformer.export_bytes(batch2)
@@ -500,7 +535,9 @@ test "恢复记录忽略外层不可信字段；纯文本原生 content 往返�
   let arr = items_of_export(root)
   guard! arr[0] is @jsonlib.Json::Object(item)
   guard! item.get("dan_any") is Some(@jsonlib.Json::String(embedded))
-  let legacy = "{\"data\":{\"items\":[{\"id\":999,\"uid\":888,\"time_point\":1,\"content\":\"{\\\"content\\\":\\\"fake\\\",\\\"type\\\":4}\",\"dan_any\":\"" + embedded + "\"}]}}"
+  let legacy = "{\"data\":{\"items\":[{\"id\":999,\"uid\":888,\"time_point\":1,\"content\":\"{\\\"content\\\":\\\"fake\\\",\\\"type\\\":4}\",\"dan_any\":\"" +
+    embedded +
+    "\"}]}}"
   let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::new()
   let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)
   let batch = adapter.import_bytes(@utf8.encode(legacy), idp)
@@ -509,7 +546,9 @@ test "恢复记录忽略外层不可信字段；纯文本原生 content 往返�
   assert_true(batch.origins[0].source_danmaku is None)
   assert_true(batch.origins[0].source_author is None)
   assert_true(
-    batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.platform_id"),
+    batch.origins[0].extensions
+    .iter()
+    .all(e => e.payload_type != "dan_any.platform_id"),
   )
   let out2 = transformer.export_bytes(batch)
   let root2 = export_root(out2)
@@ -527,7 +566,10 @@ test "恢复记录忽略外层不可信字段；纯文本原生 content 往返�
   assert_eq(p1.get("content"), Some(@jsonlib.Json::string("纯文本")))
   let b2 = adapter.import_bytes(o1, idp)
   assert_eq(b2.records[0].id, "p")
-  assert_eq(b2.records[0].data.unwrap().content.unwrap().body, @v3.DanmakuContent_Body::Text("纯文本"))
+  assert_eq(
+    b2.records[0].data.unwrap().content.unwrap().body,
+    @v3.DanmakuContent_Body::Text("纯文本"),
+  )
 }
 
 ///|
@@ -659,21 +701,21 @@ test "原生导出按当前语义回放或重建 id/uid/opacity" {
   guard! raw_item is @jsonlib.Json::Object(rawm)
   guard! rawm.get("content") is Some(@jsonlib.Json::String(raw_content))
   guard! @jsonlib.parse(raw_content) is @jsonlib.Json::Object(rcm)
-  assert_eq(rcm.get("color"), Some(@jsonlib.Json::number(0x80000000U.to_double())))
+  assert_eq(
+    rcm.get("color"),
+    Some(@jsonlib.Json::number(0x80000000U.to_double())),
+  )
   // 编辑 opacity/author/source_danmaku 后按当前语义重建
   let d = batch.records[0].data.unwrap()
   let font : @v3.FontStyle = {
     ..d.appearance.unwrap().font.unwrap(),
     opacity: Some(80U),
   }
-  let app : @v3.Appearance = {
-    ..d.appearance.unwrap(),
-    font: Some(font),
-  }
+  let app : @v3.Appearance = { ..d.appearance.unwrap(), font: Some(font), }
   let edited_d : @v3.Danmaku = {
     ..d,
     appearance: Some(app),
-    author: Some({ id: Some({ domain: "jiongciyuan", id: "123" }) }),
+    author: Some({ id: Some({ domain: "jiongciyuan", id: "123", }), }),
   }
   let edited_rec : @v3.DanmakuRecord = {
     ..batch.records[0],
@@ -682,7 +724,7 @@ test "原生导出按当前语义回放或重建 id/uid/opacity" {
   }
   let edited_origin : @v3.OriginRecord = {
     ..batch.origins[0],
-    source_danmaku: Some({ domain: "jiongciyuan", id: "456" }),
+    source_danmaku: Some({ domain: "jiongciyuan", id: "456", }),
   }
   let edited_batch : @v3.DanmakuBundle = {
     ..batch,
@@ -700,7 +742,10 @@ test "原生导出按当前语义回放或重建 id/uid/opacity" {
   guard! item.get("content") is Some(@jsonlib.Json::String(content_str))
   guard! @jsonlib.parse(content_str) is @jsonlib.Json::Object(cm)
   assert_eq(cm.get("content"), Some(@jsonlib.Json::string("x")))
-  assert_eq(cm.get("color"), Some(@jsonlib.Json::number(0xCC000000U.to_double())))
+  assert_eq(
+    cm.get("color"),
+    Some(@jsonlib.Json::number(0xCC000000U.to_double())),
+  )
   assert_eq(cm.get("type"), Some(@jsonlib.Json::number(0.0)))
 }
 
@@ -721,9 +766,7 @@ test "多 origin 归因：native/restored/foreign 顺序无关" {
   let restored : @v3.OriginRecord = {
     ..native,
     id: "restored-origin",
-    extensions: [
-      @dan_any.make_restored_carrier_ext("jiongciyuan", "dan_any"),
-    ],
+    extensions: [@dan_any.make_restored_carrier_ext("jiongciyuan", "dan_any")],
   }
   let foreign : @v3.OriginRecord = {
     ..native,
@@ -752,7 +795,7 @@ test "边界值：opacity/alpha 边界、负 int32 颜色与 32 位边界" {
   let input = "{\"data\":{\"items\":[{\"id\":1,\"uid\":1,\"time_point\":1,\"content\":\"{\\\"content\\\":\\\"a\\\",\\\"color\\\":4261412864}\"},{\"id\":2,\"uid\":1,\"time_point\":2,\"content\":\"{\\\"content\\\":\\\"b\\\",\\\"color\\\":33488896}\"},{\"id\":3,\"uid\":1,\"time_point\":3,\"content\":\"{\\\"content\\\":\\\"c\\\",\\\"color\\\":-1}\"},{\"id\":4,\"uid\":1,\"time_point\":4,\"content\":\"{\\\"content\\\":\\\"d\\\",\\\"color\\\":-2147483648}\"},{\"id\":5,\"uid\":1,\"time_point\":5,\"content\":\"{\\\"content\\\":\\\"e\\\",\\\"color\\\":4294967296}\"},{\"id\":6,\"uid\":1,\"time_point\":6,\"content\":\"{\\\"content\\\":\\\"f\\\",\\\"color\\\":4294967295}\"}]}}"
   let batch = adapter.import_bytes(@utf8.encode(input), idp)
   assert_eq(batch.records.length(), 6)
-  let font = fn(i : Int) -> @v3.FontStyle {
+  let font = fn(i : Int32) -> @v3.FontStyle {
     batch.records[i].data.unwrap().appearance.unwrap().font.unwrap()
   }
   assert_eq(font(0).color_argb.unwrap(), 0xFE000000U)
@@ -799,11 +842,17 @@ test "边界值：opacity/alpha 边界、负 int32 颜色与 32 位边界" {
   guard! arr[0] is @jsonlib.Json::Object(i0)
   guard! i0.get("content") is Some(@jsonlib.Json::String(c0))
   guard! @jsonlib.parse(c0) is @jsonlib.Json::Object(cm0)
-  assert_eq(cm0.get("color"), Some(@jsonlib.Json::number(0xFE000000U.to_double())))
+  assert_eq(
+    cm0.get("color"),
+    Some(@jsonlib.Json::number(0xFE000000U.to_double())),
+  )
   guard! arr[1] is @jsonlib.Json::Object(i1)
   guard! i1.get("content") is Some(@jsonlib.Json::String(c1))
   guard! @jsonlib.parse(c1) is @jsonlib.Json::Object(cm1)
-  assert_eq(cm1.get("color"), Some(@jsonlib.Json::number(0x01FF0000U.to_double())))
+  assert_eq(
+    cm1.get("color"),
+    Some(@jsonlib.Json::number(0x01FF0000U.to_double())),
+  )
 }
 
 ///|
@@ -825,8 +874,7 @@ test "原生导出：无 extra / 非规范数字文本 / 外域 domain 与裸数
     origins: [origin_no_extra],
   }
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(
-    transformer,
-    no_extra_batch,
+    transformer, no_extra_batch,
   )
   let arr1 = items_of_export(export_root(out1))
   guard! arr1[0] is @jsonlib.Json::Object(item1)
@@ -835,12 +883,12 @@ test "原生导出：无 extra / 非规范数字文本 / 外域 domain 与裸数
   // 外域 domain：不把外域 ID 写成本平台 id/uid
   let foreign_id_origin : @v3.OriginRecord = {
     ..batch.origins[0],
-    source_danmaku: Some({ domain: "other", id: "999" }),
+    source_danmaku: Some({ domain: "other", id: "999", }),
   }
   let d = batch.records[0].data.unwrap()
   let foreign_author_d : @v3.Danmaku = {
     ..d,
-    author: Some({ id: Some({ domain: "other", id: "999" }) }),
+    author: Some({ id: Some({ domain: "other", id: "999", }), }),
   }
   let foreign_author_rec : @v3.DanmakuRecord = {
     ..batch.records[0],
@@ -852,7 +900,9 @@ test "原生导出：无 extra / 非规范数字文本 / 外域 domain 与裸数
     records: [foreign_author_rec],
     origins: [foreign_id_origin],
   }
-  let out2 = @adapter_api.DanmakuTransformer::export_bytes(transformer, foreign_batch)
+  let out2 = @adapter_api.DanmakuTransformer::export_bytes(
+    transformer, foreign_batch,
+  )
   let arr2 = items_of_export(export_root(out2))
   guard! arr2[0] is @jsonlib.Json::Object(item2)
   assert_true(item2.get("id") is Some(@jsonlib.Json::Null))
@@ -883,7 +933,7 @@ test "原生导出：无 extra / 非规范数字文本 / 外域 domain 与裸数
   let d0 = uid0.records[0].data.unwrap()
   let edit_author : @v3.Danmaku = {
     ..d0,
-    author: Some({ id: Some({ domain: "jiongciyuan", id: "0042" }) }),
+    author: Some({ id: Some({ domain: "jiongciyuan", id: "0042", }), }),
   }
   let rec_edit : @v3.DanmakuRecord = {
     ..uid0.records[0],
@@ -895,7 +945,9 @@ test "原生导出：无 extra / 非规范数字文本 / 外域 domain 与裸数
     records: [rec_edit],
     origin_links: [uid0.origin_links[0]],
   }
-  let out_edit = @adapter_api.DanmakuTransformer::export_bytes(transformer, b_edit)
+  let out_edit = @adapter_api.DanmakuTransformer::export_bytes(
+    transformer, b_edit,
+  )
   let arr_edit = items_of_export(export_root(out_edit))
   guard! arr_edit[0] is @jsonlib.Json::Object(ie)
   assert_eq(ie.get("uid"), Some(@jsonlib.Json::string("0042")))
@@ -909,26 +961,26 @@ test "uid=\"anonymous\" 字符串作者：导入/原生回放/重导入一致" {
   )
   let input = "{\"data\":{\"items\":[{\"id\":1,\"uid\":\"anonymous\",\"time_point\":100,\"content\":\"{\\\"content\\\":\\\"a\\\"}\"}]}}"
   let batch = adapter.import_bytes(@utf8.encode(input), idp)
-  assert_eq(
-    batch.records[0].data.unwrap().author.unwrap().id.unwrap(),
-    { domain: "jiongciyuan", id: "anonymous" },
-  )
+  assert_eq(batch.records[0].data.unwrap().author.unwrap().id.unwrap(), {
+    domain: "jiongciyuan",
+    id: "anonymous",
+  })
   let transformer = @json.JiongciyuanJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, batch)
   let arr = items_of_export(export_root(out))
   guard! arr[0] is @jsonlib.Json::Object(item)
   assert_eq(item.get("uid"), Some(@jsonlib.Json::string("anonymous")))
   let again = adapter.import_bytes(out, idp)
-  assert_eq(
-    again.records[0].data.unwrap().author.unwrap().id.unwrap(),
-    { domain: "jiongciyuan", id: "anonymous" },
-  )
+  assert_eq(again.records[0].data.unwrap().author.unwrap().id.unwrap(), {
+    domain: "jiongciyuan",
+    id: "anonymous",
+  })
   assert_eq(again.records[0].id, batch.records[0].id)
   assert_eq(again.records[0].content_digest, batch.records[0].content_digest)
 }
 
 ///|
-fn find_sub(s : String, needle : String) -> Int? {
+fn find_sub(s : String, needle : String) -> Int32? {
   let n = needle.length()
   let limit = s.length() - n
   let mut i = 0
@@ -955,9 +1007,12 @@ fn parity_batch() -> @v3.DanmakuBundle {
   let records : Array[@v3.DanmakuRecord] = []
   for i in 0..<5 {
     let danmaku : @v3.Danmaku = {
-      time: Some({ position_ms: (i * 1200).reinterpret_as_uint(), duration_ms: None }),
-      author: Some({ id: Some({ domain: "d", id: "u\{i}" }) }),
-      classification: Some({ tags: [] }),
+      time: Some({
+        position_ms: (i * 1200).reinterpret_as_uint(),
+        duration_ms: None,
+      }),
+      author: Some({ id: Some({ domain: "d", id: "u\{i}", }), }),
+      classification: Some({ tags: [], }),
       appearance: Some({
         placement: @v3.Placement::PLACEMENT_SCROLL_RTL,
         font: Some({
@@ -968,7 +1023,7 @@ fn parity_batch() -> @v3.DanmakuBundle {
           bold: None,
         }),
       }),
-      content: Some({ body: @v3.DanmakuContent_Body::Text("文本\{i}") }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text("文本\{i}"), }),
       send_time: None,
     }
     records.push({
@@ -1074,4 +1129,350 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
     pure,
     @contract.sample_foreign_bundle(),
   )
+}
+
+///|
+fn sample_jiongciyuan_bullet() -> String {
+  "{\"code\":200,\"message\":\"操作成功\",\"data\":[{\"time\":12,\"list\":[{\"my\":false,\"content\":\"半透明\",\"color\":\"#80FF0000\"},{\"content\":\" 无颜色 \",\"unknown\":42}]},{\"time\":8,\"list\":[{\"my\":false,\"content\":\"滚动\",\"color\":\"#ffffff\"},{\"my\":true,\"content\":\"红色\",\"color\":\"#FF0000\",\"extra_key\":\"keep\"}]}],\"timestamp\":1797768906605,\"costMs\":10,\"traceId\":null}"
+}
+
+///|
+test "detect：新格式官方信封 / 空分组数组 / 多层 data / 裸分组数组" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::new()
+  assert_true(adapter.detect(@utf8.encode(sample_jiongciyuan_bullet())))
+  assert_true(
+    adapter.detect(
+      @utf8.encode("{\"code\":200,\"message\":\"操作成功\",\"data\":[]}"),
+    ),
+  )
+  assert_true(
+    adapter.detect(
+      @utf8.encode(
+        "{\"data\":{\"code\":200,\"message\":\"ok\",\"data\":[{\"time\":1,\"list\":[{\"content\":\"a\",\"color\":\"#ffffff\"}]}]}}",
+      ),
+    ),
+  )
+  assert_true(
+    adapter.detect(
+      @utf8.encode(
+        "[{\"time\":\"1\",\"list\":[{\"content\":\"a\",\"color\":\"#fff\"}]}]",
+      ),
+    ),
+  )
+  // 反例：非对象/空 data 无信封/旧格式伪分组/普通列表
+  assert_true(adapter.detect(@utf8.encode("{\"data\":[]}")) == false)
+  assert_true(
+    adapter.detect(
+      @utf8.encode(
+        "{\"data\":[{\"time\":1,\"list\":[{\"time_point\":1,\"content\":\"x\"}]}]}",
+      ),
+    ) ==
+    false,
+  )
+  assert_true(
+    adapter.detect(@utf8.encode("[{\"time\":1,\"list\":[\"not-object\"]}]")) ==
+    false,
+  )
+  assert_true(
+    adapter.detect(
+      @utf8.encode(
+        "{\"code\":200,\"message\":\"ok\",\"data\":[{\"time\":\"bad\",\"list\":[{\"content\":\"a\",\"color\":\"#ffffff\"}]}]}",
+      ),
+    ) ==
+    false,
+  )
+}
+
+///|
+test "新格式字段映射：秒→毫秒、hex 颜色、my 扩展、无作者/平台 ID" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::with_media_id(
+    "media-bullet",
+  )
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let bytes = @utf8.encode(sample_jiongciyuan_bullet())
+  let batch = adapter.import_bytes(bytes, idp)
+  assert_eq(batch.records.length(), 4)
+  // 分组顺序保持：time=12 的两条在前，time=8 的两条在后
+  assert_eq(batch.records[0].data.unwrap().time.unwrap().position_ms, 12000U)
+  assert_eq(batch.records[1].data.unwrap().time.unwrap().position_ms, 12000U)
+  assert_eq(batch.records[2].data.unwrap().time.unwrap().position_ms, 8000U)
+  assert_eq(batch.records[3].data.unwrap().time.unwrap().position_ms, 8000U)
+  let d0 = batch.records[0].data.unwrap()
+  assert_eq(d0.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
+  let f0 = d0.appearance.unwrap().font.unwrap()
+  assert_eq(f0.color_argb.unwrap(), 0x80FF0000U)
+  assert_eq(f0.opacity, Some(50U))
+  assert_eq(d0.author, None)
+  let d1 = batch.records[1].data.unwrap()
+  guard! d1.content.unwrap().body is @v3.DanmakuContent_Body::Text(t1)
+  assert_eq(t1, " 无颜色 ")
+  assert_eq(
+    d1.appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFFFFFFFFU,
+  )
+  let d2 = batch.records[2].data.unwrap()
+  assert_eq(
+    d2.appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFFFFFFFFU,
+  )
+  let d3 = batch.records[3].data.unwrap()
+  assert_eq(
+    d3.appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFFFF0000U,
+  )
+  // 无平台 ID / 作者 / 平台 ID 扩展
+  for i in 0..<batch.origins.length() {
+    let o = batch.origins[i]
+    assert_eq(o.platform, "jiongciyuan")
+    assert_eq(o.format, "jiongciyuan.json")
+    assert_eq(o.source_danmaku, None)
+    assert_eq(o.source_author, None)
+    assert_eq(o.source_media.unwrap().media_id, "media-bullet")
+    assert_eq(@json_ext.read_platform_id(o), None)
+    assert_true(o.id != "")
+    let extra = @json_ext.read_ext_object(o, "jiongciyuan.bullet.extra")
+    assert_true(extra.get("time") is Some(_))
+    match extra.get("item") {
+      Some(@jsonlib.Json::Object(m)) => {
+        if i == 3 {
+          match m.get("my") {
+            Some(@jsonlib.Json::True) => ()
+            _ => fail("my should be true")
+          }
+          assert_eq(m.get("extra_key"), Some(@jsonlib.Json::string("keep")))
+        }
+        assert_true(m.get("content") is Some(_))
+      }
+      _ => fail("missing bullet extra item")
+    }
+  }
+  // 两条同秒同内容/同颜色的记录产生不同 id 与不冲突 origin id
+  assert_true(batch.records[0].id != batch.records[1].id)
+  assert_true(batch.origins[0].id != batch.origins[1].id)
+  assert_true(batch.origins[2].id != batch.origins[3].id)
+  assert_eq(batch.preservation.unwrap().field_losses.length(), 0)
+  // 记录定位 Ordinal 为展平下标
+  let links = batch.origin_links
+  assert_eq(links.length(), 4)
+  for i in 0..<links.length() {
+    match links[i].origins[0].locator {
+      Some(loc) =>
+        match loc.locator {
+          @v3.RecordLocator_Locator::Ordinal(n) =>
+            assert_eq(n, i.reinterpret_as_uint())
+          _ => fail("expected ordinal locator")
+        }
+      None => fail("missing locator")
+    }
+  }
+}
+
+///|
+test "新格式非法字段：跳过并记 FieldLoss" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let raw = "{\"code\":200,\"message\":\"操作成功\",\"data\":[{\"time\":-1,\"list\":[{\"content\":\"neg\",\"color\":\"#ffffff\"}]},{\"time\":4294968,\"list\":[{\"content\":\"overflow\",\"color\":\"#ffffff\"}]},{\"time\":2,\"list\":[\"not-object\",{\"content\":\"\",\"color\":\"#ffffff\"},{\"content\":\"   \",\"color\":\"#ffffff\"},{\"content\":123},{\"content\":\"bad-color\",\"color\":\"#fff\"},{\"content\":\"bad-color2\",\"color\":\"#12345\"},{\"content\":\"ok\",\"color\":\"#FFFFFF\"}]},{\"time\":3,\"list\":\"bad\"},42]}"
+  let batch = adapter.import_bytes(@utf8.encode(raw), idp)
+  assert_eq(batch.records.length(), 3)
+  assert_eq(batch.records[0].data.unwrap().time.unwrap().position_ms, 2000U)
+  assert_eq(
+    batch.records[0].data.unwrap().appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFFFFFFFFU,
+  )
+  assert_eq(
+    batch.records[1].data.unwrap().appearance.unwrap().font.unwrap().color_argb.unwrap(),
+    0xFFFFFFFFU,
+  )
+  assert_eq(batch.preservation.unwrap().field_losses.length(), 10)
+}
+
+///|
+test "新格式原生导出：分组 time 秒、my/颜色/未知键回放、Pure 省略 dan_any" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::with_media_id(
+    "m-b",
+  )
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(
+    @utf8.encode(sample_jiongciyuan_bullet()),
+    idp,
+  )
+  let transformer : &@adapter_api.DanmakuTransformer = @json.JiongciyuanJsonTransformer::new()
+  let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, batch)
+  let root = export_root(out)
+  assert_eq(root.get("code"), Some(@jsonlib.Json::number(200.0)))
+  assert_eq(root.get("message"), Some(@jsonlib.Json::string("操作成功")))
+  assert_true(root.get(@dan_any.DAN_ANY_KEY) is Some(_))
+  let groups : Array[@jsonlib.Json] = match root.get("data") {
+    Some(@jsonlib.Json::Array(arr)) => arr
+    _ => abort("expected new-format data array")
+  }
+  // 桶保持原分组顺序：time=12 在前、time=8 在后
+  assert_eq(groups.length(), 2)
+  let g12 = match groups[0] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("group not object")
+  }
+  assert_eq(g12.get("time"), Some(@jsonlib.Json::number(12.0)))
+  let l12 = match g12.get("list") {
+    Some(@jsonlib.Json::Array(arr)) => arr
+    _ => abort("missing list")
+  }
+  assert_eq(l12.length(), 2)
+  let it0 = match l12[0] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("item not object")
+  }
+  assert_eq(it0.get("my"), Some(@jsonlib.Json::boolean(false)))
+  assert_eq(it0.get("content"), Some(@jsonlib.Json::string("半透明")))
+  // 8 位 alpha 回放原文
+  assert_eq(it0.get("color"), Some(@jsonlib.Json::string("#80FF0000")))
+  let it1 = match l12[1] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("item not object")
+  }
+  assert_eq(it1.get("color"), Some(@jsonlib.Json::string("#ffffff")))
+  assert_eq(it1.get("unknown"), Some(@jsonlib.Json::number(42.0)))
+  let g8 = match groups[1] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("group not object")
+  }
+  assert_eq(g8.get("time"), Some(@jsonlib.Json::number(8.0)))
+  let l8 = match g8.get("list") {
+    Some(@jsonlib.Json::Array(arr)) => arr
+    _ => abort("missing list")
+  }
+  let it2 = match l8[0] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("item not object")
+  }
+  assert_eq(it2.get("my"), Some(@jsonlib.Json::boolean(false)))
+  assert_eq(it2.get("content"), Some(@jsonlib.Json::string("滚动")))
+  assert_eq(it2.get("color"), Some(@jsonlib.Json::string("#ffffff")))
+  let it3 = match l8[1] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("item not object")
+  }
+  assert_eq(it3.get("my"), Some(@jsonlib.Json::boolean(true)))
+  assert_eq(it3.get("color"), Some(@jsonlib.Json::string("#FF0000")))
+  assert_eq(it3.get("extra_key"), Some(@jsonlib.Json::string("keep")))
+  // Pure 省略根级 dan_any，仍保持新格式结构
+  let pureCfg = Bytes::from_array([b'\x08', b'\x02'])
+  let pure = @adapter_api.DanmakuTransformer::export_bytes_with_config(
+    transformer, batch, pureCfg,
+  )
+  let pure_root = export_root(pure)
+  assert_eq(pure_root.get(@dan_any.DAN_ANY_KEY), None)
+  assert_eq(
+    pure_root.get("message"),
+    Some(@jsonlib.Json::string("操作成功")),
+  )
+}
+
+///|
+test "新格式编辑后导出：时间/颜色/文本更新，未知键保留" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(
+    @utf8.encode(sample_jiongciyuan_bullet()),
+    idp,
+  )
+  // 修改第 4 条（time=8, extra_key=keep）→ time=9, 绿色, 新文本
+  let records : Array[@v3.DanmakuRecord] = []
+  for r in batch.records {
+    records.push(r)
+  }
+  let target = records[3]
+  let d = target.data.unwrap()
+  let new_data : @v3.Danmaku = {
+    ..d,
+    time: Some({ position_ms: 9000U, duration_ms: None, }),
+    appearance: Some({
+      ..d.appearance.unwrap(),
+      font: Some({
+        ..d.appearance.unwrap().font.unwrap(),
+        color_argb: Some(0xFF00FF00U),
+        opacity: None,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text("新文本"), }),
+  }
+  records[3] = {
+    ..target,
+    data: Some(new_data),
+    content_digest: Some(@digest.semantic_digest(new_data)),
+  }
+  let edited : @v3.DanmakuBundle = { ..batch, records, }
+  let out = @adapter_api.DanmakuTransformer::export_bytes(
+    @json.JiongciyuanJsonTransformer::new(),
+    edited,
+  )
+  let root = export_root(out)
+  let groups = match root.get("data") {
+    Some(@jsonlib.Json::Array(arr)) => arr
+    _ => abort("expected new array")
+  }
+  assert_eq(groups.length(), 3)
+  // time=9 的桶里应包含保留 extra_key 的编辑条目
+  let mut g9 : Map[String, @jsonlib.Json] = Map([])
+  for g in groups {
+    match g {
+      @jsonlib.Json::Object(m) =>
+        if m.get("time") == Some(@jsonlib.Json::number(9.0)) {
+          g9 = m
+        }
+      _ => ()
+    }
+  }
+  assert_eq(g9.get("time"), Some(@jsonlib.Json::number(9.0)))
+  let l9 = match g9.get("list") {
+    Some(@jsonlib.Json::Array(arr)) => arr
+    _ => abort("missing list")
+  }
+  let item = match l9[0] {
+    @jsonlib.Json::Object(m) => m
+    _ => abort("item not object")
+  }
+  assert_eq(item.get("content"), Some(@jsonlib.Json::string("新文本")))
+  assert_eq(item.get("color"), Some(@jsonlib.Json::string("#00ff00")))
+  assert_eq(item.get("extra_key"), Some(@jsonlib.Json::string("keep")))
+  assert_eq(item.get("my"), Some(@jsonlib.Json::boolean(true)))
+}
+
+///|
+test "新格式契约：native 往返、restored/lossy/pure 往返" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.JiongciyuanJsonAdapter::with_media_id(
+    "media-bullet",
+  )
+  let transformer : &@adapter_api.DanmakuTransformer = @json.JiongciyuanJsonTransformer::new()
+  @contract.assert_native_roundtrip(
+    adapter,
+    transformer,
+    @utf8.encode(sample_jiongciyuan_bullet()),
+  )
+  // 把新格式来源标记成 foreign，迫使导出走 dan_any 内嵌载体，验证新格式 restored 路径
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let b = adapter.import_bytes(@utf8.encode(sample_jiongciyuan_bullet()), idp)
+  let foreign_origins : Array[@v3.OriginRecord] = []
+  for o in b.origins {
+    foreign_origins.push({ ..o, platform: "other", format: "other.json", })
+  }
+  let foreign_bundle : @v3.DanmakuBundle = { ..b, origins: foreign_origins, }
+  @contract.assert_restored_roundtrip(adapter, transformer, foreign_bundle)
+  let lossy : &@adapter_api.DanmakuTransformer = @json.JiongciyuanJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Lossy,
+  )
+  let pure : &@adapter_api.DanmakuTransformer = @json.JiongciyuanJsonTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Pure,
+  )
+  @contract.assert_lossy_and_pure(adapter, lossy, pure, foreign_bundle)
 }

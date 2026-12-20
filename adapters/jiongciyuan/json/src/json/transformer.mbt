@@ -59,9 +59,9 @@ fn record_text(d : @v3.Danmaku) -> String raise {
 }
 
 ///|
-fn record_color(d : @v3.Danmaku) -> (UInt32, UInt?) {
+fn record_color(d : @v3.Danmaku) -> (UInt32, UInt32?) {
   let mut color_argb : UInt32 = JIONGCIYUAN_DEF_COLOR
-  let mut opacity : UInt? = None
+  let mut opacity : UInt32? = None
   match d.appearance {
     Some(a) =>
       match a.font {
@@ -105,18 +105,11 @@ fn record_author_id(d : @v3.Danmaku) -> String? {
 }
 
 ///|
-fn raw_uid_semantic(
-  m : Map[String, @jsonlib.Json],
-) -> String? {
+fn raw_uid_semantic(m : Map[String, @jsonlib.Json]) -> String? {
   match m.get("uid") {
     Some(@jsonlib.Json::Number(_, ..)) | Some(@jsonlib.Json::String(_)) =>
       match @json_ext.json_scalar_text(m.get("uid")) {
-        Some(s) =>
-          if s == "" || s == "0" {
-            None
-          } else {
-            Some(s)
-          }
+        Some(s) => if s == "" || s == "0" { None } else { Some(s) }
         None => None
       }
     _ => None
@@ -172,24 +165,22 @@ fn canonical_int_json(s : String) -> @jsonlib.Json {
 ///|
 fn author_uid_json(id : String?) -> @jsonlib.Json {
   match id {
-    Some(s) => if s == "" { @jsonlib.Json::null() } else { canonical_int_json(s) }
+    Some(s) =>
+      if s == "" {
+        @jsonlib.Json::null()
+      } else {
+        canonical_int_json(s)
+      }
     None => @jsonlib.Json::null()
   }
 }
 
 ///|
-fn raw_id_text(
-  m : Map[String, @jsonlib.Json],
-) -> String? {
+fn raw_id_text(m : Map[String, @jsonlib.Json]) -> String? {
   match m.get("id") {
     Some(@jsonlib.Json::Number(_, ..)) | Some(@jsonlib.Json::String(_)) =>
       match @json_ext.json_scalar_text(m.get("id")) {
-        Some(s) =>
-          if s == "" {
-            None
-          } else {
-            Some(s)
-          }
+        Some(s) => if s == "" { None } else { Some(s) }
         None => None
       }
     _ => None
@@ -244,17 +235,16 @@ fn native_uid_json(
 }
 
 ///|
-fn read_jiongciyuan_extra(
-  o : @v3.OriginRecord,
-) -> Map[String, @jsonlib.Json] {
+fn read_jiongciyuan_extra(o : @v3.OriginRecord) -> Map[String, @jsonlib.Json] {
   let mut found : Map[String, @jsonlib.Json] = Map([])
   for e in o.extensions {
     if e.payload_type == JIONGCIYUAN_EXT_EXTRA {
       let r : Result[Unit, Error] = try {
-        match @jsonlib.parse(
-          @utf8.decode(e.data.clamped_view()),
-          preserve_number_repr=true,
-        ) {
+        match
+          @jsonlib.parse(
+            @utf8.decode(e.data.clamped_view()),
+            preserve_number_repr=true,
+          ) {
           @jsonlib.Json::Object(m) => found = m
           _ => ()
         }
@@ -269,10 +259,93 @@ fn read_jiongciyuan_extra(
 }
 
 ///|
-fn replay_field(
-  m : Map[String, @jsonlib.Json],
-  key : String,
+priv struct BulletExtra {
+  item : Map[String, @jsonlib.Json]
+}
+
+///|
+fn read_bullet_extra(o : @v3.OriginRecord) -> BulletExtra? {
+  for e in o.extensions {
+    if e.payload_type == JIONGCIYUAN_EXT_BULLET {
+      let parsed : Result[BulletExtra?, Error] = Ok(
+        match
+          @jsonlib.parse(
+            @utf8.decode(e.data.clamped_view()),
+            preserve_number_repr=true,
+          ) {
+          @jsonlib.Json::Object(m) =>
+            match m.get("item") {
+              Some(@jsonlib.Json::Object(item)) => Some({ item, })
+              _ => None
+            }
+          _ => None
+        },
+      ) catch {
+        _ => Ok(None)
+      }
+      match parsed {
+        Ok(Some(be)) => return Some(be)
+        _ => ()
+      }
+    }
+  }
+  None
+}
+
+///|
+fn has_bullet_extra(o : @v3.OriginRecord) -> Bool {
+  o.extensions.iter().any(e => e.payload_type == JIONGCIYUAN_EXT_BULLET)
+}
+
+///|
+fn has_legacy_extra(o : @v3.OriginRecord) -> Bool {
+  o.extensions.iter().any(e => e.payload_type == JIONGCIYUAN_EXT_EXTRA)
+}
+
+///|
+/// 0xAARRGGBB → `#rrggbb`（小写，官方新格式颜色字符串）。
+fn color_to_rgb_hex(c : UInt32) -> String {
+  let digits = "0123456789abcdef"
+  let mut out = "#"
+  for shift in [20, 16, 12, 8, 4, 0] {
+    let nib = ((c >> shift) & 15U).reinterpret_as_int()
+    out = out + digits[nib:nib + 1].to_owned()
+  }
+  out
+}
+
+///|
+fn bullet_color_json(
+  raw_item : Map[String, @jsonlib.Json],
+  color_argb : UInt32,
+  opacity : UInt32?,
 ) -> @jsonlib.Json {
+  let eff = effective_color_argb(color_argb, opacity)
+  match raw_item.get("color") {
+    Some(@jsonlib.Json::String(raw)) =>
+      match parse_hex_argb(raw) {
+        Some(pair) =>
+          if pair.0 == eff {
+            @jsonlib.Json::string(raw)
+          } else {
+            @jsonlib.Json::string(color_to_rgb_hex(eff))
+          }
+        None => @jsonlib.Json::string(color_to_rgb_hex(eff))
+      }
+    _ => @jsonlib.Json::string(color_to_rgb_hex(eff))
+  }
+}
+
+///|
+fn bullet_my_json(raw_item : Map[String, @jsonlib.Json]) -> @jsonlib.Json {
+  match raw_item.get("my") {
+    Some(@jsonlib.Json::True) => @jsonlib.Json::boolean(true)
+    _ => @jsonlib.Json::boolean(false)
+  }
+}
+
+///|
+fn replay_field(m : Map[String, @jsonlib.Json], key : String) -> @jsonlib.Json {
   match m.get(key) {
     Some(v) =>
       match v {
@@ -315,12 +388,14 @@ fn raw_content_matches(
   raw : String,
   text : String,
   color_argb : UInt32,
-  opacity : UInt?,
+  opacity : UInt32?,
   placement : @v3.Placement,
 ) -> Bool {
   let parsed = parse_content(raw)
-  parsed.text == text && parsed.color_argb == color_argb &&
-  parsed.opacity == opacity && parsed.placement == placement
+  parsed.text == text &&
+  parsed.color_argb == color_argb &&
+  parsed.opacity == opacity &&
+  parsed.placement == placement
 }
 
 ///|
@@ -328,7 +403,7 @@ fn raw_content_matches(
 fn content_json_string(
   text : String,
   color_argb : UInt32,
-  opacity : UInt?,
+  opacity : UInt32?,
   placement : @v3.Placement,
   raw_opt : String?,
 ) -> String {
@@ -363,7 +438,7 @@ fn native_content_json_string(
   m : Map[String, @jsonlib.Json],
   text : String,
   color_argb : UInt32,
-  opacity : UInt?,
+  opacity : UInt32?,
   placement : @v3.Placement,
 ) -> String {
   match m.get("content") {
@@ -380,7 +455,7 @@ fn native_content_json_string(
 ///|
 /// 分片导出会话：状态由闭包捕获，每片最多处理 budget 条记录。
 pub struct JiongciyuanJsonExportSession {
-  step_fn : (Int) -> @adapter_api.ExportStep raise
+  step_fn : (Int32) -> @adapter_api.ExportStep raise
 }
 
 ///|
@@ -403,8 +478,25 @@ fn JiongciyuanJsonExportSession::new_with_state(
   )
   let mut media_id = "0"
   let items : Array[@jsonlib.Json] = []
+  let bullet_groups : Array[(Int64, Array[@jsonlib.Json])] = []
   let total = batch.records.length()
   let mut cursor = 0
+  let mut saw_bullet = false
+  let mut saw_legacy = false
+  for r in batch.records {
+    match origin_by_record.get(r.id) {
+      Some(o) => {
+        if has_bullet_extra(o) {
+          saw_bullet = true
+        }
+        if has_legacy_extra(o) {
+          saw_legacy = true
+        }
+      }
+      None => ()
+    }
+  }
+  let bullet_style = saw_bullet && !saw_legacy
   let finish = fn() -> Bytes raise {
     let root_pairs : Array[(String, @jsonlib.Json)] = []
     if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
@@ -420,15 +512,29 @@ fn JiongciyuanJsonExportSession::new_with_state(
       root_pairs.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(info_fields)))
     }
     root_pairs.push(("code", @jsonlib.Json::number(200.0)))
-    root_pairs.push(("message", @jsonlib.Json::string("success")))
-    let data_fields : Array[(String, @jsonlib.Json)] = [
-      ("total", @jsonlib.Json::number(items.length().to_double())),
-      ("items", @jsonlib.Json::array(items)),
-    ]
-    root_pairs.push(("data", @json_ext.jobj(data_fields)))
+    if bullet_style {
+      root_pairs.push(("message", @jsonlib.Json::string("操作成功")))
+      let group_json : Array[@jsonlib.Json] = []
+      for (sec, list) in bullet_groups {
+        group_json.push(
+          @json_ext.jobj([
+            ("time", @jsonlib.Json::number(sec.to_double())),
+            ("list", @jsonlib.Json::array(list)),
+          ]),
+        )
+      }
+      root_pairs.push(("data", @jsonlib.Json::array(group_json)))
+    } else {
+      root_pairs.push(("message", @jsonlib.Json::string("success")))
+      let data_fields : Array[(String, @jsonlib.Json)] = [
+        ("total", @jsonlib.Json::number(items.length().to_double())),
+        ("items", @jsonlib.Json::array(items)),
+      ]
+      root_pairs.push(("data", @json_ext.jobj(data_fields)))
+    }
     utf8(@json_ext.jobj(root_pairs).stringify())
   }
-  let step_fn = fn(budget : Int) -> @adapter_api.ExportStep raise {
+  let step_fn = fn(budget : Int32) -> @adapter_api.ExportStep raise {
     let limit = if budget <= 0 {
       total
     } else if cursor + budget > total {
@@ -462,13 +568,25 @@ fn JiongciyuanJsonExportSession::new_with_state(
         JIONGCIYUAN_FORMAT,
       )
       let is_native = kind is @dan_any.OriginKind::Native
-      let extra = if is_native {
+      let extra = if is_native && !bullet_style {
         match origin {
           Some(o) => read_jiongciyuan_extra(o)
           None => Map([])
         }
       } else {
         Map([])
+      }
+      let bullet_raw : Map[String, @jsonlib.Json]? = if bullet_style {
+        match origin {
+          Some(o) =>
+            match read_bullet_extra(o) {
+              Some(be) => Some(be.item)
+              None => None
+            }
+          None => None
+        }
+      } else {
+        None
       }
       let text = record_text(d)
       let (color_argb, opacity) = record_color(d)
@@ -477,61 +595,114 @@ fn JiongciyuanJsonExportSession::new_with_state(
         Some(t) => t.position_ms
         None => 0U
       }
-      let id_json = if is_native {
-        native_id_json(extra, origin)
-      } else {
-        @jsonlib.Json::null()
-      }
-      let uid_json = if is_native {
-        native_uid_json(extra, d)
-      } else {
-        @jsonlib.Json::null()
-      }
-      let time_point_json = if is_native {
-        native_time_point_json(extra, position_ms)
-      } else {
-        @jsonlib.Json::number(position_ms.to_double())
-      }
-      let content_json = if is_native {
-        @jsonlib.Json::string(
-          native_content_json_string(
-            extra,
-            text,
-            color_argb,
-            opacity,
-            placement,
-          ),
-        )
-      } else {
-        @jsonlib.Json::string(
-          content_json_string(text, color_argb, opacity, placement, None),
-        )
-      }
-      let item_map : Map[String, @jsonlib.Json] = Map([])
-      if is_native {
-        for k in extra.keys() {
-          if k != "id" && k != "uid" && k != "time_point" && k != "content" &&
-            k != @dan_any.DAN_ANY_KEY {
-            item_map[k] = extra[k]
+      let carrier = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+      if bullet_style {
+        let item_map : Map[String, @jsonlib.Json] = Map([])
+        match bullet_raw {
+          Some(raw) =>
+            for k in raw.keys() {
+              if k != "my" &&
+                k != "content" &&
+                k != "color" &&
+                k != @dan_any.DAN_ANY_KEY {
+                item_map[k] = raw[k]
+              }
+            }
+          None => ()
+        }
+        item_map["my"] = match bullet_raw {
+          Some(raw) => bullet_my_json(raw)
+          None => @jsonlib.Json::boolean(false)
+        }
+        item_map["content"] = @jsonlib.Json::string(text)
+        item_map["color"] = match bullet_raw {
+          Some(raw) => bullet_color_json(raw, color_argb, opacity)
+          None =>
+            @jsonlib.Json::string(
+              color_to_rgb_hex(effective_color_argb(color_argb, opacity)),
+            )
+        }
+        match carrier {
+          @dan_any.CarrierAction::Embed =>
+            item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
+              @dan_any.encode_embedded(r),
+            )
+          @dan_any.CarrierAction::Lossy =>
+            item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
+              @dan_any.LOSSY,
+            )
+          @dan_any.CarrierAction::Omit => ()
+        }
+        let item_json = @jsonlib.Json::object(item_map)
+        let sec = position_ms.to_int64() / 1000L
+        let mut placed = false
+        for bucket in bullet_groups {
+          if bucket.0 == sec {
+            bucket.1.push(item_json)
+            placed = true
+            break
           }
         }
-      }
-      item_map["id"] = id_json
-      item_map["uid"] = uid_json
-      item_map["time_point"] = time_point_json
-      item_map["content"] = content_json
-      match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
-        @dan_any.CarrierAction::Embed =>
-          item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
-            @dan_any.encode_embedded(r),
+        if !placed {
+          let list : Array[@jsonlib.Json] = [item_json]
+          bullet_groups.push((sec, list))
+        }
+      } else {
+        let id_json = if is_native {
+          native_id_json(extra, origin)
+        } else {
+          @jsonlib.Json::null()
+        }
+        let uid_json = if is_native {
+          native_uid_json(extra, d)
+        } else {
+          @jsonlib.Json::null()
+        }
+        let time_point_json = if is_native {
+          native_time_point_json(extra, position_ms)
+        } else {
+          @jsonlib.Json::number(position_ms.to_double())
+        }
+        let content_json = if is_native {
+          @jsonlib.Json::string(
+            native_content_json_string(
+              extra, text, color_argb, opacity, placement,
+            ),
           )
-        @dan_any.CarrierAction::Lossy =>
-          item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
-            @dan_any.LOSSY,
+        } else {
+          @jsonlib.Json::string(
+            content_json_string(text, color_argb, opacity, placement, None),
           )
-        @dan_any.CarrierAction::Omit => ()
+        }
+        let item_map : Map[String, @jsonlib.Json] = Map([])
+        if is_native {
+          for k in extra.keys() {
+            if k != "id" &&
+              k != "uid" &&
+              k != "time_point" &&
+              k != "content" &&
+              k != @dan_any.DAN_ANY_KEY {
+              item_map[k] = extra[k]
+            }
+          }
+        }
+        item_map["id"] = id_json
+        item_map["uid"] = uid_json
+        item_map["time_point"] = time_point_json
+        item_map["content"] = content_json
+        match carrier {
+          @dan_any.CarrierAction::Embed =>
+            item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
+              @dan_any.encode_embedded(r),
+            )
+          @dan_any.CarrierAction::Lossy =>
+            item_map[@dan_any.DAN_ANY_KEY] = @jsonlib.Json::string(
+              @dan_any.LOSSY,
+            )
+          @dan_any.CarrierAction::Omit => ()
+        }
+        items.push(@jsonlib.Json::object(item_map))
       }
-      items.push(@jsonlib.Json::object(item_map))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)
@@ -544,7 +715,7 @@ fn JiongciyuanJsonExportSession::new_with_state(
 ///|
 pub fn JiongciyuanJsonExportSession::step(
   self : JiongciyuanJsonExportSession,
-  budget : Int,
+  budget : Int32,
 ) -> @adapter_api.ExportStep raise {
   (self.step_fn)(budget)
 }
@@ -584,7 +755,9 @@ pub impl @adapter_api.DanmakuTransformer for JiongciyuanJsonTransformer with fn 
   batch : @v3.DanmakuBundle,
   config : Bytes,
 ) -> Bytes raise {
-  let session = JiongciyuanJsonExportSession::new_with_config(self, batch, config)
+  let session = JiongciyuanJsonExportSession::new_with_config(
+    self, batch, config,
+  )
   match session.step(0) {
     @adapter_api.ExportStep::Done(bytes) => bytes
     @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
