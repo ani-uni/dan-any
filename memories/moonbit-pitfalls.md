@@ -11,4 +11,9 @@
 - UTF-8：`@utf8.decode/encode`；不要用 `Buffer.write_bytes + to_string`。
 - `String::trim` 返回 `StringView`；`Array::sort_by` 接受 `(T,T)->Int32`；`Map::keys()/values()` 返回 `Iter`。
 - 同包不可重复定义顶层辅助函数；`moon test -p` 用包全路径。
+- 形式验证：依赖 protobuf 的包不能开 `proof_enabled`（WhyML 缺 `moonbitlang_protobuf__enum`），
+  把纯算术规则下沉到无依赖的 `internal/*` 子包并由生产代码直接调用，再登记到
+  `scripts/check-proofs.py`。契约的结果变量不能叫 `end`（WhyML 保留字），逻辑式不支持 `==>`，
+  带 `Bytes` 参数的函数会生成为 `ghost`。`moon prove` 会复用 `_build/verif` 的旧结果，
+  正式校验走脚本里的独立 `--target-dir`。
 - 空消息编码为 0 字节是合法的（如全默认 protobuf Response），不能当失败。

@@ -2,6 +2,14 @@
 // 规则：不使用浮点累计；最近毫秒、半值远离零；负值/指数/空白/畸形返回 None。
 // 供 Adapter 与 Conformance 共用（时间向量见 conformance/vectors/time.json）。
 
+///|
+fn can_append_second_digit(prefix : Int64, digit : Int64) -> Bool where {
+  proof_require: 0L <= prefix && 0L <= digit && digit <= 9L,
+  proof_ensure: ok => ok == ((prefix * 10L + digit) * 1000L <= 9223372036854775807L),
+} {
+  prefix < 922337203685477L || (prefix == 922337203685477L && digit <= 5L)
+}
+
 ///| 解析十进制秒字符串为毫秒。
 ///| 接受：`123`、`123.456`（整数部分至少 1 位；小数部分任意长度）。
 ///| 舍入：非负值下「最近毫秒、半值远离零」等价于看第 4 位小数：
@@ -18,11 +26,11 @@ pub fn decimal_seconds_to_ms(s : String) -> Int64? {
   while i < len {
     match s.get_char(i) {
       Some(c) if c >= '0' && c <= '9' => {
-        // 溢出检查在乘之前
-        if int_part > (9223372036854775807L - 9L) / 10L {
+        let digit = (c.to_int() - 48).to_int64()
+        if !can_append_second_digit(int_part, digit) {
           return None
         }
-        int_part = int_part * 10L + (c.to_int() - 48).to_int64()
+        int_part = int_part * 10L + digit
         int_digits += 1
         i += 1
       }
@@ -32,43 +40,50 @@ pub fn decimal_seconds_to_ms(s : String) -> Int64? {
   if int_digits == 0 {
     return None
   }
-  if int_part > 9223372036854775807L / 1000L {
-    return None
-  }
-  let mut ms = int_part * 1000L
-  // ---- 小数部分 ----
+  let mut tenths_ms = 0
   if i < len {
     if s.get_char(i) != Some('.') {
-      return None // 负号/指数/空白等非法字符
+      return None
     }
     i += 1
-    let mut frac_digits = 0
-    let mut scale = 100
-    let mut fourth : Int = -1
+    if i == len {
+      return None
+    }
+    let mut scale = 1000
     while i < len {
       match s.get_char(i) {
         Some(c) if c >= '0' && c <= '9' => {
-          let d = c.to_int() - 48
-          if frac_digits < 3 {
-            ms += (d * scale).to_int64()
+          if scale > 0 {
+            tenths_ms += (c.to_int() - 48) * scale
             scale = scale / 10
-          } else if frac_digits == 3 {
-            fourth = d
           }
-          frac_digits += 1
           i += 1
         }
         _ => return None
       }
     }
-    if frac_digits == 0 {
-      return None // "12." 非法
-    }
-    if fourth >= 5 {
-      ms += 1L
+  }
+  rounded_millis(int_part, tenths_ms.to_int64())
+}
+
+///|
+fn rounded_millis(seconds : Int64, tenths_ms : Int64) -> Int64? where {
+  proof_require: 0L <= seconds && 0L <= tenths_ms && tenths_ms < 10000L,
+  proof_ensure: result => rounded_millis_ok(seconds, tenths_ms, result),
+} {
+  if seconds > 9223372036854775807L / 1000L {
+    None
+  } else {
+    let base = seconds * 1000L
+    let extra = (tenths_ms + 5L) / 10L
+    proof_assert 0L <= base && base <= 9223372036854775807L
+    proof_assert 0L <= extra && extra <= 1000L
+    if extra > 9223372036854775807L - base {
+      None
+    } else {
+      Some(base + extra)
     }
   }
-  Some(ms)
 }
 
 ///| 毫秒是否在 uint32 时间轴范围内（计划 §5.2：约 49.7 天上限）

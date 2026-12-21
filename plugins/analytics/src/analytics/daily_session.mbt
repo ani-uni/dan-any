@@ -76,13 +76,7 @@ pub fn DailyRun::step(
   budget : Int,
 ) -> Result[@v3.DailyHeatmapReport?, String] {
   let total = self.records.length()
-  let limit = if budget <= 0 {
-    total
-  } else if self.cursor + budget > total {
-    total
-  } else {
-    self.cursor + budget
-  }
+  let limit = @bounds.step_limit(self.cursor, total, budget)
   let has_send_filter =
     self.filter.min_send_time_sec != None || self.filter.max_send_time_sec != None
   while self.cursor < limit {

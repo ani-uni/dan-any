@@ -207,7 +207,16 @@ pub fn position_seconds_to_ms(seconds : Int64) -> UInt32? {
 ///|
 /// position_ms → 最近的整数秒（导出用；源格式只有秒精度）。
 pub fn position_ms_to_seconds_rounded(ms : UInt32) -> Int64 {
-  (ms.to_int64() + 500L) / 1000L
+  rounded_seconds(ms.to_int64())
+}
+
+///|
+fn rounded_seconds(ms : Int64) -> Int64 where {
+  proof_require: 0L <= ms && ms <= 4294967295L,
+  proof_ensure: s => 0L <= s && s <= 4294967L,
+  proof_ensure: s => s * 1000L - 500L <= ms && ms < s * 1000L + 500L,
+} {
+  (ms + 500L) / 1000L
 }
 
 // ---------------------------------------------------------------------------

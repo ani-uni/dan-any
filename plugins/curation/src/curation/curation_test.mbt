@@ -153,3 +153,99 @@ test "run_plugin / PluginResponse 往返：curate 产出 report 不产出 bundle
   let req2 = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(req |> to_bytes))
   assert_eq(req2.payload, req.payload)
 }
+
+///|
+test "align_position：大值缩放不发生 Int64 乘法回绕与负偏移精确下取整" {
+  let big = { ..ref_of(batch="a", record="r1", pos=4000000000U), duration_ms: Some(4000000000U) }
+  let zero_scale = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: 0, scale: true, position_min_ms: None, position_max_ms: None,
+  }
+  assert_eq(align_position(big, zero_scale), 4000000000U)
+
+  let max_rec = { ..ref_of(batch="a", record="r2", pos=4294967295U), duration_ms: Some(4294967295U) }
+  let max_pos_offset = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: 2147483647, scale: true, position_min_ms: None, position_max_ms: None,
+  }
+  assert_eq(align_position(max_rec, max_pos_offset), 4294967295U)
+
+  let neg_one = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: -1, scale: true, position_min_ms: None, position_max_ms: None,
+  }
+  assert_eq(align_position(max_rec, neg_one), 4294967294U)
+
+  let min_neg_offset = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: -2147483648, scale: true, position_min_ms: None, position_max_ms: None,
+  }
+  assert_eq(align_position(max_rec, min_neg_offset), 2147483647U)
+
+  // 非整除负偏移：10 * (3 - 1) / 3 = 6（非 10 + (-10 / 3) = 7）
+  let frac = { ..ref_of(batch="a", record="r3", pos=10U), duration_ms: Some(3U) }
+  assert_eq(align_position(frac, neg_one), 6U)
+
+  // duration + offset <= 0 饱和为 0；duration=0 或 None 保持原值
+  let short_rec = { ..ref_of(batch="a", record="r4", pos=500U), duration_ms: Some(1000U) }
+  assert_eq(
+    align_position(short_rec, @v3.TimelineAlignment::{
+      batch_id: "", offset_ms: -1000, scale: true, position_min_ms: None, position_max_ms: None,
+    }),
+    0U,
+  )
+  assert_eq(
+    align_position(short_rec, @v3.TimelineAlignment::{
+      batch_id: "", offset_ms: -2000, scale: true, position_min_ms: None, position_max_ms: None,
+    }),
+    0U,
+  )
+  let zero_dur = { ..ref_of(batch="a", record="r5", pos=500U), duration_ms: Some(0U) }
+  assert_eq(align_position(zero_dur, max_pos_offset), 500U)
+
+  // 平移上溢饱和与倒置范围不变
+  let shift_max = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: 2147483647, scale: false, position_min_ms: None, position_max_ms: None,
+  }
+  assert_eq(align_position(max_rec, shift_max), 4294967295U)
+  let inverted_range = @v3.TimelineAlignment::{
+    batch_id: "", offset_ms: 100, scale: false, position_min_ms: Some(2000U), position_max_ms: Some(1000U),
+  }
+  assert_eq(align_position(ref_of(batch="a", record="r6", pos=1500U), inverted_range), 1500U)
+}
+
+///|
+test "run_plugin / curate：空输入与大值缩放入口验证" {
+  let empty_input : @v3.CurationInput = { records: [], match_config: None, alignments: [] }
+  let empty_req : @v3.PluginRequest = {
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.curation",
+    method_: "curate",
+    payload: empty_input |> to_bytes,
+  }
+  let empty_resp = run_plugin(empty_req)
+  assert_eq(empty_resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let empty_report = @v3.CurationReport::read(@lib.BytesReader::from_bytes(empty_resp.report))
+  assert_eq(empty_report.input_record_count, 0U)
+  assert_eq(empty_report.matched_group_count, 0U)
+  assert_eq(empty_report.matches.length(), 0)
+  assert_eq(empty_report.adjustments.length(), 0)
+
+  let r1 = { ..ref_of(batch="a", record="r1", pos=3000000000U), duration_ms: Some(4000000000U) }
+  let r2 = { ..ref_of(batch="a", record="r2", pos=4000000000U), duration_ms: Some(4000000000U) }
+  let big_input : @v3.CurationInput = {
+    records: [r1, r2],
+    match_config: Some(default_config()),
+    alignments: [@v3.TimelineAlignment::{
+      batch_id: "a", offset_ms: 1000000000, scale: true, position_min_ms: None, position_max_ms: None,
+    }],
+  }
+  let resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.curation",
+    method_: "curate",
+    payload: big_input |> to_bytes,
+  })
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let report = @v3.CurationReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(report.adjustments.length(), 2)
+  assert_eq(report.adjustments[0].adjusted_position_ms, 3750000000U)
+  assert_eq(report.adjustments[1].adjusted_position_ms, 4294967295U)
+  assert_true(report.adjustments[0].adjusted_position_ms <= report.adjustments[1].adjusted_position_ms)
+}

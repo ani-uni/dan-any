@@ -54,7 +54,7 @@ pub fn MergeRun::step(self : MergeRun, budget : Int) -> MergeStep {
   if self.finished {
     return Failed("merge run 已完成")
   }
-  let limit = if budget <= 0 { 1 } else { budget }
+  let limit = @ranks.normalize_step_budget(budget)
   let mut handled = 0
   while handled < limit && self.next < self.inputs.length() {
     let bytes = self.inputs[self.next]

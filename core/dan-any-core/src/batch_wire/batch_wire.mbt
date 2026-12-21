@@ -208,6 +208,26 @@ fn find_message_field(
 }
 
 ///|
+fn update_position_bounds(
+  min_pos : UInt32?,
+  max_pos : UInt32?,
+  p : UInt32,
+) -> (UInt32?, UInt32?) where {
+  proof_require: position_bounds_valid(min_pos, max_pos),
+  proof_ensure: next => position_bounds_updated(min_pos, max_pos, p, next),
+} {
+  let next_min = match min_pos {
+    Some(m) => if p < m { Some(p) } else { Some(m) }
+    None => Some(p)
+  }
+  let next_max = match max_pos {
+    Some(m) => if p > m { Some(p) } else { Some(m) }
+    None => Some(p)
+  }
+  (next_min, next_max)
+}
+
+///|
 /// 单次 O(n) 扫描 DanmakuBundle 字节；includes 全 false 时只做顶层计数（不做 record 内扫描）。
 pub fn summarize(
   bytes : Bytes,
@@ -255,14 +275,13 @@ pub fn summarize(
                 if includes.position {
                   match position {
                     Some(p) => {
-                      match min_position {
-                        Some(m) => if p < m { min_position = Some(p) }
-                        None => min_position = Some(p)
-                      }
-                      match max_position {
-                        Some(m) => if p > m { max_position = Some(p) }
-                        None => max_position = Some(p)
-                      }
+                      let (next_min, next_max) = update_position_bounds(
+                        min_position,
+                        max_position,
+                        p,
+                      )
+                      min_position = next_min
+                      max_position = next_max
                     }
                     None => records_without_position += 1
                   }

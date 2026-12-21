@@ -396,3 +396,197 @@ test "跨模块批量二进制回调注入 + run_plugin envelope" {
   )
   clear_downgrades()
 }
+
+///|
+fn nd_to_bytes(b : @v3.DanmakuBundle) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  ignore(try { b.write(buf); Ok(()) } catch { e => Err(e) })
+  buf.to_bytes()
+}
+
+///|
+test "批量回调每平台仅调用一次、保序、多来源回退与短响应/空白块降级边界" {
+  let r_plain = mk_text_record("r_plain", "keep")
+  let r_none : @v3.DanmakuRecord = { id: "r_none", data: None, content_digest: None }
+  let r_b1 = mk_native_record("r_b1", @utf8.encode("B1"), @v3.PLACEMENT_TOP, [])
+  let r_multi = mk_native_record("r_multi", @utf8.encode("M1"), @v3.PLACEMENT_BOTTOM, [])
+  let r_b2 = mk_native_record("r_b2", @utf8.encode("B2"), @v3.PLACEMENT_TOP, [])
+  let r_ws = mk_native_record("r_ws", @utf8.encode("WS"), @v3.PLACEMENT_TOP, [])
+  let ext_iqiyi : @v3.ExtensionPayload = { payload_type: "iqiyi.extra", data: @utf8.encode("ok") }
+  let ext_other : @v3.ExtensionPayload = { payload_type: "other.extra", data: @utf8.encode("no") }
+  let batch : @v3.DanmakuBundle = {
+    ..Default::default(),
+    records: [r_plain, r_b1, r_none, r_multi, r_b2, r_ws],
+    origin_metas: [mk_meta("bili"), mk_meta("unknown"), mk_meta("iqiyi")],
+    origins: [
+      mk_origin("ob1", 0U, []),
+      mk_origin("ou", 1U, [ext_other]),
+      mk_origin("oi", 2U, [ext_iqiyi]),
+      mk_origin("ob2", 0U, []),
+      mk_origin("ows", 0U, []),
+    ],
+    origin_links: [
+      mk_link("r_b1", "ob1"),
+      {
+        record_id: "r_multi",
+        origins: [
+          { origin_id: "ou", locator: None, raw: None },
+          { origin_id: "oi", locator: None, raw: None },
+        ],
+      },
+      mk_link("r_b2", "ob2"),
+      mk_link("r_ws", "ows"),
+    ],
+  }
+  let snapshot = nd_to_bytes(batch)
+  let bili_calls = Ref(0)
+  let bili_batch_len = Ref(0)
+  let iqiyi_calls = Ref(0)
+  let iqiyi_batch_len = Ref(0)
+  let iqiyi_ext_types : Array[String] = []
+  let out = downgrade_batch_grouped(batch, Default::default(), fn(p) {
+    if p == "bili" {
+      Some(fn(inputs) {
+        bili_calls.val += 1
+        bili_batch_len.val = inputs.length()
+        [
+          Some({ blocks: [{ text: "b1_ok", size_px: None, color_argb: None, opacity: None, bold: None }] }),
+          Some({ blocks: [{ text: "   \t\n ", size_px: None, color_argb: None, opacity: None, bold: None }] }),
+        ]
+      })
+    } else if p == "iqiyi" {
+      Some(fn(inputs) {
+        iqiyi_calls.val += 1
+        iqiyi_batch_len.val = inputs.length()
+        for e in inputs[0].extensions { iqiyi_ext_types.push(e.payload_type) }
+        [
+          Some({ blocks: [{ text: "iq_ok", size_px: None, color_argb: Some(0x00112233U), opacity: None, bold: None }] }),
+        ]
+      })
+    } else {
+      None
+    }
+  })
+  assert_eq(nd_to_bytes(batch), snapshot)
+  assert_eq(bili_calls.val, 1)
+  assert_eq(bili_batch_len.val, 3)
+  assert_eq(iqiyi_calls.val, 1)
+  assert_eq(iqiyi_batch_len.val, 1)
+  assert_eq(iqiyi_ext_types, ["iqiyi.extra"])
+  assert_eq(out.report.native_count, 4U)
+  assert_eq(out.report.downgraded_count, 2U)
+  assert_eq(out.report.dropped_count, 2U)
+  assert_eq(
+    out.report.native_count,
+    out.report.downgraded_count + out.report.dropped_count +
+      out.report.raw_text_count + out.report.unsupported_count + out.report.kept_count,
+  )
+  let ids : Array[String] = []
+  for r in out.batch.records { ids.push(r.id) }
+  assert_eq(ids, ["r_plain", "r_b1", "r_none", "r_multi"])
+  assert_eq(out.batch.records[0], r_plain)
+  assert_eq(out.batch.records[2], r_none)
+}
+
+///|
+test "RICH_TEXT 保留 gradient 与显式 alpha、附件与 merge_groups 清理及错误 envelope" {
+  let grad : @v3.TextGradient = {
+    stops: [
+      { color_argb: 0xFFFF0000U, position_permille: Some(0U) },
+      { color_argb: 0xFF0000FFU, position_permille: Some(1000U) },
+    ],
+    angle_deg: None,
+  }
+  let r_keep_data : @v3.Danmaku = {
+    time: Some({ position_ms: 4000U, duration_ms: Some(1500U) }),
+    author: Some({ id: Some({ domain: "bili", id: "u9" }) }),
+    classification: Some({ tags: [@v3.Tag::TAG_ADVANCED] }),
+    appearance: Some({
+      placement: @v3.PLACEMENT_TOP,
+      font: Some({
+        size_px: Some(22U),
+        color_argb: Some(0xFF00FF00U),
+        opacity: Some(70U),
+        bold: Some(false),
+        gradient: Some(grad),
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Native(@utf8.encode("OK")) }),
+    send_time: Some({ seconds: 42L, nanos: 0 }),
+  }
+  let r_keep : @v3.DanmakuRecord = { id: "rk", data: Some(r_keep_data), content_digest: None }
+  let r_drop = mk_native_record("rd", Bytes::from_array([0x00, 0xFF]), @v3.PLACEMENT_TOP, [])
+  let h_keep = Bytes::from_array([1, 2, 3])
+  let h_drop = Bytes::from_array([4, 5, 6])
+  let batch : @v3.DanmakuBundle = {
+    ..Default::default(),
+    records: [r_keep, r_drop],
+    origin_metas: [mk_meta("bili")],
+    origins: [mk_origin("ok", 0U, []), mk_origin("od", 0U, [])],
+    origin_links: [
+      { record_id: "rk", origins: [{ origin_id: "ok", locator: None, raw: Some({ sha256: h_keep }) }] },
+      { record_id: "rd", origins: [{ origin_id: "od", locator: None, raw: Some({ sha256: h_drop }) }] },
+    ],
+    attachments: [
+      { sha256: h_keep, data: @utf8.encode("a") },
+      { sha256: h_drop, data: @utf8.encode("b") },
+    ],
+    merge_groups: [
+      { merged_record_id: "rk", member_ids: ["rk", "rd"], senders: [], member_count: 2U, duration_ms: 0U, algorithm_id: "x", algorithm_version: "1" },
+      { merged_record_id: "rd", member_ids: ["rd"], senders: [], member_count: 1U, duration_ms: 0U, algorithm_id: "x", algorithm_version: "1" },
+    ],
+  }
+  let cfg : @v3.NativeDowngradeConfig = {
+    target: @v3.NativeDowngradeTarget::NATIVE_DOWNGRADE_TARGET_RICH_TEXT,
+    on_unparseable: @v3.NativeDowngradeUnparseable::NATIVE_DOWNGRADE_UNPARSEABLE_DROP,
+    apply_platforms: [],
+  }
+  let out = downgrade_batch(batch, cfg, fn(p) {
+    if p == "bili" {
+      Some(fn(inp) {
+        if inp.payload == @utf8.encode("OK") {
+          Some({ blocks: [{ text: "hi", size_px: None, color_argb: Some(0x80112233U), opacity: None, bold: None }] })
+        } else {
+          None
+        }
+      })
+    } else {
+      None
+    }
+  })
+  assert_eq(out.batch.records.length(), 1)
+  let dk = out.batch.records[0].data.unwrap()
+  assert_eq(dk.time, r_keep_data.time)
+  assert_eq(dk.author, r_keep_data.author)
+  assert_eq(dk.send_time, r_keep_data.send_time)
+  let fk = dk.appearance.unwrap().font.unwrap()
+  assert_eq(fk.size_px, Some(22U))
+  assert_eq(fk.color_argb, Some(0x80112233U))
+  assert_eq(fk.opacity, Some(70U))
+  assert_eq(fk.bold, Some(false))
+  assert_eq(fk.gradient, Some(grad))
+  assert_eq(out.batch.attachments.length(), 1)
+  assert_eq(out.batch.attachments[0].sha256, h_keep)
+  assert_eq(out.batch.merge_groups.length(), 1)
+  assert_eq(out.batch.merge_groups[0].member_ids, ["rk"])
+
+  let m = plugin_manifest()
+  assert_eq(m.plugin_id, NATIVE_DOWNGRADE_PLUGIN_ID)
+  assert_eq(m.methods.length(), 1)
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: "x", method_: "apply" }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
+  )
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: NATIVE_DOWNGRADE_PLUGIN_ID, method_: "x" }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
+  )
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: NATIVE_DOWNGRADE_PLUGIN_ID, method_: "apply", payload: Bytes::from_array([0x0F]) }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
+  )
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: NATIVE_DOWNGRADE_PLUGIN_ID, method_: "apply", payload: nd_to_bytes(batch), config: Bytes::from_array([0x0F]) }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
+  )
+}

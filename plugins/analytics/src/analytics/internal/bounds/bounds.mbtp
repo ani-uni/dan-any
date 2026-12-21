@@ -1,0 +1,34 @@
+///|
+predicate resolve_auto_granularity_ok(
+  duration : Int64,
+  target_buckets : Int64,
+  g : Int64,
+) {
+  1L <= g &&
+  g <= 4294967295L &&
+  (duration != 0L || g == 1L) &&
+  (duration == 0L ||
+    (target_buckets != 0L || ((g - 1L) * 400L < duration && duration <= g * 400L)) &&
+    (target_buckets == 0L ||
+      ((g - 1L) * target_buckets < duration && duration <= g * target_buckets)))
+}
+
+///|
+predicate heatmap_bucket_count_ok(
+  duration : Int64,
+  granularity : Int64,
+  max_buckets : Int64,
+  res : Option[Int64],
+) {
+  match res {
+    None =>
+      duration >= max_buckets * granularity ||
+      duration >= 2147483647L * granularity
+    Some(n) =>
+      1L <= n &&
+      n <= 2147483647L &&
+      n <= max_buckets &&
+      (n - 1L) * granularity <= duration &&
+      duration < n * granularity
+  }
+}

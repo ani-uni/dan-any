@@ -388,3 +388,154 @@ test "blacklist_stats：按规则统计命中与样本上限" {
   let out_empty = detaolu(batch(recs), config(), idp(), None)
   assert_eq(out_empty.report.blacklist_stats.length(), 0)
 }
+
+///|
+test "detaolu：不篡改输入、不误删、计数守恒、cosine_2gram 与 min_weight 边界" {
+  let r1 = mk("r1", 1000U, "前方高能预警", @v3.PLACEMENT_SCROLL_RTL)
+  let r2 = mk("r2", 2000U, "前方高能预警啊", @v3.PLACEMENT_SCROLL_RTL)
+  let r3 = mk("r3", 3000U, "完全不同的句子", @v3.PLACEMENT_SCROLL_RTL)
+  let b : @v3.DanmakuBundle = {
+    ..batch([r1, r2, r3]),
+    weight_signals: [
+      { target_record_id: "r1", value: 0.5, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+      { target_record_id: "r2", value: 0.5, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+      { target_record_id: "r3", value: 0.49, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+    ],
+  }
+  let snapshot = b |> to_bytes
+  let c = config()
+  c.max_edit_distance = 0U
+  c.max_cosine = 80U
+  c.min_weight = 0.5
+  let out = detaolu(b, c, idp(), Some(10UL))
+  assert_eq(b |> to_bytes, snapshot)
+  assert_eq(out.report.input_count, 3U)
+  assert_eq(out.report.kept_count, 2U)
+  assert_eq(out.report.dropped_count, 1U)
+  assert_eq(out.report.input_count, out.report.kept_count + out.report.dropped_count)
+  assert_eq(out.report.filter_decisions.length(), 3)
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.batch.records.length(), 1)
+  assert_eq(out.report.clusters[0].similarity_reasons, ["cosine_2gram"])
+  assert_eq(out.report.clusters[0].representative_text, "前方高能预警")
+  assert_eq(out.batch.weight_signals, b.weight_signals)
+}
+
+///|
+test "run_plugin：strict_deduplicate / dedupe / merge / similar 保序不误删与阈值边界" {
+  let o1 : @v3.OriginRecord = { ..mk_origin("o1", 0U), platform_id: "pid-1" }
+  let o2 : @v3.OriginRecord = { ..mk_origin("o2", 0U), platform_id: "pid-1" }
+  let o3 : @v3.OriginRecord = { ..mk_origin("o3", 0U), platform_id: "" }
+  let r1 = mk("r1", 1000U, "same", @v3.PLACEMENT_SCROLL_RTL)
+  let r2 = mk("r2", 2000U, "same", @v3.PLACEMENT_SCROLL_RTL)
+  let r3 = mk("r3", 3000U, "unkeyed", @v3.PLACEMENT_SCROLL_RTL)
+  let b_strict : @v3.DanmakuBundle = {
+    ..batch([r1, r2, r3]),
+    origin_metas: [mk_origin_meta("bili")],
+    origins: [o1, o2, o3],
+    origin_links: [
+      { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "r2", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+      { record_id: "r3", origins: [{ origin_id: "o3", locator: None, raw: None }] },
+    ],
+  }
+  let strict_resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "strict_deduplicate",
+    payload: b_strict |> to_bytes,
+  })
+  assert_eq(strict_resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let strict_out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(strict_resp.output_bundle))
+  let strict_rep = @v3.DetaoluReport::read(@lib.BytesReader::from_bytes(strict_resp.report))
+  assert_eq(strict_rep.kept_count, 2U)
+  assert_eq(strict_rep.dropped_count, 1U)
+  assert_eq(strict_out.records.length(), 2)
+  assert_eq(strict_out.records[0].id, "r1")
+  assert_eq(strict_out.records[1].id, "r3")
+  assert_eq(strict_out.origin_links[0].origins.length(), 2)
+
+  // dedupe 不删除任何记录，仅对合法 sha256 32 字节重复添加 RELATION_DUPLICATE。
+  let d = r1.data.unwrap()
+  let dig = @digest.semantic_digest(d)
+  let rd1 : @v3.DanmakuRecord = { ..r1, content_digest: Some(dig) }
+  let rd2 : @v3.DanmakuRecord = { ..r2, content_digest: Some(dig) }
+  let rd3 : @v3.DanmakuRecord = { ..r3, content_digest: Some({ algorithm: "md5", value: Bytes::make(32, b'\x01') }) }
+  let dedupe_resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "dedupe",
+    payload: batch([rd2, rd1, rd3]) |> to_bytes,
+  })
+  assert_eq(dedupe_resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let dedupe_out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(dedupe_resp.output_bundle))
+  assert_eq(dedupe_out.records.length(), 3)
+  assert_eq(dedupe_out.relations.length(), 1)
+  assert_eq(dedupe_out.relations[0].source_id, "r1")
+  assert_eq(dedupe_out.relations[0].target_id, "r2")
+
+  // merge：time_window_ms == 0 不合并；非文本不合并且不删除。
+  let r_native : @v3.DanmakuRecord = {
+    id: "rn",
+    data: Some({
+      time: Some({ position_ms: 1500U, duration_ms: None }),
+      author: None, classification: None, appearance: None,
+      content: Some({ body: @v3.DanmakuContent_Body::Native(@utf8.encode("bin")) }),
+      send_time: None,
+    }),
+    content_digest: None,
+  }
+  let c_zero = config()
+  c_zero.time_window_ms = 0U
+  let merge_zero = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "merge",
+    payload: batch([r2, r1, r_native]) |> to_bytes,
+    config: c_zero |> to_bytes,
+  })
+  assert_eq(merge_zero.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let mz_out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(merge_zero.output_bundle))
+  assert_eq(mz_out.records.length(), 3)
+  assert_eq(mz_out.merge_groups.length(), 0)
+  assert_eq(mz_out.records[0].id, "r1")
+  assert_eq(mz_out.records[1].id, "rn")
+  assert_eq(mz_out.records[2].id, "r2")
+
+  // similar：不同作者 diff=4000 刚好达 0.75，diff=4001 不达；不删记录。
+  let s_a = mk("zb", 1000U, "wow", @v3.PLACEMENT_SCROLL_RTL)
+  let s_b = mk("za", 5000U, "wow", @v3.PLACEMENT_SCROLL_RTL)
+  let s_c = mk("zc", 5001U, "wow", @v3.PLACEMENT_SCROLL_RTL)
+  let sim_resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "similar",
+    payload: batch([s_a, s_b, s_c]) |> to_bytes,
+  })
+  assert_eq(sim_resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let sim_out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(sim_resp.output_bundle))
+  assert_eq(sim_out.records.length(), 3)
+  let mut has_ab = false
+  let mut has_ac = false
+  for rel in sim_out.relations {
+    if rel.source_id == "za" && rel.target_id == "zb" { has_ab = true }
+    if (rel.source_id == "zb" && rel.target_id == "zc") || (rel.source_id == "zc" && rel.target_id == "zb") {
+      has_ac = true
+    }
+  }
+  assert_true(has_ab)
+  assert_false(has_ac)
+
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: "dan_any.plugin.detaolu", method_: "nope" }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
+  )
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: "dan_any.plugin.detaolu", method_: "run", payload: Bytes::from_array([0x0F]) }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
+  )
+  assert_eq(
+    run_plugin({ ..Default::default(), plugin_id: "dan_any.plugin.detaolu", method_: "run", payload: batch([]) |> to_bytes, config: Bytes::from_array([0x0F]) }).status,
+    @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
+  )
+}

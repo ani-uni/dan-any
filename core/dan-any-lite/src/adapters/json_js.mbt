@@ -92,8 +92,7 @@ pub fn parse_baha_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let sn = js_i64_prop(it, "sn")
     let id = if sn > 0L { sn.to_string() } else { "" }
-    let raw_t = js_i64_prop(it, "time")
-    let pos_ms = if raw_t >= 0L { (raw_t * 100L).to_int().reinterpret_as_uint() } else { 0U }
+    let pos_ms = baha_position_ms(js_i64_prop(it, "time"))
     let placement = match @scan.js_int_prop(it, "position", 0) {
       1 => @model.MODE_TOP
       2 => @model.MODE_BOTTOM

@@ -10,6 +10,7 @@ import {
   DanmakuBundleSchema,
   type DanmakuBundle,
 } from "./gen/dan_any/v3/bundle_pb.js";
+import { PluginStatus } from "./gen/dan_any/v3/plugin_pb.js";
 import { LikeCountReportSchema } from "./gen/dan_any/v3/weight_formula_pb.js";
 import {
   DmSegMobileReplySchema,
@@ -60,31 +61,46 @@ function extractFullProjection(bundleBytes: Uint8Array): {
     colorRgb: number;
     gradEndRgb: number;
     fontSize: number;
+    opacity: number;
     sendTime: number;
     author: string;
     text: string;
     likeCount: number;
+    nativeLikeCount: number;
   }[];
 } {
   // Run weight-formula extract_like_counts on the full bundle to compare like counts
-  let likeMap = new Map<string, number>();
-  try {
-    const res = fullClient.plugin(
-      "dan_any.plugin.weight-formula",
-      "extract_like_counts",
-      new Uint8Array(0),
-      bundleBytes,
-    );
-    if (res.report && res.report.byteLength > 0) {
-      const report = fromBinary(LikeCountReportSchema, res.report);
-      for (const entry of report.entries) {
-        likeMap.set(entry.recordId, Number(entry.likeCount));
+  const res = fullClient.plugin(
+    "dan_any.plugin.weight-formula",
+    "extract_like_counts",
+    new Uint8Array(0),
+    bundleBytes,
+  );
+  expect(res.status, res.error).toBe(PluginStatus.OK);
+  const report = fromBinary(LikeCountReportSchema, res.report);
+  const likeMap = new Map(report.entries.map((e) => [e.recordId, Number(e.likeCount)]));
+  const bundle: DanmakuBundle = fromBinary(DanmakuBundleSchema, bundleBytes);
+  // These carriers preserve the native count outside the default weight profile.
+  const nativeCounts = new Map<string, number>();
+  const origins = new Map(bundle.origins.map((o) => [o.id, o]));
+  const decoder = new TextDecoder();
+  for (const link of bundle.originLinks) {
+    for (const ref of link.origins) {
+      for (const ext of origins.get(ref.originId)?.extensions ?? []) {
+        let count: number | undefined;
+        if (ext.payloadType === "bili.up" || ext.payloadType === "bstar.elem") {
+          count = JSON.parse(decoder.decode(ext.data)).like_count;
+        } else if (ext.payloadType === "xigua.raw") {
+          const digg = /(?:^|;)5:0:(\d+);/.exec(decoder.decode(ext.data));
+          if (digg) count = Number(digg[1]);
+        }
+        if (count != null) {
+          expect(Number.isSafeInteger(Number(count))).toBe(true);
+          nativeCounts.set(link.recordId, Number(count));
+        }
       }
     }
-  } catch {
-    // ignore if plugin returns empty
   }
-  const bundle: DanmakuBundle = fromBinary(DanmakuBundleSchema, bundleBytes);
   const items = bundle.records.map((r) => {
     const d = r.data!;
     const pos = d.time?.positionMs ?? 0;
@@ -119,10 +135,12 @@ function extractFullProjection(bundleBytes: Uint8Array): {
       colorRgb,
       gradEndRgb,
       fontSize,
+      opacity: font?.opacity ?? -1,
       sendTime,
       author,
       text,
       likeCount,
+      nativeLikeCount: nativeCounts.get(r.id) ?? -1,
     };
   });
   return { count: items.length, items };
@@ -301,6 +319,15 @@ for (const entry of manifest.adapters) {
     const fullBundle = await fullClient.importBytes(bytes, entry.id, { seed: 1n });
     const fullProj = extractFullProjection(fullBundle);
     expect(fullProj.count, `${entry.id} full count`).toBeGreaterThan(0);
+    const nativeLikes: Record<string, number> = {
+      "dan_any.adapter.bili-json-up": 9,
+      "dan_any.adapter.bili-pb-bstar": 12,
+      "dan_any.adapter.xigua-pb": 17,
+    };
+    if (entry.id in nativeLikes) {
+      expect(fullProj.items[0]!.nativeLikeCount).toBe(nativeLikes[entry.id]);
+      expect(fullProj.items.map((r) => r.likeCount)).toEqual(fullProj.items.map(() => -1));
+    }
 
     // 2. Lite JS import
     const liteJs = await jsLite.importLite(bytes, entry.id);
@@ -334,36 +361,145 @@ for (const entry of manifest.adapters) {
       expect(l.fontSize, `${entry.id}[${i}].fontSize`).toBe(f.fontSize);
       expect(l.sendTime, `${entry.id}[${i}].sendTime`).toBe(f.sendTime);
       expect(l.author, `${entry.id}[${i}].author`).toBe(f.author);
-      if (f.likeCount >= 0) {
-        expect(l.likeCount, `${entry.id}[${i}].likeCount`).toBe(f.likeCount);
-      }
+      expect(l.opacity, `${entry.id}[${i}].opacity`).toBe(f.opacity);
+      const expectedLikes = entry.id in nativeLikes ? f.nativeLikeCount : f.likeCount;
+      expect(l.likeCount, `${entry.id}[${i}].likeCount`).toBe(expectedLikes);
     }
   });
 }
 
-test("全 35 个可导出格式：exportLite 与 transcodeLite 产物均可被对应 Full 适配器重导入", async () => {
-  const seed = buildSeedRecords();
-  const srcBytes = jsLite.exportLiteSync(seed, "tencent-json");
-  for (const entry of manifest.adapters.filter((a) => a.canExport)) {
-    const outJs = jsLite.exportLiteSync(seed, entry.id);
-    const outWasm = await wasmLite.exportLite(seed, entry.id, { target: "wasm-gc" });
-    expect(outJs.byteLength, `${entry.id} js export`).toBeGreaterThan(0);
-    expect(outWasm.byteLength, `${entry.id} wasm export`).toBeGreaterThan(0);
-
-    // Re-import via Full adapter
-    const fullRe = await fullClient.importBytes(outWasm, entry.id, { seed: 1n });
-    const proj = extractFullProjection(fullRe);
-    expect(proj.count, `${entry.id} full reimport count`).toBe(seed.length);
-    expect(proj.items[0]!.text, `${entry.id} full reimport text`).toBe(seed[0]!.text);
-
-    // Direct transcodeLite (tencent-json -> target)
-    const transcoded = await wasmLite.transcodeLite(srcBytes, "tencent-json", entry.id, {
-      target: "wasm-gc",
-    });
-    const fullTrans = await fullClient.importBytes(transcoded, entry.id, { seed: 1n });
-    expect(extractFullProjection(fullTrans).count, `${entry.id} transcode count`).toBe(seed.length);
+test("秒字段：数字和字符串半值、长尾以及 UInt32 上界", async () => {
+  const times = [0.5005, "0.5005", "1.0004999999999999999", "4294967.29549", "4294967.2955", 4294968];
+  const expected = [501, 501, 1000, 4294967295, 0, 0];
+  const cases = [
+    ["dplayer-json", { code: 0, data: times.map((t, i) => [t, 0, 1234, "u", `msg${i}`]) }],
+    ["artplayer-json", times.map((time, i) => ({ time, mode: 0, color: "#abcdef", text: `msg${i}` }))],
+  ] as const;
+  for (const [id, input] of cases) {
+    const bytes = enc.encode(JSON.stringify(input));
+    const objectRows = jsLite.importLiteObjectSync(input, id);
+    expect(objectRows.map((r) => r.positionMs), id).toEqual(expected);
+    expect(await jsLite.importLite(bytes, id)).toEqual(objectRows);
+    for (const target of ["wasm", "wasm-gc"] as const) {
+      expect(await wasmLite.importLite(bytes, id, { target })).toEqual(objectRows);
+    }
   }
 });
+
+test("ASS：全部百分比透明度与非对称 RGB 跨后端往返", async () => {
+  const row = buildSeedRecords()[1]!;
+  const records = Array.from({ length: 101 }, (_, i) => ({
+    ...row, id: String(i + 1), text: `opacity ${i}`, positionMs: i * 10000,
+    opacity: i, colorRgb: 0x1122aa + i, placement: [1, 5, 4][i % 3]!,
+  }));
+  const id = "dan_any.adapter.generic-ass";
+  const fields = (r: Pick<jsLite.LiteRecord, "text" | "colorRgb" | "opacity" | "placement">) =>
+    [r.text, r.colorRgb, r.opacity, r.placement];
+  const expected = records.map(fields);
+  for (const target of ["js", "wasm", "wasm-gc"] as const) {
+    const bytes = target === "js" ? jsLite.exportLiteSync(records, id)
+      : await wasmLite.exportLite(records, id, { target });
+    const full = await fullClient.importBytes(bytes, id, { seed: 1n });
+    expect(extractFullProjection(full).items.map(fields), target).toEqual(expected);
+    const lite = target === "js" ? await jsLite.importLite(bytes, id)
+      : await wasmLite.importLite(bytes, id, { target });
+    expect(lite.map(fields), target).toEqual(expected);
+  }
+});
+
+function projectedPlacement(id: string, mode: number): number {
+  switch (id) {
+    case "dan_any.adapter.maiduidui-json":
+    case "dan_any.adapter.renren-json":
+    case "dan_any.adapter.sohu-json":
+    case "dan_any.adapter.xigua-json":
+    case "dan_any.adapter.xigua-pb":
+    case "dan_any.adapter.generic-delimited":
+      return 1;
+    case "dan_any.adapter.hanjutv-json":
+    case "dan_any.adapter.tencent-json":
+    case "dan_any.adapter.tencent-pb":
+      return mode === 5 ? 5 : 1;
+    default:
+      return mode;
+  }
+}
+
+function projectedPosition(id: string, ms: number): number {
+  switch (id) {
+    case "dan_any.adapter.iqiyi-xml":
+    case "dan_any.adapter.iqiyi-pb":
+    case "dan_any.adapter.maiduidui-json":
+    case "dan_any.adapter.migu-json":
+      return Math.floor(ms / 1000) * 1000;
+    case "dan_any.adapter.sohu-json":
+      return Math.round(ms / 1000) * 1000;
+    case "dan_any.adapter.baha-json":
+      return Math.round(ms / 100) * 100;
+    case "dan_any.adapter.generic-ass":
+      return Math.round(ms / 10) * 10;
+    default:
+      return ms;
+  }
+}
+
+test("全部导出格式：三后端导出与转码按条保留正文、顺序和格式规定的时间精度", async () => {
+  const seed = buildSeedRecords();
+  seed.push({ ...seed[1]!, id: "1003", text: "第三条弹幕 🌙", positionMs: 6789, placement: 4 });
+  const srcBytes = jsLite.exportLiteSync(seed, "tencent-json");
+  for (const { id } of manifest.adapters.filter((a) => a.canExport)) {
+    const expected = seed.map(({ text, positionMs }) => [text, projectedPosition(id, positionMs)]);
+    const project = async (bytes: Uint8Array) => {
+      const { items } = extractFullProjection(await fullClient.importBytes(bytes, id, { seed: 1n }));
+      expect(items.map((r) => [r.text, r.positionMs]), id).toEqual(expected);
+      return items;
+    };
+    const direct = await project(jsLite.exportLiteSync(seed, id));
+    const transcode = await project(jsLite.transcodeLiteSync(srcBytes, "tencent-json", id));
+    expect(direct.map((r) => r.placement), `${id} placement`).toEqual(
+      seed.map((r) => projectedPlacement(id, r.placement)),
+    );
+    expect(transcode.map((r) => r.placement), `${id} transcode placement`).toEqual(
+      seed.map((r) => projectedPlacement(id, projectedPlacement("dan_any.adapter.tencent-json", r.placement))),
+    );
+    for (const target of ["wasm", "wasm-gc"] as const) {
+      const exported = await wasmLite.exportLite(seed, id, { target });
+      const converted = await wasmLite.transcodeLite(srcBytes, "tencent-json", id, { target });
+      expect(await project(exported), `${id} ${target} export`).toEqual(direct);
+      expect(await project(converted), `${id} ${target} transcode`).toEqual(transcode);
+    }
+  }
+});
+
+for (const [id, unit] of [["sohu-json", 1000], ["baha-json", 100]] as const) {
+  test(`${id}：半值进位和 UInt32 上限不回绕`, async () => {
+    const positions = [0, 49, 50, 499, 500, 999, 1000, 4294966796, 4294967249, 4294967250, 4294967295];
+    const row = buildSeedRecords()[0]!;
+    const records = positions.map((positionMs, i) => ({
+      ...row, positionMs, id: String(1000 + i), text: `时间 ${i} & <弹幕> 🕒`,
+    }));
+    const units = positions.map((ms) => Math.round(ms / unit));
+    const expected = units.map((v) => v * unit > 0xffffffff ? 0 : v * unit);
+    const bytes = jsLite.exportLiteSync(records, id);
+    const json = JSON.parse(new TextDecoder().decode(bytes));
+    const encoded = id === "sohu-json"
+      ? json.info.comments.map((r: { v: number }) => r.v)
+      : json.data.danmu.map((r: { time: number }) => r.time);
+    expect(encoded).toEqual(units);
+    const full = fromBinary(DanmakuBundleSchema, await fullClient.importBytes(bytes, `dan_any.adapter.${id}`, { seed: 1n }));
+    expect(full.records.map((r) => r.data?.time?.positionMs)).toEqual(
+      units.map((v) => v * unit > 0xffffffff ? undefined : v * unit),
+    );
+    const js = jsLite.importLiteObjectSync(json, id);
+    expect(js.map((r) => r.positionMs)).toEqual(expected);
+    expect(js.map((r) => r.text)).toEqual(records.map((r) => r.text));
+    for (const target of ["wasm", "wasm-gc"] as const) {
+      const out = await wasmLite.exportLite(records, id, { target });
+      expect(JSON.parse(new TextDecoder().decode(out))).toEqual(json);
+      expect(await wasmLite.importLite(out, id, { target })).toEqual(js);
+    }
+  });
+}
 
 test("detectLite 与 importLiteChunked 与 Full O(N²) 修复回归校验", async () => {
   const tencentMissingCtime = {

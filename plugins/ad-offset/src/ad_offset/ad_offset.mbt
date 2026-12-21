@@ -63,35 +63,37 @@ pub fn apply_ad_offset(
       }
       None => 0U
     }
-    if original < ad_duration_ms {
-      dropped[r.id] = true
-      dropped_count += 1U
-      decisions.push(@v3.AdOffsetDecision::{
-        record_id: r.id,
-        original_position_ms: original,
-        decision: @v3.AdOffsetDecision_Decision::DROPPED,
-        adjusted_position_ms: None,
-      })
-    } else {
-      kept_count += 1U
-      let adjusted = original - ad_duration_ms
-      let data = match r.data {
-        Some(d) => {
-          let time = match d.time {
-            Some(t) => Some({ ..t, position_ms: adjusted })
-            None => None
-          }
-          Some({ ..d, time })
-        }
-        None => None
+    match @bounds.ad_offset_shift(original, ad_duration_ms) {
+      None => {
+        dropped[r.id] = true
+        dropped_count += 1U
+        decisions.push(@v3.AdOffsetDecision::{
+          record_id: r.id,
+          original_position_ms: original,
+          decision: @v3.AdOffsetDecision_Decision::DROPPED,
+          adjusted_position_ms: None,
+        })
       }
-      records.push({ ..r, data })
-      decisions.push(@v3.AdOffsetDecision::{
-        record_id: r.id,
-        original_position_ms: original,
-        decision: @v3.AdOffsetDecision_Decision::KEPT,
-        adjusted_position_ms: Some(adjusted),
-      })
+      Some(adjusted) => {
+        kept_count += 1U
+        let data = match r.data {
+          Some(d) => {
+            let time = match d.time {
+              Some(t) => Some({ ..t, position_ms: adjusted })
+              None => None
+            }
+            Some({ ..d, time })
+          }
+          None => None
+        }
+        records.push({ ..r, data })
+        decisions.push(@v3.AdOffsetDecision::{
+          record_id: r.id,
+          original_position_ms: original,
+          decision: @v3.AdOffsetDecision_Decision::KEPT,
+          adjusted_position_ms: Some(adjusted),
+        })
+      }
     }
   }
   // 丢弃记录后同步清理关联数组，避免孤儿 link/signal/relation。
@@ -241,42 +243,55 @@ pub fn apply_timeline_transform(
         }
       None => 0U
     }
-    let scaled = (original.to_double() * scale_ratio).round().to_int64() + offset_ms
-    if scaled < 0L {
-      dropped[r.id] = true
-      dropped_count += 1U
-      decisions.push(@v3.AdOffsetDecision::{
-        record_id: r.id,
-        original_position_ms: original,
-        decision: @v3.AdOffsetDecision_Decision::DROPPED,
-        adjusted_position_ms: None,
-      })
-    } else {
-      kept_count += 1U
-      let adjusted : UInt = if scaled > 4294967295L {
-        4294967295U
+    let scaled_f = (original.to_double() * scale_ratio).round()
+    let shifted : Int64? = if scaled_f >= 9223372036854775808.0 {
+      if offset_ms >= 0L || scaled_f.is_inf() {
+        Some(4294967295L)
       } else {
-        scaled.to_uint()
-      }
-      let new_record : @v3.DanmakuRecord = match r.data {
-        Some(d) => {
-          let time = match d.time {
-            Some(t) => Some({ ..t, position_ms: adjusted })
-            None => None
-          }
-          let new_data : @v3.Danmaku = { ..d, time }
-          let digest = @digest.semantic_digest(new_data)
-          { ..r, data: Some(new_data), content_digest: Some(digest) }
+        let excess_f = scaled_f - 9223372036854775808.0
+        if excess_f > 4294967295.0 {
+          Some(4294967295L)
+        } else {
+          Some(@bounds.combine_high_offset(excess_f.to_int64(), offset_ms))
         }
-        None => r
       }
-      records.push(new_record)
-      decisions.push(@v3.AdOffsetDecision::{
-        record_id: r.id,
-        original_position_ms: original,
-        decision: @v3.AdOffsetDecision_Decision::KEPT,
-        adjusted_position_ms: Some(adjusted),
-      })
+    } else {
+      @bounds.combine_scaled_offset(scaled_f.to_int64(), offset_ms)
+    }
+    match shifted {
+      None => {
+        dropped[r.id] = true
+        dropped_count += 1U
+        decisions.push(@v3.AdOffsetDecision::{
+          record_id: r.id,
+          original_position_ms: original,
+          decision: @v3.AdOffsetDecision_Decision::DROPPED,
+          adjusted_position_ms: None,
+        })
+      }
+      Some(clamped) => {
+        kept_count += 1U
+        let adjusted = clamped.to_uint()
+        let new_record : @v3.DanmakuRecord = match r.data {
+          Some(d) => {
+            let time = match d.time {
+              Some(t) => Some({ ..t, position_ms: adjusted })
+              None => None
+            }
+            let new_data : @v3.Danmaku = { ..d, time }
+            let digest = @digest.semantic_digest(new_data)
+            { ..r, data: Some(new_data), content_digest: Some(digest) }
+          }
+          None => r
+        }
+        records.push(new_record)
+        decisions.push(@v3.AdOffsetDecision::{
+          record_id: r.id,
+          original_position_ms: original,
+          decision: @v3.AdOffsetDecision_Decision::KEPT,
+          adjusted_position_ms: Some(adjusted),
+        })
+      }
     }
   }
   let links : Array[@v3.OriginLink] = []

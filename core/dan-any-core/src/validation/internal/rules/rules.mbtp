@@ -1,0 +1,28 @@
+///|
+predicate tag_consistency_ok(
+  has_advanced : Bool,
+  has_downgraded : Bool,
+  is_native : Bool,
+  res : TagConsistency,
+) {
+  match res {
+    TagOk =>
+      (!has_advanced && !has_downgraded) ||
+      (has_advanced && ((is_native && !has_downgraded) || (!is_native && has_downgraded)))
+    AdvancedNeedsNative => has_advanced && !has_downgraded && !is_native
+    DowngradedStillNative => has_advanced && has_downgraded && is_native
+    DowngradedNeedsAdvanced => !has_advanced && has_downgraded
+  }
+}
+
+///|
+predicate digest_length_ok(
+  expected_len : Option[Int],
+  actual_len : Int,
+  ok : Bool,
+) {
+  match expected_len {
+    None => ok
+    Some(n) => (!ok || actual_len == n) && (actual_len != n || ok)
+  }
+}

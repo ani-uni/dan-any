@@ -101,13 +101,7 @@ pub fn FieldStatsRun::step(
   budget : Int,
 ) -> Result[@v3.FieldStatsReport?, String] {
   let total = self.records.length()
-  let limit = if budget <= 0 {
-    total
-  } else if self.cursor + budget > total {
-    total
-  } else {
-    self.cursor + budget
-  }
+  let limit = @bounds.step_limit(self.cursor, total, budget)
   while self.cursor < limit {
     let record = self.records[self.cursor]
     self.cursor = self.cursor + 1

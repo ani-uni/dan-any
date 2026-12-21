@@ -106,36 +106,36 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
   // tag 一致性：TAG_ADVANCED 的载体应为原生高级弹幕内容；已降级（TAG_DOWNGRADED）的记录载体为文本/富文本
   match d.classification {
     Some(cls) => {
+      let advanced = has_tag(cls, @v3.Tag::TAG_ADVANCED)
       let downgraded = has_tag(cls, @v3.Tag::TAG_DOWNGRADED)
-      if has_tag(cls, @v3.Tag::TAG_ADVANCED) {
-        let is_native = match d.content {
-          Some(c) =>
-            match c.body {
-              @v3.DanmakuContent_Body::Native(_) => true
-              _ => false
-            }
-          None => false
-        }
-        if !is_native && !downgraded {
+      let is_native = match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Native(_) => true
+            _ => false
+          }
+        None => false
+      }
+      match @rules.check_tag_consistency(advanced, downgraded, is_native) {
+        @rules.TagOk => ()
+        @rules.AdvancedNeedsNative =>
           issues.push(ValidationIssue::{
             code: CODE_TAG_INCONSISTENT,
             path: "data.classification.tags",
             message: "TAG_ADVANCED 要求 content.body 为 native（计划 §5.3）",
           })
-        }
-        if is_native && downgraded {
+        @rules.DowngradedStillNative =>
           issues.push(ValidationIssue::{
             code: CODE_TAG_INCONSISTENT,
             path: "data.classification.tags",
             message: "TAG_DOWNGRADED 要求 content.body 不再是 native",
           })
-        }
-      } else if downgraded {
-        issues.push(ValidationIssue::{
-          code: CODE_TAG_INCONSISTENT,
-          path: "data.classification.tags",
-          message: "TAG_DOWNGRADED 必须与 TAG_ADVANCED 共存",
-        })
+        @rules.DowngradedNeedsAdvanced =>
+          issues.push(ValidationIssue::{
+            code: CODE_TAG_INCONSISTENT,
+            path: "data.classification.tags",
+            message: "TAG_DOWNGRADED 必须与 TAG_ADVANCED 共存",
+          })
       }
     }
     None => ()
@@ -147,7 +147,7 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
         Some(font) =>
           match font.gradient {
             Some(g) => {
-              if g.stops.length() < 2 {
+              if !@rules.is_valid_gradient_stop_count(g.stops.length()) {
                 issues.push(ValidationIssue::{
                   code: CODE_GRADIENT_TOO_FEW_STOPS,
                   path: "data.appearance.font.gradient.stops",
@@ -157,7 +157,7 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
               for stop in g.stops {
                 match stop.position_permille {
                   Some(pos) =>
-                    if pos > 1000U {
+                    if !@rules.is_valid_permille(pos) {
                       issues.push(ValidationIssue::{
                         code: CODE_GRADIENT_POSITION_OUT_OF_RANGE,
                         path: "data.appearance.font.gradient.stops",
@@ -169,7 +169,7 @@ pub fn validate_danmaku(d : @v3.Danmaku) -> Array[ValidationIssue] {
               }
               match g.angle_deg {
                 Some(a) =>
-                  if a > 360U {
+                  if !@rules.is_valid_angle_deg(a) {
                     issues.push(ValidationIssue::{
                       code: CODE_GRADIENT_POSITION_OUT_OF_RANGE,
                       path: "data.appearance.font.gradient.angle_deg",
@@ -206,16 +206,16 @@ pub fn validate_digest(
     "sha256" => Some(32)
     _ => None // 未登记的算法不做长度检查，由规约扩展
   }
-  match expected_len {
-    Some(n) =>
-      if digest.value.length() != n {
-        issues.push(ValidationIssue::{
-          code: CODE_DIGEST_LENGTH_MISMATCH,
-          path,
-          message: "digest.value 长度 \{digest.value.length()} 与算法 \{digest.algorithm} 期望 \{n} 不符",
-        })
-      }
-    None => ()
+  if !@rules.is_digest_length_valid(expected_len, digest.value.length()) {
+    let n = match expected_len {
+      Some(n) => n
+      None => 0
+    }
+    issues.push(ValidationIssue::{
+      code: CODE_DIGEST_LENGTH_MISMATCH,
+      path,
+      message: "digest.value 长度 \{digest.value.length()} 与算法 \{digest.algorithm} 期望 \{n} 不符",
+    })
   }
   issues
 }

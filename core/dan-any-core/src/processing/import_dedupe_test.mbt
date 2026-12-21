@@ -357,3 +357,58 @@ test "import_dedupe：Restored 来源无 platform_id，仅走内容摘要兜底�
   assert_eq(stats.platform_id_removed, 0)
   assert_eq(stats.content_key_removed, 0)
 }
+
+///|
+test "import_dedupe：跨层交错重复保首现顺序、末条胜出、origin_links 集合并集且幂等" {
+  let r1 = d_mk_rec("r1", "d1-old")
+  let r2 = d_mk_rec("r2", "d2-only")
+  let r3 = d_mk_rec("r3", "d1-new")
+  let r4 = d_mk_rec("r4", "content-dup")
+  let r5 = d_mk_rec("r5", "content-uniq")
+  let r6 = d_mk_rec("r6", "content-dup")
+  let batch = d_mk_batch(
+    [r1, r2, r3, r4, r5, r6],
+    [
+      d_mk_origin_with_pid("o1", "dan_any.adapter.test", "bili", "d1"),
+      d_mk_origin_with_pid("o2", "dan_any.adapter.test", "bili", "d2"),
+      d_mk_origin_with_pid("o3", "dan_any.adapter.test", "bili", "d1"),
+      d_mk_origin_no_pid("o4", "dan_any.adapter.test", "bili"),
+      d_mk_origin_no_pid("o5", "dan_any.adapter.test", "bili"),
+      d_mk_origin_no_pid("o4", "dan_any.adapter.test", "bili"),
+    ],
+  )
+  let existing_loss : @v3.PreservationReport = {
+    field_losses: [{ field_path: "data.send_time", reason: "absent" }],
+    note: Some("keep-me"),
+  }
+  let with_pres : @v3.DanmakuBundle = {
+    ..batch,
+    preservation: Some(existing_loss),
+  }
+  let (out1, stats1) = import_dedupe(with_pres)
+  // 首现槽位保序：[d1 槽(末条胜出), d2 槽, content-dup 槽, content-uniq 槽]
+  assert_eq(
+    out1.records.map(fn(r) { d_text(r) }),
+    ["d1-new", "d2-only", "content-dup", "content-uniq"],
+  )
+  assert_eq(stats1.platform_id_removed, 1)
+  assert_eq(stats1.content_key_removed, 1)
+  assert_eq(stats1.origin_merged, 1)
+  // r1 槽合入 o1, o3 保序；r4 槽相同 origin_id("o4") 不重复追加
+  assert_eq(
+    out1.origin_links[0].origins.map(fn(a) { a.origin_id }),
+    ["o1", "o3"],
+  )
+  assert_eq(out1.origin_links[2].origins.map(fn(a) { a.origin_id }), ["o4"])
+  // 同 id origins 按首次出现保序合并
+  assert_eq(out1.origins.map(fn(o) { o.id }), ["o1", "o2", "o3", "o4", "o5"])
+  // 无损去重不改写既有 FieldLoss，不造新 FieldLoss
+  assert_eq(out1.preservation, Some(existing_loss))
+  // 幂等性：再次去重无新增移除/合并且记录序列不变
+  let (out2, stats2) = import_dedupe(out1)
+  assert_eq(out2.records.map(fn(r) { d_text(r) }), out1.records.map(fn(r) { d_text(r) }))
+  assert_eq(out2.origins.map(fn(o) { o.id }), out1.origins.map(fn(o) { o.id }))
+  assert_eq(stats2.platform_id_removed, 0)
+  assert_eq(stats2.content_key_removed, 0)
+  assert_eq(stats2.origin_merged, 0)
+}

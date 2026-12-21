@@ -244,8 +244,8 @@ priv enum RecordPlan {
 }
 
 fn meta_platform(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> String {
-  let idx = o.meta_index.reinterpret_as_int()
-  if idx >= 0 && idx < metas.length() { metas[idx].platform } else { "" }
+  let idx = @rules.bounded_meta_index(o.meta_index.reinterpret_as_int(), metas.length())
+  if idx >= 0 { metas[idx].platform } else { "" }
 }
 
 ///| 对整批应用 native 降级（不修改输入），按平台分组批量调用 lookup 返回的批量降级函数。
@@ -441,50 +441,39 @@ pub fn downgrade_batch_grouped(
               outcome: @v3.NativeDowngradeEntry_Outcome::DOWNGRADED,
             })
           }
-          None =>
-            if raw_fallback {
-              match printable_utf8(payload) {
-                Some(raw_text) => {
-                  let raw_blocks : Array[@adapter_api.NativeDowngradeBlock] = [
-                    {
-                      text: raw_text,
-                      size_px: None,
-                      color_argb: None,
-                      opacity: None,
-                      bold: None,
-                    },
-                  ]
-                  let new_data : @v3.Danmaku = {
-                    ..data,
-                    classification: Some(build_classification(data.classification)),
-                    appearance: Some(
-                      build_appearance(data.appearance, raw_blocks, is_rich),
-                    ),
-                    content: Some({ body: build_body(raw_blocks, is_rich) }),
-                  }
-                  let digest = @digest.semantic_digest(new_data)
-                  out_records.push({
-                    ..r,
-                    data: Some(new_data),
-                    content_digest: Some(digest),
-                  })
-                  raw_text_count += 1U
-                  entries.push({
-                    record_id: r.id,
-                    platform: chosen_platform,
-                    outcome: @v3.NativeDowngradeEntry_Outcome::RAW_TEXT,
-                  })
-                }
-                None => {
-                  dropped[r.id] = true
-                  dropped_count += 1U
-                  entries.push({
-                    record_id: r.id,
-                    platform: chosen_platform,
-                    outcome: @v3.NativeDowngradeEntry_Outcome::DROPPED,
-                  })
-                }
+          None => {
+            let raw_opt = if raw_fallback { printable_utf8(payload) } else { None }
+            if @rules.classify_unparseable(raw_fallback, raw_opt is Some(_)) == 0 {
+              let raw_text = raw_opt.unwrap()
+              let raw_blocks : Array[@adapter_api.NativeDowngradeBlock] = [
+                {
+                  text: raw_text,
+                  size_px: None,
+                  color_argb: None,
+                  opacity: None,
+                  bold: None,
+                },
+              ]
+              let new_data : @v3.Danmaku = {
+                ..data,
+                classification: Some(build_classification(data.classification)),
+                appearance: Some(
+                  build_appearance(data.appearance, raw_blocks, is_rich),
+                ),
+                content: Some({ body: build_body(raw_blocks, is_rich) }),
               }
+              let digest = @digest.semantic_digest(new_data)
+              out_records.push({
+                ..r,
+                data: Some(new_data),
+                content_digest: Some(digest),
+              })
+              raw_text_count += 1U
+              entries.push({
+                record_id: r.id,
+                platform: chosen_platform,
+                outcome: @v3.NativeDowngradeEntry_Outcome::RAW_TEXT,
+              })
             } else {
               dropped[r.id] = true
               dropped_count += 1U
@@ -494,6 +483,7 @@ pub fn downgrade_batch_grouped(
                 outcome: @v3.NativeDowngradeEntry_Outcome::DROPPED,
               })
             }
+          }
         }
       }
     }

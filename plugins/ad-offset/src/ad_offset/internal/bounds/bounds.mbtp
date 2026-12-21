@@ -1,0 +1,46 @@
+///|
+predicate ad_offset_shift_ok(
+  original : UInt,
+  ad_duration_ms : UInt,
+  res : Option[UInt],
+) {
+  match res {
+    None => original < ad_duration_ms
+    Some(r) =>
+      original >= ad_duration_ms &&
+      0U <= r &&
+      r <= original &&
+      r + ad_duration_ms == original
+  }
+}
+
+///|
+predicate combine_scaled_offset_ok(
+  base : Int64,
+  offset_ms : Int64,
+  res : Option[Int64],
+) {
+  match res {
+    None => base + offset_ms < 0L
+    Some(r) =>
+      0L <= r &&
+      r <= 4294967295L &&
+      base + offset_ms >= 0L &&
+      (base + offset_ms <= 4294967295L || r == 4294967295L) &&
+      (base + offset_ms > 4294967295L || r == base + offset_ms)
+  }
+}
+
+///|
+predicate combine_high_offset_ok(
+  excess : Int64,
+  offset_ms : Int64,
+  r : Int64,
+) {
+  0L <= r &&
+  r <= 4294967295L &&
+  (excess + offset_ms + 9223372036854775807L + 1L <= 4294967295L ||
+    r == 4294967295L) &&
+  (excess + offset_ms + 9223372036854775807L + 1L > 4294967295L ||
+    r == excess + offset_ms + 9223372036854775807L + 1L)
+}

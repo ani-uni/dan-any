@@ -149,18 +149,10 @@ pub impl Filter for TimeRangeFilter with fn evaluate(self, record, ctx) {
       }
     None => 0U
   }
-  let too_early = match self.min_ms {
-    Some(m) => pos < m
-    None => false
-  }
-  let too_late = match self.max_ms {
-    Some(m) => pos > m
-    None => false
-  }
-  if too_early || too_late {
-    Drop(Filter::id(self), "position \{pos} 不在范围内")
-  } else {
+  if @ranks.in_time_range(pos, self.min_ms, self.max_ms) {
     Keep
+  } else {
+    Drop(Filter::id(self), "position \{pos} 不在范围内")
   }
 }
 

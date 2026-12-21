@@ -3,6 +3,8 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
 }
 
+proof_enabled = true
+
 options(
   targets: {
     "export_fast_js.mbt": [ "js" ],

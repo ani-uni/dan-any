@@ -224,7 +224,7 @@ fn MergeAccumulator::finish(
   for id in origin_order {
     let grp = origin_groups[id]
     if grp.length() > 1 {
-      origins_merged += grp.length() - 1
+      origins_merged += @ranks.group_merged_count(grp.length())
       origins_out.push(merge_origin_group(grp, self.origin_metas_out))
     } else {
       origins_out.push(grp[0])

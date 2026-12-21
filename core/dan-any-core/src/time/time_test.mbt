@@ -41,6 +41,11 @@ test "时间：非法输入返回 None" {
 test "时间：溢出返回 None" {
   assert_eq(decimal_seconds_to_ms("9223372036854775807"), None)
   assert_eq(decimal_seconds_to_ms("9223372036854776"), None)
+  assert_eq(decimal_seconds_to_ms("9223372036854775.808"), None)
+  assert_eq(decimal_seconds_to_ms("9223372036854775.8075"), None)
+  assert_eq(decimal_seconds_to_ms("9223372036854775.807499"), Some(9223372036854775807L))
+  assert_eq(decimal_seconds_to_ms("9223372036854775.8065"), Some(9223372036854775807L))
+  assert_eq(decimal_seconds_to_ms("9223372036854774.9995"), Some(9223372036854775000L))
   // 刚好不溢出
   assert_true(decimal_seconds_to_ms("9223372036854775") is Some(_))
 }
@@ -62,6 +67,20 @@ test "format_seconds_text：毫秒最短十进制秒表示" {
   assert_eq(format_seconds_text(65050U), "65.05")
   assert_eq(format_seconds_text(65012U), "65.012")
   assert_eq(format_seconds_text(1U), "0.001")
+}
+
+///|
+test "时间：各毫秒尾数和 UInt32 两端的格式化往返" {
+  for i in 0..<1000 {
+    let offset = i.reinterpret_as_uint()
+    for ms in [offset, 1234000U + offset, 4294967295U - offset] {
+      let text = format_seconds_text(ms)
+      assert_eq(decimal_seconds_to_ms(text), Some(ms.to_int64()))
+      if ms % 1000U != 0U {
+        assert_false(text.has_suffix("0"))
+      }
+    }
+  }
 }
 
 ///|

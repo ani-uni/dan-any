@@ -30,9 +30,14 @@ pub fn HeatmapStream::new(
   } else {
     granularity
   }
-  let n64 = duration.to_uint64() / resolved.to_uint64() + 1UL
-  if n64 > max_buckets.to_uint64() {
-    return Err("TOO_MANY_BUCKETS")
+  let n64 = match
+    @bounds.heatmap_bucket_count(
+      duration.to_int64(),
+      resolved.to_int64(),
+      max_buckets.to_int64(),
+    ) {
+    Some(n) => n
+    None => return Err("TOO_MANY_BUCKETS")
   }
   let n = n64.to_int()
   Ok({ granularity: resolved, duration, max_buckets, buckets: Array::make(n, 0U), input_count: 0U, counted: 0U, missing_time: 0U, out_of_range: 0U, max_position: 0U, filter, filtered_out: 0U })
@@ -54,7 +59,12 @@ pub fn HeatmapStream::consume(self : HeatmapStream, record : @v3.DanmakuRecord) 
           if time.position_ms > self.duration {
             self.out_of_range += 1U
           } else {
-            let idx = (time.position_ms / self.granularity).reinterpret_as_int()
+            let idx = @bounds.heatmap_bucket_index(
+              time.position_ms.to_int64(),
+              self.duration.to_int64(),
+              self.granularity.to_int64(),
+              self.buckets.length().to_int64(),
+            ).to_int()
             if idx < self.buckets.length() {
               self.buckets[idx] += 1U
               self.counted += 1U
@@ -71,8 +81,17 @@ pub fn HeatmapStream::consume(self : HeatmapStream, record : @v3.DanmakuRecord) 
 
 pub fn HeatmapStream::finish(self : HeatmapStream) -> @v3.HeatmapReport {
   let points : Array[@v3.HeatmapPoint] = []
+  let bucket_count_64 = self.buckets.length().to_int64()
   for i in 0..<self.buckets.length() {
-    points.push({ time_ms: (i.to_uint64() * self.granularity.to_uint64()).to_uint(), count: self.buckets[i] })
+    points.push({
+      time_ms: @bounds.heatmap_bucket_time_ms(
+        i.to_int64(),
+        self.duration.to_int64(),
+        self.granularity.to_int64(),
+        bucket_count_64,
+      ).to_uint(),
+      count: self.buckets[i],
+    })
   }
   {
     points,
@@ -157,7 +176,7 @@ pub fn ContentStatsStream::finish(self : ContentStatsStream) -> @v3.ContentStats
     if a.1 > b.1 { -1 } else if a.1 < b.1 { 1 } else { 0 } // 稳定排序保留首次出现顺序
   })
   let out : Array[@v3.ContentCount] = []
-  let n = if items.length() < self.top_n.reinterpret_as_int() { items.length() } else { self.top_n.reinterpret_as_int() }
+  let n = @bounds.take_limit(self.top_n.to_int64(), items.length().to_int64()).to_int()
   for i in 0..<n {
     out.push({ text: items[i].0, count: items[i].1 })
   }

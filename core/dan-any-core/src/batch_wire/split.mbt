@@ -103,6 +103,63 @@ fn collect_link_refs(
 }
 
 ///|
+fn chunk_count_for(
+  total_records : Int32,
+  records_per_chunk : Int32,
+) -> Int32 where {
+  proof_require: 0 <= total_records && 0 < records_per_chunk,
+  proof_ensure: count => chunk_count_valid(
+    total_records,
+    records_per_chunk,
+    count,
+  ),
+} {
+  if total_records == 0 {
+    0
+  } else {
+    (total_records - 1) / records_per_chunk + 1
+  }
+}
+
+///|
+fn chunk_range(
+  total_records : Int32,
+  records_per_chunk : Int32,
+  chunk_index : Int32,
+) -> (Int32, Int32) where {
+  proof_require: 0 < total_records &&
+    0 < records_per_chunk &&
+    0 <= chunk_index &&
+    chunk_index * records_per_chunk < total_records,
+  proof_ensure: range => chunk_range_valid(
+    total_records,
+    records_per_chunk,
+    chunk_index,
+    range,
+  ),
+} {
+  let lo = chunk_index * records_per_chunk
+  let rem = total_records - lo
+  let hi = if rem > records_per_chunk {
+    lo + records_per_chunk
+  } else {
+    total_records
+  }
+  (lo, hi)
+}
+
+///|
+fn record_chunk_index(
+  record_index : Int32,
+  records_per_chunk : Int32,
+) -> Int32 where {
+  proof_require: 0 <= record_index && 0 < records_per_chunk,
+  proof_ensure: ci => record_chunk_valid(record_index, records_per_chunk, ci),
+} {
+  record_index / records_per_chunk
+}
+
+///|
 /// 字节级分片：recordsPerChunk<=0 返回 Err；空输入返回空数组。
 pub fn split(
   bytes : Bytes,
@@ -116,11 +173,9 @@ pub fn split(
     SplitMode::RecordsOnly => false
     SplitMode::FullMetadata => true
   }
+  let all_records : Array[(Int32, Int32)] = []
   let chunks_ids : Array[Map[Bytes, Bool]] = []
-  let chunks_records : Array[Array[(Int32, Int32)]] = []
   let record_chunk : Map[Bytes, Int32] = Map([])
-  let mut current_ids : Map[Bytes, Bool] = Map([])
-  let mut current_records : Array[(Int32, Int32)] = []
   let meta : Array[@wire.WireField] = []
   let mut i = 0
   while i < bytes.length() {
@@ -129,17 +184,15 @@ pub fn split(
       Err(e) => return Err(e)
     }
     if field.wire_type == 2 && field.number == 1 {
-      if current_records.length() >= records_per_chunk {
-        chunks_ids.push(current_ids)
-        chunks_records.push(current_records)
-        current_ids = Map([])
-        current_records = []
+      let ci = record_chunk_index(all_records.length(), records_per_chunk)
+      if ci >= chunks_ids.length() {
+        chunks_ids.push(Map([]))
       }
-      current_records.push((field.tag_start, field.field_end))
+      all_records.push((field.tag_start, field.field_end))
       match record_id_key(bytes, field.value_start, field.value_end) {
         Some(key) => {
-          current_ids[key] = true
-          record_chunk[key] = chunks_records.length()
+          chunks_ids[ci][key] = true
+          record_chunk[key] = ci
         }
         None => ()
       }
@@ -148,12 +201,9 @@ pub fn split(
     }
     i = next
   }
-  if current_records.length() > 0 {
-    chunks_ids.push(current_ids)
-    chunks_records.push(current_records)
-  }
   let out : Array[Bytes] = []
-  let chunk_count = chunks_records.length()
+  let total_records = all_records.length()
+  let chunk_count = chunk_count_for(total_records, records_per_chunk)
   // fullMetadata：先按 record_id → chunk 收集每片被引用的 origin_id / sha256。
   let chunks_origins : Array[Map[Bytes, Bool]] = []
   let chunks_sha256 : Array[Map[Bytes, Bool]] = []
@@ -194,7 +244,9 @@ pub fn split(
   }
   for ci in 0..<chunk_count {
     let buf : Buffer = Buffer()
-    for r in chunks_records[ci] {
+    let (lo, hi) = chunk_range(total_records, records_per_chunk, ci)
+    for ri in lo..<hi {
+      let r = all_records[ri]
       buf.write_bytesview(bytes[r.0:r.1])
     }
     if full {

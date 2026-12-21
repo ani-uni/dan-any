@@ -150,9 +150,7 @@ pub fn parse_baha_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         nx
       } else if klen == 4 && @scan.key_eq(b, ks, ke, "time") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
-        if v >= 0L {
-          pos_ms = (v * 100L).to_int().reinterpret_as_uint()
-        }
+        pos_ms = baha_position_ms(v)
         nx
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "position") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)

@@ -1147,24 +1147,16 @@ fn StreamSession::append_output(self : StreamSession, bytes : Bytes) -> Unit {
   }
 }
 
-///| 拉取一块输出帧流。max_bytes <= 0 表示拉走全部剩余。
-
-///|
-/// 分块队列避免每次 pull 全量复制（原实现为 O(n²)）。
+///| 拉取队首块，max_bytes <= 0 时取完该块剩余字节。
 pub fn StreamSession::pull(self : StreamSession, max_bytes : Int32) -> Bytes {
   if self.output.length() == 0 {
     return b""
   }
   let first = self.output[0]
-  let remaining = first.length() - self.output_offset
-  let take = if max_bytes <= 0 || max_bytes >= remaining {
-    remaining
-  } else {
-    max_bytes
-  }
+  let end = @bounds.pull_end(first.length(), self.output_offset, max_bytes)
   let partbuf : Buffer = Buffer()
-  partbuf.write_bytesview(first[self.output_offset:self.output_offset + take])
-  self.output_offset += take
+  partbuf.write_bytesview(first[self.output_offset:end])
+  self.output_offset = end
   if self.output_offset >= first.length() {
     let rest : Array[Bytes] = []
     for i in 1..<self.output.length() {

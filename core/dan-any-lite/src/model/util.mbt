@@ -209,6 +209,9 @@ pub fn parse_sec_bytes_to_ms(b : Bytes, start : Int, end : Int) -> UInt {
     let c = b[i].to_int()
     if c >= 48 && c <= 57 {
       whole = whole * 10L + (c - 48).to_int64()
+      if whole > 4294967L {
+        return 0U
+      }
     } else {
       break
     }
@@ -238,11 +241,7 @@ pub fn parse_sec_bytes_to_ms(b : Bytes, start : Int, end : Int) -> UInt {
     }
   }
   let total = whole * 1000L + frac
-  if total < 0L {
-    0U
-  } else {
-    total.to_int().reinterpret_as_uint()
-  }
+  if total > 4294967295L { 0U } else { total.to_uint() }
 }
 
 pub fn parse_sec_str_to_ms(s : String) -> UInt {

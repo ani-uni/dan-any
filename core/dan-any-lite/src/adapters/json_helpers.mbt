@@ -491,6 +491,10 @@ pub fn parse_leshi_font(s : String) -> Int {
   }
 }
 
+fn baha_position_ms(units : Int64) -> UInt {
+  if units < 0L || units > 42949672L { 0U } else { (units * 100L).to_uint() }
+}
+
 pub fn parse_baha_size(sz : Int) -> Int {
   match sz {
     0 => 16

@@ -919,6 +919,76 @@ test "超长文本提示的适用范围：dan-any 产物同样不改变行为" {
 }
 
 ///|
+test "真实入口边界：超大时间不回绕 + UInt32 上限导出舍入与字号阈值" {
+  let adapter : &@adapter_api.DanmakuAdapter = @json.BahaJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let sample = "{\"data\":{\"danmu\":[{\"sn\":1,\"text\":\"最大合法\",\"time\":42949672,\"color\":\"#FFFFFF\",\"size\":0,\"position\":0,\"userid\":\"a\"},{\"sn\":2,\"text\":\"超uint32\",\"time\":42949673,\"color\":\"#FFFFFF\",\"size\":1,\"position\":1,\"userid\":\"b\"},{\"sn\":3,\"text\":\"int64上限\",\"time\":\"9223372036854775807\",\"color\":\"#FFFFFF\",\"size\":2,\"position\":2,\"userid\":\"c\"}],\"totalCount\":3}}"
+  let batch = adapter.import_bytes(@utf8.encode(sample), idp)
+  assert_eq(batch.records.length(), 3)
+  assert_eq(batch.records[0].data.unwrap().time.unwrap().position_ms, 4294967200U)
+  assert_true(batch.records[1].data.unwrap().time is None)
+  assert_true(batch.records[2].data.unwrap().time is None)
+  let losses = batch.preservation.unwrap().field_losses
+  assert_true(losses.iter().any(l => l.field_path == "[1].time" && l.reason.contains("42949673")))
+  assert_true(losses.iter().any(l => l.field_path == "[2].time" && l.reason.contains("9223372036854775807")))
+  // 导出端：UInt32 上限 position_ms 最近 100ms 舍入到 42949673 + 字号阈值分界
+  let make_rec = fn(id : String, pos_ms : UInt32, size_px : UInt32) -> @v3.DanmakuRecord {
+    let data : @v3.Danmaku = {
+      time: Some({ position_ms: pos_ms, duration_ms: None }),
+      author: Some({ id: Some({ domain: "baha", id: "u" }) }),
+      classification: Some({ tags: [] }),
+      appearance: Some({
+        placement: @v3.PLACEMENT_SCROLL_RTL,
+        font: Some({ size_px: Some(size_px), color_argb: Some(0xFFFFFFFFU), opacity: None, gradient: None, bold: None }),
+      }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text(id) }),
+      send_time: None,
+    }
+    { id, data: Some(data), content_digest: Some(@digest.semantic_digest(data)) }
+  }
+  let export_batch : @v3.DanmakuBundle = {
+    records: [
+      make_rec("10", 4294967295U, 20U),
+      make_rec("11", 4294967249U, 21U),
+      make_rec("12", 4294967250U, 26U),
+      make_rec("13", 0U, 27U),
+    ],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+    origin_metas: [],
+  }
+  let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
+  let out = transformer.export_bytes(export_batch)
+  let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
+  guard! root is @jsonlib.Json::Object(m)
+  guard! m.get("data") is Some(@jsonlib.Json::Object(d))
+  guard! d.get("danmu") is Some(@jsonlib.Json::Array(arr))
+  assert_eq(arr.length(), 4)
+  let expect : Array[(Double, Double)] = [
+    (42949673.0, 0.0),
+    (42949672.0, 1.0),
+    (42949673.0, 1.0),
+    (0.0, 2.0),
+  ]
+  for i in 0..<4 {
+    guard! arr[i] is @jsonlib.Json::Object(ci)
+    guard! ci.get("time") is Some(@jsonlib.Json::Number(ti, ..))
+    guard! ci.get("size") is Some(@jsonlib.Json::Number(si, ..))
+    assert_eq(ti, expect[i].0)
+    assert_eq(si, expect[i].1)
+  }
+}
+
+///|
 fn find_sub(s : String, needle : String) -> Int? {
   let n = needle.length()
   let limit = s.length() - n

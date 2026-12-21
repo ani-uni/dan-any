@@ -4,22 +4,27 @@
 
 ## 提交前
 
+完整检查运行 `./scripts/ci.sh`。单独验证时，先生成代码；正式检查需要 PATH 中有 Z3、CVC5 或 Alt-Ergo。
+
 ```sh
-./scripts/generate-code.sh         # 自动生成代码不入库，提交前/构建前先跑
+./scripts/generate-code.sh
 moon check
-moon test
+moon prove core/dan-any-core/src/time   # 按包调试
+python3 scripts/check-proofs.py         # 独立构建目录，检查证明结果和必需契约
+moon test --target native $(find core adapters plugins cli utils bindings/abi -name moon.pkg -exec dirname {} \;)
 moon test --target js
 moon test --target wasm
 moon test --target wasm-gc
 ./scripts/check-toolchain.sh
 ./scripts/check-generated.sh
 ./scripts/check-adapter-independence.sh
-./scripts/check-exports.sh
-./scripts/check-lite-sync.sh
+./scripts/build-npm.sh
 (cd interop && vp install && vp test)
-(cd bindings/js && vp check && vp pack)
-(cd bindings/wasm && vp check && vp pack)
 ```
+
+`moon prove` 只验证声明的契约，不覆盖未标注的调用方、宿主 FFI 或第三方实现。
+新增关键契约时在 `scripts/check-proofs.py` 的 `REQUIRED` 中登记包路径和生产函数名，
+并用入口测试覆盖参数转换及前置条件。
 
 自动生成的代码（`generated/`、`*.mbti`、`interop/gen/`、`bindings/exports/`、
 `bindings/*/src/ts/exports/`、`bindings/npm-shared/src/gen/`、`moonbit-dist/`、`dist/`）

@@ -470,22 +470,27 @@ fn parse_override(
       while i < len && block.get_char(i) == Some(' ') {
         i += 1
       }
-      let mut j = i
-      while j < len && block.get_char(j) != Some('&') {
-        j += 1
+      let mut digits = i
+      if digits < len && block.get_char(digits) == Some('&') {
+        digits += 1
       }
-      let hex = if j > i && block.get_char(j) == Some('&') {
-        block[i + 1:j].to_owned()
+      if digits < len &&
+        (block.get_char(digits) == Some('H') || block.get_char(digits) == Some('h')) {
+        digits += 1
+      }
+      let hi = if digits < len { hex_value(block.get_char(digits).unwrap()) } else { None }
+      let lo = if digits + 1 < len {
+        hex_value(block.get_char(digits + 1).unwrap())
       } else {
-        ""
+        None
       }
-      if hex.length() >= 2 {
-        let hi = match hex_value(hex.get_char(0).unwrap()) { Some(v) => v; None => 0 }
-        let lo = match hex_value(hex.get_char(1).unwrap()) { Some(v) => v; None => 0 }
-        let alpha = (hi * 16 + lo).reinterpret_as_uint()
-        if name == "alpha" || name == "1a" {
-          into.opacity = Some(100U - (alpha * 100U + 127U) / 255U)
-        }
+      match (hi, lo) {
+        (Some(h), Some(l)) =>
+          if name == "alpha" || name == "1a" {
+            let alpha = (h * 16 + l).reinterpret_as_uint()
+            into.opacity = Some(100U - (alpha * 100U + 127U) / 255U)
+          }
+        _ => ()
       }
       while i < len && block.get_char(i) != Some('\\') {
         i += 1

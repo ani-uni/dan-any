@@ -8,4 +8,5 @@ import {
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/encoding/utf8" @utf8,
 }
+proof_enabled = true
 warnings = "-test_unqualified_package-unused_package"

@@ -573,11 +573,10 @@ pub fn detaolu(
       let s = sender_of(m)
       if s != "" && !senders.contains(s) { senders.push(s) }
     }
-    let duration = if position_of(group[group.length() - 1]) >= position_of(group[0]) {
-      position_of(group[group.length() - 1]) - position_of(group[0])
-    } else {
-      0U
-    }
+    let duration = @rules.cluster_duration_ms(
+      position_of(group[0]),
+      position_of(group[group.length() - 1]),
+    )
     merge_groups.push(@v3.MergeGroup::{
       merged_record_id: merged_id,
       member_ids,
@@ -985,7 +984,7 @@ fn build_merge_slot(
   }
   let first_pos = position_of(group[0])
   let last_pos = position_of(group[group.length() - 1])
-  let duration = if last_pos >= first_pos { last_pos - first_pos } else { 0U }
+  let duration = @rules.cluster_duration_ms(first_pos, last_pos)
   let merge_group : @v3.MergeGroup = {
     merged_record_id: merged_id,
     member_ids,

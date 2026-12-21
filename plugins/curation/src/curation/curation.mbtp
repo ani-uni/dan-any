@@ -1,0 +1,27 @@
+///|
+predicate align_shift_ok(pos : Int64, offset : Int64, r : Int64) {
+  0L <= r &&
+  r <= 4294967295L &&
+  (pos + offset >= 0L || r == 0L) &&
+  (pos + offset <= 4294967295L || r == 4294967295L) &&
+  (pos + offset < 0L || pos + offset > 4294967295L || r == pos + offset)
+}
+
+///|
+predicate align_scale_ok(
+  pos : Int64,
+  duration : Int64,
+  offset : Int64,
+  r : Int64,
+) {
+  0L <= r &&
+  r <= 4294967295L &&
+  (duration + offset > 0L || r == 0L) &&
+  (duration + offset <= 0L ||
+    pos * (duration + offset) < 4294967295L * duration ||
+    r == 4294967295L) &&
+  (duration + offset <= 0L ||
+    pos * (duration + offset) >= 4294967295L * duration ||
+    (r * duration <= pos * (duration + offset) &&
+      pos * (duration + offset) < (r + 1L) * duration))
+}

@@ -1,0 +1,62 @@
+///|
+predicate varint_end_valid(
+  bytes : Bytes,
+  offset : Int32,
+  limit : Int32,
+  res : Option[Int32],
+) {
+  match res {
+    None => offset >= limit || bytes[offset].to_int() >= 128
+    Some(pos) =>
+      offset < pos &&
+      pos <= limit &&
+      pos - offset <= 10 &&
+      bytes[pos - 1].to_int() < 128 &&
+      (pos - offset < 10 || bytes[pos - 1].to_int() <= 1)
+  }
+}
+
+///|
+predicate fixed_end_valid(
+  tag_end : Int32,
+  limit : Int32,
+  width : Int32,
+  res : Option[Int32],
+) {
+  match res {
+    None => limit - tag_end < width
+    Some(pos) =>
+      limit - tag_end >= width &&
+      pos == tag_end + width &&
+      tag_end < pos &&
+      pos <= limit
+  }
+}
+
+///|
+predicate len_delimited_end_valid(
+  start : Int32,
+  limit : Int32,
+  len : Int32,
+  res : Option[Int32],
+) {
+  match res {
+    None => start > limit || len < 0 || len > limit - start
+    Some(pos) =>
+      0 <= len &&
+      start <= pos &&
+      pos <= limit &&
+      pos - start == len
+  }
+}
+
+///|
+predicate wire_field_bounds_ok(f : WireField) {
+  0 <= f.tag_start &&
+  f.tag_start < f.tag_end &&
+  f.tag_end <= f.value_start &&
+  f.value_start <= f.value_end &&
+  f.value_end == f.field_end &&
+  f.tag_start < f.field_end &&
+  (f.wire_type == 0 || f.wire_type == 1 || f.wire_type == 2 || f.wire_type == 5)
+}

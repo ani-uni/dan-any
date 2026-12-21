@@ -137,30 +137,36 @@ fn dedupe(
   let mut without_digest_count = 0U
   for r in batch.records {
     let instance_id = source_instance_id(r.id, links, by_id, batch.origin_metas, ext_type)
-    if instance_id == Some(config.self_instance_id) && !config.self_instance_id.is_empty() {
-      self_source_count += 1U
-      keep.push(r.id)
-      continue
+    let is_self = instance_id == Some(config.self_instance_id) && !config.self_instance_id.is_empty()
+    let hex_opt = if is_self { None } else { digest_hex(r) }
+    let key = match hex_opt {
+      Some(hex) => key_part("federation") + key_part(hex)
+      None => ""
     }
-    match digest_hex(r) {
-      None => {
+    let head_opt = match hex_opt {
+      Some(_) => digest_head.get(key)
+      None => None
+    }
+    match @rules.classify_record(is_self, hex_opt is Some(_), head_opt is Some(_)) {
+      0 => {
+        self_source_count += 1U
+        keep.push(r.id)
+      }
+      1 => {
         without_digest_count += 1U
         keep.push(r.id)
       }
-      Some(hex) => {
-        // 命名空间：federation 插件跨 adapter 按 digest 判重，但用固定域隔离其它 key 空间
-        let key = key_part("federation") + key_part(hex)
-        match digest_head.get(key) {
-          Some(head) => {
-            external_duplicate_count += 1U
-            merge_links(head, r.id, links)
-          }
-          None => {
-            digest_head[key] = r.id
-            external_unique_count += 1U
-            keep.push(r.id)
-          }
+      2 => {
+        external_duplicate_count += 1U
+        match head_opt {
+          Some(head) => merge_links(head, r.id, links)
+          None => ()
         }
+      }
+      _ => {
+        digest_head[key] = r.id
+        external_unique_count += 1U
+        keep.push(r.id)
       }
     }
   }

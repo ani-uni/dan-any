@@ -37,7 +37,11 @@ fn media_danmaku_match(
 }
 
 ///| 时间差（毫秒，UInt 饱和）
-fn time_gap(a : UInt, b : UInt) -> UInt {
+fn time_gap(a : UInt, b : UInt) -> UInt where {
+  proof_require: 0U <= a && a <= 4294967295U && 0U <= b && b <= 4294967295U,
+  proof_ensure: r => 0U <= r && r <= 4294967295U,
+  proof_ensure: r => a + r == b || b + r == a,
+} {
   if a > b { a - b } else { b - a }
 }
 
@@ -97,6 +101,59 @@ pub fn match_kind(
   None
 }
 
+///| 平移对齐（UInt32 饱和）
+fn align_shift_ms(pos : Int64, offset : Int64) -> Int64 where {
+  proof_require: 0L <= pos && pos <= 4294967295L &&
+    -2147483648L <= offset && offset <= 2147483647L,
+  proof_ensure: r => align_shift_ok(pos, offset, r),
+} {
+  let new_ms = pos + offset
+  if new_ms < 0L {
+    0L
+  } else if new_ms > 4294967295L {
+    4294967295L
+  } else {
+    new_ms
+  }
+}
+
+///| 比例缩放对齐：展开 pos * (duration + offset) / duration 避免 Int64 乘法回绕（UInt32 饱和）
+fn align_scale_ms(pos : Int64, duration : Int64, offset : Int64) -> Int64 where {
+  proof_require: 0L <= pos && pos <= 4294967295L &&
+    1L <= duration && duration <= 4294967295L &&
+    -2147483648L <= offset && offset <= 2147483647L,
+  proof_ensure: r => align_scale_ok(pos, duration, offset, r),
+} {
+  if duration + offset <= 0L {
+    0L
+  } else if offset >= 0L {
+    let a = pos * offset
+    let q = a / duration
+    proof_assert 0L <= a && a <= 4294967295L * 2147483647L
+    proof_assert 0L <= q && q <= a
+    proof_assert q * duration <= a && a < (q + 1L) * duration
+    let total = pos + q
+    if total > 4294967295L {
+      4294967295L
+    } else {
+      total
+    }
+  } else {
+    let neg_o = -offset
+    let a = pos * neg_o
+    let q = a / duration
+    let rem = a % duration
+    proof_assert 1L <= neg_o && neg_o < duration
+    proof_assert 0L <= a && a <= 4294967295L * 2147483648L
+    proof_assert a == q * duration + rem && 0L <= rem && rem < duration
+    if rem == 0L {
+      pos - q
+    } else {
+      pos - q - 1L
+    }
+  }
+}
+
 ///| 时间对齐计算：按规则返回调整后的 position_ms（UInt32 饱和）
 pub fn align_position(
   record : @v3.CurationSourceRef,
@@ -116,23 +173,21 @@ pub fn align_position(
       }
     None => ()
   }
-  let new_ms : Int64 =
+  let new_ms =
     if rule.scale {
       let duration = match record.duration_ms {
         Some(d) if d > 0U => d.to_int64()
         _ => return record.position_ms
       }
-      record.position_ms.to_int64() * (duration + rule.offset_ms.to_int64()) / duration
+      align_scale_ms(
+        record.position_ms.to_int64(),
+        duration,
+        rule.offset_ms.to_int64(),
+      )
     } else {
-      record.position_ms.to_int64() + rule.offset_ms.to_int64()
+      align_shift_ms(record.position_ms.to_int64(), rule.offset_ms.to_int64())
     }
-  if new_ms < 0L {
-    0U
-  } else if new_ms > 4294967295L {
-    4294967295U
-  } else {
-    new_ms.to_uint()
-  }
+  new_ms.to_uint()
 }
 
 ///| 执行 curation：产出匹配与调整建议报告。

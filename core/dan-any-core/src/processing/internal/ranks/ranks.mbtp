@@ -1,0 +1,55 @@
+///|
+predicate valid_fidelity_rank(rank : Int) {
+  0 <= rank && rank <= 4
+}
+
+///|
+predicate byte_rank_merge_ok(acc : Int, incoming : Int, res : Int) {
+  valid_fidelity_rank(res) &&
+  (res != 4 || (acc == 4 && incoming == 4)) &&
+  (acc != 4 || incoming != 4 || res == 4) &&
+  (acc != 4 || res == incoming) &&
+  (incoming != 4 || res == acc) &&
+  res <= acc &&
+  (acc == 4 || incoming == 4 || (res <= acc && res <= incoming && (res == acc || res == incoming))) &&
+  ((acc != 0 && incoming != 0) || res == 0)
+}
+
+///|
+predicate semantic_rank_merge_ok(acc : Int, incoming : Int, res : Int) {
+  valid_fidelity_rank(res) &&
+  (res != 4 || (acc == 4 && incoming == 4)) &&
+  (acc != 4 || incoming != 4 || res == 4) &&
+  (acc != 4 || res == incoming) &&
+  (incoming != 4 || res == acc) &&
+  (acc == 4 || (res >= acc && res < 4)) &&
+  (acc == 4 || incoming == 4 || (res >= acc && res >= incoming && (res == acc || res == incoming))) &&
+  ((acc != 3 && incoming != 3) || res == 3)
+}
+
+///|
+predicate meets_min_ms(pos : UInt, min_ms : Option[UInt]) {
+  match min_ms {
+    Some(lo) => pos >= lo
+    None => true
+  }
+}
+
+///|
+predicate meets_max_ms(pos : UInt, max_ms : Option[UInt]) {
+  match max_ms {
+    Some(hi) => pos <= hi
+    None => true
+  }
+}
+
+///|
+predicate time_range_ok(
+  pos : UInt,
+  min_ms : Option[UInt],
+  max_ms : Option[UInt],
+  ok : Bool,
+) {
+  (!ok || (meets_min_ms(pos, min_ms) && meets_max_ms(pos, max_ms))) &&
+  (!(meets_min_ms(pos, min_ms) && meets_max_ms(pos, max_ms)) || ok)
+}

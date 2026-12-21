@@ -140,6 +140,24 @@ pub fn encode_soa(records : Array[LiteRecord]) -> Bytes {
   out.to_bytes()
 }
 
+fn pools_fit(
+  size : Int64,
+  start : Int64,
+  text : Int64,
+  ids : Int64,
+  authors : Int64,
+) -> Bool where {
+  proof_require: 0L <= size && size <= 2147483647L && 0L <= start && start <= 2147483647L,
+  proof_require: 0L <= text && text <= 4294967295L && 0L <= ids && ids <= 4294967295L,
+  proof_require: 0L <= authors && authors <= 4294967295L,
+  proof_ensure: ok => ok == (text + ids + authors <= size - start),
+  proof_ensure: ok => !ok || (start + text <= size && start + text + ids <= size && start + text + ids + authors <= size),
+} {
+  let total = start + text + ids + authors
+  proof_assert start <= total && total <= 9223372036854775807L
+  total <= size
+}
+
 pub fn decode_soa(b : Bytes) -> Array[LiteRecord] {
   let out : Array[LiteRecord] = []
   if b.length() < SOA_HEADER_BYTES {
@@ -157,8 +175,7 @@ pub fn decode_soa(b : Bytes) -> Array[LiteRecord] {
   }
   let col_bytes64 = n64 * 4L
   let pools_off64 = SOA_HEADER_BYTES.to_int64() + col_bytes64 * SOA_COL_COUNT.to_int64()
-  let total_needed = pools_off64 + t_len64 + id_len64 + a_len64
-  if total_needed > b.length().to_int64() || total_needed < pools_off64 {
+  if !pools_fit(b.length().to_int64(), pools_off64, t_len64, id_len64, a_len64) {
     return out
   }
   let n = n64.to_int()

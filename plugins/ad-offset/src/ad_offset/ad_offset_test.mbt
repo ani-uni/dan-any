@@ -333,3 +333,93 @@ test "run_plugin：时间轴缩放与偏移经 protobuf 往返生效" {
   guard! out.records[0].data is Some(d)
   assert_eq(d.time.unwrap().position_ms, 2250U)
 }
+
+///|
+test "apply_ad_offset：空批次与恰好等于广告时长边界" {
+  let empty_out = apply_ad_offset(empty_batch(), "renren", 2000U, fn(_) { true })
+  assert_eq(empty_out.batch.records.length(), 0)
+  assert_eq(empty_out.report.input_count, 0U)
+  assert_eq(empty_out.report.kept_count, 0U)
+  assert_eq(empty_out.report.dropped_count, 0U)
+
+  let batch = {
+    ..empty_batch(),
+    records: [mk_record("drop", 1999U), mk_record("edge", 2000U), mk_record("max", 4294967295U)],
+  }
+  let out = apply_ad_offset(batch, "renren", 2000U, fn(_) { true })
+  assert_eq(out.batch.records.length(), 2)
+  assert_eq(out.batch.records[0].id, "edge")
+  guard! out.batch.records[0].data is Some(d0)
+  assert_eq(d0.time.unwrap().position_ms, 0U)
+  assert_eq(out.batch.records[1].id, "max")
+  guard! out.batch.records[1].data is Some(d1)
+  assert_eq(d1.time.unwrap().position_ms, 4294965295U)
+  assert_eq(out.report.kept_count, 2U)
+  assert_eq(out.report.dropped_count, 1U)
+}
+
+///|
+test "apply_timeline_transform / run_plugin：极值 offset 与 2^63 缩放边界不回绕" {
+  // 空批次经 run_plugin
+  let empty_resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.ad-offset",
+    method_: "apply",
+    payload: empty_batch() |> to_bytes,
+  })
+  assert_eq(empty_resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let empty_report = @v3.AdOffsetReport::read(@lib.BytesReader::from_bytes(empty_resp.report))
+  assert_eq(empty_report.input_count, 0U)
+
+  // Int64::MAX 正偏移不能回绕为负而误删，应饱和为 UInt32::MAX
+  let batch = { ..empty_batch(), records: [mk_record("a", 1000U)] }
+  let c_max = timeline_config()
+  c_max.offset_ms = Some(9223372036854775807L)
+  let resp_max = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.ad-offset",
+    method_: "apply",
+    payload: batch |> to_bytes,
+    config: c_max |> to_bytes,
+  })
+  assert_eq(resp_max.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let out_max = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp_max.output_bundle))
+  assert_eq(out_max.records.length(), 1)
+  guard! out_max.records[0].data is Some(d_max)
+  assert_eq(d_max.time.unwrap().position_ms, 4294967295U)
+
+  // Int64::MIN 负偏移安全丢弃
+  let c_min = timeline_config()
+  c_min.offset_ms = Some(-9223372036854775808L)
+  let out_min = apply_timeline_transform(batch, c_min)
+  assert_eq(out_min.batch.records.length(), 0)
+  assert_eq(out_min.report.dropped_count, 1U)
+
+  // scaled_f == 2^63 与 offset_ms == Int64::MIN + 1 必须精确得 1U（不能因 Double 精度丢失成 0U）
+  let one = { ..empty_batch(), records: [mk_record("p", 1U)] }
+  let c_2p63_plus1 = timeline_config()
+  c_2p63_plus1.scale_ratio = Some(9223372036854775808.0)
+  c_2p63_plus1.offset_ms = Some(-9223372036854775807L)
+  let out_plus1 = apply_timeline_transform(one, c_2p63_plus1)
+  assert_eq(out_plus1.batch.records.length(), 1)
+  guard! out_plus1.batch.records[0].data is Some(d_p1)
+  assert_eq(d_p1.time.unwrap().position_ms, 1U)
+
+  // scaled_f == 2^63 与 offset_ms == Int64::MIN 精确得 0U
+  let c_2p63_min = timeline_config()
+  c_2p63_min.scale_ratio = Some(9223372036854775808.0)
+  c_2p63_min.offset_ms = Some(-9223372036854775808L)
+  let out_zero = apply_timeline_transform(one, c_2p63_min)
+  assert_eq(out_zero.batch.records.length(), 1)
+  guard! out_zero.batch.records[0].data is Some(d_z)
+  assert_eq(d_z.time.unwrap().position_ms, 0U)
+
+  // scaled_f >= 2^63 + 2^32 且 offset_ms == Int64::MIN 饱和为 4294967295U
+  let c_2p63_sat = timeline_config()
+  c_2p63_sat.scale_ratio = Some(9223372041149743104.0)
+  c_2p63_sat.offset_ms = Some(-9223372036854775808L)
+  let out_sat = apply_timeline_transform(one, c_2p63_sat)
+  assert_eq(out_sat.batch.records.length(), 1)
+  guard! out_sat.batch.records[0].data is Some(d_sat)
+  assert_eq(d_sat.time.unwrap().position_ms, 4294967295U)
+}

@@ -401,6 +401,17 @@ pub fn export_migu_json(records : Array[@model.LiteRecord]) -> Bytes {
   buf.to_bytes()
 }
 
+fn rounded_time_units(ms : UInt, unit : UInt) -> UInt where {
+  proof_require: 0U <= ms && ms <= 4294967295U,
+  proof_require: unit == 100U || unit == 1000U,
+  proof_ensure: v => 0U <= v && v <= 42949673U,
+  proof_ensure: v => v * unit <= ms + unit / 2U && ms < v * unit + unit / 2U,
+} {
+  let q = ms / unit
+  let r = ms % unit
+  if r >= unit / 2U { q + 1U } else { q }
+}
+
 pub fn export_sohu_json(records : Array[@model.LiteRecord]) -> Bytes {
   let n = records.length()
   let buf = Buffer(capacity=160 + n * 160)
@@ -408,7 +419,7 @@ pub fn export_sohu_json(records : Array[@model.LiteRecord]) -> Bytes {
   for i in 0..<n {
     if i > 0 { buf.write_byte(b',') }
     let r = records[i]
-    let v_sec = (r.position_ms + 500U) / 1000U
+    let v_sec = rounded_time_units(r.position_ms, 1000U)
     let st = if r.send_time > 0L { r.send_time } else { 0L }
     buf.write_string_utf8("{\"dd\":")
     buf.write_string_utf8(st.to_string())
@@ -605,7 +616,7 @@ pub fn export_baha_json(records : Array[@model.LiteRecord]) -> Bytes {
     if i > 0 { buf.write_byte(b',') }
     let r = records[i]
     let sn = if is_ascii_digits(r.id) { r.id } else { (i + 1).to_string() }
-    let t100 = (r.position_ms + 50U) / 100U
+    let t100 = rounded_time_units(r.position_ms, 100U)
     let pos = match r.placement {
       5 => 1
       4 => 2

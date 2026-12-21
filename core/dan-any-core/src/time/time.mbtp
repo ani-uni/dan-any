@@ -1,0 +1,10 @@
+///|
+predicate rounded_millis_ok(seconds : Int64, tenths_ms : Int64, result : Option[Int64]) {
+  match result {
+    None => seconds * 10000L + tenths_ms >= 9223372036854775807L * 10L + 5L
+    Some(ms) =>
+      0L <= ms && ms <= 9223372036854775807L &&
+      ms * 10L - 5L <= seconds * 10000L + tenths_ms &&
+      seconds * 10000L + tenths_ms < ms * 10L + 5L
+  }
+}

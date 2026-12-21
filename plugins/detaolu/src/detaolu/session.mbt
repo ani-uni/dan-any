@@ -82,14 +82,9 @@ pub fn DetaoluRun::step(
   self : DetaoluRun,
   budget : Int,
 ) -> DetaoluOutcome? {
-  let limit = if budget <= 0 {
-    -1
-  } else {
-    self.cursor + budget
-  }
   if self.stage == 0 {
     let total = self.batch.records.length()
-    let stop = if limit < 0 || limit > total { total } else { limit }
+    let stop = @rules.step_stop(self.cursor, budget, total)
     while self.cursor < stop {
       let r = self.batch.records[self.cursor]
       self.cursor = self.cursor + 1
@@ -140,7 +135,7 @@ pub fn DetaoluRun::step(
   }
   if self.stage == 1 {
     let total = self.kept.length()
-    let stop = if limit < 0 || limit > total { total } else { limit }
+    let stop = @rules.step_stop(self.cursor, budget, total)
     while self.cursor < stop {
       let r = self.kept[self.cursor]
       self.cursor = self.cursor + 1
@@ -190,7 +185,7 @@ pub fn DetaoluRun::step(
   }
   if self.stage == 2 {
     let total = self.clusters.length()
-    let stop = if limit < 0 || limit > total { total } else { limit }
+    let stop = @rules.step_stop(self.cursor, budget, total)
     let algo_id = if self.config.non_strict { ALGO_ID_NON_STRICT } else { ALGO_ID }
     while self.cursor < stop {
       let ci = self.cursor
@@ -261,11 +256,10 @@ pub fn DetaoluRun::step(
           senders.push(s)
         }
       }
-      let duration = if position_of(group[group.length() - 1]) >= position_of(group[0]) {
-        position_of(group[group.length() - 1]) - position_of(group[0])
-      } else {
-        0U
-      }
+      let duration = @rules.cluster_duration_ms(
+        position_of(group[0]),
+        position_of(group[group.length() - 1]),
+      )
       self.merge_groups.push(@v3.MergeGroup::{
         merged_record_id: merged_id,
         member_ids,
@@ -473,13 +467,7 @@ pub fn SimilarRun::new(batch : @v3.DanmakuBundle, created_at : UInt64?) -> Simil
 
 ///|
 pub fn SimilarRun::step(self : SimilarRun, budget : Int) -> @v3.DanmakuBundle? {
-  let limit = if budget <= 0 {
-    self.n
-  } else if self.cursor + budget > self.n {
-    self.n
-  } else {
-    self.cursor + budget
-  }
+  let limit = @rules.step_stop(self.cursor, budget, self.n)
   while self.cursor < limit {
     let i = self.cursor
     self.cursor = self.cursor + 1

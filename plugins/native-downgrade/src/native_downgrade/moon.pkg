@@ -3,6 +3,7 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
   "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
+  "ani-uni/dan-any/v3/plugins/native-downgrade/src/native_downgrade/internal/rules" @rules,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer" @buffer,
   "moonbitlang/core/encoding/utf8" @utf8,

@@ -5,18 +5,18 @@
 // 不记 FieldLoss、不写 relation/merge_group——这是导入期的无重复约束，不是有损处理。
 
 ///| 保真等级排序：0 最好 → 3 最差；UNSPECIFIED/Unknown 为 4（不参与合并）
-fn fidelity_rank(f : @v3.Fidelity) -> Int32 {
+fn fidelity_rank(f : @v3.Fidelity) -> Int {
   match f {
     @v3.FIDELITY_EXACT_BYTE => 0
     @v3.FIDELITY_EXACT_SEMANTIC => 1
     @v3.FIDELITY_PARTIAL => 2
     @v3.FIDELITY_UNKNOWN => 3
-    _ => 4
+    _ => @ranks.FIDELITY_RANK_UNSPECIFIED
   }
 }
 
 ///|
-fn fidelity_of_rank(rank : Int32) -> @v3.Fidelity {
+fn fidelity_of_rank(rank : Int) -> @v3.Fidelity {
   match rank {
     0 => @v3.FIDELITY_EXACT_BYTE
     1 => @v3.FIDELITY_EXACT_SEMANTIC
@@ -36,8 +36,8 @@ pub fn merge_fidelity(
   group : Array[@v3.OriginRecord],
   metas : Array[@v3.OriginMeta],
 ) -> @v3.FidelitySummary? {
-  let mut byte_rank = 4
-  let mut sem_rank = -1
+  let mut byte_rank = @ranks.FIDELITY_RANK_UNSPECIFIED
+  let mut sem_rank = @ranks.FIDELITY_RANK_UNSPECIFIED
   let mut has_any = false
   let notes : Array[String] = []
   let adapter_ids : Array[String] = []
@@ -49,14 +49,14 @@ pub fn merge_fidelity(
     match @json_ext.origin_fidelity(metas, o) {
       Some(f) => {
         has_any = true
-        let br = fidelity_rank(f.byte_fidelity)
-        if br < 4 && br < byte_rank {
-          byte_rank = br
-        }
-        let sr = fidelity_rank(f.semantic_fidelity)
-        if sr < 4 && sr > sem_rank {
-          sem_rank = sr
-        }
+        byte_rank = @ranks.merge_byte_rank(
+          byte_rank,
+          fidelity_rank(f.byte_fidelity),
+        )
+        sem_rank = @ranks.merge_semantic_rank(
+          sem_rank,
+          fidelity_rank(f.semantic_fidelity),
+        )
         match f.note {
           Some(n) => if !n.is_empty() && !notes.contains(n) { notes.push(n) }
           None => ()

@@ -61,11 +61,7 @@ fn[T] top_items(
       0
     }
   })
-  let limit = if top_n.to_uint64() < filtered.length().to_uint64() {
-    top_n.reinterpret_as_int()
-  } else {
-    filtered.length()
-  }
+  let limit = @bounds.take_limit(top_n.to_int64(), filtered.length().to_int64()).to_int()
   let result : Array[(T, UInt, UInt)] = []
   for i in 0..<limit {
     result.push(filtered[i])
@@ -103,23 +99,10 @@ fn resolve_granularity(
   match value {
     Some(v) =>
       if v == 0U {
-        let target = if target_buckets == 0U {
-          DEFAULT_TARGET_BUCKETS
-        } else {
-          target_buckets
-        }
-        let target64 = target.to_uint64()
-        let duration64 = duration.to_uint64()
-        let buckets = if duration64 == 0UL {
-          1UL
-        } else {
-          (duration64 + target64 - 1UL) / target64
-        }
-        if buckets > 0xFFFFFFFFUL {
-          0xFFFFFFFFU
-        } else {
-          buckets.to_int().reinterpret_as_uint()
-        }
+        @bounds.resolve_auto_granularity(
+          duration.to_int64(),
+          target_buckets.to_int64(),
+        ).to_uint()
       } else {
         v
       }
@@ -175,9 +158,14 @@ pub fn compute_heatmap(
   if config.video_duration_ms is None && missing_time == input_count {
     return Ok(empty_heatmap_report(granularity, duration, input_count, missing_time))
   }
-  let bucket_count_64 = duration.to_uint64() / granularity.to_uint64() + 1UL
-  if bucket_count_64 > max_buckets.to_uint64() {
-    return Err("TOO_MANY_BUCKETS")
+  let bucket_count_64 = match
+    @bounds.heatmap_bucket_count(
+      duration.to_int64(),
+      granularity.to_int64(),
+      max_buckets.to_int64(),
+    ) {
+    Some(n) => n
+    None => return Err("TOO_MANY_BUCKETS")
   }
   let bucket_count = bucket_count_64.to_int()
   let buckets = Array::make(bucket_count, 0U)
@@ -194,7 +182,12 @@ pub fn compute_heatmap(
             if time.position_ms > duration {
               out_of_range += 1U
             } else {
-              let index = (time.position_ms / granularity).reinterpret_as_int()
+              let index = @bounds.heatmap_bucket_index(
+                time.position_ms.to_int64(),
+                duration.to_int64(),
+                granularity.to_int64(),
+                bucket_count_64,
+              ).to_int()
               buckets[index] += 1U
               counted += 1U
             }
@@ -206,7 +199,12 @@ pub fn compute_heatmap(
   let points : Array[@v3.HeatmapPoint] = []
   for i in 0..<bucket_count {
     points.push({
-      time_ms: (i.to_uint64() * granularity.to_uint64()).to_uint(),
+      time_ms: @bounds.heatmap_bucket_time_ms(
+        i.to_int64(),
+        duration.to_int64(),
+        granularity.to_int64(),
+        bucket_count_64,
+      ).to_uint(),
       count: buckets[i],
     })
   }
@@ -560,11 +558,7 @@ pub fn compute_content_stats(
     }
   })
   let items : Array[@v3.ContentCount] = []
-  let limit = if top_n.to_uint64() < candidates.length().to_uint64() {
-    top_n.reinterpret_as_int()
-  } else {
-    candidates.length()
-  }
+  let limit = @bounds.take_limit(top_n.to_int64(), candidates.length().to_int64()).to_int()
   for i in 0..<limit {
     items.push({ text: candidates[i].0, count: candidates[i].1 })
   }

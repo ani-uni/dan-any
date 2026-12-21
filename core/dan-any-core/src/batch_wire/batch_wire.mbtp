@@ -1,0 +1,89 @@
+///|
+predicate chunk_count_valid(
+  total_records : Int32,
+  records_per_chunk : Int32,
+  count : Int32,
+) {
+  0 <= count &&
+  count <= total_records &&
+  (if total_records == 0 {
+    count == 0
+  } else {
+    count > 0 &&
+    (count - 1) * records_per_chunk < total_records &&
+    total_records <= count * records_per_chunk
+  })
+}
+
+///|
+predicate chunk_range_valid(
+  total_records : Int32,
+  records_per_chunk : Int32,
+  chunk_index : Int32,
+  range : (Int32, Int32),
+) {
+  match range {
+    (lo, hi) =>
+      lo == chunk_index * records_per_chunk &&
+      0 <= lo &&
+      lo < hi &&
+      hi <= total_records &&
+      1 <= hi - lo &&
+      hi - lo <= records_per_chunk &&
+      (chunk_index != 0 || lo == 0) &&
+      (if total_records - lo > records_per_chunk {
+        hi == (chunk_index + 1) * records_per_chunk &&
+        hi - lo == records_per_chunk
+      } else {
+        hi == total_records
+      })
+  }
+}
+
+///|
+predicate record_chunk_valid(
+  record_index : Int32,
+  records_per_chunk : Int32,
+  ci : Int32,
+) {
+  0 <= ci &&
+  ci * records_per_chunk <= record_index &&
+  record_index < (ci + 1) * records_per_chunk
+}
+
+///|
+predicate position_bounds_valid(
+  min_pos : Option[UInt32],
+  max_pos : Option[UInt32],
+) {
+  match (min_pos, max_pos) {
+    (None, None) => true
+    (Some(lo), Some(hi)) => lo <= hi
+    _ => false
+  }
+}
+
+///|
+predicate position_bounds_updated(
+  prev_min : Option[UInt32],
+  prev_max : Option[UInt32],
+  p : UInt32,
+  next : (Option[UInt32], Option[UInt32]),
+) {
+  match next {
+    (Some(new_lo), Some(new_hi)) =>
+      new_lo <= p &&
+      p <= new_hi &&
+      new_lo <= new_hi &&
+      (match (prev_min, prev_max) {
+        (None, None) => new_lo == p && new_hi == p
+        (Some(lo), Some(hi)) =>
+          new_lo <= lo &&
+          hi <= new_hi &&
+          (new_lo == p || new_lo == lo) &&
+          (new_hi == p || new_hi == hi)
+        _ => false
+      })
+    _ => false
+  }
+}

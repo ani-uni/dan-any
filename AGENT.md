@@ -8,7 +8,8 @@
 ```sh
 ./scripts/generate-code.sh          # 生成全部自动生成代码（不入库），任何构建/测试前先跑
 moon check
-moon test                          # native
+python3 scripts/check-proofs.py    # 冷启动验证，登记关键生产函数，需 SMT 求解器
+moon test --target native $(find core adapters plugins cli utils bindings/abi -name moon.pkg -exec dirname {} \;)
 moon test --target js|wasm|wasm-gc
 ./scripts/check-toolchain.sh
 ./scripts/check-generated.sh

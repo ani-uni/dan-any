@@ -222,3 +222,110 @@ test "merge: preservation 拼接去重、relations 去重、weights/merge_groups
   assert_eq(out.merge_groups.length(), 2)
   assert_eq(report.relations_added, 1)
 }
+
+///|
+test "merge: 同 id 来源与 links/field_losses 集合去重并保留首现顺序；dedupe 不造 FieldLoss" {
+  let r1 = rec("r1")
+  let r2 = rec("r2")
+  let meta_a = mk_origin_meta("bili", "dan_any.adapter.a")
+  let o_shared_1 : @v3.OriginRecord = {
+    id: "orig-shared",
+    meta_index: 0U,
+    source_danmaku: None,
+    source_author: None,
+    fidelity: Some({
+      byte_fidelity: @v3.FIDELITY_PARTIAL,
+      semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+      note: None,
+    }),
+    imported_at_ms: None,
+    extensions: [{ payload_type: "ext.1", data: b"a" }],
+    platform_id: "pid-1",
+  }
+  let o_shared_2 : @v3.OriginRecord = {
+    id: "orig-shared",
+    meta_index: 0U,
+    source_danmaku: None,
+    source_author: None,
+    fidelity: Some({
+      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+      semantic_fidelity: @v3.FIDELITY_PARTIAL,
+      note: None,
+    }),
+    imported_at_ms: None,
+    extensions: [
+      { payload_type: "ext.1", data: b"a" },
+      { payload_type: "ext.2", data: b"b" },
+    ],
+    platform_id: "pid-1",
+  }
+  let o_other : @v3.OriginRecord = {
+    id: "orig-other",
+    meta_index: 0U,
+    source_danmaku: None,
+    source_author: None,
+    fidelity: Some({
+      byte_fidelity: @v3.FIDELITY_UNSPECIFIED,
+      semantic_fidelity: @v3.FIDELITY_UNSPECIFIED,
+      note: None,
+    }),
+    imported_at_ms: None,
+    extensions: [],
+    platform_id: "pid-2",
+  }
+  let b1 : @v3.DanmakuBundle = {
+    ..mb_batch(
+      [r1],
+      [o_shared_1],
+      [mk_link("r1", "orig-shared", 0U)],
+      [],
+      origin_metas=[meta_a],
+    ),
+    preservation: Some({
+      field_losses: [
+        { field_path: "a.x", reason: "r1" },
+        { field_path: "a.y", reason: "r1" },
+      ],
+      note: Some("n1"),
+    }),
+  }
+  let b2 : @v3.DanmakuBundle = {
+    ..mb_batch(
+      [r1, r2],
+      [o_other, o_shared_2],
+      [mk_link("r1", "orig-shared", 1U), mk_link("r1", "orig-other", 2U), mk_link("r2", "orig-other", 0U)],
+      [],
+      origin_metas=[meta_a],
+    ),
+    preservation: Some({
+      field_losses: [
+        { field_path: "a.x", reason: "r1" },
+        { field_path: "a.x", reason: "r2" },
+      ],
+      note: Some("n1"),
+    }),
+  }
+  let (out, report) = merge_ok_dedupe([b1, b2])
+  assert_eq(out.records.map(fn(r) { r.id }), ["r1", "r2"])
+  // origins 按首现保序：[orig-shared, orig-other]
+  assert_eq(out.origins.map(fn(o) { o.id }), ["orig-shared", "orig-other"])
+  assert_eq(report.origins_merged, 1)
+  assert_eq(out.origins[0].extensions.length(), 2)
+  assert_eq(out.origins[0].fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(out.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  // origin_links 对 r1 去重重复 orig-shared，保序 [orig-shared, orig-other]
+  assert_eq(report.origin_links_merged, 1)
+  assert_eq(
+    out.origin_links[0].origins.map(fn(a) { a.origin_id }),
+    ["orig-shared", "orig-other"],
+  )
+  // field_losses 去重保序且 dedupe=true 不注入额外 FieldLoss；重复 note 折叠
+  let pres = out.preservation.unwrap()
+  assert_eq(
+    pres.field_losses.map(fn(fl) { "\{fl.field_path}:\{fl.reason}" }),
+    ["a.x:r1", "a.y:r1", "a.x:r2"],
+  )
+  assert_eq(pres.note, Some("n1"))
+  assert_eq(report.field_losses, 3)
+  assert_true(report.dedupe_applied)
+}

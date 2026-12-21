@@ -529,3 +529,198 @@ test "run_plugin / PluginResponse 往返：apply 产出 bundle 与 report" {
   assert_eq(req2.payload, req.payload)
   assert_eq(req2.config, req.config)
 }
+
+///|
+test "apply_transform：默认配置与 max_records 边界不误删、不改序、不篡改输入" {
+  let r0 : @v3.DanmakuRecord = {
+    id: "r0",
+    data: Some({
+      time: Some({ position_ms: 500U, duration_ms: Some(3000U) }),
+      author: Some({ id: Some({ domain: "bili", id: "u0" }) }),
+      classification: Some({ tags: [@v3.Tag::TAG_PROTECTED] }),
+      appearance: Some({
+        placement: @v3.PLACEMENT_TOP,
+        font: Some({
+          size_px: Some(28U),
+          color_argb: Some(0xFF123456U),
+          opacity: Some(90U),
+          bold: Some(true),
+          gradient: Some(sample_gradient()),
+        }),
+      }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text("keep") }),
+      send_time: Some({ seconds: 100L, nanos: 0 }),
+    }),
+    content_digest: None,
+  }
+  let r_none : @v3.DanmakuRecord = { id: "r_none", data: None, content_digest: None }
+  let r1 = mk_record("r1", 100U, @v3.PLACEMENT_BOTTOM, Some(0xFFFFFFFFU), None)
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [r0, r_none, r1],
+    origin_links: [{ record_id: "r0", origins: [] }],
+    weight_signals: [
+      { target_record_id: "r1", value: 0.7, algorithm_id: "a", algorithm_version: "1", computed_at_ms: None },
+    ],
+  }
+  let snapshot = batch |> to_bytes
+  for max_opt in [None, Some(0U), Some(3U), Some(10U)] {
+    let out = apply_transform(batch, { ..Default::default(), max_records: max_opt })
+    assert_eq(out.batch.records.length(), 3)
+    assert_eq(out.batch.records[0].id, "r0")
+    assert_eq(out.batch.records[1].id, "r_none")
+    assert_eq(out.batch.records[2].id, "r1")
+    assert_eq(out.report.sampled_dropped, 0U)
+    assert_eq(out.report.placement_folded, 0U)
+    assert_eq(out.report.color_changed, 0U)
+    assert_eq(out.batch |> to_bytes, snapshot)
+  }
+  let active : @v3.TransformConfig = {
+    ..Default::default(),
+    fold_top_bottom_to_scroll: Some(true),
+    color_mode: Some(@v3.ColorTransformMode::COLOR_TRANSFORM_RESET),
+    reset_color_argb: Some(0xFF00AA00U),
+    preserve_gradient: Some(true),
+  }
+  let out2 = apply_transform(batch, active)
+  assert_eq(batch |> to_bytes, snapshot)
+  assert_eq(out2.batch.records.length(), 3)
+  assert_eq(out2.batch.records[1].data, None)
+  let d0 = out2.batch.records[0].data.unwrap()
+  assert_eq(d0.time, r0.data.unwrap().time)
+  assert_eq(d0.author, r0.data.unwrap().author)
+  assert_eq(d0.classification, r0.data.unwrap().classification)
+  assert_eq(d0.content, r0.data.unwrap().content)
+  assert_eq(d0.send_time, r0.data.unwrap().send_time)
+  let f0 = d0.appearance.unwrap().font.unwrap()
+  assert_eq(f0.size_px, Some(28U))
+  assert_eq(f0.opacity, Some(90U))
+  assert_eq(f0.bold, Some(true))
+  assert_eq(f0.gradient, Some(sample_gradient()))
+  assert_eq(f0.color_argb, Some(0xFF00AA00U))
+}
+
+///|
+fn pos_of_rec(r : @v3.DanmakuRecord) -> UInt {
+  match r.data {
+    Some(d) =>
+      match d.time {
+        Some(t) => t.position_ms
+        None => 0U
+      }
+    None => 0U
+  }
+}
+
+///|
+test "apply_transform：跨多组 (total, target) 均匀采样保持单调时间序、计数守恒与引用一致" {
+  for total in [4, 7, 13, 25] {
+    let records : Array[@v3.DanmakuRecord] = []
+    let links : Array[@v3.OriginLink] = []
+    let signals : Array[@v3.WeightSignal] = []
+    let index_by_id : Map[String, Int] = Map([])
+    for i in 0..<total {
+      let id = "rec_\{i}"
+      let pos = (((total - i) / 2) * 100).reinterpret_as_uint()
+      records.push(mk_record(id, pos, @v3.PLACEMENT_SCROLL_RTL, None, None))
+      links.push({ record_id: id, origins: [] })
+      signals.push({
+        target_record_id: id, value: 0.5, algorithm_id: "x", algorithm_version: "1", computed_at_ms: None,
+      })
+      index_by_id[id] = i
+    }
+    let batch : @v3.DanmakuBundle = {
+      ..empty_batch(),
+      records,
+      origin_links: links,
+      weight_signals: signals,
+    }
+    for target in [1, 2, total / 2, total - 1] {
+      let out = apply_transform(
+        batch,
+        { ..Default::default(), max_records: Some(target.reinterpret_as_uint()) },
+      )
+      assert_eq(out.report.input_count, total.reinterpret_as_uint())
+      assert_eq(out.report.output_count, target.reinterpret_as_uint())
+      assert_eq(out.report.sampled_dropped, (total - target).reinterpret_as_uint())
+      assert_eq(out.batch.records.length(), target)
+      let seen : Map[String, Bool] = Map([])
+      for k in 0..<target {
+        let cur = out.batch.records[k]
+        assert_false(seen.contains(cur.id))
+        seen[cur.id] = true
+        if k > 0 {
+          let prev = out.batch.records[k - 1]
+          let p_prev = pos_of_rec(prev)
+          let p_cur = pos_of_rec(cur)
+          assert_true(p_prev <= p_cur)
+          if p_prev == p_cur {
+            assert_true(index_by_id[prev.id] < index_by_id[cur.id])
+          }
+        }
+      }
+      assert_eq(out.batch.origin_links.length(), target)
+      for link in out.batch.origin_links {
+        assert_true(seen.contains(link.record_id))
+      }
+      assert_eq(out.batch.weight_signals.length(), target)
+      for sig in out.batch.weight_signals {
+        assert_true(seen.contains(sig.target_record_id))
+      }
+    }
+  }
+}
+
+///|
+test "apply_transform：渐变边界（0 周期/单停靠点/重合停靠点/空池）与 run_plugin 非法输入" {
+  let r = mk_record("a", 500U, @v3.PLACEMENT_SCROLL_RTL, None, None)
+  let zero_cycle_grad : @v3.TextGradient = {
+    stops: [
+      { color_argb: 0xFFFF0000U, position_permille: Some(500U) },
+      { color_argb: 0xFF0000FFU, position_permille: Some(500U) },
+    ],
+    angle_deg: None,
+  }
+  let out = apply_transform(
+    { ..empty_batch(), records: [r] },
+    {
+      ..Default::default(),
+      color_mode: Some(@v3.ColorTransformMode::COLOR_TRANSFORM_PALETTE),
+      cycle_gradient: Some(zero_cycle_grad),
+      gradient_chance: Some(1.0),
+      gradient_cycle_ms: Some(0U),
+      random_seed: Some(1UL),
+    },
+  )
+  assert_eq(out.report.color_changed, 1U)
+  assert_eq(color_of(out.batch.records[0]), Some(0xFFFF0000U))
+
+  let empty_pool_out = apply_transform(
+    { ..empty_batch(), records: [r] },
+    {
+      ..Default::default(),
+      color_mode: Some(@v3.ColorTransformMode::COLOR_TRANSFORM_PALETTE),
+      color_pool: [],
+      gradient_chance: Some(0.0),
+    },
+  )
+  assert_eq(empty_pool_out.report.color_changed, 0U)
+  assert_eq(color_of(empty_pool_out.batch.records[0]), None)
+
+  let bad_payload = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.transform",
+    method_: "apply",
+    payload: Bytes::from_array([0x0F]),
+  })
+  assert_eq(bad_payload.status, @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT)
+
+  let bad_config = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.transform",
+    method_: "apply",
+    payload: empty_batch() |> to_bytes,
+    config: Bytes::from_array([0x0F]),
+  })
+  assert_eq(bad_config.status, @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT)
+}

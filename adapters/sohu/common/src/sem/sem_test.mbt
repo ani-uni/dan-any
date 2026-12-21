@@ -33,6 +33,7 @@ test "position_ms_to_seconds_rounded：四舍五入与边界" {
   assert_eq(@sem.position_ms_to_seconds_rounded(1499U), 1L)
   assert_eq(@sem.position_ms_to_seconds_rounded(1500U), 2L)
   assert_eq(@sem.position_ms_to_seconds_rounded(2784000U), 2784L)
+  assert_eq(@sem.position_ms_to_seconds_rounded(4294967295U), 4294967L)
 }
 
 test "decimal_seconds_to_timestamp：3 位小数精确映射" {

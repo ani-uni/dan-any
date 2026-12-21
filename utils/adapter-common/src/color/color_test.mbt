@@ -17,6 +17,19 @@ test "parse_rgb_hex 接受 # / 0x / 裸 6 位，拒绝 8 位与非 hex" {
 }
 
 ///|
+test "逐通道 8 位取值：RGB/ARGB 与十六进制往返" {
+  for i in 0..<256 {
+    let channel = i.reinterpret_as_uint()
+    for rgb in [channel, channel << 8, channel << 16, 0x123456U] {
+      let argb = (channel << 24) | rgb
+      assert_eq(@color.argb_to_rgb(argb), rgb)
+      assert_eq(@color.rgb_to_argb(rgb), 0xFF000000U | rgb)
+      assert_eq(@color.parse_rgb_hex(@color.argb_to_hex(argb)), Some(rgb))
+    }
+  }
+}
+
+///|
 test "两色/多色渐变色标" {
   let g = @color.gradient_two(0xFF000000U, 0xFFFFFFFFU)
   assert_eq(g.stops.length(), 2)
@@ -24,6 +37,8 @@ test "两色/多色渐变色标" {
   assert_eq(g.stops[1].color_argb, 0xFFFFFFFFU)
   assert_eq(g.angle_deg, None)
   assert_eq(@color.gradient_even([]), None)
-  let g3 = @color.gradient_even([1U, 2U, 3U]).unwrap()
-  assert_eq(g3.stops.length(), 3)
+  let colors = [0x00112233U, 0x80445566U, 0x80445566U, 0xFFAABBCCU]
+  let gradient = @color.gradient_even(colors).unwrap()
+  assert_eq(gradient.stops.map(stop => stop.color_argb), colors)
+  assert_true(gradient.stops.all(stop => stop.position_permille is None))
 }

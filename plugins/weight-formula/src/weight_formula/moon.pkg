@@ -1,6 +1,7 @@
 import {
   "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
   "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
+  "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula/internal/rules" @rules,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/math" @math,

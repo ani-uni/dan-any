@@ -605,3 +605,211 @@ test "splitBatch fullMetadata：origin_metas（字段 11）每片整段保留且
     assert_eq(decoded.origin_metas[0].format, "bili.xml")
   }
 }
+
+///|
+fn make_ordered_bundle(count : Int) -> @v3.DanmakuBundle {
+  let records : Array[@v3.DanmakuRecord] = []
+  for i in 0..<count {
+    records.push(rec("rec-\{i}", Some((i * 100).reinterpret_as_uint())))
+  }
+  {
+    records,
+    origins: [
+      {
+        id: "o0",
+        meta_index: 0U,
+        source_danmaku: None,
+        source_author: None,
+        fidelity: None,
+        imported_at_ms: None,
+        extensions: [],
+        platform_id: "p0",
+      },
+    ],
+    origin_links: [],
+    attachments: [{ sha256: Bytes::make(32, 0x11), data: b"blob", }],
+    header: Some({ format_version: 1U, title: Some("ordered"), }),
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
+    origin_metas: [],
+  }
+}
+
+///|
+test "splitBatch：连续分片按序重组、不重不漏（RecordsOnly 与 FullMetadata）" {
+  let counts = [0, 1, 2, 7]
+  let chunk_sizes = [1, 2, 3, 4, 7, 8, 100]
+  for n in counts {
+    let input = encode(make_ordered_bundle(n))
+    let expected_records_wire = project_ok(input, [1U], [], [])
+    for k in chunk_sizes {
+      let expected_chunks = if n == 0 { 0 } else { (n - 1) / k + 1 }
+      // RecordsOnly：逐字节拼接与顶层 records 投影完全一致，解码 ID 按序无重无漏
+      let ro_chunks = match split(input, k, SplitMode::RecordsOnly) {
+        Ok(v) => v
+        Err(e) => abort("RecordsOnly split 失败 (n=\{n}, k=\{k}): \{e}")
+      }
+      assert_eq(ro_chunks.length(), expected_chunks)
+      let concat = Buffer()
+      let seen_ro : Map[String, Bool] = Map([])
+      let reassembled_ro : Array[String] = []
+      for ci in 0..<ro_chunks.length() {
+        let c = ro_chunks[ci]
+        concat.write_bytesview(c[:])
+        let decoded = decode_batch(c)
+        let expected_len = if ci + 1 < expected_chunks {
+          k
+        } else {
+          n - ci * k
+        }
+        assert_eq(decoded.records.length(), expected_len)
+        for r in decoded.records {
+          assert_true(!seen_ro.contains(r.id))
+          seen_ro[r.id] = true
+          reassembled_ro.push(r.id)
+        }
+      }
+      assert_true(same_bytes(concat.to_bytes(), expected_records_wire))
+      assert_eq(reassembled_ro.length(), n)
+      for i in 0..<n {
+        assert_eq(reassembled_ro[i], "rec-\{i}")
+      }
+      // FullMetadata：按序重组不重不漏且保留 header
+      let fm_chunks = match split(input, k, SplitMode::FullMetadata) {
+        Ok(v) => v
+        Err(e) => abort("FullMetadata split 失败 (n=\{n}, k=\{k}): \{e}")
+      }
+      assert_eq(fm_chunks.length(), expected_chunks)
+      let seen_fm : Map[String, Bool] = Map([])
+      let reassembled_fm : Array[String] = []
+      for ci in 0..<fm_chunks.length() {
+        let decoded = decode_batch(fm_chunks[ci])
+        let expected_len = if ci + 1 < expected_chunks {
+          k
+        } else {
+          n - ci * k
+        }
+        assert_eq(decoded.records.length(), expected_len)
+        assert_true(decoded.header is Some(_))
+        for r in decoded.records {
+          assert_true(!seen_fm.contains(r.id))
+          seen_fm[r.id] = true
+          reassembled_fm.push(r.id)
+        }
+      }
+      assert_eq(reassembled_fm.length(), n)
+      for i in 0..<n {
+        assert_eq(reassembled_fm[i], "rec-\{i}")
+      }
+    }
+  }
+}
+
+///|
+test "splitBatch/summarize/project：边界与截断输入拒绝" {
+  let empty = Bytes::from_array([])
+  assert_eq(summarize_ok(empty).records, 0)
+  assert_true(same_bytes(project_ok(empty, [], [], []), empty))
+  match split(empty, 1, SplitMode::RecordsOnly) {
+    Ok(chunks) => assert_eq(chunks.length(), 0)
+    Err(e) => abort("空输入 split 不应失败: \{e}")
+  }
+  // 非法 records_per_chunk（0 与负数）
+  let valid = encode(sample())
+  assert_true(split(valid, 0, SplitMode::RecordsOnly) is Err(_))
+  assert_true(split(valid, -1, SplitMode::FullMetadata) is Err(_))
+  assert_true(split(valid, -2147483648, SplitMode::RecordsOnly) is Err(_))
+  // 各类顶层截断与非法 wire 输入
+  let malformed_inputs : Array[Bytes] = [
+    Bytes::from_array([b'\x80']),
+    Bytes::from_array([b'\x02', b'\x00']),
+    Bytes::from_array([b'\x0B']),
+    Bytes::from_array([b'\x09', b'\x01', b'\x02', b'\x03']),
+    Bytes::from_array([b'\x0D', b'\x01', b'\x02']),
+    Bytes::from_array([b'\x0A', b'\x05', b'\x01', b'\x02']),
+  ]
+  for bad in malformed_inputs {
+    assert_true(summarize(bad, SummaryInclude::default()) is Err(_))
+    assert_true(project(bad, [], [], [], []) is Err(_))
+    assert_true(split(bad, 1, SplitMode::RecordsOnly) is Err(_))
+    assert_true(split(bad, 1, SplitMode::FullMetadata) is Err(_))
+  }
+  // 截断合法编码的任意非空前缀，至少在最后 1 字节被截断时拒绝
+  let cut = valid[0:valid.length() - 1].to_owned()
+  assert_true(summarize(cut, SummaryInclude::default()) is Err(_))
+  assert_true(project(cut, [], [], [], []) is Err(_))
+  assert_true(split(cut, 2, SplitMode::RecordsOnly) is Err(_))
+  // 嵌套 record 内部截断：外层 field 1 长度合法，内层 field 2(data) 截断
+  let nested_bad = Bytes::from_array([
+    b'\x0A', b'\x03', b'\x12', b'\x05', b'\x01',
+  ])
+  assert_true(
+    summarize(nested_bad, SummaryInclude::{
+      position: true,
+      advanced: false,
+      authors: false,
+    }) is Err(_),
+  )
+  assert_true(project(nested_bad, [1U], [1U], [], []) is Err(_))
+  // position_ms 边界：1U 与 0xFFFFFFFFU 合法，显式 wire 编码 0UL 合法，超过 uint32 拒绝
+  let boundary_batch : @v3.DanmakuBundle = {
+    records: [rec("min", Some(1U)), rec("max", Some(0xFFFFFFFFU))],
+    origins: [],
+    origin_links: [],
+    attachments: [],
+    header: None,
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
+    origin_metas: [],
+  }
+  let bstats = summarize_inc(encode(boundary_batch), SummaryInclude::{
+    position: true,
+    advanced: false,
+    authors: false,
+  })
+  assert_true(bstats.min_position_ms == Some(1U))
+  assert_true(bstats.max_position_ms == Some(0xFFFFFFFFU))
+  // 显式 wire 编码 position_ms = 0UL
+  let zero_pos = Bytes::from_array([
+    b'\x0A', b'\x06', b'\x12', b'\x04', b'\x0A', b'\x02', b'\x08', b'\x00',
+  ])
+  let zstats = summarize_inc(zero_pos, SummaryInclude::{
+    position: true,
+    advanced: false,
+    authors: false,
+  })
+  assert_true(zstats.min_position_ms == Some(0U))
+  assert_true(zstats.max_position_ms == Some(0U))
+  // 构造 position_ms = 0x100000000UL（超出 uint32）的 DanmakuBundle
+  let time_buf = Buffer()
+  @wire.write_varint(time_buf, (1UL << 3) | 0UL)
+  @wire.write_varint(time_buf, 0x100000000UL)
+  let time_bytes = time_buf.to_bytes()
+  let data_buf = Buffer()
+  @wire.write_varint(data_buf, (1UL << 3) | 2UL)
+  @wire.write_varint(data_buf, time_bytes.length().to_uint64())
+  data_buf.write_bytesview(time_bytes[:])
+  let data_bytes = data_buf.to_bytes()
+  let rec_buf = Buffer()
+  @wire.write_varint(rec_buf, (2UL << 3) | 2UL)
+  @wire.write_varint(rec_buf, data_bytes.length().to_uint64())
+  rec_buf.write_bytesview(data_bytes[:])
+  let rec_bytes = rec_buf.to_bytes()
+  let bundle_buf = Buffer()
+  @wire.write_varint(bundle_buf, (1UL << 3) | 2UL)
+  @wire.write_varint(bundle_buf, rec_bytes.length().to_uint64())
+  bundle_buf.write_bytesview(rec_bytes[:])
+  assert_true(
+    summarize(bundle_buf.to_bytes(), SummaryInclude::{
+      position: true,
+      advanced: false,
+      authors: false,
+    }) is Err(_),
+  )
+}

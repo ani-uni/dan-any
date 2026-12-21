@@ -166,5 +166,5 @@ export function decimalSecondsToMs(s: string): bigint | null {
     ms += BigInt(digit(0) * 100 + digit(1) * 10 + digit(2));
     if (digit(3) >= 5) ms += 1n;
   }
-  return ms;
+  return ms > I64_MAX ? null : ms;
 }

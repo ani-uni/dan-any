@@ -3,20 +3,23 @@
 
 fn js_sec_to_ms(v : @scan.JsVal) -> UInt {
   let d = @scan.js_f64(v, -1.0)
-  if d < 0.0 {
+  if d < 0.0 || d >= 4294968.0 {
     return 0U
   }
-  let ms = (d * 1000.0).round().to_int64()
-  if ms < 0L { 0U } else { ms.to_int().reinterpret_as_uint() }
+  let scaled = d * 1000.0
+  let ms = scaled.round()
+  // UInt32 毫秒范围内，二进制浮点可能把十进制半值推到舍入线另一侧。
+  if (scaled - ms).abs() >= 0.499999 {
+    let raw = @scan.js_str(v)
+    if !raw.contains("e") && !raw.contains("E") {
+      return @model.parse_sec_str_to_ms(raw)
+    }
+  }
+  if ms > 4294967295.0 { 0U } else { ms.to_int64().to_uint() }
 }
 
 fn js_sec_prop_to_ms(obj : @scan.JsVal, key : String) -> UInt {
-  let d = @scan.js_f64_prop(obj, key, -1.0)
-  if d < 0.0 {
-    return 0U
-  }
-  let ms = (d * 1000.0).round().to_int64()
-  if ms < 0L { 0U } else { ms.to_int().reinterpret_as_uint() }
+  js_sec_to_ms(@scan.js_get(obj, key))
 }
 
 fn js_i64_prop(obj : @scan.JsVal, key : String) -> Int64 {

@@ -1,0 +1,10 @@
+///|
+predicate time_units_to_ms_ok(time : Int64, result : Option[Int64]) {
+  match result {
+    None => time < 0L || time * 100L > 4294967295L
+    Some(ms) =>
+      0L <= time && time <= 42949672L &&
+      0L <= ms && ms <= 4294967295L &&
+      ms == time * 100L
+  }
+}

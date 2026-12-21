@@ -1,0 +1,51 @@
+///| 前置广告扣除边界：小于广告时长丢弃，否则前移（无下溢）。
+pub fn ad_offset_shift(original : UInt, ad_duration_ms : UInt) -> UInt? where {
+  proof_require: 0U <= original && original <= 4294967295U &&
+    0U <= ad_duration_ms && ad_duration_ms <= 4294967295U,
+  proof_ensure: res => ad_offset_shift_ok(original, ad_duration_ms, res),
+} {
+  if original < ad_duration_ms {
+    None
+  } else {
+    Some(original - ad_duration_ms)
+  }
+}
+
+///| 缩放基准位置与有符号偏移合成：负结果丢弃，超 UInt32 上限饱和（防 Int64 回绕）。
+pub fn combine_scaled_offset(base : Int64, offset_ms : Int64) -> Int64? where {
+  proof_require: 0L <= base && base <= 9223372036854775807L &&
+    -9223372036854775808L <= offset_ms && offset_ms <= 9223372036854775807L,
+  proof_ensure: res => combine_scaled_offset_ok(base, offset_ms, res),
+} {
+  if offset_ms >= 0L {
+    if base > 4294967295L || offset_ms > 4294967295L - base {
+      Some(4294967295L)
+    } else {
+      Some(base + offset_ms)
+    }
+  } else {
+    let sum = base + offset_ms
+    if sum < 0L {
+      None
+    } else if sum > 4294967295L {
+      Some(4294967295L)
+    } else {
+      Some(sum)
+    }
+  }
+}
+
+///| 处理 scaled_f ∈ [2^63, 2^63 + 2^32) 且 offset_ms < 0：excess = scaled_f - 2^63。
+pub fn combine_high_offset(excess : Int64, offset_ms : Int64) -> Int64 where {
+  proof_require: 0L <= excess && excess <= 4294967295L &&
+    -9223372036854775808L <= offset_ms && offset_ms < 0L,
+  proof_ensure: r => combine_high_offset_ok(excess, offset_ms, r),
+} {
+  let delta = offset_ms + 9223372036854775807L + 1L
+  proof_assert 0L <= delta && delta <= 9223372036854775807L
+  if delta > 4294967295L - excess {
+    4294967295L
+  } else {
+    excess + delta
+  }
+}

@@ -552,3 +552,125 @@ test "extract_like_counts_with_registry：iqiyi.raw 回退读取字符串与数�
   assert_true(def_out.signals[0].value > 0.0)
   assert_true(def_out.signals[1].value > 0.15 && def_out.signals[1].value < 0.17)
 }
+
+///|
+test "eval_rule 与聚合：全规则类型、单调性、0..1 夹紧与零 DOM JSON 边界" {
+  let log_rule : @v3.WeightRule = {
+    kind: @v3.WEIGHT_RULE_LOG2, platform: "bili", signal_key: "likes",
+    scale: 0.1, offset: 0.05, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0,
+  }
+  let mut prev = -1.0
+  for v in [-5.0, 0.0, 1.0, 7.0, 63.0, 1000000.0] {
+    let res = eval_rule(log_rule, [mk_ext("bili", "likes", v)]).unwrap()
+    assert_true(!res.is_nan() && res >= 0.0 && res <= 1.0)
+    assert_true(res >= prev)
+    prev = res
+  }
+  assert_eq(eval_rule(log_rule, [mk_ext("bili", "likes", -5.0)]), Some(0.05))
+  assert_eq(eval_rule(log_rule, [mk_ext("bili", "likes", 0.0)]), Some(0.05))
+
+  let thresh_rule : @v3.WeightRule = {
+    kind: @v3.WEIGHT_RULE_THRESHOLD, platform: "bili", signal_key: "score",
+    scale: 0.85, offset: 0.2, threshold: 5.0, weight: 1.0, min_value: 0.0, max_value: 1.0,
+  }
+  assert_eq(eval_rule(thresh_rule, [mk_ext("bili", "score", 4.99)]), Some(0.2))
+  assert_eq(eval_rule(thresh_rule, [mk_ext("bili", "score", 5.0)]), Some(0.85))
+  assert_eq(eval_rule(thresh_rule, [mk_ext("bili", "score", 9.0)]), Some(0.85))
+
+  let linear_rule : @v3.WeightRule = {
+    kind: @v3.WEIGHT_RULE_LINEAR, platform: "bili", signal_key: "v",
+    scale: 0.5, offset: -0.1, threshold: 0.0, weight: 1.0, min_value: 0.1, max_value: 0.7,
+  }
+  assert_eq(eval_rule(linear_rule, [mk_ext("bili", "v", -10.0)]), Some(0.1))
+  assert_eq(eval_rule(linear_rule, [mk_ext("bili", "v", 10.0)]), Some(0.7))
+
+  let nested_json : @v3.ExtensionPayload = {
+    payload_type: "bili.signals",
+    data: @utf8.encode("{\"note\":\"\\\"k\\\":99\",\"nested\":{\"k\":88},\"arr\":[{\"k\":77}],\"k\":\"1.5e-1\"}"),
+  }
+  let dir_rule : @v3.WeightRule = {
+    kind: @v3.WEIGHT_RULE_DIRECT, platform: "bili", signal_key: "k",
+    scale: 1.0, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0,
+  }
+  let parsed = eval_rule(dir_rule, [nested_json]).unwrap()
+  assert_true(parsed > 0.149 && parsed < 0.151)
+
+  let big_int : @v3.ExtensionPayload = {
+    payload_type: "bili.signals",
+    data: @utf8.encode("{\"k\":123456789012345678}"),
+  }
+  assert_eq(eval_rule(dir_rule, [big_int]), Some(1.0))
+
+  for bad in ["{", "{\"k\":", "{\"k\":\"abc\"}", "{\"nested\":{\"k\":5}}"] {
+    let ext : @v3.ExtensionPayload = { payload_type: "bili.signals", data: @utf8.encode(bad) }
+    assert_eq(eval_rule(dir_rule, [ext]), None)
+  }
+
+  let b = batch_with([mk_ext("bili", "a", 0.4), mk_ext("bili", "b", 0.8)])
+  let r_a : @v3.WeightRule = { ..dir_rule, signal_key: "a", weight: 1.0 }
+  let r_b : @v3.WeightRule = { ..dir_rule, signal_key: "b", weight: 1.0 }
+  let sum_out = apply_formulas(b, {
+    aggregation: @v3.WEIGHT_AGG_SUM, rules: [r_a, r_b], algorithm_id: "t", algorithm_version: "1",
+  }, None)
+  assert_eq(sum_out.signals[0].value, 1.0)
+  let avg_out = apply_formulas(b, {
+    aggregation: @v3.WEIGHT_AGG_WEIGHTED_AVG, rules: [r_a, r_b], algorithm_id: "t", algorithm_version: "1",
+  }, None)
+  assert_true(avg_out.signals[0].value > 0.59 && avg_out.signals[0].value < 0.61)
+}
+
+///|
+test "weight-formula：不篡改输入、不误删记录、保序与 run_plugin 错误/extract_like_counts 往返" {
+  let b_raw = batch_with([mk_like_ext("bili.elem", "like_count", 7.0)])
+  let existing : @v3.WeightSignal = {
+    target_record_id: "r1", value: 0.4, algorithm_id: "keep", algorithm_version: "1", computed_at_ms: None,
+  }
+  let b : @v3.DanmakuBundle = { ..b_raw, weight_signals: [existing] }
+  let snapshot = b |> to_bytes
+  let reg = sample_registry()
+  let (out_like, report_like) = extract_like_counts_with_registry(b, Some(50UL), reg)
+  assert_eq(b |> to_bytes, snapshot)
+  assert_eq(b.weight_signals.length(), 1)
+  assert_eq(out_like.records, b.records)
+  assert_eq(out_like.origins, b.origins)
+  assert_eq(out_like.origin_links, b.origin_links)
+  assert_eq(out_like.weight_signals.length(), 2)
+  assert_eq(out_like.weight_signals[0], existing)
+  assert_eq(report_like.matched_count, 1U)
+
+  let resp = run_plugin_with_registry({
+    ..Default::default(),
+    plugin_id: WEIGHT_FORMULA_PLUGIN_ID,
+    method_: "extract_like_counts",
+    payload: snapshot,
+    created_at_ms: 50UL,
+  }, reg)
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let decoded_rep = @v3.LikeCountReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(decoded_rep.matched_count, 1U)
+  assert_eq(decoded_rep.entries[0].like_count, 7UL)
+
+  let bad_method = run_plugin({
+    ..Default::default(),
+    plugin_id: WEIGHT_FORMULA_PLUGIN_ID,
+    method_: "nope",
+  })
+  assert_eq(bad_method.status, @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD)
+
+  let bad_payload = run_plugin({
+    ..Default::default(),
+    plugin_id: WEIGHT_FORMULA_PLUGIN_ID,
+    method_: "apply",
+    payload: Bytes::from_array([0x0F]),
+  })
+  assert_eq(bad_payload.status, @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT)
+
+  let bad_config = run_plugin({
+    ..Default::default(),
+    plugin_id: WEIGHT_FORMULA_PLUGIN_ID,
+    method_: "apply",
+    payload: snapshot,
+    config: Bytes::from_array([0x0F]),
+  })
+  assert_eq(bad_config.status, @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT)
+}

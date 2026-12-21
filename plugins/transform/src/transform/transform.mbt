@@ -48,8 +48,7 @@ fn Xorshift64Star::next_unit(self : Xorshift64Star) -> Double {
 fn lerp_channel(a : UInt, b : UInt, t : Double) -> UInt {
   let v = a.to_double() + (b.to_double() - a.to_double()) * t
   let iv = v.round().to_int()
-  let clamped = if iv < 0 { 0 } else if iv > 255 { 255 } else { iv }
-  clamped.reinterpret_as_uint()
+  @rules.clamp_byte(iv).reinterpret_as_uint()
 }
 
 fn interpolate_rgb(c1 : UInt, c2 : UInt, t : Double) -> UInt {
@@ -171,8 +170,9 @@ fn transform_record(
               if grad.stops.length() >= 2 {
                 let chance = config.gradient_chance.unwrap_or(0.0)
                 if chance > 0.0 && u < chance {
-                  let cycle_raw = config.gradient_cycle_ms.unwrap_or(60000U)
-                  let cycle_ms = if cycle_raw == 0U { 60000U } else { cycle_raw }
+                  let cycle_ms = @rules.resolve_cycle_ms(
+                    config.gradient_cycle_ms.unwrap_or(60000U),
+                  )
                   let t = (position_of(r) % cycle_ms).to_double() /
                     cycle_ms.to_double()
                   new_color = Some(0xFF000000U | gradient_rgb(grad, t))
@@ -232,28 +232,18 @@ pub fn apply_transform(
         let target = max_n.reinterpret_as_int()
         let order : Array[Int] = Array::makei(total, fn(i) { i })
         order.sort_by(fn(a, b) {
-          let ra = batch.records[a]
-          let rb = batch.records[b]
-          let pa = position_of(ra)
-          let pb = position_of(rb)
-          if pa < pb {
-            -1
-          } else if pa > pb {
-            1
-          } else if a < b {
-            -1
-          } else if a > b {
-            1
-          } else {
-            0
-          }
+          @rules.compare_pos_index(
+            position_of(batch.records[a]),
+            a,
+            position_of(batch.records[b]),
+            b,
+          )
         })
         let picked : Array[@v3.DanmakuRecord] = []
         let kept_ids : Map[String, Bool] = Map([])
         for i in 0..<target {
-          let mut idx = (i.to_double() * total.to_double() / target.to_double()).floor().to_int()
-          if idx < 0 { idx = 0 }
-          if idx >= total { idx = total - 1 }
+          let raw_idx = (i.to_double() * total.to_double() / target.to_double()).floor().to_int()
+          let idx = @rules.clamp_sample_index(raw_idx, total)
           let r = batch.records[order[idx]]
           picked.push(r)
           kept_ids[r.id] = true

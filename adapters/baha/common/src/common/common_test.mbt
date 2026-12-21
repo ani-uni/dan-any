@@ -18,6 +18,18 @@ test "size ↔ 字号（官方 16/24/28 + 最近档归类）" {
   assert_eq(@common.fontsize_to_size(26U), 1)
   assert_eq(@common.fontsize_to_size(27U), 2)
   assert_eq(@common.fontsize_to_size(10U), 0)
+  // 极端边界与单调性/规范往返
+  assert_eq(@common.fontsize_to_size(0U), 0)
+  assert_eq(@common.fontsize_to_size(4294967295U), 2)
+  for s in 0..<=2 {
+    assert_eq(@common.fontsize_to_size(@common.size_to_fontsize(s).unwrap()), s)
+  }
+  let mut prev = 0
+  for px in 0U..<=64U {
+    let cur = @common.fontsize_to_size(px)
+    assert_true(cur >= prev && cur <= 2)
+    prev = cur
+  }
 }
 
 ///|
@@ -59,9 +71,13 @@ test "时间：100ms 单位 ↔ 毫秒（导入 ×100 精确，导出最近舍�
   assert_eq(@common.time_units_to_ms(123L), Some(12300U))
   assert_eq(@common.time_units_to_ms(1L), Some(100U))
   assert_eq(@common.time_units_to_ms(-1L), None)
-  // 溢出 UInt32（4294967295ms / 100 = 42949672.95）
+  // 溢出 UInt32（4294967295ms / 100 = 42949672.95）与 Int64 乘法回绕边界
   assert_eq(@common.time_units_to_ms(42949673L), None)
   assert_eq(@common.time_units_to_ms(42949672L), Some(4294967200U))
+  assert_eq(@common.time_units_to_ms(92233720368547758L), None)
+  assert_eq(@common.time_units_to_ms(92233720368547759L), None)
+  assert_eq(@common.time_units_to_ms(9223372036854775807L), None)
+  assert_eq(@common.time_units_to_ms(-9223372036854775808L), None)
   // 导出方向：最近 100ms、半值远离零（v2 为 ~~(ms/100) 截断）
   assert_eq(@common.ms_to_time_units(0U), 0U)
   assert_eq(@common.ms_to_time_units(49U), 0U)
@@ -69,6 +85,10 @@ test "时间：100ms 单位 ↔ 毫秒（导入 ×100 精确，导出最近舍�
   assert_eq(@common.ms_to_time_units(12340U), 123U)
   assert_eq(@common.ms_to_time_units(12399U), 124U)
   assert_eq(@common.ms_to_time_units(12300U), 123U)
+  assert_eq(@common.ms_to_time_units(4294967200U), 42949672U)
+  assert_eq(@common.ms_to_time_units(4294967249U), 42949672U)
+  assert_eq(@common.ms_to_time_units(4294967250U), 42949673U)
+  assert_eq(@common.ms_to_time_units(4294967295U), 42949673U)
 }
 
 ///|

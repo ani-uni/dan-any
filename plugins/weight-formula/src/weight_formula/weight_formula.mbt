@@ -163,7 +163,7 @@ fn parse_ascii_number(b : Bytes, start : Int, end : Int) -> Double? {
     let c = b[j].to_int()
     if c >= 48 && c <= 57 {
       if digits < 15 {
-        int_val = int_val * 10L + (c - 48).to_int64()
+        int_val = @rules.accumulate_decimal_digit(int_val, (c - 48).to_int64())
         digits += 1
       } else {
         all_int = false
@@ -402,8 +402,8 @@ pub fn apply_formulas(
 }
 
 fn wf_origin_platform(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> String {
-  let idx = o.meta_index.reinterpret_as_int()
-  if idx >= 0 && idx < metas.length() { metas[idx].platform } else { "" }
+  let idx = @rules.bounded_meta_index(o.meta_index.reinterpret_as_int(), metas.length())
+  if idx >= 0 { metas[idx].platform } else { "" }
 }
 
 ///| 通过注入的 lookup 按来源平台套用默认公式（多来源按 MAX 聚合）。
@@ -566,13 +566,15 @@ pub fn extract_like_counts_with_lookup(
         }
       }
       match hit_count {
-        Some(c) =>
-          if !found || c > best {
+        Some(c) => {
+          let next_best = @rules.choose_like_max(found, best, c)
+          if !found || next_best > best {
             found = true
-            best = c
+            best = next_best
             best_platform = plat
             best_key = hit_key
           }
+        }
         None => ()
       }
     }

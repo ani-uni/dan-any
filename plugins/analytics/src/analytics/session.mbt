@@ -66,13 +66,7 @@ pub fn HeatmapRun::step(
   budget : Int,
 ) -> Result[@v3.HeatmapReport?, String] {
   let total = self.records.length()
-  let limit = if budget <= 0 {
-    total
-  } else if self.cursor + budget > total {
-    total
-  } else {
-    self.cursor + budget
-  }
+  let limit = @bounds.step_limit(self.cursor, total, budget)
   if self.stage == 0 {
     while self.cursor < limit {
       let record = self.records[self.cursor]
@@ -113,16 +107,23 @@ pub fn HeatmapRun::step(
         empty_heatmap_report(self.granularity, duration, input_count, self.missing_time),
       ))
     }
-    let bucket_count_64 = duration.to_uint64() / self.granularity.to_uint64() + 1UL
-    if bucket_count_64 > self.max_buckets.to_uint64() {
-      return Err("TOO_MANY_BUCKETS")
+    let bucket_count_64 = match
+      @bounds.heatmap_bucket_count(
+        duration.to_int64(),
+        self.granularity.to_int64(),
+        self.max_buckets.to_int64(),
+      ) {
+      Some(n) => n
+      None => return Err("TOO_MANY_BUCKETS")
     }
     self.buckets = Array::make(bucket_count_64.to_int(), 0U)
     self.stage = 1
     self.cursor = 0
   }
   if self.stage == 1 {
-    while self.cursor < limit {
+    let stage1_limit = @bounds.step_limit(self.cursor, total, budget)
+    let bucket_count_64 = self.buckets.length().to_int64()
+    while self.cursor < stage1_limit {
       let record = self.records[self.cursor]
       self.cursor = self.cursor + 1
       match record.data {
@@ -132,7 +133,12 @@ pub fn HeatmapRun::step(
               if time.position_ms > self.duration {
                 self.out_of_range += 1U
               } else {
-                let index = (time.position_ms / self.granularity).reinterpret_as_int()
+                let index = @bounds.heatmap_bucket_index(
+                  time.position_ms.to_int64(),
+                  self.duration.to_int64(),
+                  self.granularity.to_int64(),
+                  bucket_count_64,
+                ).to_int()
                 self.buckets[index] += 1U
                 self.counted += 1U
               }
@@ -147,7 +153,12 @@ pub fn HeatmapRun::step(
     let points : Array[@v3.HeatmapPoint] = []
     for i in 0..<self.buckets.length() {
       points.push({
-        time_ms: (i.to_uint64() * self.granularity.to_uint64()).to_uint(),
+        time_ms: @bounds.heatmap_bucket_time_ms(
+          i.to_int64(),
+          self.duration.to_int64(),
+          self.granularity.to_int64(),
+          bucket_count_64,
+        ).to_uint(),
         count: self.buckets[i],
       })
     }
@@ -234,13 +245,7 @@ pub fn ContentStatsRun::step(
   budget : Int,
 ) -> Result[@v3.ContentStatsReport?, String] {
   let total = self.records.length()
-  let limit = if budget <= 0 {
-    total
-  } else if self.cursor + budget > total {
-    total
-  } else {
-    self.cursor + budget
-  }
+  let limit = @bounds.step_limit(self.cursor, total, budget)
   while self.cursor < limit {
     let record = self.records[self.cursor]
     self.cursor = self.cursor + 1
@@ -301,11 +306,7 @@ pub fn ContentStatsRun::step(
       }
     })
     let items : Array[@v3.ContentCount] = []
-    let limit = if self.top_n.to_uint64() < candidates.length().to_uint64() {
-      self.top_n.reinterpret_as_int()
-    } else {
-      candidates.length()
-    }
+    let limit = @bounds.take_limit(self.top_n.to_int64(), candidates.length().to_int64()).to_int()
     for i in 0..<limit {
       items.push({ text: candidates[i].0, count: candidates[i].1 })
     }

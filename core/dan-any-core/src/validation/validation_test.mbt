@@ -203,3 +203,85 @@ test "多问题聚合：同一记录返回全部 issues" {
   let issues = validate_record(r)
   assert_eq(issues.length(), 3) // MISSING_RECORD_ID + MISSING_CONTENT + DIGEST_LENGTH_MISMATCH
 }
+
+///|
+fn record_with_gradient(g : @v3.TextGradient) -> @v3.DanmakuRecord {
+  let base = valid_record()
+  let d = base.data.unwrap()
+  let app = d.appearance.unwrap()
+  let font : @v3.FontStyle = {
+    size_px: None,
+    color_argb: None,
+    opacity: None,
+    bold: None,
+    gradient: Some(g),
+  }
+  {
+    ..base,
+    data: Some({ ..d, appearance: Some({ ..app, font: Some(font) }) }),
+  }
+}
+
+///|
+test "渐变色标边界：2 色标 + 0/1000 位置 + 0/360 角度合法" {
+  let r0 = record_with_gradient({
+    stops: [
+      { color_argb: 0xFFFF0000U, position_permille: Some(0U) },
+      { color_argb: 0xFF0000FFU, position_permille: Some(1000U) },
+    ],
+    angle_deg: Some(0U),
+  })
+  let r360 = record_with_gradient({
+    stops: [
+      { color_argb: 0xFFFF0000U, position_permille: None },
+      { color_argb: 0xFF0000FFU, position_permille: Some(500U) },
+    ],
+    angle_deg: Some(360U),
+  })
+  assert_eq(validate_record(r0).length(), 0)
+  assert_eq(validate_record(r360).length(), 0)
+}
+
+///|
+test "渐变色标非法：少于 2 个色标 / position_permille > 1000 / angle_deg > 360" {
+  let r = record_with_gradient({
+    stops: [{ color_argb: 0xFFFF0000U, position_permille: Some(1001U) }],
+    angle_deg: Some(361U),
+  })
+  let issues = validate_record(r)
+  assert_true(
+    issues
+    .iter()
+    .any(i => {
+      i.code == "GRADIENT_TOO_FEW_STOPS" &&
+      i.path == "data.appearance.font.gradient.stops"
+    }),
+  )
+  assert_true(
+    issues
+    .iter()
+    .any(i => {
+      i.code == "GRADIENT_POSITION_OUT_OF_RANGE" &&
+      i.path == "data.appearance.font.gradient.stops"
+    }),
+  )
+  assert_true(
+    issues
+    .iter()
+    .any(i => {
+      i.code == "GRADIENT_POSITION_OUT_OF_RANGE" &&
+      i.path == "data.appearance.font.gradient.angle_deg"
+    }),
+  )
+  assert_eq(issues.length(), 3)
+}
+
+///|
+test "摘要校验：未登记算法不做长度检查" {
+  let base = valid_record()
+  let r : @v3.DanmakuRecord = {
+    ..base,
+    content_digest: Some({ algorithm: "blake3", value: Bytes::make(16, b'\x01') }),
+  }
+  assert_eq(validate_record(r).length(), 0)
+}

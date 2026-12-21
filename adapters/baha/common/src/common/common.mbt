@@ -107,6 +107,17 @@ pub fn size_to_fontsize(size : Int) -> UInt32? {
 /// 阈值取官方三档两两中点（(16+24)/2=20、(24+28)/2=26），使跨格式迁移的字号
 /// 落到视觉最接近的档位。v2 用 <=18/<=25（对应它自造的 18/25/36）。
 pub fn fontsize_to_size(fontsize : UInt32) -> Int {
+  fontsize_tier(fontsize)
+}
+
+///|
+fn fontsize_tier(fontsize : UInt32) -> Int where {
+  proof_require: 0U <= fontsize && fontsize <= 4294967295U,
+  proof_ensure: s => 0 <= s && s <= 2,
+  proof_ensure: s => (fontsize <= 20U) == (s == 0),
+  proof_ensure: s => (20U < fontsize && fontsize <= 26U) == (s == 1),
+  proof_ensure: s => (fontsize > 26U) == (s == 2),
+} {
   if fontsize <= 20U {
     0
   } else if fontsize <= 26U {
@@ -175,19 +186,35 @@ pub fn format_hex_color(color : UInt32) -> String {
 ///|
 /// time（100ms 单位）→ position_ms（v2 `time * 100`）。负数/溢出 UInt32 返回 None。
 pub fn time_units_to_ms(time : Int64) -> UInt32? {
-  if time < 0L {
-    return None
+  match time_units_to_ms_checked(time) {
+    Some(ms) => Some(ms.to_uint())
+    None => None
   }
-  let ms = time * 100L
-  if ms > 4294967295L {
-    return None
+}
+
+///|
+fn time_units_to_ms_checked(time : Int64) -> Int64? where {
+  proof_ensure: result => time_units_to_ms_ok(time, result),
+} {
+  if time < 0L || time > 42949672L {
+    None
+  } else {
+    Some(time * 100L)
   }
-  Some(ms.to_uint())
 }
 
 ///|
 /// position_ms → time（100ms 单位，最近舍入半值远离零；v2 为 `~~(ms/100)` 截断）
 pub fn ms_to_time_units(ms : UInt32) -> UInt32 {
+  ms_to_time_units_checked(ms)
+}
+
+///|
+fn ms_to_time_units_checked(ms : UInt32) -> UInt32 where {
+  proof_require: 0U <= ms && ms <= 4294967295U,
+  proof_ensure: u => 0U <= u && u <= 42949673U,
+  proof_ensure: u => u * 100U <= ms + 50U && ms < u * 100U + 50U,
+} {
   let q = ms / 100U
   let r = ms % 100U
   if r >= 50U { q + 1U } else { q }

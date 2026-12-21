@@ -443,7 +443,7 @@ fn merge_origins(
       out.push(group[0])
     } else {
       out.push(merge_origin_group(group, metas))
-      merged += group.length() - 1
+      merged += @ranks.group_merged_count(group.length())
     }
   }
   (out, merged)

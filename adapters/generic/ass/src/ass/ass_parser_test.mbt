@@ -153,6 +153,32 @@ test "ass parser：无 Format 的样式回退标准列位" {
 }
 
 ///|
+test "ass parser：\\alpha/\\1a 标签的 &HAA&、&HAA 与裸十六进制写法映射为不透明度" {
+  let text = test_style_section(
+    "V4+ Styles",
+    [
+      "Style: Default,SimHei,25,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,7,0,0,0,0",
+    ],
+    [
+      "{\\alpha&H7F&}half",
+      "{\\1a&HFF&}transparent",
+      "{\\alpha&H00&}opaque",
+      "{\\alpha&H7f}no-trailing",
+      "{\\alpha7F}bare",
+      "{\\alpha&HZZ&}invalid",
+      "{\\3a&HFF&}outline-only",
+      "{\\alpha&H}empty",
+    ],
+  )
+  let batch = test_parse_visible(text)
+  assert_eq(batch.records.length(), 8)
+  for i, expected in [50U, 0U, 100U, 50U, 50U, 100U, 100U, 100U] {
+    let font = batch.records[i].data.unwrap().appearance.unwrap().font.unwrap()
+    assert_eq(font.opacity, Some(expected))
+  }
+}
+
+///|
 test "ass parser：旧式 \\a 对齐映射" {
   let text = test_style_section(
     "V4+ Styles",
