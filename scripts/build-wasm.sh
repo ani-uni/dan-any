@@ -10,11 +10,15 @@ cd "$(dirname "$0")/.."
 
 moon build --target wasm --release
 moon build --target wasm-gc --release bindings/exports/full/src/api
+moon build --target wasm --release bindings/lite/src/api
+moon build --target wasm-gc --release bindings/lite/src/api
 
 DIST=bindings/wasm/moonbit-dist
-mkdir -p "$DIST/full"
+mkdir -p "$DIST/full" "$DIST/lite"
 cp _build/wasm/release/build/bindings/wasm/src/abi/abi.wasm "$DIST/dan-any.wasm"
 cp _build/wasm/release/build/bindings/exports/full/src/api/api.wasm "$DIST/full/dan-any-full.wasm"
 cp _build/wasm-gc/release/build/bindings/exports/full/src/api/api.wasm "$DIST/full/dan-any-full.gc.wasm"
+cp _build/wasm/release/build/bindings/lite/src/api/api.wasm "$DIST/lite/dan-any-lite.wasm"
+cp _build/wasm-gc/release/build/bindings/lite/src/api/api.wasm "$DIST/lite/dan-any-lite.gc.wasm"
 echo "WASM MoonBit artifacts:"
-ls -l "$DIST" "$DIST/full"
+ls -l "$DIST" "$DIST/full" "$DIST/lite"

@@ -82,16 +82,16 @@ test "delimited：元信息与 CSV 导入字段映射" {
       ),
     ),
   )
-  assert_eq(o0.platform, "generic")
-  assert_eq(o0.format, "generic.delimited")
-  assert_true(o0.source_media is None)
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "generic")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "generic.delimited")
+  assert_true(@json_ext.origin_source_media(batch.origin_metas, o0) is None)
   assert_true(o0.source_danmaku is None)
   assert_true(o0.source_author is None)
-  assert_eq(o0.adapter_id, "dan_any.adapter.generic-delimited")
-  assert_eq(o0.adapter_version, "0.1.0")
+  assert_eq(@json_ext.origin_adapter_id(batch.origin_metas, o0), "dan_any.adapter.generic-delimited")
+  assert_eq(@json_ext.origin_adapter_version(batch.origin_metas, o0), "0.1.0")
   assert_true(o0.imported_at_ms is None)
   assert_true(o0.extensions.is_empty())
-  let fidelity = o0.fidelity.unwrap()
+  let fidelity = @json_ext.origin_fidelity(batch.origin_metas, o0).unwrap()
   assert_eq(fidelity.byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(fidelity.semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   guard! batch.origin_links[0].origins[0].locator is Some(loc0)
@@ -248,6 +248,7 @@ fn test_export_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -346,14 +347,14 @@ test "delimited：import_bytes_with_config 注入 media_id" {
   let raw = @utf8.encode("1,hi\n")
   let idp1 = @identity.DeterministicRecordIdProvider::new(7L)
   let plain = adapter.import_bytes(raw, idp1)
-  assert_true(plain.origins[0].source_media is None)
+  assert_true(@json_ext.origin_source_media(plain.origin_metas, plain.origins[0]) is None)
   let cfg = test_encode_imp_opts({
     ..@v3.AdapterImportOptions::default(),
     media_id: Some("media-42"),
   })
   let idp2 = @identity.DeterministicRecordIdProvider::new(8L)
   let configured = adapter.import_bytes_with_config(raw, idp2, cfg)
-  let media = configured.origins[0].source_media.unwrap()
+  let media = @json_ext.origin_source_media(configured.origin_metas, configured.origins[0]).unwrap()
   assert_eq(media.platform, "generic")
   assert_eq(media.media_id, "media-42")
   assert_true(plain.origins[0].id != configured.origins[0].id)

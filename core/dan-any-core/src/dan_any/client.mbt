@@ -180,12 +180,16 @@ pub fn client_info_from_json(text : String) -> ClientInfo? {
 /// 必须携带显式有损标记（dan_any="lossy" / dan_any_lossy=true），不得作为原生行直转。
 ///
 /// 原生平台行（无升级标记）即使有损也不带标记（行本身是原始证据，EXACT_BYTE 兜底）。
-pub fn is_upgrade_lossy(o : @v3.OriginRecord) -> Bool {
-  let sem_lossy = match o.fidelity {
+pub fn is_upgrade_lossy(
+  o : @v3.OriginRecord,
+  metas? : Array[@v3.OriginMeta] = [],
+) -> Bool {
+  let eff_fid = @json_ext.origin_fidelity(metas, o)
+  let sem_lossy = match eff_fid {
     Some(f) =>
       f.semantic_fidelity == @v3.FIDELITY_PARTIAL ||
       f.semantic_fidelity == @v3.FIDELITY_UNKNOWN
     None => false
   }
-  sem_lossy && o.extensions.iter().any(e => e.payload_type == UPGRADE_TIP_TYPE)
+  sem_lossy && @json_ext.find_origin_ext(metas, o, UPGRADE_TIP_TYPE) is Some(_)
 }

@@ -13,9 +13,7 @@ fn input_of(mode : Int?, payload : String) -> @adapter_api.NativeDowngradeInput 
   let extensions : Array[@v3.ExtensionPayload] = match mode {
     Some(m) => [
       {
-        platform: BILI_PLATFORM,
         payload_type: "bili.origin_mode",
-        version: 1U,
         data: @utf8.encode("{\"mode\":\{m},\"pool\":0}"),
       },
     ]

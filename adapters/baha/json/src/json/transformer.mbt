@@ -154,7 +154,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
     // ---- 媒体编号（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if media_id == "" && m.media_id != "" {
               media_id = m.media_id
@@ -199,7 +199,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
       None => @v3.PLACEMENT_UNSPECIFIED
     }
     let ext_position : Int? = match origin {
-      Some(o) => ext_int(@json_ext.read_ext_object(o, @common.BAHA_EXT_ORIGIN_POSITION), "position")
+      Some(o) => ext_int(@json_ext.read_origin_ext_object(batch.origin_metas, o, @common.BAHA_EXT_ORIGIN_POSITION), "position")
       None => None
     }
     let position = match ext_position {
@@ -226,7 +226,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
       None => @common.BAHA_DEF_FONTSIZE
     })
     let ext_size : Int? = match origin {
-      Some(o) => ext_int(@json_ext.read_ext_object(o, @common.BAHA_EXT_EXTRA), "size")
+      Some(o) => ext_int(@json_ext.read_origin_ext_object(batch.origin_metas, o, @common.BAHA_EXT_EXTRA), "size")
       None => None
     }
     let size = match ext_size {
@@ -241,7 +241,7 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
     }
     // ---- sn / userid（扩展原始值优先）----
     let extra = match origin {
-      Some(o) => @json_ext.read_ext_object(o, @common.BAHA_EXT_EXTRA)
+      Some(o) => @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.BAHA_EXT_EXTRA)
       None => Map([])
     }
     let ext_sn = ext_int(extra, "sn")
@@ -275,12 +275,11 @@ pub fn BahaJsonExportSession::new_with_state(t : BahaJsonTransformer, batch : @v
         }
     }
     // ---- 反向转换器 dan_any 字段 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @common.BAHA_PLATFORM,
       "baha.json",
     )
-    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas)
     let dan_any_value : @jsonlib.Json? = match action {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Embed =>

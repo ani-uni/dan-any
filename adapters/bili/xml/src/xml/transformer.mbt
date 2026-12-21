@@ -26,9 +26,9 @@
 pub const BILI_XML_TRANSFORMER_ID : String = "dan_any.transformer.bili-xml"
 
 ///|
-fn is_bili_seg_origin(o : @v3.OriginRecord) -> Bool {
-  o.platform == @sem.BILI_PLATFORM &&
-  (o.format == "bili.xml" || o.format == "bili.pb")
+fn is_bili_seg_origin(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> Bool {
+  @json_ext.origin_platform(metas, o) == @sem.BILI_PLATFORM &&
+  (@json_ext.origin_format(metas, o) == "bili.xml" || @json_ext.origin_format(metas, o) == "bili.pb")
 }
 
 ///|
@@ -147,7 +147,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
   // record → origin / weight 索引
   let origin_by_record = @dan_any.select_primary_origins_by(
     batch,
-    o => is_bili_seg_origin(o),
+    o => is_bili_seg_origin(batch.origin_metas, o),
   )
   let weight_by_record : Map[String, String] = Map([])
   for s in batch.weight_signals {
@@ -250,7 +250,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
     if count == 0 {
       match origin {
         Some(o) =>
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) => chatid = m.media_id
             None => ()
           }
@@ -347,7 +347,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
     }
     let kind = @dan_any.classify_origin_opt_with(
       origin,
-      o => is_bili_seg_origin(o),
+      o => is_bili_seg_origin(batch.origin_metas, o),
     )
     let export_dmid : String = if kind is @dan_any.OriginKind::Native {
       match origin {
@@ -382,7 +382,7 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
     }
     let p = p_parts.join(",")
     let dan_any_value : String? = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Lossy => Some("lossy")
       @dan_any.CarrierAction::Embed => Some(@sem.encode_dan_any(r))

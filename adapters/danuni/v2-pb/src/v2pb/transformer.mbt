@@ -70,7 +70,7 @@ pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch 
 
   let origin_by_record = @dan_any.select_primary_origins_by(
     batch,
-    o => o.format == "danuni.v2.binpb",
+    o => @json_ext.origin_format(batch.origin_metas, o) == "danuni.v2.binpb",
   )
   let weight_by_record : Map[String, UInt32] = Map([])
   for s in batch.weight_signals {
@@ -102,7 +102,7 @@ pub fn DanuniV2PbExportSession::new_with_state(t : DanuniV2PbTransformer, batch 
       cursor = cursor + 1
 
     @progress.report_advance()
-    danmakus.push(record_to_pb(t, r, origin_by_record, weight_by_record))
+    danmakus.push(record_to_pb(t, r, batch.origin_metas, origin_by_record, weight_by_record))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)
@@ -134,6 +134,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2PbTransformer with fn expor
 fn record_to_pb(
   t : DanuniV2PbTransformer,
   r : @v3.DanmakuRecord,
+  origin_metas : Array[@v3.OriginMeta],
   origin_by_record : Map[String, @v3.OriginRecord],
   weight_by_record : Map[String, UInt32],
 ) -> @danuniv1.Danmaku raise {
@@ -151,7 +152,7 @@ fn record_to_pb(
   let mut sem_lossy = false
   match origin_by_record.get(r.id) {
     Some(o) => {
-      match o.fidelity {
+      match @json_ext.origin_fidelity(origin_metas, o) {
         Some(f) =>
           sem_lossy = f.semantic_fidelity == @v3.FIDELITY_PARTIAL ||
             f.semantic_fidelity == @v3.FIDELITY_UNKNOWN

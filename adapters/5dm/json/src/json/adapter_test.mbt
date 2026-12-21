@@ -76,6 +76,7 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -196,13 +197,7 @@ test "官方响应：records 与 data 按序号配对提供官方 ID 和列表�
       author_id="anonymous",
     ),
   )
-  let pid_ext = batch.origins[0]
-    .extensions
-    .iter()
-    .filter(e => e.payload_type == "dan_any.platform_id")
-    .collect()
-  assert_eq(pid_ext.length(), 1)
-  assert_eq(@utf8.decode(pid_ext[0].data.clamped_view()), "1311268")
+  assert_eq(@json_ext.read_platform_id(batch.origins[0]), Some("1311268"))
   let d1 = batch.records[1].data.unwrap()
   assert_eq(d1.time.unwrap().position_ms, 7089U)
   assert_eq(d1.appearance.unwrap().placement, @v3.PLACEMENT_TOP)
@@ -272,10 +267,7 @@ test "多 origin 归因：原生 5dm 优先于 restored 与非 5dm（与顺序�
     id: "restored-origin",
     source_danmaku: None,
     extensions: [
-      {
-        platform: "5dm",
-        payload_type: "5dm.extra",
-        version: 1U,
+      { payload_type: "5dm.extra",
         data: @utf8.encode("{\"shape\":\"array\",\"type\":0,\"color\":16777215,\"user\":\"0\"}"),
       },
       @dan_any.make_restored_carrier_ext("5dm", "dan_any"),
@@ -291,11 +283,22 @@ test "多 origin 归因：原生 5dm 优先于 restored 与非 5dm（与顺序�
     locator: None,
     raw: None,
   }
+  let foreign_meta : @v3.OriginMeta = {
+    platform: "bili",
+    format: "bili.json",
+    source_media: None,
+    adapter_id: "dan_any.adapter.bili",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  let foreign_meta_idx = base.origin_metas.length().reinterpret_as_uint()
+  let merged_metas = base.origin_metas.copy()
+  merged_metas.push(foreign_meta)
   let foreign_origin : @v3.OriginRecord = {
     ..native,
     id: "other-origin",
-    platform: "bili",
-    format: "bili.json",
+    meta_index: foreign_meta_idx,
     source_danmaku: None,
     extensions: [],
   }
@@ -307,6 +310,7 @@ test "多 origin 归因：原生 5dm 优先于 restored 与非 5dm（与顺序�
   let rid = base.records[0].id
   let batch_rf : @v3.DanmakuBundle = {
     ..base,
+    origin_metas: merged_metas,
     origins: [foreign_origin, restored, native],
     origin_links: [
       { record_id: rid, origins: [att_other, att_restored, att_native] },
@@ -717,11 +721,11 @@ test "混合数组/对象导入：字段映射、来源、扩展、定位与校�
     assert_eq(@validation.validate_record(r).length(), 0)
   }
   // 来源记录与字段
-  assert_true(batch.origins[0].source_media is None)
-  assert_eq(batch.origins[0].platform, "5dm")
-  assert_eq(batch.origins[0].format, "5dm.json")
+  assert_true(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]) is None)
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, batch.origins[0]), "5dm")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, batch.origins[0]), "5dm.json")
   assert_eq(
-    batch.origins[0].adapter_id,
+    @json_ext.origin_adapter_id(batch.origin_metas, batch.origins[0]),
     "dan_any.adapter.5dm-json",
   )
   assert_true(batch.origins[0].source_danmaku is None)
@@ -753,13 +757,7 @@ test "混合数组/对象导入：字段映射、来源、扩展、定位与校�
   guard! em0.get("user") is Some(@jsonlib.Json::String(user0))
   assert_eq(user0, "0")
   // 对象条目的平台弹幕 ID 扩展
-  let pid_ext = batch.origins[2]
-    .extensions
-    .iter()
-    .filter(e => e.payload_type == "dan_any.platform_id")
-    .collect()
-  assert_eq(pid_ext.length(), 1)
-  assert_eq(@utf8.decode(pid_ext[0].data.clamped_view()), "5")
+  assert_eq(@json_ext.read_platform_id(batch.origins[2]), Some("5"))
   // 原始字节附件与 Ordinal 定位
   assert_eq(batch.attachments.length(), 1)
   assert_eq(batch.attachments[0].data, bytes)
@@ -835,11 +833,11 @@ test "import_bytes_with_config：media_id 注入 source_media" {
   )
   assert_eq(batch.origins.length(), 3)
   assert_eq(
-    batch.origins[0].source_media.unwrap(),
+    @json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap(),
     { platform: "5dm", media_id: "media-42" },
   )
   assert_eq(
-    batch.origins[2].source_media.unwrap(),
+    @json_ext.origin_source_media(batch.origin_metas, batch.origins[2]).unwrap(),
     { platform: "5dm", media_id: "media-42" },
   )
   // 空配置保持无 media_id
@@ -848,7 +846,7 @@ test "import_bytes_with_config：media_id 注入 source_media" {
     idp,
     Bytes::make(0, b'\x00'),
   )
-  assert_true(clean.origins[0].source_media is None)
+  assert_true(@json_ext.origin_source_media(clean.origin_metas, clean.origins[0]) is None)
 }
 
 ///|
@@ -869,7 +867,7 @@ test "畸形字段：非法时间/类型/空文本跳过或 FieldLoss，颜色�
   )
   // type 非法 → 记录级 PARTIAL
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   let paths = batch.preservation.unwrap().field_losses.map(l => l.field_path)
@@ -884,11 +882,11 @@ test "畸形字段：非法时间/类型/空文本跳过或 FieldLoss，颜色�
   )
   assert_true(d_bad_color.author is None)
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   assert_eq(
-    batch.origins[2].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[2]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   for r in batch.records {
@@ -1243,7 +1241,7 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
   )
   let native_origin : @v3.OriginRecord = {
     ..base.origins[0],
-    source_media: Some({ platform: "5dm", media_id: "native-media-1" }),
+    meta_index: 0U,
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="5dm",
@@ -1257,9 +1255,7 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
   let foreign_origin : @v3.OriginRecord = {
     ..native_origin,
     id: "foreign-origin",
-    platform: "bili",
-    format: "bili.json",
-    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    meta_index: 1U,
     source_danmaku: None,
     source_author: None,
     extensions: [],
@@ -1270,6 +1266,26 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+      {
+        platform: "5dm",
+        format: "5dm.json",
+        source_media: Some({ platform: "5dm", media_id: "native-media-1" }),
+        adapter_id: @json.FIVEDM_JSON_ID,
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+      {
+        platform: "bili",
+        format: "bili.json",
+        source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+        adapter_id: "dan_any.adapter.bili",
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   )
   let no_id_adapter : &@adapter_api.DanmakuAdapter = @json.FiveDmJsonAdapter::new()
   @contract.assert_no_id_roundtrip_stable(
@@ -1305,10 +1321,7 @@ test "恢复来源忽略外层 5dm.extra：按记录语义导出 type/color/user
     data: Some(data),
     content_digest: Some(@digest.semantic_digest(data)),
   }
-  let extra : @v3.ExtensionPayload = {
-    platform: "5dm",
-    payload_type: "5dm.extra",
-    version: 1U,
+  let extra : @v3.ExtensionPayload = { payload_type: "5dm.extra",
     data: @utf8.encode(
       "{\"shape\":\"array\",\"type\":\"top\",\"color\":\"#ff0000\",\"user\":\"stale-user\"}",
     ),
@@ -1334,6 +1347,7 @@ test "恢复来源忽略外层 5dm.extra：按记录语义导出 type/color/user
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
   let transformer : &@adapter_api.DanmakuTransformer = @json.FiveDmJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, batch)

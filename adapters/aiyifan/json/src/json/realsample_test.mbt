@@ -322,7 +322,7 @@ test "real sample：往返 addTime 原串保持" {
 test "real sample：媒体标识全部为 {lid}_{vid} 形态" {
   let batch = real_web()
   for o in batch.origins {
-    let m = match o.source_media {
+    let m = match @json_ext.origin_source_media(batch.origin_metas, o) {
       Some(m) => m.media_id
       None => fail("source_media 应存在")
     }

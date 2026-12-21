@@ -54,23 +54,18 @@ test "contract：hanjutv 多来源顺序无关" {
   let record = foreign_bundle.records[0]
   let native_origin : @v3.OriginRecord = {
     id: "native-origin",
-    platform: "hanjutv",
-    format: "hanjutv.json",
-    source_media: Some({ platform: "hanjutv", media_id: "native-media" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: "hanjutv", id: "native-did" }),
     source_author: None,
-    adapter_id: HANJUTV_JSON_ID,
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [
       {
-        platform: @sem.HANJUTV_PLATFORM,
         payload_type: @sem.HANJUTV_EXT_DOC,
-        version: 1U,
         data: @utf8.encode("{\"rescode\":0,\"ts\":123,\"lastId\":111,\"more\":1}"),
       },
     ],
+    platform_id: "",
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="hanjutv",
@@ -81,23 +76,17 @@ test "contract：hanjutv 多来源顺序无关" {
   )
   let foreign_origin : @v3.OriginRecord = {
     id: "foreign-origin",
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: Some({ platform: "foreign", media_id: "foreign-media" }),
+    meta_index: 1U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan_any.adapter.foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [
-      {
-        platform: "foreign",
-        payload_type: @sem.HANJUTV_EXT_DOC,
-        version: 1U,
+      { payload_type: @sem.HANJUTV_EXT_DOC,
         data: @utf8.encode("{\"rescode\":9,\"ts\":999,\"lastId\":222,\"more\":1}"),
       },
     ],
+    platform_id: "",
   }
   let transformer : &@adapter_api.DanmakuTransformer = HanjutvJsonTransformer::new()
   @contract.assert_origin_order_invariant(
@@ -106,5 +95,25 @@ test "contract：hanjutv 多来源顺序无关" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+  {
+    platform: "hanjutv",
+    format: "hanjutv.json",
+    source_media: Some({ platform: "hanjutv", media_id: "native-media" }),
+    adapter_id: HANJUTV_JSON_ID,
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  },
+  {
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: Some({ platform: "foreign", media_id: "foreign-media" }),
+    adapter_id: "dan_any.adapter.foreign",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  ],
   )
 }

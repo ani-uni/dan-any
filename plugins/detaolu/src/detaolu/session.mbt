@@ -43,6 +43,7 @@ pub fn DetaoluRun::new(
       config.weight_prefixes,
       @processing.WeightAggregation::Max,
     ),
+    origin_metas=batch.origin_metas,
   )
   let origin_platforms = origin_platforms_by_record(batch)
   let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)

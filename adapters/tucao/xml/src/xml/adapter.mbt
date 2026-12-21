@@ -53,11 +53,11 @@ fn jnum(n : Int32) -> @json.Json {
 ///|
 /// 扩展载荷构建
 fn ext(
-  platform : String,
+  _platform : String,
   payload_type : String,
   data : String,
 ) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: @utf8.encode(data), }
+  {payload_type,data: @utf8.encode(data), }
 }
 
 ///|
@@ -135,6 +135,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
   let doc = parse_tucao_xml(bytes)
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -174,6 +175,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
   for d in doc.danmakus {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     match @sem.decode_dan_any(d.dan_any) {
       @sem.DanAnyDecodeResult::Lossy =>
         raise @adapter_api.AdapterError::LossyReimportRejected(
@@ -193,6 +195,15 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
           ),
         )
         extensions.push(ext(@sem.TUCAO_PLATFORM, @sem.TUCAO_EXT_DOC, doc_ext))
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.TUCAO_PLATFORM,
+          format: XML_FORMAT,
+          source_media: if media_id != "" { Some({ platform: @sem.TUCAO_PLATFORM, media_id: media_id }) } else { None },
+          adapter_id: TUCAO_XML_ID,
+          adapter_version: XML_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.TUCAO_PLATFORM,
           format=XML_FORMAT,
@@ -207,6 +218,7 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
             }),
           }),
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -352,30 +364,42 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
       ),
     )
     extensions.push(ext(@sem.TUCAO_PLATFORM, @sem.TUCAO_EXT_DOC, doc_ext))
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.TUCAO_PLATFORM,
-      format: XML_FORMAT,
-      source_media,
-      source_danmaku: None,
-      source_author: None,
-      adapter_id: TUCAO_XML_ID,
-      adapter_version: XML_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.TUCAO_PLATFORM,
+        format: XML_FORMAT,
+        source_media: source_media,
+        adapter_id: TUCAO_XML_ID,
+        adapter_version: XML_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: None,
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: "",
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -410,7 +434,8 @@ pub impl @adapter_api.DanmakuAdapter for TucaoXmlAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

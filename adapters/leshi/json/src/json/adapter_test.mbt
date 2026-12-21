@@ -246,7 +246,7 @@ test "JSONP 形态：附件含外壳 / 记录与纯 JSON 相同" {
 test "media_id 注入：origin.source_media" {
   let batch = import_text_media(real_segment, "1578861")
   let origin = origin_of(batch, "7959600093607101061")
-  match origin.source_media {
+  match @json_ext.origin_source_media(batch.origin_metas, origin) {
     Some(sm) => assert_eq(sm.media_id, "1578861")
     None => fail("source_media missing")
   }

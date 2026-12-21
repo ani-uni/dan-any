@@ -28,7 +28,9 @@ pub fn dan_any_alloc(len : Int32) -> Int32 {
   if len < 0 {
     return 0
   }
-  input_buf.val = FixedArray::make(len, b'\x00')
+  if len > input_buf.val.length() {
+    input_buf.val = FixedArray::make(len, b'\x00')
+  }
   len
 }
 
@@ -37,6 +39,48 @@ pub fn dan_any_alloc(len : Int32) -> Int32 {
 pub fn dan_any_input_write_byte(offset : Int32, byte : Int32) -> Unit {
   if offset >= 0 && offset < input_buf.val.length() {
     input_buf.val[offset] = byte.to_byte()
+  }
+}
+
+fn write_u32_unchecked(buf : FixedArray[Byte], off : Int32, word : Int32) -> Unit {
+  buf[off] = (word & 0xFF).to_byte()
+  buf[off + 1] = ((word >> 8) & 0xFF).to_byte()
+  buf[off + 2] = ((word >> 16) & 0xFF).to_byte()
+  buf[off + 3] = ((word >> 24) & 0xFF).to_byte()
+}
+
+///| 批量写入输入缓冲：offset 处写 4 字节小端整数；越界忽略
+#export_name("dan_any_input_write_u32")
+pub fn dan_any_input_write_u32(offset : Int32, word : Int32) -> Unit {
+  let buf = input_buf.val
+  if offset >= 0 && buf.length() >= 4 && offset <= buf.length() - 4 {
+    write_u32_unchecked(buf, offset, word)
+  }
+}
+
+///| 批量写入输入缓冲：offset 处写 32 字节（8 个小端 u32）；越界忽略
+#export_name("dan_any_input_write_u32x8")
+pub fn dan_any_input_write_u32x8(
+  offset : Int32,
+  w0 : Int32,
+  w1 : Int32,
+  w2 : Int32,
+  w3 : Int32,
+  w4 : Int32,
+  w5 : Int32,
+  w6 : Int32,
+  w7 : Int32,
+) -> Unit {
+  let buf = input_buf.val
+  if offset >= 0 && buf.length() >= 32 && offset <= buf.length() - 32 {
+    write_u32_unchecked(buf, offset, w0)
+    write_u32_unchecked(buf, offset + 4, w1)
+    write_u32_unchecked(buf, offset + 8, w2)
+    write_u32_unchecked(buf, offset + 12, w3)
+    write_u32_unchecked(buf, offset + 16, w4)
+    write_u32_unchecked(buf, offset + 20, w5)
+    write_u32_unchecked(buf, offset + 24, w6)
+    write_u32_unchecked(buf, offset + 28, w7)
   }
 }
 
@@ -65,6 +109,20 @@ pub fn dan_any_result_read_byte(offset : Int32) -> Int32 {
   match output_buf.val.get(offset) {
     Some(b) => b.to_int()
     None => -1
+  }
+}
+
+///| 批量读取：输出结果 offset 处的 4 字节小端整数；越界返回 0
+#export_name("dan_any_result_read_u32")
+pub fn dan_any_result_read_u32(offset : Int32) -> Int32 {
+  let b = output_buf.val
+  if offset >= 0 && b.length() >= 4 && offset <= b.length() - 4 {
+    b[offset].to_int() |
+    (b[offset + 1].to_int() << 8) |
+    (b[offset + 2].to_int() << 16) |
+    (b[offset + 3].to_int() << 24)
+  } else {
+    0
   }
 }
 

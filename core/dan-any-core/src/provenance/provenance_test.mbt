@@ -5,13 +5,9 @@
 fn origin_lossy(id : String) -> @v3.OriginRecord {
   {
     id,
-    platform: "bilibili",
-    format: "bilibili.xml",
-    source_media: Some({ platform: "bilibili", media_id: "BV1xx", }),
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan_any.bilibili-xml",
-    adapter_version: "1.0.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_PARTIAL,
@@ -19,6 +15,7 @@ fn origin_lossy(id : String) -> @v3.OriginRecord {
     }),
     imported_at_ms: Some(1764312000000UL),
     extensions: [],
+    platform_id: "",
   }
 }
 
@@ -26,13 +23,9 @@ fn origin_lossy(id : String) -> @v3.OriginRecord {
 fn origin_exact(id : String) -> @v3.OriginRecord {
   {
     id,
-    platform: "danuni",
-    format: "danuni.v2.json",
-    source_media: None,
+    meta_index: 1U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan_any.danuni-json",
-    adapter_version: "1.0.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
@@ -40,6 +33,7 @@ fn origin_exact(id : String) -> @v3.OriginRecord {
     }),
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
 }
 
@@ -113,7 +107,7 @@ test "端到端追溯：record → link → origin → locator 定位原始记�
               length: 3UL,
             }),
           }),
-          raw: Some({ sha256: sha, size_bytes: Some(3UL), }),
+          raw: Some({ sha256: sha, }),
         },
       ],
     },

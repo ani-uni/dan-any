@@ -108,7 +108,7 @@ test "XML 导入：pool tags / weight 信号 / 扩展与 ByteRange 定位" {
     .map(e => e.payload_type)
     .collect()
   assert_true(ext_types0.contains("bili.origin_mode"))
-  assert_true(ext_types0.contains("bili.xml.header"))
+  assert_true(@json_ext.find_origin_ext(batch.origin_metas, batch.origins[0], "bili.xml.header") is Some(_))
   // ByteRange 定位到原文件的 <d>…</d> 字节切片
   let loc = batch.origin_links[0].origins[0].locator.unwrap()
   match loc.locator {
@@ -194,13 +194,13 @@ test "XML 解析器：缺 weight 的 6-8 段旧格式与畸形时间" {
   // 无 weight → 无信号
   assert_eq(batch.weight_signals.length(), 0)
   // 头部 chatid 进 source_media
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "42")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "42")
   // 畸形出现时间 → time 置空 + PARTIAL（不伪造 0）
   let bad = "<i><chatid>42</chatid><d p=\"x.y,1,25,16777215,1584268892,0,abc,7,5\">坏时间</d></i>"
   let batch2 = adapter.import_bytes(@utf8.encode(bad), idp)
   assert_true(batch2.records[0].data.unwrap().time is None)
   assert_eq(
-    batch2.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch2.origin_metas, batch2.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
 }
@@ -279,7 +279,8 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -417,24 +418,21 @@ test "v1/v2 升级标记：导入挂 dan_any.upgrade.tip 扩展 + 运行时有�
   // 每条 origin 携带升级标记扩展
   for o in batch.origins {
     assert_true(
-      o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"),
+      @json_ext.find_origin_ext(batch.origin_metas, o, "dan_any.upgrade.tip") is Some(_),
     )
   }
   // tip 内容原样保留
-  let tip_ext = batch.origins[0].extensions
-    .iter()
-    .filter(e => e.payload_type == "dan_any.upgrade.tip")
-    .collect()
+  let tip_ext = match @json_ext.find_origin_ext(batch.origin_metas, batch.origins[0], "dan_any.upgrade.tip") { Some(e) => [e]; None => [] }
   let tip_json = @utf8.decode(tip_ext[0].data.clamped_view())
   assert_true(tip_json.contains("JS/TS dan-any (v2.0.0)"))
   assert_true(tip_json.contains("123@baha"))
   // 运行时检测：ctime=0 行 → semantic PARTIAL；干净行 → EXACT_SEMANTIC
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   // note 提及版本标记
@@ -497,7 +495,7 @@ test "原生 bili 行（无版本标记）运行时检出有损 → 导出不带
   let native = "<i><chatid>42</chatid><d p=\"x.y,1,25,16777215,1584268892,0,abc,7,5\">坏时间</d></i>"
   let batch = adapter.import_bytes(@utf8.encode(native), idp)
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   assert_true(

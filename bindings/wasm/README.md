@@ -1,6 +1,6 @@
 # @ani-uni/dan-any（WASM）
 
-dan-any v3 的 WebAssembly 绑定：内置 `full` 组合包（核心 + 全部 38 个内置适配器与 7 个插件），**零注册样板**。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
+dan-any v3 的 WebAssembly 绑定：主入口内置 `full` 组合包（核心 + 全部 38 个内置适配器与 8 个插件），**零注册样板**；同时提供完全隔离的 `./lite` 实时轻量入口（`dan-any-lite.{gc.,}wasm`，零 Protobuf 依赖）。初始化是异步的，之后与 JS 包 `@dan-uni/dan-any` 使用完全相同的 Client API、错误类型 `DanAnyError` 与交换类型 `DanmakuBundle`。
 
 ## 安装与使用
 
@@ -28,10 +28,12 @@ const { bytes, bundle } = await client.convert(file, { to: "ddplay-json" });
 
 `createClient({ target })` 支持 `"auto"`（默认）、`"wasm-gc"`、`"wasm"`：
 
-| 目标      | 文件                                     | 原始 / Gzip 体积    | 说明                                                 |
-| --------- | ---------------------------------------- | ------------------- | ---------------------------------------------------- |
-| `wasm-gc` | `moonbit-dist/full/dan-any-full.gc.wasm` | 1,748.5 / 616.4 KiB | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+ |
-| `wasm`    | `moonbit-dist/full/dan-any-full.wasm`    | 2,243.0 / 883.5 KiB | 线性内存，兼容更早的运行环境                         |
+| 目标                  | 文件                                     | 原始 / Gzip 体积    | 说明                                                 |
+| --------------------- | ---------------------------------------- | ------------------- | ---------------------------------------------------- |
+| `wasm-gc`             | `moonbit-dist/full/dan-any-full.gc.wasm` | 1,932.9 / 677.2 KiB | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+ |
+| `wasm`                | `moonbit-dist/full/dan-any-full.wasm`    | 2,484.8 / 967.5 KiB | 线性内存，兼容更早的运行环境                         |
+| `wasm-gc`（`./lite`） | `moonbit-dist/lite/dan-any-lite.gc.wasm` | 205.8 / 72.4 KiB    | 实时轻量引擎，全 38 适配器 + 35 导出器，零 Protobuf  |
+| `wasm`（`./lite`）    | `moonbit-dist/lite/dan-any-lite.wasm`    | 280.1 / 110.2 KiB   | 实时轻量引擎线性内存回退                             |
 
 `"auto"` 按宿主能力选择，不支持 `wasm-gc` 时自动回退 `wasm`；显式指定时不回退。两个 `.wasm` 按需加载，只拉取选中的一份。性能对比见仓库根 [README.md](../../README.md)。
 
@@ -63,9 +65,33 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 
 > 固定偏移不反映历史夏令时；需要精确历史本地日历日请提供 TZif 字节。
 
+## 实时轻量入口（`./lite`）
+
+`@ani-uni/dan-any/lite` 加载独立的 `moonbit-dist/lite/dan-any-lite.{gc.,}wasm`（不拉入 `dan-any-full` 或 `@bufbuild/protobuf`），内置全 38 个适配器的零 DOM 字节扫描器、全 35 个格式导出器与 `DLT1` 零拷贝列式二进制协议：
+
+```js
+import {
+  readyLite,
+  detectLite,
+  importLite,
+  importLiteColumns,
+  importLiteChunked,
+  exportLiteText,
+  transcodeLiteText,
+} from "@ani-uni/dan-any/lite";
+
+await readyLite(); // 可选预热；未调用时首次操作自动初始化
+const cols = await importLiteColumns(rawBytes, "tencent-json"); // 零拷贝 TypedArray 视图
+const xml = await exportLiteText(cols, "bili-xml");
+const direct = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml"); // WASM 内一步直出
+```
+
+- 支持 `{ target: "auto" | "wasm-gc" | "wasm" }` 选项；`importLiteChunked` 支持字节、字符串或已解析 JSON 对象输入。
+- Vite 构建仅引用 `./lite` 时只会输出两个 `dan-any-lite*.wasm` 资源，不会打包 `dan-any-full` 或 `@bufbuild/protobuf`。
+
 ## 子路径与配置传参
 
-`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full` 的组件调用执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
+`./lite`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full`（或 `./lite` 的独立轻包）执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
 
 - 主入口同形导出 `ass`（`dan_any/v3/ass_pb`）、`adapterOptions`（`dan_any/v3/adapter_options_pb`）与 `transform`（`dan_any/v3/transform_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。`client.detect` 自动执行压缩流预解压与 UTF-8/UTF-16 文本编码归一化。
 - `./adapters/catalog` 同形导出 `adapterCatalog`（含每个适配器的 `importOptions` / `exportOptions` 能力声明：`schema`、`fields`（`snake_case`）与可选 `aliases`）。
@@ -73,17 +99,21 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 
 ## 非 JS 宿主（标量 ABI）
 
-`moonbit-dist/full/*.wasm` 导出 7 个标量函数并内置全部适配器、插件与 `core/processing` 工具。Rust / Go / Python 等非 JS 宿主可直接加载 `.wasm`，用 protobuf 编码的 `Request` / `Response` 驱动全部 op：
+`moonbit-dist/full/*.wasm` 导出 9 个标量函数（含向后兼容的 4 字节批量读写）并内置全部适配器、插件与 `core/processing` 工具。Rust / Go / Python 等非 JS 宿主可直接加载 `.wasm`，用 protobuf 编码的 `Request` / `Response` 驱动全部 op：
 
 | 函数                       | 签名                            | 说明                                                         |
 | -------------------------- | ------------------------------- | ------------------------------------------------------------ |
 | `dan_any_abi_version`      | `() -> Int32`                   | ABI 版本（当前 `1`）                                         |
 | `dan_any_alloc`            | `(len: Int32) -> Int32`         | 分配输入缓冲，返回容量；`len < 0` 返回 `0`                   |
-| `dan_any_input_write_byte` | `(offset, byte: Int32) -> Unit` | 写输入缓冲；越界忽略                                         |
+| `dan_any_input_write_byte` | `(offset, byte: Int32) -> Unit` | 写输入缓冲单字节；越界忽略                                   |
+| `dan_any_input_write_u32`  | `(offset, word: Int32) -> Unit` | 写输入缓冲 4 字节小端整数（批量加速）；越界忽略              |
 | `dan_any_process`          | `(input_len: Int32) -> Int32`   | 执行 Request，Response 写入输出缓冲；`0`=成功，`-1`=传输失败 |
 | `dan_any_result_len`       | `() -> Int32`                   | 输出缓冲字节长度                                             |
 | `dan_any_result_read_byte` | `(offset: Int32) -> Int32`      | 读输出字节（`0..255`）；越界返回 `-1`                        |
+| `dan_any_result_read_u32`  | `(offset: Int32) -> Int32`      | 读输出 4 字节小端整数（批量加速）；越界返回 `0`              |
 | `dan_any_release`          | `() -> Unit`                    | 释放输入/输出缓冲                                            |
+
+> `moonbit-dist/lite/*.wasm` 采用对称的 9 函数轻量标量 ABI（`lite_abi_version` / `lite_alloc` / `lite_write_byte` / `lite_write_u32` / `lite_process` / `lite_out_len` / `lite_read_byte` / `lite_read_u32` / `lite_release`），以紧凑帧格式与 `DLT1` 列式二进制交互，不依赖 Protobuf。
 
 调用生命周期：`dan_any_release` → `dan_any_alloc(n)` → `input_write_byte(0..n-1)` → `dan_any_process(n)` → `result_len` / `result_read_byte` → `dan_any_release`。空 Response（0 字节）是合法的全默认 protobuf 编码，不得当作传输失败。
 

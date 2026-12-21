@@ -1,0 +1,15 @@
+pkgtype(kind: "foreign_library")
+
+import {
+  "moonbitlang/core/encoding/utf8",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/abi" @liteabi,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
+}
+
+options(
+  targets: {
+    "api_js.mbt": [ "js" ],
+    "api_wasm.mbt": [ "wasm", "wasm-gc", "native" ],
+  },
+)
+warnings = "-unused_package"

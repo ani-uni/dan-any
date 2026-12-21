@@ -277,7 +277,7 @@ test "真实样本：uid → author.id" {
 test "真实样本：media_id 注入" {
   let batch = import_text_media(real_envelope, "896207552")
   for o in batch.origins {
-    match o.source_media {
+    match @json_ext.origin_source_media(batch.origin_metas, o) {
       Some(sm) => assert_eq(sm.media_id, "896207552")
       None => assert_false(true)
     }

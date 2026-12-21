@@ -74,7 +74,8 @@ test "Lossy 策略：非原生来源写 lossy 标记，重导入拒绝" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(naked, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(has(out, "\"dan_any\":\"lossy\""))
@@ -93,8 +94,8 @@ test "Lossy 策略：非原生来源写 lossy 标记，重导入拒绝" {
 test "跨格式来源：内嵌 dan_any 往返无损" {
   let batch = import2(real_segment)
   // 将 origin 来源改成其它平台 → 触发 Embed 路由
-  for o in batch.origins {
-    o.platform = "other"
+  for m in batch.origin_metas {
+    m.platform = "other"
   }
   let out = texport(batch)
   assert_true(has(out, "\"dan_any\":\""))

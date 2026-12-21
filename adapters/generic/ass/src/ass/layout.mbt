@@ -4,8 +4,8 @@ priv struct Occupied {
   top : Int
   bottom : Int
   scroll : Bool
-  tf : Int64
-  td : Int64
+  mut tf : Int64
+  mut td : Int64
 }
 
 ///|
@@ -24,28 +24,15 @@ fn vertical_overlap(top : Int, height : Int, gap : Int, occ : Occupied) -> Bool 
 }
 
 ///|
-fn required_delay(
+fn required_delay_fast(
   desired : Int64,
-  duration : Int64,
-  width : Int,
-  screen_width : Int,
-  side_margin : Int,
+  head_leave : Int64,
   scroll : Bool,
   occ : Occupied,
 ) -> Int64 {
-  if !scroll {
+  if !scroll || !occ.scroll {
     return occ.td - desired
   }
-  if !occ.scroll {
-    return occ.td - desired
-  }
-  let denom = (screen_width + width).to_int64()
-  let travel = if screen_width > side_margin {
-    (screen_width - side_margin).to_int64()
-  } else {
-    0L
-  }
-  let head_leave = travel * duration / denom
   let need_start = if occ.tf > occ.td - head_leave {
     occ.tf
   } else {
@@ -55,37 +42,39 @@ fn required_delay(
 }
 
 ///|
-fn better_candidate(
-  current_delay : Int64?,
-  current_top : Int,
-  delay : Int64,
-  top : Int,
-  bottom_priority : Bool,
-) -> Bool {
-  match current_delay {
-    None => true
-    Some(best) =>
-      if delay < best {
-        true
-      } else if delay > best {
-        false
-      } else if bottom_priority {
-        top > current_top
-      } else {
-        top < current_top
+fn prune_occupied_in_place(pool : Array[Occupied], desired : Int64) -> Unit {
+  let mut w = 0
+  let len = pool.length()
+  for i = 0; i < len; i = i + 1 {
+    if pool[i].td > desired {
+      if w != i {
+        pool[w] = pool[i]
       }
+      w = w + 1
+    }
+  }
+  while pool.length() > w {
+    ignore(pool.pop())
   }
 }
 
-///|
-fn prune_occupied(pool : Array[Occupied], desired : Int64) -> Array[Occupied] {
-  let kept : Array[Occupied] = []
+///| 同 (top, bottom, scroll) 轨道合并为单一 max(tf)/max(td)（与全量比较数学等价）。
+fn merge_occupied(
+  pool : Array[Occupied],
+  top : Int,
+  bottom : Int,
+  scroll : Bool,
+  tf : Int64,
+  td : Int64,
+) -> Unit {
   for occ in pool {
-    if occ.td > desired {
-      kept.push(occ)
+    if occ.top == top && occ.bottom == bottom && occ.scroll == scroll {
+      if tf > occ.tf { occ.tf = tf }
+      if td > occ.td { occ.td = td }
+      return
     }
   }
-  kept
+  pool.push({ top, bottom, scroll, tf, td })
 }
 
 ///| 对一批弹幕做碰撞布局。
@@ -108,15 +97,21 @@ pub fn layout_items(
       0
     }
   })
-  let mut rtl_occupied : Array[Occupied] = []
-  let mut ltr_occupied : Array[Occupied] = []
-  let mut fixed_occupied : Array[Occupied] = []
+  let rtl_occupied : Array[Occupied] = []
+  let ltr_occupied : Array[Occupied] = []
+  let fixed_occupied : Array[Occupied] = []
+  let candidates : Array[Int] = []
   let result : Array[AssLayoutItem] = []
   let screen_width = options.play_res_x
   let screen_height = options.play_res_y
   let outline_pad = (non_negative(options.outline) * 2.0).round().to_int()
   let gap = non_negative(options.line_gap).round().to_int()
   let margin = non_negative(options.side_margin).round().to_int()
+  let travel = if screen_width > margin {
+    (screen_width - margin).to_int64()
+  } else {
+    0L
+  }
   let top_bound = gap
   let usable_height = screen_height - options.bottom_reserve_px - gap
   let scroll_area = clamp_scroll_area(options.scroll_area, 1.0)
@@ -151,16 +146,21 @@ pub fn layout_items(
     }
     let duration = duration_ms.to_int64()
     let desired = item.position_ms.to_int64()
+    let head_leave = if scroll {
+      travel * duration / (screen_width + width).to_int64()
+    } else {
+      0L
+    }
     let occupied = if scroll {
       if is_ltr {
-        ltr_occupied = prune_occupied(ltr_occupied, desired)
+        prune_occupied_in_place(ltr_occupied, desired)
         ltr_occupied
       } else {
-        rtl_occupied = prune_occupied(rtl_occupied, desired)
+        prune_occupied_in_place(rtl_occupied, desired)
         rtl_occupied
       }
     } else {
-      fixed_occupied = prune_occupied(fixed_occupied, desired)
+      prune_occupied_in_place(fixed_occupied, desired)
       fixed_occupied
     }
     let bottom_priority = match item.placement {
@@ -168,50 +168,71 @@ pub fn layout_items(
       _ => false
     }
     let limit_bottom = if scroll { scroll_usable_height } else { usable_height }
-    let candidates : Array[Int] = []
+    candidates.clear()
     if bottom_priority {
-      candidates.push(limit_bottom - height)
-      for occ in occupied {
-        candidates.push(occ.top - gap - height)
+      let c0 = limit_bottom - height
+      if c0 >= top_bound && c0 + height <= limit_bottom {
+        candidates.push(c0)
       }
+      for occ in occupied {
+        let c = occ.top - gap - height
+        if c >= top_bound && c + height <= limit_bottom {
+          candidates.push(c)
+        }
+      }
+      candidates.sort_by(fn(a, b) { if a > b { -1 } else if a < b { 1 } else { 0 } })
     } else {
-      candidates.push(top_bound)
-      for occ in occupied {
-        candidates.push(occ.bottom + gap)
+      if top_bound + height <= limit_bottom {
+        candidates.push(top_bound)
       }
+      for occ in occupied {
+        let c = occ.bottom + gap
+        if c >= top_bound && c + height <= limit_bottom {
+          candidates.push(c)
+        }
+      }
+      candidates.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
     }
     let mut best_delay : Int64? = None
     let mut best_top = top_bound
+    let mut prev_top = -2147483648
     for top in candidates {
-      if top < top_bound || top + height > limit_bottom {
+      if top == prev_top {
         continue
       }
+      prev_top = top
+      let delay_limit = match best_delay {
+        Some(b) => if b < max_delay { b } else { max_delay }
+        None => max_delay
+      }
       let mut delay : Int64 = 0L
+      let mut pruned = false
       for occ in occupied {
         if vertical_overlap(top, height, gap, occ) {
-          let need = required_delay(
-            desired,
-            duration,
-            width,
-            screen_width,
-            margin,
-            scroll,
-            occ,
-          )
+          let need = required_delay_fast(desired, head_leave, scroll, occ)
           if need > delay {
             delay = need
+            if delay > delay_limit {
+              pruned = true
+              break
+            }
           }
         }
       }
-      if delay < 0L {
-        delay = 0L
-      }
-      if delay > max_delay {
+      if pruned {
         continue
       }
-      if better_candidate(best_delay, best_top, delay, top, bottom_priority) {
+      // candidates 已按空间优先序排好：相等 delay 时先遇到的严格更优，delay==0 直接命中全局最优
+      let is_better = match best_delay {
+        None => true
+        Some(b) => delay < b
+      }
+      if is_better {
         best_delay = Some(delay)
         best_top = top
+        if delay == 0L {
+          break
+        }
       }
     }
     match best_delay {
@@ -237,13 +258,7 @@ pub fn layout_items(
         } else {
           (end, end)
         }
-        occupied.push({
-          top,
-          bottom: top + height,
-          scroll,
-          tf,
-          td,
-        })
+        merge_occupied(occupied, top, top + height, scroll, tf, td)
       }
       None =>
         if !options.drop_overflow {

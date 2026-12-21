@@ -4,7 +4,7 @@ fn contract_origins(
   rec : @v3.DanmakuRecord,
   platform : String,
   format : String,
-) -> (@v3.OriginRecord, @v3.OriginRecord, @v3.OriginRecord) {
+) -> (@v3.OriginRecord, @v3.OriginRecord, @v3.OriginRecord, Array[@v3.OriginMeta]) {
   let native_origin : @v3.OriginRecord = {
     id: @identity.origin_id_v1(
       platform,
@@ -12,16 +12,13 @@ fn contract_origins(
       danmaku_id="contract-native",
       author_id="anonymous",
     ),
-    platform,
-    format,
-    source_media: Some({ platform, media_id: "contract-media" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: platform, id: "contract-native" }),
     source_author: Some({ domain: platform, id: "anonymous" }),
-    adapter_id: "dan_any.adapter.contract",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform=platform,
@@ -39,18 +36,35 @@ fn contract_origins(
       danmaku_id=rec.id,
       author_id="u-foreign",
     ),
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: Some({ platform: "foreign", media_id: "contract-media" }),
+    meta_index: 1U,
     source_danmaku: Some({ domain: "foreign", id: rec.id }),
     source_author: Some({ domain: "foreign", id: "u-foreign" }),
-    adapter_id: "dan_any.adapter.contract.foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
-  (native_origin, restored_origin, foreign_origin)
+  let origin_metas : Array[@v3.OriginMeta] = [
+  {
+    platform: platform,
+    format: format,
+    source_media: Some({ platform, media_id: "contract-media" }),
+    adapter_id: "dan_any.adapter.contract",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  },
+  {
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: Some({ platform: "foreign", media_id: "contract-media" }),
+    adapter_id: "dan_any.adapter.contract.foreign",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  ]
+  (native_origin, restored_origin, foreign_origin, origin_metas)
 }
 
 ///|
@@ -59,7 +73,7 @@ fn contract_origin_order(
 ) -> Unit raise {
   let foreign = @contract.sample_foreign_bundle()
   let rec = foreign.records[0]
-  let (native_origin, restored_origin, foreign_origin) = contract_origins(
+  let (native_origin, restored_origin, foreign_origin, origin_metas) = contract_origins(
     rec,
     "tencent",
     "tencent.pb",
@@ -70,6 +84,7 @@ fn contract_origin_order(
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas~,
   )
 }
 

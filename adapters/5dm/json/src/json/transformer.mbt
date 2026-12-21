@@ -234,7 +234,7 @@ pub fn FiveDmJsonExportSession::step(
     let origin = self.origin_by_record.get(r.id)
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(self.batch.origin_metas, o) {
           Some(m) =>
             if self.media_id == "" && m.media_id != "" {
               self.media_id = m.media_id
@@ -243,11 +243,11 @@ pub fn FiveDmJsonExportSession::step(
         }
       None => ()
     }
-    let kind = @dan_any.classify_origin_opt(origin, FIVEDM_PLATFORM, "5dm.json")
+    let kind = @dan_any.classify_origin_opt(self.batch.origin_metas, origin, FIVEDM_PLATFORM, "5dm.json")
     let is_native_5dm = kind is @dan_any.OriginKind::Native
     let ext_map : Map[String, @jsonlib.Json] = if is_native_5dm {
       match origin {
-        Some(o) => @json_ext.read_ext_object(o, FIVEDM_EXT_EXTRA)
+        Some(o) => @json_ext.read_origin_ext_object(self.batch.origin_metas, o, FIVEDM_EXT_EXTRA)
         None => Map([])
       }
     } else {
@@ -273,8 +273,7 @@ pub fn FiveDmJsonExportSession::step(
     let carrier : String? = match @dan_any.resolve_carrier_action(
       origin,
       kind,
-      self.embed,
-    ) {
+      self.embed, metas=self.batch.origin_metas) {
       @dan_any.CarrierAction::Embed => Some(@dan_any.encode_embedded(r))
       @dan_any.CarrierAction::Lossy => Some(@dan_any.LOSSY)
       @dan_any.CarrierAction::Omit => None

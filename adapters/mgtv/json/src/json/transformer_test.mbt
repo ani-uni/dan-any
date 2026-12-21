@@ -290,8 +290,8 @@ test "往返：来源记录直转（带 mgtv 来源不写 dan_any 载体）" {
   // 重导入后仍是 mgtv.json 来源，且 dan_any 不存在（容器里查）
   assert_eq(reimported.origins.length(), 5)
   for o in reimported.origins {
-    assert_eq(o.platform, "mgtv")
-    assert_eq(o.format, "mgtv.json")
+    assert_eq(@json_ext.origin_platform(reimported.origin_metas, o), "mgtv")
+    assert_eq(@json_ext.origin_format(reimported.origin_metas, o), "mgtv.json")
   }
 }
 
@@ -309,7 +309,8 @@ test "反向转换器：无来源记录 → Embed 内嵌，重导入无损还原
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = (@adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), orphan))
   let text = @utf8.decode(out.clamped_view())
@@ -346,7 +347,8 @@ test "反向转换器：Lossy 模式 → 产物带 lossy 标记，重导入被�
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(
     MgtvJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy),
@@ -377,7 +379,8 @@ test "导出：空 batch 产出合法空信封" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = @utf8.decode(
     (@adapter_api.DanmakuTransformer::export_bytes(MgtvJsonTransformer::new(), empty)).clamped_view(),
@@ -556,7 +559,8 @@ test "回归：Embed 记录二次导出仍保留 TAG_ADVANCED（不降级为普�
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(
     MgtvJsonTransformer::new(), orphan,
@@ -630,7 +634,7 @@ test "回归：v1/v2 升级产物 + 有损 → 导出强制 lossy 标记" {
   let batch = adapter().import_bytes(@utf8.encode(json_src), idp())
   // 该记录语义为 PARTIAL
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   let out = @adapter_api.DanmakuTransformer::export_bytes(

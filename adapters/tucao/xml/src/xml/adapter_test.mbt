@@ -250,18 +250,18 @@ test "导入真实响应：来源 / 扩展 / 保真等级" {
   let batch = import_text_pid(real_small, "11-4037020-1-1")
   let r0 = batch.records[0]
   let o = origin_of(batch, r0.id)
-  assert_eq(o.platform, "tucao")
-  assert_eq(o.format, "tucao.xml")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o), "tucao")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o), "tucao.xml")
   assert_true(o.source_danmaku is None)
   assert_eq(o.source_author, None)
-  match o.source_media {
+  match @json_ext.origin_source_media(batch.origin_metas, o) {
     Some(m) => {
       assert_eq(m.platform, "tucao")
       assert_eq(m.media_id, "11-4037020-1-1")
     }
     None => abort("missing source_media")
   }
-  let f = o.fidelity.unwrap()
+  let f = @json_ext.origin_fidelity(batch.origin_metas, o).unwrap()
   assert_eq(f.byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
   assert_eq(f.semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // tucao.raw.p 原样
@@ -274,7 +274,7 @@ test "导入真实响应：来源 / 扩展 / 保真等级" {
   // 全部记录 EXACT_SEMANTIC
   for o in batch.origins {
     assert_eq(
-      o.fidelity.unwrap().semantic_fidelity,
+      @json_ext.origin_fidelity(batch.origin_metas, o).unwrap().semantic_fidelity,
       @v3.FIDELITY_EXACT_SEMANTIC,
     )
   }
@@ -436,7 +436,7 @@ test "p 段缺失：全部字段置空/回退并逐项记录" {
 test "未注入 playerID：source_media 为空但仍可导入" {
   let batch = import_text(real_small)
   let o = origin_of(batch, batch.records[0].id)
-  assert_true(o.source_media is None)
+  assert_true(@json_ext.origin_source_media(batch.origin_metas, o) is None)
   let doc = ext(o, "tucao.doc")
   assert_eq(@json_ext.jstr(doc, "player_id"), Some(""))
 }

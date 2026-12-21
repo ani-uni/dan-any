@@ -28,24 +28,25 @@ fn fidelity_of_rank(rank : Int32) -> @v3.Fidelity {
 
 ///|
 fn ext_equal(a : @v3.ExtensionPayload, b : @v3.ExtensionPayload) -> Bool {
-  a.platform == b.platform &&
-  a.payload_type == b.payload_type &&
-  a.version == b.version &&
-  a.data == b.data
+  a.payload_type == b.payload_type && a.data == b.data
 }
 
 ///| 合并保真：字节取最好（证据存在即可恢复）、语义取最差（保守），备注去重合并。
-pub fn merge_fidelity(group : Array[@v3.OriginRecord]) -> @v3.FidelitySummary? {
+pub fn merge_fidelity(
+  group : Array[@v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
+) -> @v3.FidelitySummary? {
   let mut byte_rank = 4
   let mut sem_rank = -1
   let mut has_any = false
   let notes : Array[String] = []
   let adapter_ids : Array[String] = []
   for o in group {
-    if !adapter_ids.contains(o.adapter_id) {
-      adapter_ids.push(o.adapter_id)
+    let aid = @json_ext.origin_adapter_id(metas, o)
+    if !aid.is_empty() && !adapter_ids.contains(aid) {
+      adapter_ids.push(aid)
     }
-    match o.fidelity {
+    match @json_ext.origin_fidelity(metas, o) {
       Some(f) => {
         has_any = true
         let br = fidelity_rank(f.byte_fidelity)
@@ -78,11 +79,18 @@ pub fn merge_fidelity(group : Array[@v3.OriginRecord]) -> @v3.FidelitySummary? {
   })
 }
 
-///| 合并同 id 的来源组：保留首条元数据，扩展载荷取并集，保真按规则合并。
-pub fn merge_origin_group(group : Array[@v3.OriginRecord]) -> @v3.OriginRecord {
+///| 合并同 id 的来源组：保留首条 meta_index，扩展载荷取并集，保真按规则合并。
+pub fn merge_origin_group(
+  group : Array[@v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
+) -> @v3.OriginRecord {
   let base = group[0]
   let extensions : Array[@v3.ExtensionPayload] = []
+  let mut platform_id = base.platform_id
   for o in group {
+    if platform_id.is_empty() && !o.platform_id.is_empty() {
+      platform_id = o.platform_id
+    }
     for e in o.extensions {
       let mut exists = false
       for x in extensions {
@@ -96,17 +104,20 @@ pub fn merge_origin_group(group : Array[@v3.OriginRecord]) -> @v3.OriginRecord {
       }
     }
   }
+  let merged_fid = merge_fidelity(group, metas)
+  let base_default_fid = match @json_ext.origin_meta(metas, base) {
+    Some(m) => m.default_fidelity
+    None => None
+  }
+  let fidelity = if merged_fid == base_default_fid { None } else { merged_fid }
   {
     id: base.id,
-    platform: base.platform,
-    format: base.format,
-    source_media: base.source_media,
+    meta_index: base.meta_index,
     source_danmaku: base.source_danmaku,
     source_author: base.source_author,
-    adapter_id: base.adapter_id,
-    adapter_version: base.adapter_version,
-    fidelity: merge_fidelity(group),
+    fidelity,
     imported_at_ms: base.imported_at_ms,
     extensions,
+    platform_id,
   }
 }

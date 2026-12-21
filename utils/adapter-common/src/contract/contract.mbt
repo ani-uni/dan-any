@@ -36,22 +36,29 @@ pub fn sample_foreign_bundle(
     danmaku_id=record_id,
     author_id="u-foreign",
   )
-  let origin : @v3.OriginRecord = {
-    id: origin_id,
+  let default_fid : @v3.FidelitySummary = {
+    byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+    semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+    note: None,
+  }
+  let meta : @v3.OriginMeta = {
     platform: "foreign",
     format: "foreign.json",
     source_media: Some({ platform: "foreign", media_id: "foreign-media" }),
-    source_danmaku: Some({ domain: "foreign", id: record_id }),
-    source_author: Some({ domain: "foreign", id: "u-foreign" }),
     adapter_id: "dan_any.adapter.foreign",
     adapter_version: "0.1.0",
-    fidelity: Some({
-      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-      semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-      note: None,
-    }),
+    default_fidelity: Some(default_fid),
+    extensions: [],
+  }
+  let origin : @v3.OriginRecord = {
+    id: origin_id,
+    meta_index: 0U,
+    source_danmaku: Some({ domain: "foreign", id: record_id }),
+    source_author: Some({ domain: "foreign", id: "u-foreign" }),
+    fidelity: None,
     imported_at_ms: None,
-    extensions: [@json_ext.make_platform_id_ext("foreign", record_id)],
+    extensions: [],
+    platform_id: record_id,
   }
   {
     records: [rec],
@@ -69,6 +76,7 @@ pub fn sample_foreign_bundle(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [meta],
   }
 }
 
@@ -281,6 +289,7 @@ pub fn assert_origin_order_invariant(
   native_origin : @v3.OriginRecord,
   restored_origin : @v3.OriginRecord,
   foreign_origin : @v3.OriginRecord,
+  origin_metas~ : Array[@v3.OriginMeta] = [],
 ) -> Unit raise {
   let perms : Array[(Array[@v3.OriginRecord], Array[@v3.OriginAttachment])] = [
     (
@@ -321,6 +330,7 @@ pub fn assert_origin_order_invariant(
       merge_groups: [],
       header: None,
       dedupe_report: None,
+      origin_metas,
     }
     let out = @adapter_api.DanmakuTransformer::export_bytes(transformer, bundle)
     match baseline {

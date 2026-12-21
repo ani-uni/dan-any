@@ -6,6 +6,7 @@ syntax = "proto3";
 package dan_any.abi.v1;
 
 import "dan_any/parser/v1/parser.proto";
+import "dan_any/v3/common.proto";
 import "dan_any/v3/progress.proto";
 
 // 业务状态码。
@@ -55,19 +56,6 @@ message AdapterRegistration {
   bool can_export = 10;     // 作为 transformer 注册的凭据
   string detect_component_id = 11;
   string export_component_id = 12;
-}
-
-message ConvertResult {
-  bytes bytes = 1;
-  string input_adapter_id = 2;
-  string input_format = 3;
-  string output_transformer_id = 4;
-  string output_format = 5;
-}
-
-message EnvEntry {
-  string key = 1;
-  bytes value = 2;
 }
 
 // 字节级 DanmakuBundle 摘要：只做 wire 扫描，不解码成对象。
@@ -247,7 +235,7 @@ message StreamSetStoreRequest {
 }
 
 message EnvSetRequest {
-  repeated EnvEntry entries = 1;
+  repeated dan_any.v3.EnvEntry entries = 1;
 }
 
 message ProgressRegisterRequest {
@@ -337,6 +325,7 @@ message NormalizeInputPayload {
   uint64 original_size = 3;
   uint64 normalized_size = 4;
   string detected_encoding = 5;
+  bytes raw_data = 6; // 当编码发生转换时返回原始解压字节；空表示与 data 相同
 }
 
 // 响应：payload 与 Request.payload 对应。

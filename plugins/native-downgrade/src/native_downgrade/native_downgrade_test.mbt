@@ -43,16 +43,28 @@ fn mk_text_record(id : String, text : String) -> @v3.DanmakuRecord {
 }
 
 ///|
+fn mk_meta(platform : String) -> @v3.OriginMeta {
+  {
+    platform,
+    format: "\{platform}.test",
+    source_media: None,
+    adapter_id: "",
+    adapter_version: "",
+    default_fidelity: None,
+    extensions: [],
+  }
+}
+
+///|
 fn mk_origin(
   id : String,
-  platform : String,
+  meta_index : UInt,
   exts : Array[@v3.ExtensionPayload],
 ) -> @v3.OriginRecord {
   {
     ..Default::default(),
     id,
-    platform,
-    format: "\{platform}.test",
+    meta_index,
     extensions: exts,
   }
 }
@@ -126,10 +138,11 @@ test "TEXT 目标 + 默认 DROP：正常降级、保留 TAG_ADVANCED + TAG_DOWNG
   let batch : @v3.DanmakuBundle = {
     ..Default::default(),
     records: [r_plain, r_ok, r_bad],
+    origin_metas: [mk_meta("bili")],
     origins: [
-      mk_origin("o0", "bili", []),
-      mk_origin("o1", "bili", []),
-      mk_origin("o2", "bili", []),
+      mk_origin("o0", 0U, []),
+      mk_origin("o1", 0U, []),
+      mk_origin("o2", 0U, []),
     ],
     origin_links: [
       mk_link("r0", "o0"),
@@ -208,7 +221,8 @@ test "RICH_TEXT 目标：生成 RichText 块序列并合并提取出的字号/�
   let batch : @v3.DanmakuBundle = {
     ..Default::default(),
     records: [r_ok],
-    origins: [mk_origin("o1", "bili", [])],
+    origins: [mk_origin("o1", 0U, [])],
+    origin_metas: [mk_meta("bili")],
     origin_links: [mk_link("r1", "o1")],
   }
   let cfg : @v3.NativeDowngradeConfig = {
@@ -268,11 +282,12 @@ test "RAW_TEXT 处置：可打印 UTF-8 原始载荷视为文本，二进制与�
   let batch : @v3.DanmakuBundle = {
     ..Default::default(),
     records: [r_json, r_bin, r_ctrl, r_c1],
+    origin_metas: [mk_meta("bili")],
     origins: [
-      mk_origin("o1", "bili", []),
-      mk_origin("o2", "bili", []),
-      mk_origin("o3", "bili", []),
-      mk_origin("o4", "bili", []),
+      mk_origin("o1", 0U, []),
+      mk_origin("o2", 0U, []),
+      mk_origin("o3", 0U, []),
+      mk_origin("o4", 0U, []),
     ],
     origin_links: [
       mk_link("r1", "o1"),
@@ -317,7 +332,8 @@ test "apply_platforms 过滤与 UNSUPPORTED 保留" {
   let batch : @v3.DanmakuBundle = {
     ..Default::default(),
     records: [r_bili, r_other],
-    origins: [mk_origin("o1", "bili", []), mk_origin("o2", "iqiyi", [])],
+    origins: [mk_origin("o1", 0U, []), mk_origin("o2", 1U, [])],
+    origin_metas: [mk_meta("bili"), mk_meta("iqiyi")],
     origin_links: [mk_link("r1", "o1"), mk_link("r2", "o2")],
   }
   let cfg : @v3.NativeDowngradeConfig = {
@@ -336,10 +352,10 @@ test "apply_platforms 过滤与 UNSUPPORTED 保留" {
 }
 
 ///|
-test "跨模块二进制回调注入 + run_plugin envelope" {
+test "跨模块批量二进制回调注入 + run_plugin envelope" {
   clear_downgrades()
   register_downgrade_bytes("bili", fn(req_bytes) {
-    @adapter_api.call_downgrade_bytes(mock_bili_downgrade, req_bytes)
+    @adapter_api.call_downgrade_batch_bytes(mock_bili_downgrade, req_bytes)
   })
   assert_true(registered_platforms().contains("bili"))
   let batch : @v3.DanmakuBundle = {
@@ -352,7 +368,8 @@ test "跨模块二进制回调注入 + run_plugin envelope" {
         [],
       ),
     ],
-    origins: [mk_origin("o1", "bili", [])],
+    origins: [mk_origin("o1", 0U, [])],
+    origin_metas: [mk_meta("bili")],
     origin_links: [mk_link("r1", "o1")],
   }
   let buf : @buffer.Buffer = Buffer()

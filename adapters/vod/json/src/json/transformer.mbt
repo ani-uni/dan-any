@@ -154,7 +154,7 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
   let mut name = ""
   let skipped : Array[@jsonlib.Json] = []
   let take_meta = fn(o : @v3.OriginRecord) -> Unit {
-    match o.source_media {
+    match @json_ext.origin_source_media(batch.origin_metas, o) {
       Some(m) => if media_id == "" { media_id = m.media_id }
       None => ()
     }
@@ -319,12 +319,11 @@ pub fn VodJsonExportSession::new_with_state(t : VodJsonTransformer, batch : @v3.
       },
     )
     // 反内嵌载体：按主来源分类与统一策略决策
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @common.VOD_PLATFORM,
       "vod.json",
     )
-    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas)
     let dan_any_value : String? = match action {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))

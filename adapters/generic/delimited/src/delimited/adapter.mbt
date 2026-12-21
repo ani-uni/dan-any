@@ -421,6 +421,7 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let semantic_fidelity = if losses.length() > 0 {
     @v3.FIDELITY_PARTIAL
@@ -470,23 +471,37 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
       media_id=self.media_id,
       danmaku_id=origin_tracker.next_fallback_danmaku_id(content_digest),
     )
-    origins.push({
-      id: origin_id,
-      platform: DELIMITED_PLATFORM,
-      format: DELIMITED_FORMAT,
-      source_media,
-      source_danmaku: None,
-      source_author: None,
-      adapter_id: DELIMITED_ADAPTER_ID,
-      adapter_version: DELIMITED_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions: [],
-    })
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: DELIMITED_PLATFORM,
+        format: DELIMITED_FORMAT,
+        source_media: source_media,
+        adapter_id: DELIMITED_ADAPTER_ID,
+        adapter_version: DELIMITED_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: None,
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: [],
+        platform_id: "",
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -518,6 +533,7 @@ pub impl @adapter_api.DanmakuAdapter for DelimitedAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 

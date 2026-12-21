@@ -114,8 +114,8 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn detect(
 
 ///|
 /// 扩展载荷构建
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -193,6 +193,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -257,6 +258,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
   for item in data {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let arr = match item {
       @jsonlib.Json::Array(a) => a
       _ => {
@@ -338,6 +340,15 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
           None => ()
         }
         records.push(restored)
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @common.DPLAYER_PLATFORM,
+          format: "dplayer.json",
+          source_media: if self.player_id != "" { Some({ platform: @common.DPLAYER_PLATFORM, media_id: self.player_id }) } else { None },
+          adapter_id: DPLAYER_JSON_ID,
+          adapter_version: DPLAYER_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@common.DPLAYER_PLATFORM,
           format="dplayer.json",
@@ -347,6 +358,7 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
           media_id=self.player_id,
           ordinal=index,
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -497,28 +509,42 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
       Some(t) => extensions.push(t)
       None => ()
     }
-    let semantic_fidelity = if losses.iter().any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".") || l.field_path.has_prefix(tag + "[")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @common.DPLAYER_PLATFORM,
-      format: "dplayer.json",
-      source_media: Some(source_media),
-      source_danmaku: None,
-      source_author: Some({ domain: @common.DPLAYER_PLATFORM, id: author_id_str, }),
-      adapter_id: DPLAYER_JSON_ID,
-      adapter_version: DPLAYER_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @common.DPLAYER_PLATFORM,
+        format: "dplayer.json",
+        source_media: Some(source_media),
+        adapter_id: DPLAYER_JSON_ID,
+        adapter_version: DPLAYER_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: None,
+        source_author: Some({ domain: @common.DPLAYER_PLATFORM, id: author_id_str, }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: "",
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -546,7 +572,8 @@ pub impl @adapter_api.DanmakuAdapter for DplayerJsonAdapter with fn import_bytes
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

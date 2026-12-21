@@ -5,6 +5,8 @@ export default defineConfig({
     entry: [
       "src/ts/index.ts",
       "src/ts/full-loader.ts",
+      "src/ts/lite.ts",
+      "src/ts/lite-loader.ts",
       "src/ts/exports/**/index.ts",
       "src/ts/gen/**/*.ts",
     ],

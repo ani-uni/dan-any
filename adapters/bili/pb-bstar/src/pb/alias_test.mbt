@@ -37,9 +37,9 @@ test "真实样本导入：字段沿用 bili 口径，来源身份全部翻译�
   assert_eq(d0.send_time.unwrap().seconds, 1675702424L)
   assert_eq(batch.weight_signals.length(), 0)
   let o0 = batch.origins[0]
-  assert_eq(o0.platform, "bstar")
-  assert_eq(o0.format, "bili.pb.bstar")
-  assert_eq(o0.adapter_id, "dan_any.adapter.bili-pb-bstar")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "bstar")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "bili.pb.bstar")
+  assert_eq(@json_ext.origin_adapter_id(batch.origin_metas, o0), "dan_any.adapter.bili-pb-bstar")
   assert_eq(o0.source_danmaku.unwrap().domain, "bstar")
   // OriginID 必须按 bstar 重算，且与 bili 版本不同（防两套体系 ID 冲突）
   let bstar_origin = @identity.origin_id_v1(
@@ -57,7 +57,6 @@ test "真实样本导入：字段沿用 bili 口径，来源身份全部翻译�
   assert_eq(batch.origin_links[0].origins[0].origin_id, o0.id)
   assert_true(o0.extensions.length() > 0)
   for e in o0.extensions {
-    assert_true(e.platform == "bstar")
     // 标准扩展 dan_any.* 是跨变体的命名空间，不参与 bili/bstar 前缀互换
     assert_true(e.payload_type.has_prefix("bstar.") || e.payload_type.has_prefix("dan_any."))
   }
@@ -75,8 +74,8 @@ test "原生导入 → 导出 → 重导入：身份与字段保持" {
     batch2.records[0].data.unwrap().content.unwrap().body,
     @v3.DanmakuContent_Body::Text("2333"),
   )
-  assert_eq(batch2.origins[0].platform, "bstar")
-  assert_eq(batch2.origins[0].format, "bili.pb.bstar")
+  assert_eq(@json_ext.origin_platform(batch2.origin_metas, batch2.origins[0]), "bstar")
+  assert_eq(@json_ext.origin_format(batch2.origin_metas, batch2.origins[0]), "bili.pb.bstar")
 }
 
 ///|
@@ -92,7 +91,8 @@ test "跨格式：无来源记录 → dan_any_ext 内嵌 → 无损还原" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let t = BiliPbBstarTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -133,7 +133,8 @@ test "Lossy 策略：重导入被拒绝" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let t = BiliPbBstarTransformer::with_options(
     true,
@@ -178,7 +179,8 @@ test "跨格式两跳：第二次导出仍保留 dan_any_ext，富语义不丢" 
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let t = BiliPbBstarTransformer::new()
   let out1 = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
@@ -209,8 +211,8 @@ test "media_id 注入：source_media 绑定 bstar 媒体并参与 OriginID" {
     @identity.DeterministicRecordIdProvider::new(1L),
   )
   let o = batch.origins[0]
-  assert_eq(o.source_media.unwrap().platform, "bstar")
-  assert_eq(o.source_media.unwrap().media_id, "355173")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o).unwrap().platform, "bstar")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o).unwrap().media_id, "355173")
   let expected = @identity.origin_id_v1(
     "bstar",
     media_id="355173",

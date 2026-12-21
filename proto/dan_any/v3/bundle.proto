@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package dan_any.v3;
 
-import "dan_any/v3/media.proto";
 import "dan_any/v3/danmaku.proto";
 import "dan_any/v3/provenance.proto";
 import "dan_any/v3/processing.proto";
@@ -11,7 +10,6 @@ import "dan_any/v3/processing.proto";
 message BundleHeader {
   uint32 format_version = 1;   // v3.0 = 1
   optional string title = 2;   // 人读标题，不参与 Semantic Digest
-  repeated MediaRef media = 3; // 关联媒体
 }
 
 // 文件级内嵌 Blob，content-addressed。
@@ -35,6 +33,7 @@ message DanmakuBundle {
   optional BundleHeader header = 8;
   optional PreservationReport preservation = 9;
   optional ImportDedupeReport dedupe_report = 10;
+  repeated OriginMeta origin_metas = 11;
 }
 
 // 跨批次去重键：宿主把 strict/content 键持久化为唯一索引。

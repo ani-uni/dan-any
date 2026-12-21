@@ -2,23 +2,8 @@ syntax = "proto3";
 
 package dan_any.v3;
 
-import "dan_any/v3/common.proto";
-
 // 媒体标识：平台 + 媒体 ID。
 message MediaIdentifier {
   string platform = 1;
   string media_id = 2;
-}
-
-// 媒体引用（可携带摘要用于校验）。
-message MediaRef {
-  MediaIdentifier id = 1;
-  Digest digest = 2; // 媒体资源摘要（可选；message 字段缺省即未设置）
-}
-
-// 时间轴引用：同一媒体可有多个时间轴（正片/花絮、不同版本）。
-message TimelineRef {
-  MediaRef media = 1;
-  string timeline_id = 2;          // 默认时间轴约定为 "default"
-  optional uint64 duration_ms = 3; // 时间轴总长（可选）
 }

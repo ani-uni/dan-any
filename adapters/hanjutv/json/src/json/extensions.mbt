@@ -7,7 +7,7 @@
 
 ///|
 fn hanjutv_ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform: @sem.HANJUTV_PLATFORM, payload_type, version: 1U, data: @utf8.encode(data) }
+  {payload_type,data: @utf8.encode(data) }
 }
 
 ///|

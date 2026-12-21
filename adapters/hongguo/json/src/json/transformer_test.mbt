@@ -77,7 +77,8 @@ test "跨格式：无来源记录内嵌 dan_any，重导入无损还原" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(naked)
   assert_true(has(out, "\"dan_any\":\""))
@@ -101,6 +102,7 @@ test "Lossy 策略：非原生来源写 lossy 标记，重导入被拒绝" {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(has(out, "\"dan_any\":\"lossy\""))
@@ -149,7 +151,8 @@ test "编辑 placement：App 原生导出写新值而非回放旧值" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: batch.origin_metas,
   }
   let out = texport(edited)
   assert_true(has(out, "\"comment_id\":\"8800000000000000001\""))
@@ -178,7 +181,8 @@ test "多分片 Ordinal 冲突：不静默丢记录" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(combined)
   let b2 = import2(out)
@@ -198,7 +202,8 @@ test "doc 缺失（跨格式批次）：导出合法默认 Web 信封" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   // 有 origin 但 link 断开 → 走 rebuild；doc 仍从 origin 的 doc 扩展读
   let out = texport(naked)

@@ -112,6 +112,7 @@ pub struct Registry {
   adapters : Map[String, &DanmakuAdapter]
   transformers : Map[String, &DanmakuTransformer]
   native_downgrades : Map[String, NativeDowngradeFn]
+  weight_formulas : Map[String, WeightFormulaProfile]
 }
 
 ///|
@@ -120,6 +121,7 @@ pub fn Registry::new() -> Self {
     adapters: Map([]),
     transformers: Map([]),
     native_downgrades: Map([]),
+    weight_formulas: Map([]),
   }
 }
 

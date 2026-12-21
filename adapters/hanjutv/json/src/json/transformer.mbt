@@ -48,6 +48,7 @@ fn did_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 ///|
 /// 导出单条记录为 item JSON 对象（键值对数组）
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
@@ -193,12 +194,11 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.HANJUTV_PLATFORM,
     "hanjutv.json",
   )
-  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+  match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
     @dan_any.CarrierAction::Omit => ()
     @dan_any.CarrierAction::Lossy =>
       out.push((@sem.HANJUTV_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.HANJUTV_LOSSY_FLAG)))
@@ -371,7 +371,7 @@ pub fn HanjutvJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    items.push(obj_of(item_of(rec, origin, policy)))
+    items.push(obj_of(item_of(batch.origin_metas, rec, origin, policy)))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)

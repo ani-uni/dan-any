@@ -88,13 +88,13 @@ test "官方 4 段格式导入：字段映射 / 扩展 / 来源" {
       author_id="abcdef01",
     ),
   )
-  assert_eq(o0.platform, "ddplay")
-  assert_eq(o0.format, "ddplay.json")
-  assert_eq(o0.source_media.unwrap().media_id, "183980001")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "ddplay")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "ddplay.json")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap().media_id, "183980001")
   assert_eq(o0.source_danmaku.unwrap(), { domain: "ddplay", id: "1000000001" })
   assert_eq(o0.source_author.unwrap(), { domain: "ddplay", id: "abcdef01" })
-  assert_eq(o0.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
-  assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展：origin_mode 原始模式 + extra（v2 ExtraDdPlay 对齐）
   let ext_mode = o0.extensions
     .iter()
@@ -311,7 +311,8 @@ test "无来源记录（语义转换）：TOP→5 / 纯数字 id → cid / Autho
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = transformer.export_bytes(manual)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -401,7 +402,8 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -566,10 +568,10 @@ test "v1/v2 升级标记：导出仅运行时检出有损的记录带显式 loss
     assert_true(o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"))
   }
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
-  assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   let transformer : &@adapter_api.DanmakuTransformer = @json.DdplayJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -608,7 +610,7 @@ test "原生 ddplay 行（无版本标记）运行时检出有损 → 导出不�
   // 无 tip 文件 + 坏时间行 → PARTIAL
   let native = "{\"comments\":[{\"cid\":7,\"p\":\"x,1,16777215,abc7\",\"m\":\"坏时间\"}]}"
   let batch = adapter.import_bytes(@utf8.encode(native), idp)
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
     batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
@@ -698,7 +700,8 @@ fn gradient_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 

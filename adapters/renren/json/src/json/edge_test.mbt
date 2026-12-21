@@ -242,8 +242,8 @@ test "dan_any 非字符串 → MalformedInput" {
 test "无效记录产生 PARTIAL，正常记录 EXACT_SEMANTIC" {
   let text = "[{\"d\":\"x\",\"p\":\"bad\",\"a\":\"\",\"e\":\"\"},{\"d\":\"y\",\"p\":\"1.000,1,25,16777215,0,0,1,2,0,0,0\",\"a\":\"\",\"e\":\"\"}]"
   let batch = eimport(text)
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.Fidelity::FIDELITY_PARTIAL)
-  assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.Fidelity::FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.Fidelity::FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity, @v3.Fidelity::FIDELITY_EXACT_SEMANTIC)
 }
 
 test "notes 说明 11 段语义与不映射项" {

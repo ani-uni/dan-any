@@ -19,17 +19,14 @@ message Identifier {
   string id = 2;
 }
 
-// 平台扩展载荷：标准语义放不下的平台原生数据（计划 §3.11 三段规则的落点）。
-// 原始位图/原始字段（如 bili attr 位、like_count）原样存这里，可重算、可往返。
+// 平台扩展载荷：标准语义放不下的平台原生数据。
 message ExtensionPayload {
-  string platform = 1;     // 来源平台，如 "bilibili"
-  string payload_type = 2; // 平台内类型，如 "bili.attr_bitmap"
-  uint32 version = 3;      // 扩展编码版本
-  bytes data = 4;          // 平台原生编码字节（原样保留）
+  string payload_type = 1; // 平台内类型，如 "bili.attr"
+  bytes data = 2;          // 平台原生编码字节
 }
 
-// 通用资源引用。URI 是位置不是身份；读取后必须校验 Digest（计划 §3）。
-message ResourceRef {
-  string uri = 1;
-  Digest digest = 2;
+// 宿主环境条目：ABI 与插件共用。
+message EnvEntry {
+  string key = 1;
+  bytes value = 2;
 }

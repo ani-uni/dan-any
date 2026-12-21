@@ -116,25 +116,98 @@ export async function instantiateDanAny(source: WasmSource): Promise<ScalarAbi> 
   if (version !== ABI_VERSION) {
     throw new Error(`dan-any ABI 版本不匹配：期望 ${ABI_VERSION}，模块=${version}`);
   }
+  const writeU32 =
+    typeof e.dan_any_input_write_u32 === "function" ? e.dan_any_input_write_u32 : undefined;
+  const writeU32x8 =
+    typeof e.dan_any_input_write_u32x8 === "function" ? e.dan_any_input_write_u32x8 : undefined;
+  const readU32 =
+    typeof e.dan_any_result_read_u32 === "function" ? e.dan_any_result_read_u32 : undefined;
   return {
     abiVersion: () => version,
     process(request) {
-      e.dan_any_release!();
-      const cap = e.dan_any_alloc!(request.length) as number;
-      if (cap !== request.length) {
-        throw new Error(`dan-any ABI alloc 失败：期望 ${request.length}，得到 ${cap}`);
+      const reqLen = request.length;
+      const cap = e.dan_any_alloc!(reqLen) as number;
+      if (cap !== reqLen) {
+        throw new Error(`dan-any ABI alloc 失败：期望 ${reqLen}，得到 ${cap}`);
       }
-      for (let i = 0; i < request.length; i++) {
-        e.dan_any_input_write_byte!(i, request[i]);
+      if (writeU32 && reqLen >= 4) {
+        const aligned = reqLen & ~3;
+        let i = 0;
+        if ((request.byteOffset & 3) === 0) {
+          const i32 = new Int32Array(request.buffer, request.byteOffset, aligned >> 2);
+          if (writeU32x8) {
+            const aligned32 = reqLen & ~31;
+            for (; i < aligned32; i += 32) {
+              const w = i >> 2;
+              writeU32x8(
+                i,
+                i32[w],
+                i32[w + 1],
+                i32[w + 2],
+                i32[w + 3],
+                i32[w + 4],
+                i32[w + 5],
+                i32[w + 6],
+                i32[w + 7],
+              );
+            }
+          }
+          for (; i < aligned; i += 4) {
+            writeU32(i, i32[i >> 2]);
+          }
+        } else {
+          const dv = new DataView(request.buffer, request.byteOffset, reqLen);
+          if (writeU32x8) {
+            const aligned32 = reqLen & ~31;
+            for (; i < aligned32; i += 32) {
+              writeU32x8(
+                i,
+                dv.getInt32(i, true),
+                dv.getInt32(i + 4, true),
+                dv.getInt32(i + 8, true),
+                dv.getInt32(i + 12, true),
+                dv.getInt32(i + 16, true),
+                dv.getInt32(i + 20, true),
+                dv.getInt32(i + 24, true),
+                dv.getInt32(i + 28, true),
+              );
+            }
+          }
+          for (; i < aligned; i += 4) {
+            writeU32(i, dv.getInt32(i, true));
+          }
+        }
+        for (; i < reqLen; i++) {
+          e.dan_any_input_write_byte!(i, request[i]);
+        }
+      } else {
+        for (let i = 0; i < reqLen; i++) {
+          e.dan_any_input_write_byte!(i, request[i]);
+        }
       }
-      const status = e.dan_any_process!(request.length) as number;
-      if (status !== 0) throw new Error(`dan-any ABI 传输失败：${status}`);
-      const len = e.dan_any_result_len!() as number;
-      const out = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        out[i] = e.dan_any_result_read_byte!(i) as number;
+      try {
+        const status = e.dan_any_process!(reqLen) as number;
+        if (status !== 0) throw new Error(`dan-any ABI 传输失败：${status}`);
+        const len = e.dan_any_result_len!() as number;
+        const out = new Uint8Array(len);
+        if (readU32 && len >= 4) {
+          const aligned = len & ~3;
+          const i32 = new Int32Array(out.buffer, 0, aligned >> 2);
+          for (let w = 0, i = 0; i < aligned; i += 4, w++) {
+            i32[w] = readU32(i) as number;
+          }
+          for (let i = aligned; i < len; i++) {
+            out[i] = e.dan_any_result_read_byte!(i) as number;
+          }
+        } else {
+          for (let i = 0; i < len; i++) {
+            out[i] = e.dan_any_result_read_byte!(i) as number;
+          }
+        }
+        return out;
+      } finally {
+        e.dan_any_release!();
       }
-      return out;
     },
     release() {
       e.dan_any_release!();

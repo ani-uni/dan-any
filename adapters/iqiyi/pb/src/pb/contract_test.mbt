@@ -84,16 +84,13 @@ test "contract：iqiyi-pb 多来源顺序无关" {
   let record = foreign_bundle.records[0]
   let native_origin : @v3.OriginRecord = {
     id: "native-origin",
-    platform: "iqiyi",
-    format: "iqiyi.pb",
-    source_media: Some({ platform: "iqiyi", media_id: "native-media-1" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: "iqiyi", id: "native-cid" }),
     source_author: Some({ domain: "iqiyi", id: "native-uid" }),
-    adapter_id: "dan_any.adapter.iqiyi-pb",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="iqiyi",
@@ -104,16 +101,13 @@ test "contract：iqiyi-pb 多来源顺序无关" {
   )
   let foreign_origin : @v3.OriginRecord = {
     id: "foreign-origin",
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    meta_index: 1U,
     source_danmaku: Some({ domain: "foreign", id: "foreign-rec-1" }),
     source_author: Some({ domain: "foreign", id: "u-foreign" }),
-    adapter_id: "dan_any.adapter.foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let transformer : &@adapter_api.DanmakuTransformer = IqiyiPbTransformer::new()
   @contract.assert_origin_order_invariant(
@@ -122,5 +116,25 @@ test "contract：iqiyi-pb 多来源顺序无关" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+  {
+    platform: "iqiyi",
+    format: "iqiyi.pb",
+    source_media: Some({ platform: "iqiyi", media_id: "native-media-1" }),
+    adapter_id: "dan_any.adapter.iqiyi-pb",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  },
+  {
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    adapter_id: "dan_any.adapter.foreign",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  ],
   )
 }

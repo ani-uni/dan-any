@@ -12,7 +12,7 @@ priv struct ProcessorSpec {
   method_name : String
   config : Bytes
   created_at_ms : UInt64
-  env_entries : Array[@v3.PluginEnvEntry]
+  env_entries : Array[@v3.EnvEntry]
   seq : Ref[Int]
 }
 
@@ -37,14 +37,10 @@ fn to_stream_config(cfg : @abiv1.StreamImportConfig) -> @stream.StreamConfig {
 
 fn processor_spec_of(
   cfg : @abiv1.StreamImportConfig,
-  env_entries : Array[@abiv1.EnvEntry],
+  env_entries : Array[@v3.EnvEntry],
 ) -> ProcessorSpec? {
   if cfg.processor_plugin_id.length() == 0 {
     return None
-  }
-  let env : Array[@v3.PluginEnvEntry] = []
-  for e in env_entries {
-    env.push({ key: e.key, value: e.value, })
   }
   Some({
     plugin_id: cfg.processor_plugin_id,
@@ -58,7 +54,7 @@ fn processor_spec_of(
       Some(v) => v
       None => 0UL
     },
-    env_entries: env,
+    env_entries,
     seq: Ref(0),
   })
 }
@@ -168,7 +164,7 @@ fn stream_session_of(handle : UInt) -> @stream.StreamSession? {
 ///| StreamOpen：新建 FRAMES 会话；返回 SessionOpen(handle)。
 pub fn handle_stream_open(
   cfg : @abiv1.StreamImportConfig,
-  env_entries : Array[@abiv1.EnvEntry],
+  env_entries : Array[@v3.EnvEntry],
 ) -> @abiv1.Response {
   let handle = stream_next_handle.val
   stream_next_handle.val = handle + 1U

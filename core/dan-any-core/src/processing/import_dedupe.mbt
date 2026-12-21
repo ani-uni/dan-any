@@ -116,17 +116,16 @@ fn strict_key(
   record_id : String,
   links : Map[String, Array[@v3.OriginAttachment]],
   by_id : Map[String, @v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
 ) -> String? {
   match primary_origin(record_id, links, by_id) {
     Some(o) =>
-      match @json_ext.read_platform_id(o) {
-        Some(pid) =>
-          if pid.is_empty() {
-            None
-          } else {
-            Some(length_key(o.adapter_id) + length_key(o.platform) + length_key(pid))
-          }
-        None => None
+      if o.platform_id.is_empty() {
+        None
+      } else {
+        let aid = @json_ext.origin_adapter_id(metas, o)
+        let plat = @json_ext.origin_platform(metas, o)
+        Some(length_key(aid) + length_key(plat) + length_key(o.platform_id))
       }
     None => None
   }
@@ -138,11 +137,12 @@ fn content_key(
   record : @v3.DanmakuRecord,
   links : Map[String, Array[@v3.OriginAttachment]],
   by_id : Map[String, @v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
 ) -> String? {
   match primary_origin(record_id, links, by_id) {
     Some(o) =>
       match digest_hex(record) {
-        Some(hex) => Some(length_key(o.adapter_id) + length_key(hex))
+        Some(hex) => Some(length_key(@json_ext.origin_adapter_id(metas, o)) + length_key(hex))
         None => None
       }
     None => None
@@ -154,19 +154,20 @@ fn content_key(
 pub fn extract_dedupe_keys(batch : @v3.DanmakuBundle) -> DedupeKeys {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
+  let metas = batch.origin_metas
   let strict : Array[String] = []
   let content : Array[String] = []
   let seen_strict : Map[String, Bool] = Map([])
   let seen_content : Map[String, Bool] = Map([])
   for r in batch.records {
-    match strict_key(r.id, links, by_id) {
+    match strict_key(r.id, links, by_id, metas) {
       Some(k) =>
         if !seen_strict.contains(k) {
           seen_strict[k] = true
           strict.push(k)
         }
       None =>
-        match content_key(r.id, r, links, by_id) {
+        match content_key(r.id, r, links, by_id, metas) {
           Some(k) =>
             if !seen_content.contains(k) {
               seen_content[k] = true
@@ -210,6 +211,7 @@ fn dedupe_core(
   }
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
+  let metas = batch.origin_metas
   let record_of : Map[String, @v3.DanmakuRecord] = Map([])
   for r in batch.records {
     record_of[r.id] = r
@@ -222,7 +224,7 @@ fn dedupe_core(
   let order : Array[String] = []
   let in_seen : Map[String, Bool] = Map([]) // 外部已有键：组内全部丢弃
   for r in batch.records {
-    match strict_key(r.id, links, by_id) {
+    match strict_key(r.id, links, by_id, metas) {
       Some(k) => {
         strict_of[r.id] = k
         match groups.get(k) {
@@ -281,7 +283,7 @@ fn dedupe_core(
         }
       }
       None => {
-        match content_key(r.id, r, links, by_id) {
+        match content_key(r.id, r, links, by_id, metas) {
           Some(k) => {
             match content_head.get(k) {
               Some(head) => {
@@ -333,7 +335,7 @@ fn dedupe_core(
       None => ()
     }
   }
-  let (origins, origin_merged) = merge_origins(batch.origins)
+  let (origins, origin_merged) = merge_origins(batch.origins, metas)
   stats.origin_merged = origin_merged
   stats.link_merged = stats.platform_id_removed + stats.content_key_removed
   stats.output_records = out_records.length()
@@ -417,8 +419,11 @@ fn merge_links(
   }
 }
 
-///| 同 id 来源合并：扩展并集、保守保真（复用 origin_merge）。
-fn merge_origins(origins : Array[@v3.OriginRecord]) -> (Array[@v3.OriginRecord], Int) {
+///| 同 id 来源合并：单条零拷贝直通，多条按扩展并集与保守保真合并。
+fn merge_origins(
+  origins : Array[@v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
+) -> (Array[@v3.OriginRecord], Int) {
   let groups : Map[String, Array[@v3.OriginRecord]] = Map([])
   let order : Array[String] = []
   for o in origins {
@@ -430,12 +435,14 @@ fn merge_origins(origins : Array[@v3.OriginRecord]) -> (Array[@v3.OriginRecord],
       }
     }
   }
-  let out : Array[@v3.OriginRecord] = []
+  let out : Array[@v3.OriginRecord] = Array(capacity=order.length())
   let mut merged = 0
   for id in order {
     let group = groups[id]
-    out.push(merge_origin_group(group))
-    if group.length() > 1 {
+    if group.length() == 1 {
+      out.push(group[0])
+    } else {
+      out.push(merge_origin_group(group, metas))
       merged += group.length() - 1
     }
   }

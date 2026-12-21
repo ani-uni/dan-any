@@ -70,7 +70,7 @@ fn content_text(body : @v3.DanmakuContent_Body) -> String {
 ///|
 /// 读取逐条原始 p（tucao.raw.p）
 fn raw_p_of(o : @v3.OriginRecord) -> String? {
-  let m = @json_ext.read_ext_object(o, @sem.TUCAO_EXT_RAW)
+  let m = @json_ext.read_origin_ext_object([], o, @sem.TUCAO_EXT_RAW)
   @json_ext.jstr(m, "p")
 }
 
@@ -298,7 +298,7 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
     }
     let origin : @v3.OriginRecord? = match selected.get(r.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.TUCAO_PLATFORM, XML_FORMAT) {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.TUCAO_PLATFORM, XML_FORMAT) {
           @dan_any.OriginKind::Foreign => None
           _ => Some(o)
         }
@@ -307,7 +307,7 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
     match origin {
       Some(o) =>
         if media_id == "" {
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) => media_id = m.media_id
             None => ()
           }
@@ -318,14 +318,13 @@ pub fn TucaoXmlExportSession::new_with_state(t : TucaoXmlTransformer, batch : @v
       Some(a) => a.placement
       None => @v3.PLACEMENT_UNSPECIFIED
     }
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.TUCAO_PLATFORM,
       XML_FORMAT,
     )
     let is_native = kind is @dan_any.OriginKind::Native
     let dan_any_value : String? = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Embed => Some(@sem.encode_dan_any(r))
       @dan_any.CarrierAction::Lossy => Some(@sem.TUCAO_LOSSY_FLAG)
       @dan_any.CarrierAction::Omit => None

@@ -191,12 +191,14 @@ test "统一契约：原生/恢复/Lossy/Pure/来源顺序无关/无 ID 往返" 
     restored=record,
     media_id="vod-media",
   )
-  let foreign_origin = @contract.sample_foreign_bundle().origins[0]
+  let foreign_sample = @contract.sample_foreign_bundle()
+  let foreign_origin : @v3.OriginRecord = { ..foreign_sample.origins[0], meta_index: 1U }
   @contract.assert_origin_order_invariant(
     transformer,
     record,
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[bundle.origin_metas[0], foreign_sample.origin_metas[0]],
   )
 }

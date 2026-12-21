@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
+}
+
+options(
+  targets: {
+    "host_js.mbt": [ "js" ],
+    "host_stub.mbt": [ "native", "wasm", "wasm-gc" ],
+  },
+)

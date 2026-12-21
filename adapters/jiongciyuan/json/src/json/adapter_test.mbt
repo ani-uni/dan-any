@@ -206,7 +206,7 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
   assert_eq(d5.appearance.unwrap().placement, @v3.PLACEMENT_SCROLL_RTL)
   assert_true(d5.author is None)
   assert_eq(
-    batch.origins[5].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[5]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   let paths = batch.preservation.unwrap().field_losses.map(l => l.field_path)
@@ -216,8 +216,8 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
   }
   // 来源、扩展、定位、附件
   let o0 = batch.origins[0]
-  assert_eq(o0.platform, "jiongciyuan")
-  assert_eq(o0.format, "jiongciyuan.json")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "jiongciyuan")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "jiongciyuan.json")
   assert_eq(
     o0.id,
     @identity.origin_id_v1(
@@ -227,7 +227,7 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
       author_id="1001",
     ),
   )
-  assert_eq(o0.source_media.unwrap(), {
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap(), {
     platform: "jiongciyuan",
     media_id: "media-42",
   })
@@ -238,12 +238,7 @@ test "字段映射：time_point 毫秒、content 嵌套 JSON、位置/颜色/作
   assert_eq(extra0.get("uid"), Some(@jsonlib.Json::number(1001.0)))
   assert_eq(extra0.get("time_point"), Some(@jsonlib.Json::number(8040.0)))
   assert_true(extra0.get("content") is Some(@jsonlib.Json::String(_)))
-  let platform_exts = o0.extensions
-    .iter()
-    .filter(e => e.payload_type == "dan_any.platform_id")
-    .collect()
-  assert_eq(platform_exts.length(), 1)
-  assert_eq(@utf8.decode(platform_exts[0].data.clamped_view()), "1")
+  assert_eq(@json_ext.read_platform_id(o0), Some("1"))
   // 匿名 origin 无 source_author、author_id 材料为空
   let o1 = batch.origins[1]
   assert_true(o1.source_author is None)
@@ -298,11 +293,11 @@ test "畸形字段：非法时间/空文本/非字符串 content 跳过，颜色
   assert_true(paths.contains("items[5].time_point"))
   assert_true(paths.contains("items[6]"))
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   for r in batch.records {
@@ -367,7 +362,7 @@ test "import_bytes_with_config 注入 media_id" {
     idp,
     cfg,
   )
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "vid-9")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "vid-9")
 }
 
 ///|
@@ -507,7 +502,7 @@ test "跨格式 Embed：生成规范 content 与内嵌载体并还原；二次�
     id: "u-foreign",
   })
   assert_true(
-    batch2.origins[0].fidelity.unwrap().note
+    @json_ext.origin_fidelity(batch2.origin_metas, batch2.origins[0]).unwrap().note
     .unwrap()
     .contains("内嵌无损还原"),
   )
@@ -771,18 +766,38 @@ test "多 origin 归因：native/restored/foreign 顺序无关" {
   let foreign : @v3.OriginRecord = {
     ..native,
     id: "foreign-origin",
-    platform: "bili",
-    format: "bili.json",
+    meta_index: 1U,
     source_danmaku: None,
     source_author: None,
     extensions: [],
   }
+  let order_metas : Array[@v3.OriginMeta] = [
+    {
+      platform: "jiongciyuan",
+      format: "jiongciyuan.json",
+      source_media: None,
+      adapter_id: @json.JIONGCIYUAN_JSON_ID,
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    },
+    {
+      platform: "bili",
+      format: "bili.json",
+      source_media: None,
+      adapter_id: "dan_any.adapter.bili",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    },
+  ]
   @contract.assert_origin_order_invariant(
     @json.JiongciyuanJsonTransformer::new(),
     record,
     native,
     restored,
     foreign,
+    origin_metas=order_metas,
   )
 }
 
@@ -1043,6 +1058,7 @@ fn parity_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -1225,11 +1241,11 @@ test "新格式字段映射：秒→毫秒、hex 颜色、my 扩展、无作者/
   // 无平台 ID / 作者 / 平台 ID 扩展
   for i in 0..<batch.origins.length() {
     let o = batch.origins[i]
-    assert_eq(o.platform, "jiongciyuan")
-    assert_eq(o.format, "jiongciyuan.json")
+    assert_eq(@json_ext.origin_platform(batch.origin_metas, o), "jiongciyuan")
+    assert_eq(@json_ext.origin_format(batch.origin_metas, o), "jiongciyuan.json")
     assert_eq(o.source_danmaku, None)
     assert_eq(o.source_author, None)
-    assert_eq(o.source_media.unwrap().media_id, "media-bullet")
+    assert_eq(@json_ext.origin_source_media(batch.origin_metas, o).unwrap().media_id, "media-bullet")
     assert_eq(@json_ext.read_platform_id(o), None)
     assert_true(o.id != "")
     let extra = @json_ext.read_ext_object(o, "jiongciyuan.bullet.extra")
@@ -1462,11 +1478,8 @@ test "新格式契约：native 往返、restored/lossy/pure 往返" {
     1764312000000L,
   )
   let b = adapter.import_bytes(@utf8.encode(sample_jiongciyuan_bullet()), idp)
-  let foreign_origins : Array[@v3.OriginRecord] = []
-  for o in b.origins {
-    foreign_origins.push({ ..o, platform: "other", format: "other.json", })
-  }
-  let foreign_bundle : @v3.DanmakuBundle = { ..b, origins: foreign_origins, }
+  let foreign_metas : Array[@v3.OriginMeta] = b.origin_metas.map(m => { ..m, platform: "other", format: "other.json" })
+  let foreign_bundle : @v3.DanmakuBundle = { ..b, origin_metas: foreign_metas, }
   @contract.assert_restored_roundtrip(adapter, transformer, foreign_bundle)
   let lossy : &@adapter_api.DanmakuTransformer = @json.JiongciyuanJsonTransformer::with_options(
     @adapter_api.ExportEmbedPolicy::Lossy,

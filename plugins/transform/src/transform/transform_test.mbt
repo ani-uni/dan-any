@@ -20,6 +20,7 @@ fn empty_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     dedupe_report: None,
     header: None,
+    origin_metas: [],
   }
 }
 

@@ -143,7 +143,7 @@ test "import：原始字节整块内嵌（EXACT_BYTE）+ 记录级 EXACT_SEMANTI
     Bytes::from_array(@crypto.sha256(bytes)),
   )
   for o in b.origins {
-    let f = o.fidelity.unwrap()
+    let f = @json_ext.origin_fidelity(b.origin_metas, o).unwrap()
     assert_eq(f.byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
     assert_eq(f.semantic_fidelity, @v3.Fidelity::FIDELITY_EXACT_SEMANTIC)
   }
@@ -166,7 +166,7 @@ test "import：边界样本（空文本/非法 location/负时间）" {
   assert_true(d.time is None)
   assert_eq(d.content.unwrap().body, @v3.DanmakuContent_Body::Text("负时间"))
   assert_eq(
-    b.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(b.origin_metas, b.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
 }

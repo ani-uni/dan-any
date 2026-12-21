@@ -110,7 +110,7 @@ test "command 导入：Native 内容 / ADVANCED+PROTECTED tags / 东八区 ctime
   // #UP# 无 ctime → send_time 缺失 + PARTIAL
   assert_true(batch.records[1].data.unwrap().send_time is None)
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
 }

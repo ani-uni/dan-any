@@ -208,7 +208,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
     if doc_scanned {
       break
     }
-    let m = ext_obj(o, @sem.AIYIFAN_EXT_DOC)
+    let m = @json_ext.read_origin_ext_object(batch.origin_metas, o, @sem.AIYIFAN_EXT_DOC)
     if m.keys().to_array().length() > 0 {
       doc_scanned = true
       for key in ["ret", "msg", "data_code", "data_msg"] {
@@ -222,7 +222,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
   // ---- 媒体编号（客户端信息用）----
   let mut media_id = ""
   for o in extraction_origins {
-    match o.source_media {
+    match @json_ext.origin_source_media(batch.origin_metas, o) {
       Some(m) =>
         if media_id == "" && m.media_id != "" {
           media_id = m.media_id
@@ -433,7 +433,7 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
       None =>
         match origin {
           Some(o) =>
-            match o.source_media {
+            match @json_ext.origin_source_media(batch.origin_metas, o) {
               Some(m) if m.media_id != "" =>
                 match m.media_id.find("_") {
                   Some(idx) => {
@@ -533,12 +533,11 @@ pub fn AiyifanJsonExportSession::new_with_state(t : AiyifanJsonTransformer, batc
       }
     }
     // ---- 反向载体 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.AIYIFAN_PLATFORM,
       "aiyifan.json",
     )
-    match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+    match @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Omit => ()
       @dan_any.CarrierAction::Lossy =>
         item.push(

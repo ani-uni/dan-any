@@ -36,6 +36,7 @@ pub fn FilterContext::from_batch(
   origin_links : Array[@v3.OriginLink],
   signals : Array[@v3.WeightSignal],
   policy : WeightPolicy,
+  origin_metas~ : Array[@v3.OriginMeta] = [],
 ) -> Self {
   let by_id : Map[String, @v3.OriginRecord] = Map([])
   for o in origins {
@@ -47,7 +48,10 @@ pub fn FilterContext::from_batch(
       match by_id.get(att.origin_id) {
         Some(o) =>
           if !ctx.platform_by_record.contains(link.record_id) {
-            ctx.platform_by_record[link.record_id] = o.platform
+            ctx.platform_by_record[link.record_id] = @json_ext.origin_platform(
+              origin_metas,
+              o,
+            )
           }
         None => ()
       }

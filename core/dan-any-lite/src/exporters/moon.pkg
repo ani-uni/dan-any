@@ -1,0 +1,11 @@
+import {
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
+}
+
+options(
+  targets: {
+    "export_fast_js.mbt": [ "js" ],
+    "export_fast_stub.mbt": [ "native", "wasm", "wasm-gc" ],
+  },
+)

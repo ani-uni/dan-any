@@ -32,36 +32,49 @@ fn d_mk_rec(id : String, text : String) -> @v3.DanmakuRecord {
   { id, data: Some(data), content_digest: Some(@digest.semantic_digest(data)), }
 }
 
-fn d_mk_origin_with_pid(id : String, adapter : String, platform : String, pid : String) -> @v3.OriginRecord {
-  {
-    id,
-    platform,
-    format: "test",
-    source_media: None,
-    source_danmaku: None,
-    source_author: None,
-    adapter_id: adapter,
-    adapter_version: "1",
-    fidelity: None,
-    imported_at_ms: None,
-    extensions: [@json_ext.make_platform_id_ext(platform, pid)],
-  }
+fn d_mk_origin_with_pid(id : String, adapter : String, platform : String, pid : String) -> (@v3.OriginRecord, @v3.OriginMeta) {
+  (
+    {
+      id,
+      meta_index: 0U,
+      source_danmaku: None,
+      source_author: None,
+      fidelity: None,
+      imported_at_ms: None,
+      extensions: [],
+      platform_id: pid,
+    },
+    {
+      platform,
+      format: "test",
+      source_media: None,
+      adapter_id: adapter,
+      adapter_version: "1",
+      default_fidelity: None,
+      extensions: [],
+    },
+  )
 }
 
-fn d_mk_origin_no_pid(id : String, adapter : String, platform : String) -> @v3.OriginRecord {
-  let o = d_mk_origin_with_pid(id, adapter, platform, "placeholder")
-  o.extensions = []
-  o
+fn d_mk_origin_no_pid(id : String, adapter : String, platform : String) -> (@v3.OriginRecord, @v3.OriginMeta) {
+  d_mk_origin_with_pid(id, adapter, platform, "")
 }
 
 fn d_mk_batch(
   recs : Array[@v3.DanmakuRecord],
-  origins : Array[@v3.OriginRecord],
+  origin_pairs : Array[(@v3.OriginRecord, @v3.OriginMeta)],
 ) -> @v3.DanmakuBundle {
+  let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links = []
+  for i in 0..<origin_pairs.length() {
+    let (o, m) = origin_pairs[i]
+    let idx = @json_ext.intern_origin_meta(origin_metas, m)
+    origins.push({ ..o, meta_index: idx })
+  }
   for i in 0..<recs.length() {
     let link : @v3.OriginLink = { record_id: recs[i].id, origins: [{ origin_id: origins[i].id, locator: None, raw: None }] }
-  links.push(link)
+    links.push(link)
   }
   {
     records: recs,
@@ -73,7 +86,8 @@ fn d_mk_batch(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -315,7 +329,7 @@ test "import_dedupe：Restored 来源无 platform_id，仅走内容摘要兜底�
     ordinal=1,
   )
   let native_rec = d_mk_rec("new:1", "same-text")
-  let native_o = d_mk_origin_with_pid(
+  let (native_o, native_m) = d_mk_origin_with_pid(
     "o-native",
     "dan_any.adapter.lanerc-json",
     "lanerc",
@@ -336,6 +350,7 @@ test "import_dedupe：Restored 来源无 platform_id，仅走内容摘要兜底�
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [native_m],
   }
   let (out, stats) = import_dedupe(batch)
   assert_eq(out.records.length(), 3)

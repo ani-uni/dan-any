@@ -120,7 +120,7 @@ test "真实样本 342 条：无 FieldLoss（该分片无渐变/无越界值）"
   let losses = batch.preservation.unwrap().field_losses
   assert_eq(losses.length(), 0)
   for o in batch.origins {
-    let f = o.fidelity.unwrap()
+    let f = @json_ext.origin_fidelity(batch.origin_metas, o).unwrap()
     assert_eq(f.byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
     assert_eq(f.semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   }
@@ -185,7 +185,7 @@ test "真实样本 235 条：交互 53 + 高级 15、渐变记录降为 PARTIAL"
   // 渐变进标准语义后全部 EXACT_SEMANTIC
   let mut partial = 0
   for o in batch.origins {
-    if o.fidelity.unwrap().semantic_fidelity == @v3.FIDELITY_PARTIAL {
+    if @json_ext.origin_fidelity(batch.origin_metas, o).unwrap().semantic_fidelity == @v3.FIDELITY_PARTIAL {
       partial += 1
     }
   }

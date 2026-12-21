@@ -409,16 +409,13 @@ test "载体：跨格式来源（bili）写内嵌 dan_any" {
   let rec = b.records[0]
   let other_origin : @v3.OriginRecord = {
     id: "other-origin",
-    platform: "bili",
-    format: "bilibili.xml",
-    source_media: Some({ platform: "bili", media_id: "cid=1" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "d1" }),
     source_author: Some({ domain: "bili", id: "a1" }),
-    adapter_id: "bili",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "d1",
   }
   let cross : @v3.DanmakuBundle = {
     records: [rec],
@@ -437,7 +434,16 @@ test "载体：跨格式来源（bili）写内嵌 dan_any" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bilibili.xml",
+      source_media: None,
+      adapter_id: "bili",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let items = info_of(parse(export_batch(cross)))
   let o = item_obj(items[0])
@@ -455,16 +461,13 @@ test "载体：跨格式来源重导入后语义完整还原" {
   let rec = b.records[0]
   let other_origin : @v3.OriginRecord = {
     id: "other-origin",
-    platform: "bili",
-    format: "bilibili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "bili",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let cross : @v3.DanmakuBundle = {
     records: [rec],
@@ -478,7 +481,16 @@ test "载体：跨格式来源重导入后语义完整还原" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bilibili.xml",
+      source_media: None,
+      adapter_id: "bili",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let s = export_batch(cross)
   let back = tx_import_text(s)
@@ -501,16 +513,13 @@ test "载体：Lossy 模式写 lossy 标记" {
   // 把来源改成非 aiyifan，迫使走载体
   let other_origin : @v3.OriginRecord = {
     id: "other-origin",
-    platform: "bili",
-    format: "bilibili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "bili",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let cross : @v3.DanmakuBundle = {
     records: [b.records[0]],
@@ -524,7 +533,16 @@ test "载体：Lossy 模式写 lossy 标记" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bilibili.xml",
+      source_media: None,
+      adapter_id: "bili",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let t = AiyifanJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   let s = @utf8.decode(
@@ -610,7 +628,8 @@ test "边界：SCROLL_LTR 折叠为 position=0（爱壹帆无逆向滚动）" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let items = info_of(parse(export_batch(batch)))
   let o = item_obj(items[0])
@@ -658,7 +677,8 @@ test "边界：time 缺失时不写 second（不伪造 0）" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let items = info_of(parse(export_batch(batch)))
   let o = item_obj(items[0])
@@ -751,16 +771,13 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
   }
   let other : @v3.OriginRecord = {
     id: "o",
-    platform: "bili",
-    format: "bilibili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "bili",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let batch : @v3.DanmakuBundle = {
     records: [r2],
@@ -774,7 +791,16 @@ test "回归：跨格式记录缺 time/appearance 时导出产物仍可被识别
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bilibili.xml",
+      source_media: None,
+      adapter_id: "bili",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let out = export_batch(batch)
   let a = AiyifanJsonAdapter::new()

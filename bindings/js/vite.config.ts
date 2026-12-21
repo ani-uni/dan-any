@@ -8,7 +8,12 @@ export default defineConfig({
       // https://tsdown.dev/options/dependencies#deps-resolvedepsubpath
       resolveDepSubpath: true,
     },
-    entry: ["src/ts/index.ts", "src/ts/exports/**/index.ts", "src/ts/gen/**/*.ts"],
+    entry: [
+      "src/ts/index.ts",
+      "src/ts/lite.ts",
+      "src/ts/exports/**/index.ts",
+      "src/ts/gen/**/*.ts",
+    ],
     platform: "neutral",
     dts: true,
     sourcemap: false,

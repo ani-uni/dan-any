@@ -22,16 +22,11 @@ pub(all) enum CarrierAction {
 
 ///| 构造标准恢复载体标记扩展。
 pub fn make_restored_carrier_ext(
-  platform : String,
+  _platform : String,
   carrier : String,
 ) -> @v3.ExtensionPayload {
   let payload = @json_ext.jobj([("carrier", @json.Json::string(carrier))]).stringify()
-  {
-    platform,
-    payload_type: RESTORED_CARRIER_EXT_TYPE,
-    version: 1U,
-    data: @utf8.encode(payload),
-  }
+  { payload_type: RESTORED_CARRIER_EXT_TYPE, data: @utf8.encode(payload) }
 }
 
 ///| 来源是否由 dan_any 内嵌载体恢复。
@@ -39,9 +34,7 @@ pub fn is_restored_origin(o : @v3.OriginRecord) -> Bool {
   o.extensions.iter().any(e => e.payload_type == RESTORED_CARRIER_EXT_TYPE)
 }
 
-///| 构造内嵌恢复记录的标准 OriginRecord 与 OriginLink。
-///| 统一契约：不建立外层平台身份（source_danmaku=None、source_author=None、剥离 dan_any.platform_id），
-///| origin_id 固定使用 `restored:<record.id>`，并固定写入 `dan_any.restored_carrier`。
+///| 构造内嵌恢复记录的标准 OriginRecord 与 OriginLink（共享元数据经 meta_index 指向 bundle.origin_metas）。
 pub fn build_restored_origin(
   platform~ : String,
   format~ : String,
@@ -49,40 +42,34 @@ pub fn build_restored_origin(
   adapter_version~ : String,
   restored~ : @v3.DanmakuRecord,
   media_id~ : String = "",
+  meta_index~ : UInt = 0U,
   carrier~ : String = DAN_ANY_KEY,
   ordinal~ : Int = 0,
   locator~ : @v3.RecordLocator? = None,
   raw~ : @v3.RawBlobRef? = None,
   extra_extensions~ : Array[@v3.ExtensionPayload] = [],
 ) -> (@v3.OriginRecord, @v3.OriginLink) {
+  ignore(format)
+  ignore(adapter_id)
+  ignore(adapter_version)
   let origin_id = @identity.origin_id_v1(
     platform,
     media_id~,
     danmaku_id="restored:\{restored.id}",
     author_id="anonymous",
   )
-  let source_media : @v3.MediaIdentifier? = if media_id != "" {
-    Some({ platform, media_id })
-  } else {
-    None
-  }
   let extensions : Array[@v3.ExtensionPayload] = []
   for e in extra_extensions {
-    if e.payload_type != @json_ext.PLATFORM_ID_EXT_TYPE &&
-      e.payload_type != RESTORED_CARRIER_EXT_TYPE {
+    if e.payload_type != RESTORED_CARRIER_EXT_TYPE {
       extensions.push(e)
     }
   }
   extensions.push(make_restored_carrier_ext(platform, carrier))
   let origin : @v3.OriginRecord = {
     id: origin_id,
-    platform,
-    format,
-    source_media,
+    meta_index,
     source_danmaku: None,
     source_author: None,
-    adapter_id,
-    adapter_version,
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
@@ -90,6 +77,7 @@ pub fn build_restored_origin(
     }),
     imported_at_ms: None,
     extensions,
+    platform_id: "",
   }
   let effective_locator : @v3.RecordLocator = match locator {
     Some(loc) => loc
@@ -125,11 +113,15 @@ pub fn classify_origin_with(
 
 ///| 按 (platform, format) 判断来源类别。
 pub fn classify_origin(
+  metas : Array[@v3.OriginMeta],
   o : @v3.OriginRecord,
   platform : String,
   format : String,
 ) -> OriginKind {
-  classify_origin_with(o, x => x.platform == platform && x.format == format)
+  classify_origin_with(o, x => {
+    @json_ext.origin_platform(metas, x) == platform &&
+    @json_ext.origin_format(metas, x) == format
+  })
 }
 
 ///| 可选来源分类（None 视为 Foreign）。
@@ -145,12 +137,13 @@ pub fn classify_origin_opt_with(
 
 ///| 可选来源分类（按 platform/format，None 视为 Foreign）。
 pub fn classify_origin_opt(
+  metas : Array[@v3.OriginMeta],
   origin : @v3.OriginRecord?,
   platform : String,
   format : String,
 ) -> OriginKind {
   match origin {
-    Some(o) => classify_origin(o, platform, format)
+    Some(o) => classify_origin(metas, o, platform, format)
     None => OriginKind::Foreign
   }
 }
@@ -217,7 +210,9 @@ pub fn select_primary_origins(
 ) -> Map[String, @v3.OriginRecord] {
   select_primary_origins_by(
     batch,
-    o => o.platform == platform && o.format == format,
+    o =>
+      @json_ext.origin_platform(batch.origin_metas, o) == platform &&
+      @json_ext.origin_format(batch.origin_metas, o) == format,
   )
 }
 
@@ -229,6 +224,7 @@ pub fn resolve_carrier_action(
   origin : @v3.OriginRecord?,
   kind : OriginKind,
   policy : @adapter_api.ExportEmbedPolicy,
+  metas? : Array[@v3.OriginMeta] = [],
 ) -> CarrierAction {
   match policy {
     @adapter_api.ExportEmbedPolicy::Pure => CarrierAction::Omit
@@ -236,7 +232,7 @@ pub fn resolve_carrier_action(
       match kind {
         OriginKind::Native =>
           match origin {
-            Some(o) if is_upgrade_lossy(o) => CarrierAction::Lossy
+            Some(o) if is_upgrade_lossy(o, metas~) => CarrierAction::Lossy
             _ => CarrierAction::Omit
           }
         OriginKind::Restored | OriginKind::Foreign =>

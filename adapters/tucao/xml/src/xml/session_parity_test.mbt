@@ -26,6 +26,7 @@ fn parity_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 

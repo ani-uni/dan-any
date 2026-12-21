@@ -47,22 +47,37 @@ fn mk_record(
 
 ///|
 /// 构造来源
+fn mk_origin_meta(
+  platform : String,
+  adapter_id : String,
+) -> @v3.OriginMeta {
+  {
+    platform,
+    format: "test",
+    source_media: Some({ platform, media_id: "m1", }),
+    adapter_id,
+    adapter_version: "1",
+    default_fidelity: None,
+    extensions: [],
+  }
+}
+
+///|
 fn mk_origin(
   id : String,
   platform : String,
   adapter_id : String,
   semantic : @v3.Fidelity,
   extensions : Array[@v3.ExtensionPayload],
+  meta_index? : UInt = 0U,
+  platform_id? : String = "",
 ) -> @v3.OriginRecord {
+  ignore(adapter_id)
   {
     id,
-    platform,
-    format: "test",
-    source_media: Some({ platform, media_id: "m1", }),
+    meta_index,
     source_danmaku: Some({ domain: platform, id, }),
     source_author: None,
-    adapter_id,
-    adapter_version: "1",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: semantic,
@@ -70,6 +85,7 @@ fn mk_origin(
     }),
     imported_at_ms: None,
     extensions,
+    platform_id,
   }
 }
 

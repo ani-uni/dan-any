@@ -81,10 +81,8 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn detect(
 ///|
 fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
   {
-    platform: @common.VOD_PLATFORM,
-    payload_type,
-    version: 1U,
-    data: @utf8.encode(data),
+payload_type,
+data: @utf8.encode(data),
   }
 }
 
@@ -129,6 +127,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -223,6 +222,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
   for item in danmuku {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let arr = match item {
       @jsonlib.Json::Array(a) => a
       _ => {
@@ -277,6 +277,15 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
           None => ()
         }
         records.push(restored)
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @common.VOD_PLATFORM,
+          format: "vod.json",
+          source_media: if self.media_id != "" { Some({ platform: @common.VOD_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: VOD_JSON_ID,
+          adapter_version: VOD_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@common.VOD_PLATFORM,
           format="vod.json",
@@ -286,6 +295,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
           media_id=self.media_id,
           ordinal=index,
           extra_extensions=exts,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -383,13 +393,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
       data: Some(data_sem),
       content_digest: Some(content_digest),
     })
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => {
-        l.field_path == tag ||
-        l.field_path.has_prefix(tag + ".") ||
-        l.field_path.has_prefix(tag + "[")
-      }) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -408,9 +412,7 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
         ext(@common.VOD_EXT_SKIPPED, @jsonlib.Json::array(skipped).stringify()),
       )
     }
-    if cid_raw != "" {
-      exts.push(@json_ext.make_platform_id_ext(@common.VOD_PLATFORM, cid_raw))
-    }
+    let _origin_pid = cid_raw
     let origin_danmaku_id = if cid_raw == "" {
       tracker.next_fallback_danmaku_id(content_digest)
     } else {
@@ -422,30 +424,44 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
       danmaku_id=origin_danmaku_id,
       author_id="",
     )
-    origins.push({
-      id: origin_id,
-      platform: @common.VOD_PLATFORM,
-      format: "vod.json",
-      source_media: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @common.VOD_PLATFORM,
+        format: "vod.json",
+        source_media: Some({
         platform: @common.VOD_PLATFORM,
         media_id: self.media_id,
       }),
-      source_danmaku: if cid_raw == "" {
+        adapter_id: VOD_JSON_ID,
+        adapter_version: VOD_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if cid_raw == "" {
         None
       } else {
         Some({ domain: @common.VOD_PLATFORM, id: cid_raw, })
       },
-      source_author: None,
-      adapter_id: VOD_JSON_ID,
-      adapter_version: VOD_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions: exts,
-    })
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: exts,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -472,33 +488,47 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
       Some(t) => doc_exts.push(t)
       None => ()
     }
-    origins.push({
-      id: @identity.origin_id_v1(
-        @common.VOD_PLATFORM,
-        media_id=self.media_id,
-        danmaku_id="__doc__",
-        author_id="",
-      ),
-      platform: @common.VOD_PLATFORM,
-      format: "vod.json",
-      source_media: Some({
-        platform: @common.VOD_PLATFORM,
-        media_id: self.media_id,
-      }),
-      source_danmaku: None,
-      source_author: None,
-      adapter_id: VOD_JSON_ID,
-      adapter_version: VOD_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
         note: Some(
           "文档级 synthetic origin：仅承载 vod.doc/vod.skipped（无记录）",
         ),
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @common.VOD_PLATFORM,
+        format: "vod.json",
+        source_media: Some({
+        platform: @common.VOD_PLATFORM,
+        media_id: self.media_id,
       }),
-      imported_at_ms: None,
-      extensions: doc_exts,
-    })
+        adapter_id: VOD_JSON_ID,
+        adapter_version: VOD_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: @identity.origin_id_v1(
+        @common.VOD_PLATFORM,
+        media_id=self.media_id,
+        danmaku_id="__doc__",
+        author_id="",
+      ),
+        meta_index: _meta_idx,
+        source_danmaku: None,
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: doc_exts,
+        platform_id: "",
+      })
+    }
   }
   {
     records,
@@ -512,7 +542,8 @@ pub impl @adapter_api.DanmakuAdapter for VodJsonAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

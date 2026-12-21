@@ -123,7 +123,8 @@ test "删除全部记录后导出空数组，不复活原始附件" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   assert_eq(texport(filtered), "[]")
 }
@@ -159,7 +160,8 @@ test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
@@ -185,7 +187,8 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(stripped)
   assert_true(out.contains("dan_any"))
@@ -226,7 +229,8 @@ test "跨格式：位置/字号/透明度语义由 dan_any 保留，p 重建为�
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(batch)
   assert_true(out.contains("\"p\":\"5.000,1,25,255,0,0,u1,,0,0,0\""))

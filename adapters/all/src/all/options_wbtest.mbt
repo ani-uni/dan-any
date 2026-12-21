@@ -26,8 +26,8 @@ test "ddplay-json：import_bytes_with_config 注入 media_id 影响 source_media
   let cfg = encode_imp_opts({ ..@v3.AdapterImportOptions::default(), media_id: Some("10086") })
   let b_ep = adapter.import_bytes_with_config(raw, idp, cfg)
 
-  assert_eq(b_def.origins[0].source_media.unwrap().media_id, "0")
-  assert_eq(b_ep.origins[0].source_media.unwrap().media_id, "10086")
+  assert_eq(b_def.origin_metas[b_def.origins[0].meta_index.reinterpret_as_int()].source_media.unwrap().media_id, "0")
+  assert_eq(b_ep.origin_metas[b_ep.origins[0].meta_index.reinterpret_as_int()].source_media.unwrap().media_id, "10086")
   assert_true(b_def.origins[0].id != b_ep.origins[0].id)
 
   let out = @utf8.decode(transformer.export_bytes_with_config(b_ep, Bytes::make(0, b'\x00'))[:])
@@ -104,6 +104,6 @@ test "danuni-v3-bundle：import instance_id 与 export title" {
   let back = adapter.import_bytes_with_config(exported, idp, inst_cfg)
   assert_eq(back.header.unwrap().title, Some("EP01"))
   assert_true(
-    back.origins[0].extensions.any(fn(e) { e.payload_type == "dan_any.instance_id" }),
+    back.origin_metas[back.origins[0].meta_index.reinterpret_as_int()].extensions.any(fn(e) { e.payload_type == "dan_any.instance_id" }),
   )
 }

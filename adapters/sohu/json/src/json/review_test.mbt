@@ -69,7 +69,8 @@ test "多分片合并：Ordinal 冲突不丢记录" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(combined)
   let b2 = import_text(out)
@@ -95,7 +96,8 @@ test "dfopt.c 非白：跨格式白色记录显式写 c，不写 df" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(naked)
   assert_true(out.contains("\"dfopt\":{\"c\":\"16711680\""))
@@ -119,16 +121,7 @@ test "原生 origin 但 raw 缺失：退回 15 键重建" {
   let rec = b.records[0]
   let o = b.origins[0]
   let trimmed : @v3.OriginRecord = {
-    id: o.id,
-    platform: o.platform,
-    format: o.format,
-    source_media: o.source_media,
-    source_danmaku: o.source_danmaku,
-    source_author: o.source_author,
-    adapter_id: o.adapter_id,
-    adapter_version: o.adapter_version,
-    fidelity: o.fidelity,
-    imported_at_ms: o.imported_at_ms,
+    ..o,
     extensions: review_strip_payload(o.extensions, @sem.SOHU_EXT_RAW),
   }
   let batch : @v3.DanmakuBundle = {
@@ -141,7 +134,8 @@ test "原生 origin 但 raw 缺失：退回 15 键重建" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: b.origin_metas,
   }
   let out = texport(batch)
   // 15 键齐全（重建路径），正文与时间保留

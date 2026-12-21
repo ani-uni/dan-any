@@ -144,6 +144,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -179,6 +180,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let map = match item {
       @jsonlib.Json::Object(m) => m
       _ => {
@@ -209,6 +211,15 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
           map,
           if doc_written { [] } else { [doc_ext] },
         )
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.HANJUTV_PLATFORM,
+          format: "hanjutv.json",
+          source_media: if self.media_id != "" { Some({ platform: @sem.HANJUTV_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: HANJUTV_JSON_ID,
+          adapter_version: HANJUTV_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.HANJUTV_PLATFORM,
           format="hanjutv.json",
@@ -218,6 +229,7 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
           media_id=self.media_id,
           ordinal=index,
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         doc_written = true
@@ -388,39 +400,48 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
       danmaku_id=origin_danmaku_id,
       author_id="",
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let extensions = build_extensions(map, if doc_written { [] } else { [doc_ext] })
-    if did != "" {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.HANJUTV_PLATFORM, did))
-    }
-    origins.push({
-      id: origin_id,
-      platform: @sem.HANJUTV_PLATFORM,
-      format: "hanjutv.json",
-      source_media: Some({ platform: @sem.HANJUTV_PLATFORM, media_id: self.media_id }),
-      source_danmaku: if did != "" {
+    let _origin_pid = did
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.HANJUTV_PLATFORM,
+        format: "hanjutv.json",
+        source_media: Some({ platform: @sem.HANJUTV_PLATFORM, media_id: self.media_id }),
+        adapter_id: HANJUTV_JSON_ID,
+        adapter_version: HANJUTV_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if did != "" {
         Some({ domain: @sem.HANJUTV_PLATFORM, id: did })
       } else {
         None
       },
-      source_author: None,
-      adapter_id: HANJUTV_JSON_ID,
-      adapter_version: HANJUTV_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      // doc 只挂在第一条成功落库的记录上，避免 N 份重复游标
-      extensions,
-    })
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     doc_written = true
     links.push({
       record_id,
@@ -449,7 +470,8 @@ pub impl @adapter_api.DanmakuAdapter for HanjutvJsonAdapter with fn import_bytes
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

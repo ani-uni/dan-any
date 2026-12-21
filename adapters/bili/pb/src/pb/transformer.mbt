@@ -6,9 +6,9 @@
 // 对齐 v2 BiliGrpcTransformer 导出行为（普通弹幕往返；mode/pool/attr 从扩展还原）。
 
 ///|
-fn is_bili_seg_origin(o : @v3.OriginRecord) -> Bool {
-  o.platform == @sem.BILI_PLATFORM &&
-  (o.format == "bili.xml" || o.format == "bili.pb")
+fn is_bili_seg_origin(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> Bool {
+  @json_ext.origin_platform(metas, o) == @sem.BILI_PLATFORM &&
+  (@json_ext.origin_format(metas, o) == "bili.xml" || @json_ext.origin_format(metas, o) == "bili.pb")
 }
 
 ///|
@@ -96,7 +96,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
 
   let origin_by_record = @dan_any.select_primary_origins_by(
     batch,
-    o => is_bili_seg_origin(o),
+    o => is_bili_seg_origin(batch.origin_metas, o),
   )
   let weight_by_record : Map[String, UInt] = Map([])
   for s in batch.weight_signals {
@@ -115,7 +115,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
   for r in batch.records {
     match origin_by_record.get(r.id) {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) => if chatid == "" { chatid = m.media_id }
           None => ()
         }
@@ -170,10 +170,10 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
     }
     let kind = @dan_any.classify_origin_opt_with(
       origin,
-      o => is_bili_seg_origin(o),
+      o => is_bili_seg_origin(batch.origin_metas, o),
     )
     let (dan_any_ext, dan_any_lossy) : (Bytes?, Bool?) = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Omit => (None, None)
       @dan_any.CarrierAction::Lossy => (None, Some(true))
       @dan_any.CarrierAction::Embed => {
@@ -299,7 +299,7 @@ pub fn BiliPbExportSession::new_with_state(t : BiliPbTransformer, batch : @v3.Da
     }
     let oid : Int64 = match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             match @sem.parse_int64_str(m.media_id) {
               Some(v) => v

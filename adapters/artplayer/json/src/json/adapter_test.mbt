@@ -61,9 +61,9 @@ test "官方 danmuku 数组导入：字段映射 / 无字号 / 无发送时间" 
   }
   // 来源：无平台稳定 ID → 摘要回退；author 缺失
   let o0 = batch.origins[0]
-  assert_eq(o0.platform, "artplayer")
-  assert_eq(o0.format, "artplayer.json")
-  assert_eq(o0.source_media.unwrap().media_id, "pid-1")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "artplayer")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "artplayer.json")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap().media_id, "pid-1")
   assert_true(o0.source_danmaku is None)
   assert_true(o0.source_author is None)
   let tracker = @identity.DigestOriginTracker::new()
@@ -79,8 +79,8 @@ test "官方 danmuku 数组导入：字段映射 / 无字号 / 无发送时间" 
       author_id="anonymous",
     ),
   )
-  assert_eq(o0.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
-  assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 原始字节内嵌 + Ordinal 定位
   assert_eq(batch.attachments[0].data, bytes)
   guard! batch.origin_links[0].origins[0].locator is Some(loc)
@@ -183,7 +183,7 @@ test "不可映射的 CSS 颜色：不静默折叠（FieldLoss + 原串扩展 + 
     batch.records[0].data.unwrap().appearance.unwrap().font.unwrap().color_argb.unwrap(),
     16777215U,
   )
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   let ext = batch.origins[0]
     .extensions
     .iter()
@@ -320,7 +320,8 @@ test "导出：无来源 → Embed 内嵌还原（含 send_time / 作者 domain 
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let transformer : &@adapter_api.DanmakuTransformer =
     @json.ArtplayerJsonTransformer::new()
@@ -394,7 +395,8 @@ test "反向转换器：Lossy 标记产物重导入被拒" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let lossy : &@adapter_api.DanmakuTransformer =
     @json.ArtplayerJsonTransformer::with_options(
@@ -438,7 +440,7 @@ test "原生行（升级产物 + 运行时有损）→ 强制 lossy；原生无�
     "{\"danuni\":{\"meassage\":\"Converted by DanUni!\",\"version\":\"JS/TS dan-any (v2.4.0)\"},\"danmuku\":[{\"text\":\"x\",\"time\":1,\"mode\":0,\"color\":\"red\"}]}",
   )
   let batch = adapter.import_bytes(src, idp)
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   let transformer : &@adapter_api.DanmakuTransformer =
     @json.ArtplayerJsonTransformer::new()
   let out = transformer.export_bytes(batch)

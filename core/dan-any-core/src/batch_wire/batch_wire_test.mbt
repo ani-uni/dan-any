@@ -30,16 +30,13 @@ fn sample() -> @v3.DanmakuBundle {
     origins: [
       {
         id: "o1",
-        platform: "test",
-        format: "test.json",
-        source_media: None,
+        meta_index: 0U,
         source_danmaku: None,
         source_author: None,
-        adapter_id: "dan_any.adapter.test",
-        adapter_version: "1",
         fidelity: None,
         imported_at_ms: None,
         extensions: [],
+        platform_id: "p1",
       },
     ],
     origin_links: [],
@@ -53,6 +50,17 @@ fn sample() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     dedupe_report: None,
+    origin_metas: [
+      {
+        platform: "test",
+        format: "test.json",
+        source_media: None,
+        adapter_id: "dan_any.adapter.test",
+        adapter_version: "1",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   }
 }
 
@@ -248,6 +256,7 @@ test "batch summary：advanced/authors 只在 include 时扫描" {
     relations: [],
     merge_groups: [],
     dedupe_report: None,
+    origin_metas: [],
   }
   let bytes = encode(batch)
   let plain = summarize_ok(bytes)
@@ -270,7 +279,7 @@ test "batch summary：header/preservation/dedupe_report 按新字段号计数" {
     origins: [],
     origin_links: [],
     attachments: [],
-    header: Some({ format_version: 1U, title: None, media: [], }),
+    header: Some({ format_version: 1U, title: None, }),
     preservation: Some({ field_losses: [], note: None, }),
     weight_signals: [
       {
@@ -284,6 +293,7 @@ test "batch summary：header/preservation/dedupe_report 按新字段号计数" {
     relations: [],
     merge_groups: [],
     dedupe_report: Some(@v3.ImportDedupeReport::default()),
+    origin_metas: [],
   }
   let stats = summarize_ok(encode(batch))
   assert_true(stats.has_header)
@@ -310,6 +320,7 @@ test "batch project：linkFields 只保留 record_id，丢掉 byte locator" {
     relations: [],
     merge_groups: [],
     dedupe_report: None,
+    origin_metas: [],
   }
   let input = encode(batch)
   let projected = match project(input, [3U], [], [], [1U]) {
@@ -390,16 +401,13 @@ test "splitBatch fullMetadata：links 保留，origins/attachments 按引用过�
   let origin = fn(id : String) -> @v3.OriginRecord {
     {
       id,
-      platform: "test",
-      format: "test.json",
-      source_media: None,
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: "dan_any.adapter.test",
-      adapter_version: "1",
       fidelity: None,
       imported_at_ms: None,
       extensions: [],
+      platform_id: "",
     }
   }
   let link = fn(
@@ -413,7 +421,7 @@ test "splitBatch fullMetadata：links 保留，origins/attachments 按引用过�
         {
           origin_id,
           locator: None,
-          raw: Some({ sha256: sha, size_bytes: None, }),
+          raw: Some({ sha256: sha, }),
         },
       ],
     }
@@ -432,6 +440,7 @@ test "splitBatch fullMetadata：links 保留，origins/attachments 按引用过�
     relations: [],
     merge_groups: [],
     dedupe_report: None,
+    origin_metas: [],
   }
   let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
     Ok(v) => v
@@ -497,6 +506,7 @@ test "splitBatch fullMetadata：weights/relations/merge_groups 按 record 引用
       },
     ],
     dedupe_report: None,
+    origin_metas: [],
   }
   let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
     Ok(v) => v
@@ -520,12 +530,13 @@ test "splitBatch fullMetadata：header/preservation/dedupe_report 每片整段�
     origins: [],
     origin_links: [],
     attachments: [],
-    header: Some({ format_version: 1U, title: Some("t"), media: [], }),
+    header: Some({ format_version: 1U, title: Some("t"), }),
     preservation: Some({ field_losses: [], note: None, }),
     weight_signals: [],
     relations: [],
     merge_groups: [],
     dedupe_report: Some(@v3.ImportDedupeReport::default()),
+    origin_metas: [],
   }
   let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
     Ok(v) => v
@@ -537,5 +548,60 @@ test "splitBatch fullMetadata：header/preservation/dedupe_report 每片整段�
     assert_true(stats.has_header)
     assert_true(stats.has_preservation)
     assert_true(stats.has_dedupe_report)
+  }
+}
+
+///|
+test "splitBatch fullMetadata：origin_metas（字段 11）每片整段保留且 meta_index 不悬空" {
+  let meta : @v3.OriginMeta = {
+    platform: "bili",
+    format: "bili.xml",
+    source_media: Some({ platform: "bili", media_id: "cid1" }),
+    adapter_id: "dan_any.adapter.bili-xml",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  let mk_origin = fn(id : String) -> @v3.OriginRecord {
+    {
+      id,
+      meta_index: 0U,
+      source_danmaku: None,
+      source_author: None,
+      fidelity: None,
+      imported_at_ms: None,
+      extensions: [],
+      platform_id: "",
+    }
+  }
+  let batch : @v3.DanmakuBundle = {
+    records: [rec("r0", Some(100U)), rec("r1", Some(200U))],
+    origins: [mk_origin("o0"), mk_origin("o1")],
+    origin_links: [
+      { record_id: "r0", origins: [{ origin_id: "o0", locator: None, raw: None }] },
+      { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+    ],
+    attachments: [],
+    header: None,
+    preservation: None,
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    dedupe_report: None,
+    origin_metas: [meta],
+  }
+  let chunks = match split(encode(batch), 1, SplitMode::FullMetadata) {
+    Ok(v) => v
+    Err(e) => abort("split 失败: \{e}")
+  }
+  assert_eq(chunks.length(), 2)
+  for c in chunks {
+    let decoded = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(c)) catch {
+      _ => abort("split 分片解码失败")
+    }
+    assert_eq(decoded.origins.length(), 1)
+    assert_eq(decoded.origin_metas.length(), 1)
+    assert_eq(decoded.origin_metas[0].platform, "bili")
+    assert_eq(decoded.origin_metas[0].format, "bili.xml")
   }
 }

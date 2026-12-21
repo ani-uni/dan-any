@@ -50,7 +50,7 @@ test "up 导入：字段映射 / attrs 位号 tags / hex 颜色 / 明文 mid" {
   // v2 无换算公式 → 无 weight 信号
   assert_eq(batch.weight_signals.length(), 0)
   // source_media = oid
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "1176840")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "1176840")
 }
 
 ///|
@@ -74,7 +74,7 @@ test "up 导入：mode 9 高级弹幕 / 非法颜色回退 / UP 弹幕位无 tag
   // 非法颜色 "zzz" → 回退白 + PARTIAL
   assert_eq(d1.appearance.unwrap().font.unwrap().color_argb.unwrap(), 4294967295U)
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   // 全部记录 validate_record 0 issues

@@ -8,8 +8,7 @@ import "dan_any/v3/media.proto";
 // 不可变原始字节引用（SHA-256 内容寻址）。用于记录级原始字节；
 // 文件级内嵌字节见 bundle.BlobAttachment，指向它的定位见 RecordLocator。
 message RawBlobRef {
-  bytes sha256 = 1;               // 32 字节
-  optional uint64 size_bytes = 2; // 原始字节长度
+  bytes sha256 = 1; // 32 字节
 }
 
 // 原始记录定位：在 Raw Blob 内定位单条原始记录。
@@ -17,7 +16,6 @@ message RecordLocator {
   oneof locator {
     ByteRange byte_range = 1; // 字节偏移定位
     uint32 ordinal = 2;       // 序号定位（第 N 条）
-    string path = 3;          // 结构路径定位（如 JSON path）
   }
 }
 
@@ -35,27 +33,34 @@ enum Fidelity {
   FIDELITY_UNKNOWN = 4;        // 无法确认转换完整性
 }
 
-// 记录级保真摘要，挂在 OriginRecord 上：保真是"某次转换"的事实，多来源不歧义。
+// 记录级保真摘要：保真是某次转换的事实，多来源不歧义。
 message FidelitySummary {
   Fidelity byte_fidelity = 1;
   Fidelity semantic_fidelity = 2;
   optional string note = 3;
 }
 
-// 来源记录：描述一次导入的事实。id 确定性生成，相同来源身份跨节点得到相同 id。
+// 批次内多个 OriginRecord 共享的来源元数据与文档/分段级扩展（单次导入通常仅 1 条）。
+message OriginMeta {
+  string platform = 1;
+  string format = 2;
+  MediaIdentifier source_media = 3;
+  string adapter_id = 4;
+  string adapter_version = 5;
+  FidelitySummary default_fidelity = 6;     // 默认保真（OriginRecord.fidelity 缺省时继承）
+  repeated ExtensionPayload extensions = 7; // 文档/分段级共享扩展（如 bili.xml.header / bili.seg.meta / *.doc）
+}
+
+// 来源记录：描述单条记录的导入事实。id 确定性生成，相同来源身份跨节点得到相同 id。
 message OriginRecord {
   string id = 1;
-  string platform = 2;              // 来源平台
-  string format = 3;                // 原始格式，如 "bilibili.xml"
-  MediaIdentifier source_media = 4; // 来源媒体（可选）
-  Identifier source_danmaku = 5;    // 平台原始弹幕 ID（可选，domain=平台；平台 ID 空间不唯一时适配器可用平台作用域限定形式，如 lanerc 的 <bucket>:<id>）
-  Identifier source_author = 6;     // 平台原始作者 ID（可选）
-  string adapter_id = 7;
-  string adapter_version = 8;
-  FidelitySummary fidelity = 9;
-  optional uint64 imported_at_ms = 10; // 过程元数据，不参与 Semantic Digest
-  // 平台扩展载荷（原始位图/字段、平台 extra/attr 原样存放）。
-  repeated ExtensionPayload extensions = 11;
+  uint32 meta_index = 2;                    // 指向 DanmakuBundle.origin_metas[meta_index]
+  Identifier source_danmaku = 3;            // 平台原始弹幕 ID（可选）
+  Identifier source_author = 4;             // 平台原始作者 ID（可选）
+  FidelitySummary fidelity = 5;             // 仅与 OriginMeta.default_fidelity 不同时填写
+  optional uint64 imported_at_ms = 6;       // 过程元数据，不参与 Semantic Digest
+  repeated ExtensionPayload extensions = 7; // 仅记录级扩展
+  string platform_id = 8;                   // 平台可靠弹幕 ID（空表示无可靠 ID）
 }
 
 // 标准记录与来源的关联（一条记录可有多个来源）。
@@ -72,7 +77,7 @@ message OriginAttachment {
   RawBlobRef raw = 3;        // 记录级原始字节（与文件级 Blob 分开时才有）
 }
 
-// 字段级损失记录（批量报告明细；记录级保真在 OriginRecord.fidelity）。
+// 字段级损失记录（批量报告明细；记录级保真在 OriginRecord.fidelity / OriginMeta.default_fidelity）。
 message FieldLoss {
   string field_path = 1;
   string reason = 2;

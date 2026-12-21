@@ -46,23 +46,29 @@ fn origins_by_id(origins : Array[@v3.OriginRecord]) -> Map[String, @v3.OriginRec
 }
 
 ///| 从扩展载荷读取实例 ID。instance_ext_type 为空时走 @json_ext 的缺省标准类型。
-fn instance_id_of(o : @v3.OriginRecord, ext_type : String) -> String? {
+fn instance_id_of(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+  ext_type : String,
+) -> String? {
   if ext_type.is_empty() {
-    return @json_ext.read_instance_id(o)
+    return @json_ext.read_origin_instance_id(metas, o)
   }
-  for e in o.extensions {
-    if e.payload_type == ext_type {
+  match @json_ext.find_origin_ext(metas, o, ext_type) {
+    Some(e) => {
+      let mut out : String? = None
       let r : Result[Unit, Error] = try {
         let s = @utf8.decode(e.data.clamped_view())
-        if !s.is_empty() { return Some(s) }
+        if !s.is_empty() { out = Some(s) }
         Ok(())
       } catch {
         _ => Ok(())
       }
       ignore(r)
+      out
     }
+    None => None
   }
-  None
 }
 
 ///| 记录的首个来源实例 ID：只读标准/指定扩展（dan_any.instance_id）。
@@ -71,6 +77,7 @@ fn source_instance_id(
   record_id : String,
   links : Map[String, Array[@v3.OriginAttachment]],
   by_id : Map[String, @v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
   ext_type : String,
 ) -> String? {
   match links.get(record_id) {
@@ -78,7 +85,7 @@ fn source_instance_id(
       for a in arr {
         match by_id.get(a.origin_id) {
           Some(o) =>
-            match instance_id_of(o, ext_type) {
+            match instance_id_of(metas, o, ext_type) {
               Some(id) => return Some(id)
               None => ()
             }
@@ -129,7 +136,7 @@ fn dedupe(
   let mut external_duplicate_count = 0U
   let mut without_digest_count = 0U
   for r in batch.records {
-    let instance_id = source_instance_id(r.id, links, by_id, ext_type)
+    let instance_id = source_instance_id(r.id, links, by_id, batch.origin_metas, ext_type)
     if instance_id == Some(config.self_instance_id) && !config.self_instance_id.is_empty() {
       self_source_count += 1U
       keep.push(r.id)

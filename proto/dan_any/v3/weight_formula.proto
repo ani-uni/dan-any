@@ -61,3 +61,19 @@ message LikeCountReport {
   string algorithm_id = 3;
   string algorithm_version = 4;
 }
+
+// 跨模块依赖注入线缆消息：适配器导出平台默认权重公式与点赞计数字段。
+message LikeCountSpec {
+  string payload_type = 1;
+  string signal_key = 2;
+}
+
+message PlatformWeightSpec {
+  string platform = 1;
+  WeightFormulaConfig default_formula = 2;
+  repeated LikeCountSpec like_count_specs = 3;
+}
+
+message PlatformWeightSpecList {
+  repeated PlatformWeightSpec specs = 1;
+}

@@ -125,8 +125,8 @@ fn is_status_present(jv : @jsonlib.Json?) -> Bool {
 
 ///|
 /// 扩展载荷构建
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -220,6 +220,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -309,6 +310,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let map = match item {
       @jsonlib.Json::Object(m) => m
       _ => {
@@ -375,8 +377,17 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
           map,
           ids_str != "",
           uid_str != "" && uid_str != "0",
-          base_extensions,
+          [],
         )
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.MGTV_PLATFORM,
+          format: "mgtv.json",
+          source_media: if self.media_id != "" { Some({ platform: @sem.MGTV_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: MGTV_JSON_ID,
+          adapter_version: MGTV_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: base_extensions,
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.MGTV_PLATFORM,
           format="mgtv.json",
@@ -386,6 +397,7 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
           media_id=self.media_id,
           ordinal=index,
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -560,40 +572,50 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
       map,
       ids_str != "",
       uid_str != "" && uid_str != "0",
-      base_extensions,
+      [],
     )
-    if ids_str != "" {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.MGTV_PLATFORM, ids_str))
-    }
+    let _origin_pid = ids_str
     // records 与 origins 数量必须一一对应，故此处推入不依赖 losses 前缀判定
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.MGTV_PLATFORM,
-      format: "mgtv.json",
-      source_media: Some(source_media),
-      source_danmaku: if ids_str != "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.MGTV_PLATFORM,
+        format: "mgtv.json",
+        source_media: Some(source_media),
+        adapter_id: MGTV_JSON_ID,
+        adapter_version: MGTV_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: base_extensions,
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if ids_str != "" {
         Some({ domain: @sem.MGTV_PLATFORM, id: ids_str })
       } else {
         None
       },
-      source_author: Some({ domain: @sem.MGTV_PLATFORM, id: author_id_str, }),
-      adapter_id: MGTV_JSON_ID,
-      adapter_version: MGTV_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        source_author: Some({ domain: @sem.MGTV_PLATFORM, id: author_id_str, }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -621,7 +643,8 @@ pub impl @adapter_api.DanmakuAdapter for MgtvJsonAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

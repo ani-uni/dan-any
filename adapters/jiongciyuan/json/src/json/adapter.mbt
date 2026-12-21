@@ -66,10 +66,8 @@ fn utf8(s : String) -> Bytes {
 ///|
 fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
   {
-    platform: JIONGCIYUAN_PLATFORM,
-    payload_type,
-    version: 1U,
-    data: utf8(data),
+payload_type,
+data: utf8(data),
   }
 }
 
@@ -619,6 +617,7 @@ pub impl @adapter_api.DanmakuAdapter for JiongciyuanJsonAdapter with fn import_b
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -676,6 +675,15 @@ pub impl @adapter_api.DanmakuAdapter for JiongciyuanJsonAdapter with fn import_b
           "jiongciyuan \{tag} \{reason}",
         )
       @dan_any.DanAnyDecodeResult::Restored(restored) => {
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: JIONGCIYUAN_PLATFORM,
+          format: JIONGCIYUAN_FORMAT,
+          source_media: if self.media_id != "" { Some({ platform: JIONGCIYUAN_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: JIONGCIYUAN_JSON_ID,
+          adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=JIONGCIYUAN_PLATFORM,
           format=JIONGCIYUAN_FORMAT,
@@ -685,6 +693,7 @@ pub impl @adapter_api.DanmakuAdapter for JiongciyuanJsonAdapter with fn import_b
           media_id=self.media_id,
           ordinal=current_ordinal,
           extra_extensions=[ext(JIONGCIYUAN_EXT_EXTRA, extra_item_json(map))],
+          meta_index=_restored_meta_idx,
         )
         records.push(restored)
         origins.push(origin)
@@ -812,42 +821,55 @@ pub impl @adapter_api.DanmakuAdapter for JiongciyuanJsonAdapter with fn import_b
       content_digest: Some(content_digest),
     })
     let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
     extensions.push(ext(JIONGCIYUAN_EXT_EXTRA, extra_item_json(map)))
     if id_str != "" {
-      extensions.push(
-        @json_ext.make_platform_id_ext(JIONGCIYUAN_PLATFORM, id_str),
-      )
+      _origin_pid = id_str
     }
     let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: JIONGCIYUAN_PLATFORM,
-      format: JIONGCIYUAN_FORMAT,
-      source_media,
-      source_danmaku: if id_str != "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: JIONGCIYUAN_PLATFORM,
+        format: JIONGCIYUAN_FORMAT,
+        source_media: source_media,
+        adapter_id: JIONGCIYUAN_JSON_ID,
+        adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if id_str != "" {
         Some({ domain: JIONGCIYUAN_PLATFORM, id: id_str, })
       } else {
         None
       },
-      source_author: if author_id != "" {
+        source_author: if author_id != "" {
         Some({ domain: JIONGCIYUAN_PLATFORM, id: author_id, })
       } else {
         None
       },
-      adapter_id: JIONGCIYUAN_JSON_ID,
-      adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -877,6 +899,7 @@ pub impl @adapter_api.DanmakuAdapter for JiongciyuanJsonAdapter with fn import_b
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -889,6 +912,7 @@ fn import_bullet_groups(
 ) -> @v3.DanmakuBundle raise {
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -989,6 +1013,15 @@ fn import_bullet_groups(
             "jiongciyuan \{tag} \{reason}",
           )
         @dan_any.DanAnyDecodeResult::Restored(restored) => {
+          let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+            platform: JIONGCIYUAN_PLATFORM,
+            format: JIONGCIYUAN_FORMAT,
+            source_media: if self.media_id != "" { Some({ platform: JIONGCIYUAN_PLATFORM, media_id: self.media_id }) } else { None },
+            adapter_id: JIONGCIYUAN_JSON_ID,
+            adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
+            default_fidelity: None,
+            extensions: [],
+          })
           let (origin, link) = @dan_any.build_restored_origin(
             platform=JIONGCIYUAN_PLATFORM,
             format=JIONGCIYUAN_FORMAT,
@@ -998,6 +1031,7 @@ fn import_bullet_groups(
             media_id=self.media_id,
             ordinal=current_ordinal,
             extra_extensions=[ext(JIONGCIYUAN_EXT_BULLET, bullet_extra)],
+            meta_index=_restored_meta_idx,
           )
           records.push(restored)
           origins.push(origin)
@@ -1099,23 +1133,37 @@ fn import_bullet_groups(
       } else {
         @v3.FIDELITY_EXACT_SEMANTIC
       }
-      origins.push({
-        id: origin_id,
-        platform: JIONGCIYUAN_PLATFORM,
-        format: JIONGCIYUAN_FORMAT,
-        source_media,
-        source_danmaku: None,
-        source_author: None,
-        adapter_id: JIONGCIYUAN_JSON_ID,
-        adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
-        fidelity: Some({
+      {
+        let _eff_fid : @v3.FidelitySummary? = Some({
           byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
           semantic_fidelity,
           note: None,
-        }),
-        imported_at_ms: None,
-        extensions,
-      })
+        })
+        let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+          Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+          _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+        }
+        let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: JIONGCIYUAN_PLATFORM,
+          format: JIONGCIYUAN_FORMAT,
+          source_media: source_media,
+          adapter_id: JIONGCIYUAN_JSON_ID,
+          adapter_version: JIONGCIYUAN_ADAPTER_VERSION,
+          default_fidelity: _default_fid,
+          extensions: [],
+        })
+        let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+        origins.push({
+          id: origin_id,
+          meta_index: _meta_idx,
+          source_danmaku: None,
+          source_author: None,
+          fidelity: _rec_fid,
+          imported_at_ms: None,
+          extensions: extensions,
+          platform_id: "",
+        })
+      }
       links.push({
         record_id,
         origins: [
@@ -1146,6 +1194,7 @@ fn import_bullet_groups(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 

@@ -79,9 +79,9 @@ pub fn push_to(
 ///|
 /// 构造 ExtensionPayload（UTF-8 编码 data）
 pub fn ext_payload(
-  platform : String,
+  _platform : String,
   payload_type : String,
   data : String,
 ) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: @utf8.encode(data) }
+  { payload_type, data: @utf8.encode(data) }
 }

@@ -494,9 +494,6 @@ fn build_item_extensions(
   parsed : FiveDmParsedItem,
 ) -> Array[@v3.ExtensionPayload] {
   let exts : Array[@v3.ExtensionPayload] = [build_extra_payload(parsed)]
-  if parsed.id != "" {
-    exts.push(@json_ext.make_platform_id_ext(FIVEDM_PLATFORM, parsed.id))
-  }
   exts
 }
 
@@ -556,6 +553,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -678,6 +676,15 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
       @dan_any.DanAnyDecodeResult::Invalid(reason) =>
         raise @adapter_api.AdapterError::MalformedInput("5dm \{tag} \{reason}")
       @dan_any.DanAnyDecodeResult::Restored(restored) => {
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: FIVEDM_PLATFORM,
+          format: "5dm.json",
+          source_media: if self.media_id != "" { Some({ platform: FIVEDM_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: FIVEDM_JSON_ID,
+          adapter_version: FIVEDM_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=FIVEDM_PLATFORM,
           format="5dm.json",
@@ -687,6 +694,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
           media_id=self.media_id,
           ordinal=index,
           extra_extensions=[build_extra_payload(parsed)],
+          meta_index=_restored_meta_idx,
         )
         records.push(restored)
         origins.push(origin)
@@ -827,23 +835,37 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: FIVEDM_PLATFORM,
-      format: "5dm.json",
-      source_media,
-      source_danmaku,
-      source_author,
-      adapter_id: FIVEDM_JSON_ID,
-      adapter_version: FIVEDM_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions: build_item_extensions(parsed),
-    })
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: FIVEDM_PLATFORM,
+        format: "5dm.json",
+        source_media: source_media,
+        adapter_id: FIVEDM_JSON_ID,
+        adapter_version: FIVEDM_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: source_danmaku,
+        source_author: source_author,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: build_item_extensions(parsed),
+        platform_id: parsed.id,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -877,6 +899,7 @@ pub impl @adapter_api.DanmakuAdapter for FiveDmJsonAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 

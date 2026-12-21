@@ -33,9 +33,9 @@
 pub const IQIYI_XML_TRANSFORMER_ID : String = "dan_any.transformer.iqiyi-xml"
 
 ///|
-fn is_iqiyi_origin(o : @v3.OriginRecord) -> Bool {
-  o.platform == @sem.IQIYI_PLATFORM &&
-  (o.format == "iqiyi.xml" || o.format == "iqiyi.pb")
+fn is_iqiyi_origin(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> Bool {
+  @json_ext.origin_platform(metas, o) == @sem.IQIYI_PLATFORM &&
+  (@json_ext.origin_format(metas, o) == "iqiyi.xml" || @json_ext.origin_format(metas, o) == "iqiyi.pb")
 }
 
 ///|
@@ -132,7 +132,7 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
 
   let origin_by_record = @dan_any.select_primary_origins_by(
     batch,
-    o => is_iqiyi_origin(o),
+    o => is_iqiyi_origin(batch.origin_metas, o),
   )
   let mut media_id = "0"
   let mut found_media = false
@@ -154,8 +154,9 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
   for r in batch.records {
     match origin_by_record.get(r.id) {
       Some(o) => {
-        match read_ext_obj(o, @sem.IQIYI_EXT_DOC) {
-          Some(m) => {
+        match @json_ext.find_origin_ext(batch.origin_metas, o, @sem.IQIYI_EXT_DOC) {
+          Some(_) => {
+            let m = @json_ext.read_origin_ext_object(batch.origin_metas, o, @sem.IQIYI_EXT_DOC)
             match jstr(m, "code") {
               Some(v) if v != "" => head_extra_code = v
               _ => ()
@@ -267,7 +268,7 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
     if !found_media {
       match origin {
         Some(o) =>
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) => {
               media_id = m.media_id
               found_media = true
@@ -379,10 +380,10 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
     // ---- 反向转换器载体 ----
     let kind = @dan_any.classify_origin_opt_with(
       origin,
-      o => is_iqiyi_origin(o),
+      o => is_iqiyi_origin(batch.origin_metas, o),
     )
     let dan_any_value : String = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Omit => ""
       @dan_any.CarrierAction::Lossy => "lossy"
       @dan_any.CarrierAction::Embed => @sem.encode_dan_any(r)

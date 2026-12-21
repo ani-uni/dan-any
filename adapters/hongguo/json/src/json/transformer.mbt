@@ -44,10 +44,10 @@ fn ts_of_rec(rec : @v3.DanmakuRecord) -> @protobuf.Timestamp? {
 
 ///|
 /// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
-fn source_id(origin : @v3.OriginRecord?) -> String {
+fn source_id(metas : Array[@v3.OriginMeta], origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match @dan_any.classify_origin(o, @sem.HONGGUO_PLATFORM, "hongguo.json") {
+      match @dan_any.classify_origin(metas, o, @sem.HONGGUO_PLATFORM, "hongguo.json") {
         @dan_any.OriginKind::Native =>
           match o.source_danmaku {
             Some(sd) if sd.id != "" => sd.id
@@ -63,6 +63,7 @@ fn source_id(origin : @v3.OriginRecord?) -> String {
 /// 原生 item 的字段是否仍与标准语义一致（防下游编辑被旧 raw 覆盖）。
 /// 逐字段核对：正文、时间、位置（App）、源 ID、send_time（App）。
 fn raw_replay_ok(
+  metas : Array[@v3.OriginMeta],
   env_kind : String,
   raw : Map[String, @jsonlib.Json],
   rec : @v3.DanmakuRecord,
@@ -111,7 +112,7 @@ fn raw_replay_ok(
   } else {
     value_text_of(raw.get("comment_id"))
   }
-  if raw_sid != source_id(origin) {
+  if raw_sid != source_id(metas, origin) {
     return false
   }
   true
@@ -141,13 +142,14 @@ fn nested_of(map : Map[String, @jsonlib.Json], keys : Array[String]) -> Map[Stri
 ///|
 /// 原生 item：以 raw 为底，逐字段核对一致才回放（编辑过的按语义重生成）。
 fn native_item(
+  metas : Array[@v3.OriginMeta],
   env_kind : String,
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
 ) -> @jsonlib.Json {
   let raw = raw_item_of(exts)
-  if raw.length() > 0 && raw_replay_ok(env_kind, raw, rec, origin) {
+  if raw.length() > 0 && raw_replay_ok(metas, env_kind, raw, rec, origin) {
     return obj_of_map(raw)
   }
   // 语义重生成（raw 损坏或已被编辑）：以 raw 为底覆盖映射字段，其余未知键保留。
@@ -158,7 +160,7 @@ fn native_item(
       Some(ms) => out["offset_time_ms"] = @jsonlib.Json::string(@sem.fmt_ms(ms))
       None => ()
     }
-    out["id"] = @jsonlib.Json::string(source_id(origin))
+    out["id"] = @jsonlib.Json::string(source_id(metas, origin))
   } else {
     let common = nested_of(out, ["common", "content"])
     if common.length() > 0 {
@@ -181,7 +183,7 @@ fn native_item(
         None => ()
       }
     }
-    out["comment_id"] = @jsonlib.Json::string(source_id(origin))
+    out["comment_id"] = @jsonlib.Json::string(source_id(metas, origin))
     match ts_of_rec(rec) {
       Some(ts) => out["create_timestamp"] = @jsonlib.Json::number(@sem.timestamp_to_unix_seconds(ts).to_double())
       None => ()
@@ -193,11 +195,12 @@ fn native_item(
 ///|
 /// 跨格式 item：按官方键序重建（Web 4 键；App 最小 comment 形态）。
 fn rebuilt_item(
+  metas : Array[@v3.OriginMeta],
   env_kind : String,
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
 ) -> @jsonlib.Json {
-  let sid = source_id(origin)
+  let sid = source_id(metas, origin)
   if env_kind == "web" {
     let ms_num = match position_ms(rec) {
       Some(v) => v
@@ -245,13 +248,13 @@ fn rebuilt_item(
 ///|
 /// 导出单条记录为官方 item。
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   env_kind : String,
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
 ) -> @jsonlib.Json raise {
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.HONGGUO_PLATFORM,
     "hongguo.json",
   )
@@ -260,13 +263,13 @@ fn item_of(
     None => []
   }
   let base = if kind is @dan_any.OriginKind::Native && raw_item_of(exts).length() > 0 {
-    native_item(env_kind, rec, origin, exts)
+    native_item(metas, env_kind, rec, origin, exts)
   } else {
-    rebuilt_item(env_kind, rec, origin)
+    rebuilt_item(metas, env_kind, rec, origin)
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      match @dan_any.resolve_carrier_action(origin, kind, policy) {
+      match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
         @dan_any.CarrierAction::Omit => ()
         @dan_any.CarrierAction::Lossy =>
           m[@sem.HONGGUO_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.HONGGUO_LOSSY_FLAG)
@@ -657,7 +660,7 @@ pub fn HongguoJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    let item = item_of(env_kind, rec, origin, policy)
+    let item = item_of(batch.origin_metas, env_kind, rec, origin, policy)
     match ordinal_map.get(rec.id) {
       Some(i) => {
         if by_index.contains(i) {

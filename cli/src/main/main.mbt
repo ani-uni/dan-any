@@ -447,7 +447,8 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     "dan_any.plugin.native-downgrade" =>
       @native_downgrade.run_plugin_with_registry(req, make_registry())
     "dan_any.plugin.transform" => @transform.run_plugin(req)
-    "dan_any.plugin.weight-formula" => @weight_formula.run_plugin(req)
+    "dan_any.plugin.weight-formula" =>
+      @weight_formula.run_plugin_with_registry(req, make_registry())
     _ => @v3.PluginResponse::PluginResponse(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
       b"", b"", "unknown plugin: \{req.plugin_id}",

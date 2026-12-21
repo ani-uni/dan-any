@@ -15,6 +15,7 @@ fn mb_batch(
   origins : Array[@v3.OriginRecord],
   links : Array[@v3.OriginLink],
   atts : Array[@v3.BlobAttachment],
+  origin_metas? : Array[@v3.OriginMeta] = [],
 ) -> @v3.DanmakuBundle {
   {
     records: recs,
@@ -27,6 +28,7 @@ fn mb_batch(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -44,7 +46,7 @@ fn rec_with_digest(id : String, tag : String) -> @v3.DanmakuRecord {
 fn batch_with_origin(r : @v3.DanmakuRecord, oid : String) -> @v3.DanmakuBundle {
   let origin = mk_origin(oid, "test", "dan_any.adapter.test", @v3.FIDELITY_EXACT_SEMANTIC, [])
   let link = mk_link(r.id, oid, 0U)
-  mb_batch([r], [origin], [link], [])
+  mb_batch([r], [origin], [link], [], origin_metas=[mk_origin_meta("test", "dan_any.adapter.test")])
 }
 
 ///| 只含一个内嵌附件的批。
@@ -61,10 +63,11 @@ fn batch_with_pid(id : String, pid : String) -> @v3.DanmakuBundle {
     "bili",
     "dan_any.adapter.test",
     @v3.FIDELITY_EXACT_SEMANTIC,
-    [@json_ext.make_platform_id_ext("bili", pid)],
+    [],
+    platform_id=pid,
   )
   let link = mk_link(r.id, oid, 0U)
-  mb_batch([r], [origin], [link], [])
+  mb_batch([r], [origin], [link], [], origin_metas=[mk_origin_meta("bili", "dan_any.adapter.test")])
 }
 
 ///| 断言成功返回合并结果；失败则 abort（便于 test 中直接解构）。
@@ -175,6 +178,7 @@ test "merge: preservation 拼接去重、relations 去重、weights/merge_groups
     ],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
   let b : @v3.DanmakuBundle = {
     records: [],
@@ -208,6 +212,7 @@ test "merge: preservation 拼接去重、relations 去重、weights/merge_groups
     ],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
   let (out, report) = merge_ok([a, b])
   // (p, r) 重复折叠；(q, r2) 保留

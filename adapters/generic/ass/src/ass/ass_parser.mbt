@@ -1036,27 +1036,15 @@ pub fn parse_visible_ass(
     )
     origins.push({
       id: origin_id,
-      platform: ASS_PLATFORM,
-      format: ASS_FORMAT,
-      source_media: None,
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: ASS_ADAPTER_ID,
-      adapter_version: ASS_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity: @v3.FIDELITY_PARTIAL,
-        note: Some("从 ASS 可见行解析，原始 ID/发送时间/高级弹幕不可恢复"),
-      }),
+      fidelity: None,
       imported_at_ms: None,
       extensions: [
-        {
-          platform: ASS_PLATFORM,
-          payload_type: "ass.raw",
-          version: 1U,
-          data: @utf8.encode(raw_line),
-        },
+        { payload_type: "ass.raw", data: @utf8.encode(raw_line) },
       ],
+      platform_id: "",
     })
     links.push({
       record_id: record.id,
@@ -1081,7 +1069,22 @@ pub fn parse_visible_ass(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [
+      {
+        platform: ASS_PLATFORM,
+        format: ASS_FORMAT,
+        source_media: None,
+        adapter_id: ASS_ADAPTER_ID,
+        adapter_version: ASS_ADAPTER_VERSION,
+        default_fidelity: Some({
+          byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+          semantic_fidelity: @v3.FIDELITY_PARTIAL,
+          note: Some("从 ASS 可见行解析，原始 ID/发送时间/高级弹幕不可恢复"),
+        }),
+        extensions: [],
+      },
+    ],
   }
   batch
 }

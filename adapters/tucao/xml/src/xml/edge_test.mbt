@@ -184,6 +184,6 @@ test "保真判定用记录前缀而非子串：前一条的 p[1] 不误判后�
   assert_eq(batch.records.length(), 2)
   let o0 = batch.origins[0]
   let o1 = batch.origins[1]
-  assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
-  assert_eq(o1.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o1).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
 }

@@ -44,8 +44,8 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -145,6 +145,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
@@ -157,6 +158,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
   for item in result {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let m = match item {
       @json.Json::Object(m) => m
       _ => {
@@ -312,6 +314,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
     })
     // ---- 扩展（整行原样 + attrs 原始串）----
     let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
     extensions.push(
       ext(
         @sem.BILI_PLATFORM,
@@ -330,43 +333,57 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
       )
     }
     if has_reliable_dmid {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
+      _origin_pid = dmid
     }
     // ---- 来源 ----
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.contains(tag)) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.BILI_PLATFORM,
-      format: "bili.up",
-      source_media: if oid != "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.BILI_PLATFORM,
+        format: "bili.up",
+        source_media: if oid != "" {
         Some({ platform: @sem.BILI_PLATFORM, media_id: oid, })
       } else {
         None
       },
-      source_danmaku: if has_reliable_dmid {
+        adapter_id: BILI_JSON_UP_ID,
+        adapter_version: JSON_UP_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if has_reliable_dmid {
         Some({ domain: @sem.BILI_PLATFORM, id: dmid })
       } else {
         None
       },
-      source_author: if mid != "" {
+        source_author: if mid != "" {
         Some({ domain: @sem.BILI_PLATFORM, id: mid, })
       } else {
         None
       },
-      adapter_id: BILI_JSON_UP_ID,
-      adapter_version: JSON_UP_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -394,7 +411,8 @@ pub impl @adapter_api.DanmakuAdapter for BiliJsonUpAdapter with fn import_bytes(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

@@ -130,7 +130,7 @@ pub fn DplayerJsonExportSession::step(
     // ---- 媒体编号（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(self.batch.origin_metas, o) {
           Some(m) =>
             if self.player_id == "" && m.media_id != "" {
               self.player_id = m.media_id
@@ -171,7 +171,7 @@ pub fn DplayerJsonExportSession::step(
     }
     let ext_type : Int? = match origin {
       Some(o) =>
-        match @json_ext.read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("type") {
+        match @json_ext.read_origin_ext_object(self.batch.origin_metas, o, @common.DPLAYER_EXT_EXTRA).get("type") {
           Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -202,7 +202,7 @@ pub fn DplayerJsonExportSession::step(
     // ---- 作者（扩展原始值优先）----
     let ext_author : String? = match origin {
       Some(o) =>
-        match @json_ext.read_ext_object(o, @common.DPLAYER_EXT_EXTRA).get("author") {
+        match @json_ext.read_origin_ext_object(self.batch.origin_metas, o, @common.DPLAYER_EXT_EXTRA).get("author") {
           Some(@jsonlib.Json::String(s)) => Some(s)
           _ => None
         }
@@ -221,12 +221,11 @@ pub fn DplayerJsonExportSession::step(
         }
     }
     // ---- 反向转换器段 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(self.batch.origin_metas, origin,
       @common.DPLAYER_PLATFORM,
       "dplayer.json",
     )
-    let action = @dan_any.resolve_carrier_action(origin, kind, self.embed)
+    let action = @dan_any.resolve_carrier_action(origin, kind, self.embed, metas=self.batch.origin_metas)
     let dan_any_value : String? = match action {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))

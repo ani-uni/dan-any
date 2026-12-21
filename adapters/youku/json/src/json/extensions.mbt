@@ -6,8 +6,8 @@
 // 也不入 raw，永久丢失。
 
 ///|
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: @utf8.encode(data) }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: @utf8.encode(data) }
 }
 
 ///|

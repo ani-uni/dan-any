@@ -57,7 +57,7 @@ test "一手样本：字段映射 / 保真 / validate_record" {
   assert_true(o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_SIGNALS))
   assert_true(o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_AUTHOR))
   assert_true(o.extensions.any(e => e.payload_type == @sem.XIGUA_EXT_DOC))
-  assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o).unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
 }
 
 ///|

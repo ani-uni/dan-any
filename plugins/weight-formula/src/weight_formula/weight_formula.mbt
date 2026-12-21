@@ -1,35 +1,261 @@
 // 权重公式插件：从 OriginRecord.extensions 的 <platform>.signals 读取原始信号，
-// 按 DetaoluConfig 风格的规则计算 0..1 的 WeightSignal。
+// 按规则计算 0..1 的 WeightSignal，并支持按注入的平台声明执行默认公式与点赞计数提取。
+// 本包不依赖任何适配器，也不内置全量平台表；调用方按需注入单个适配器或 adapters/all 总打包表。
 
+///|
+pub const WEIGHT_FORMULA_PLUGIN_ID : String = "dan_any.plugin.weight-formula"
 
-const WEIGHT_FORMULA_PLUGIN_ID : String = "dan_any.plugin.weight-formula"
-
+///|
 pub const LIKE_COUNT_ALGO_ID : String = "dan_any.signal.like_count"
 
+///|
 const LIKE_COUNT_ALGO_VERSION : String = "1"
 
-///| 从扩展载荷里读取 signal JSON 数值（支持 JSON number 及数值字符串）
+///| 已注入的平台权重配置表（供组件 ABI 的 run_plugin 与函数式通道使用）。
+let injected_weight_formulas : Ref[Map[String, @adapter_api.WeightFormulaProfile]] = Ref(
+  Map([]),
+)
+
+///| 注册单个平台的权重与点赞配置（同 platform 后注册覆盖先注册）。
+pub fn register_weight_formula(
+  platform : String,
+  profile : @adapter_api.WeightFormulaProfile,
+) -> Unit {
+  if !platform.is_empty() {
+    injected_weight_formulas.val[platform] = profile
+  }
+}
+
+///| 注册跨模块二进制编码的单平台权重配置（PlatformWeightSpec 字节）。
+pub fn register_weight_formula_bytes(bytes : Bytes) -> Unit {
+  match @adapter_api.decode_weight_formula_profile(bytes) {
+    Some(p) => injected_weight_formulas.val[p.platform] = p
+    None => ()
+  }
+}
+
+///| 批量注册跨模块二进制编码的多平台权重配置（PlatformWeightSpecList 字节）。
+pub fn register_weight_formulas_bytes(bytes : Bytes) -> Unit {
+  for platform, profile in @adapter_api.decode_weight_formula_profiles(bytes) {
+    injected_weight_formulas.val[platform] = profile
+  }
+}
+
+///| 把 Registry 中已注册的平台权重配置全部注入插件。
+pub fn register_weight_formulas_from_registry(
+  registry : @adapter_api.Registry,
+) -> Unit {
+  for platform in registry.list_weight_formulas() {
+    match registry.get_weight_formula(platform) {
+      Some(p) => injected_weight_formulas.val[platform] = p
+      None => ()
+    }
+  }
+}
+
+///| 清空已注入的平台权重配置表。
+pub fn clear_weight_formulas() -> Unit {
+  injected_weight_formulas.val = Map([])
+}
+
+///| 查询当前已注入权重配置的平台列表。
+pub fn registered_platforms() -> Array[String] {
+  injected_weight_formulas.val.keys().collect()
+}
+
+///| 查询已注入表中指定平台的默认权重公式（未注入返回 None）。
+pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
+  match injected_weight_formulas.val.get(platform) {
+    Some(p) => p.default_formula
+    None => None
+  }
+}
+
+///| 跳过 JSON 空白字节。
+fn skip_ws(b : Bytes, pos : Int) -> Int {
+  let n = b.length()
+  let mut i = pos
+  while i < n {
+    let c = b[i]
+    if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' {
+      i += 1
+    } else {
+      break
+    }
+  }
+  i
+}
+
+///| 跳过当前 JSON 字符串（从开引号之后开始），返回闭引号之后的下标；非法返回 -1。
+fn skip_json_str(b : Bytes, start : Int) -> Int {
+  let n = b.length()
+  let mut i = start
+  while i < n {
+    let c = b[i]
+    if c == b'\\' {
+      i += 2
+    } else if c == b'"' {
+      return i + 1
+    } else {
+      i += 1
+    }
+  }
+  -1
+}
+
+///| 跳过任意 JSON 值，返回其后的下标；非法返回 -1。
+fn skip_json_val(b : Bytes, start : Int) -> Int {
+  let n = b.length()
+  let i = skip_ws(b, start)
+  if i >= n { return -1 }
+  let c = b[i]
+  if c == b'"' {
+    return skip_json_str(b, i + 1)
+  }
+  if c == b'{' || c == b'[' {
+    let mut depth = 1
+    let mut j = i + 1
+    while j < n && depth > 0 {
+      let ch = b[j]
+      if ch == b'"' {
+        j = skip_json_str(b, j + 1)
+        if j < 0 { return -1 }
+      } else if ch == b'{' || ch == b'[' {
+        depth += 1
+        j += 1
+      } else if ch == b'}' || ch == b']' {
+        depth -= 1
+        j += 1
+      } else {
+        j += 1
+      }
+    }
+    return if depth == 0 { j } else { -1 }
+  }
+  let mut j = i
+  while j < n {
+    let ch = b[j]
+    if ch == b',' || ch == b'}' || ch == b']' || ch == b' ' || ch == b'\t' || ch == b'\n' || ch == b'\r' {
+      break
+    }
+    j += 1
+  }
+  j
+}
+
+///| 零 DOM 字节扫描解析 ASCII 整数/浮点数值；非数字返回 None。
+fn parse_ascii_number(b : Bytes, start : Int, end : Int) -> Double? {
+  if start >= end { return None }
+  let mut i = start
+  let neg = if b[i] == b'-' {
+    i += 1
+    true
+  } else {
+    false
+  }
+  if i >= end { return None }
+  // 快速路径：纯整数（99% 的点赞数与权重分档）
+  let mut int_val : Int64 = 0L
+  let mut digits = 0
+  let mut all_int = true
+  let mut j = i
+  while j < end {
+    let c = b[j].to_int()
+    if c >= 48 && c <= 57 {
+      if digits < 15 {
+        int_val = int_val * 10L + (c - 48).to_int64()
+        digits += 1
+      } else {
+        all_int = false
+        break
+      }
+      j += 1
+    } else {
+      all_int = false
+      break
+    }
+  }
+  if all_int && digits > 0 {
+    return Some(if neg { -(int_val.to_double()) } else { int_val.to_double() })
+  }
+  // 浮点或科学计数法回退解析（只解码该数值切片，不解析整棵 JSON）
+  let num_str : String = try @utf8.decode(b[start:end]) catch { _ => return None }
+  let parsed : Double? = try Some(@string.parse_double(num_str)) catch { _ => None }
+  match parsed {
+    Some(v) if !v.is_nan() && !v.is_inf() => Some(v)
+    _ => None
+  }
+}
+
+///| 判断 b[start:end] 是否与 ASCII 字符串 key 逐字节相等。
+fn bytes_eq_ascii(b : Bytes, start : Int, end : Int, key : String) -> Bool {
+  let klen = key.length()
+  if end - start != klen { return false }
+  for k = 0; k < klen; k = k + 1 {
+    if b[start + k].to_int() != key[k].to_int() {
+      return false
+    }
+  }
+  true
+}
+
+///| 零 DOM 字节扫描：从顶层 JSON 对象字节中读取指定 key 的数值（支持 number 及数值 string）。
+fn scan_json_object_number(b : Bytes, key : String) -> Double? {
+  let n = b.length()
+  let mut i = skip_ws(b, 0)
+  if i >= n || b[i] != b'{' { return None }
+  i += 1
+  while true {
+    i = skip_ws(b, i)
+    if i >= n || b[i] == b'}' { return None }
+    if b[i] != b'"' { return None }
+    let key_start = i + 1
+    let key_end_after = skip_json_str(b, key_start)
+    if key_end_after < 0 { return None }
+    let key_end = key_end_after - 1
+    let matched = bytes_eq_ascii(b, key_start, key_end, key)
+    i = skip_ws(b, key_end_after)
+    if i >= n || b[i] != b':' { return None }
+    i = skip_ws(b, i + 1)
+    if i >= n { return None }
+    if matched {
+      if b[i] == b'"' {
+        let s_start = i + 1
+        let s_after = skip_json_str(b, s_start)
+        if s_after < 0 { return None }
+        match parse_ascii_number(b, s_start, s_after - 1) {
+          Some(v) => return Some(v)
+          None => i = s_after
+        }
+      } else {
+        let v_end = skip_json_val(b, i)
+        if v_end < 0 { return None }
+        match parse_ascii_number(b, i, v_end) {
+          Some(v) => return Some(v)
+          None => i = v_end
+        }
+      }
+    } else {
+      i = skip_json_val(b, i)
+      if i < 0 { return None }
+    }
+    i = skip_ws(b, i)
+    if i < n && b[i] == b',' {
+      i += 1
+    } else {
+      return None
+    }
+  }
+  None
+}
+
+///| 从扩展载荷里零 DOM 读取 signal JSON 数值（支持 JSON number 及数值字符串）
 fn signal_number(exts : Array[@v3.ExtensionPayload], payload_type : String, key : String) -> Double? {
   for e in exts {
     if e.payload_type == payload_type {
-      let text : String = try @utf8.decode(e.data.clamped_view()) catch {
-        _ => continue
-      }
-      let parsed : @json.Json = try @json.parse(text) catch { _ => continue }
-      match parsed {
-        @json.Json::Object(m) =>
-          match m.get(key) {
-            Some(@json.Json::Number(n, ..)) => return Some(n)
-            Some(@json.Json::String(s)) => {
-              let parsed : @json.Json = try @json.parse(s) catch { _ => continue }
-              match parsed {
-                @json.Json::Number(v, ..) => return Some(v)
-                _ => ()
-              }
-            }
-            _ => ()
-          }
-        _ => ()
+      match scan_json_object_number(e.data, key) {
+        Some(v) => return Some(v)
+        None => ()
       }
     }
   }
@@ -47,10 +273,9 @@ pub fn eval_rule(
   exts : Array[@v3.ExtensionPayload],
 ) -> Double? {
   let platform = rule.platform
-  let payload_type = platform
   let payload_type =
-    if payload_type.has_suffix(".signals") || payload_type.has_suffix(".raw") {
-      payload_type
+    if platform.has_suffix(".signals") || platform.has_suffix(".raw") {
+      platform
     } else {
       "\{platform}.signals"
     }
@@ -94,60 +319,66 @@ fn index_origins(batch : @v3.DanmakuBundle) -> Map[String, @v3.OriginRecord] {
   by_id
 }
 
-///| 对整批应用公式配置，产出 WeightSignal（不修改输入）
-pub fn apply_formulas(
-  batch : @v3.DanmakuBundle,
-  config : @v3.WeightFormulaConfig,
-  computed_at_ms : UInt64?,
-) -> WeightFormulaOutcome {
+///| 记录 ID → 来源记录列表
+fn origins_by_record(batch : @v3.DanmakuBundle) -> Map[String, Array[@v3.OriginRecord]] {
   let origin_by_id = index_origins(batch)
-  let origins_by_record : Map[String, Array[@v3.ExtensionPayload]] = Map([])
+  let out : Map[String, Array[@v3.OriginRecord]] = Map([])
   for link in batch.origin_links {
-    let list = match origins_by_record.get(link.record_id) {
+    let list : Array[@v3.OriginRecord] = match out.get(link.record_id) {
       Some(v) => v
       None => {
-        let fresh : Array[@v3.ExtensionPayload] = []
-        origins_by_record[link.record_id] = fresh
+        let fresh : Array[@v3.OriginRecord] = []
+        out[link.record_id] = fresh
         fresh
       }
     }
     for att in link.origins {
       match origin_by_id.get(att.origin_id) {
-        Some(o) =>
-          for ext in o.extensions {
-            list.push(ext)
-          }
+        Some(o) => list.push(o)
         None => ()
       }
     }
   }
+  out
+}
+
+///| 对整批应用显式公式配置，产出 WeightSignal（不修改输入）
+pub fn apply_formulas(
+  batch : @v3.DanmakuBundle,
+  config : @v3.WeightFormulaConfig,
+  computed_at_ms : UInt64?,
+) -> WeightFormulaOutcome {
+  let origins_by_rec = origins_by_record(batch)
   let signals : Array[@v3.WeightSignal] = []
   for r in batch.records {
-    let exts = match origins_by_record.get(r.id) {
+    let origins = match origins_by_rec.get(r.id) {
       Some(v) => v
-      None => []
+      None => continue
     }
-    let values : Array[Double] = []
+    let mut hit_count = 0
+    let mut best = 0.0
+    let mut sum = 0.0
     for rule in config.rules {
-      match eval_rule(rule, exts) {
-        Some(v) => values.push(v * rule.weight)
-        None => ()
+      for o in origins {
+        match eval_rule(rule, o.extensions) {
+          Some(v) => {
+            let wv = v * rule.weight
+            if hit_count == 0 || wv > best {
+              best = wv
+            }
+            sum += wv
+            hit_count += 1
+            break
+          }
+          None => ()
+        }
       }
     }
-    if values.length() == 0 { continue }
-    let mut combined = 0.0
-    match config.aggregation {
-      @v3.WEIGHT_AGG_MAX =>
-        for v in values { if v > combined { combined = v } }
-      @v3.WEIGHT_AGG_SUM =>
-        for v in values { combined += v }
-      @v3.WEIGHT_AGG_WEIGHTED_AVG =>
-        for v in values { combined += v }
-      _ =>
-        for v in values { if v > combined { combined = v } }
-    }
-    if config.aggregation is @v3.WEIGHT_AGG_WEIGHTED_AVG {
-      combined = combined / values.length().to_double()
+    if hit_count == 0 { continue }
+    let combined = match config.aggregation {
+      @v3.WEIGHT_AGG_SUM => sum
+      @v3.WEIGHT_AGG_WEIGHTED_AVG => sum / hit_count.to_double()
+      _ => best
     }
     signals.push({
       target_record_id: r.id,
@@ -170,36 +401,26 @@ pub fn apply_formulas(
   { signals, report }
 }
 
-///| 按每条记录关联的 origin.platform 自动套用内置默认公式（多来源按 MAX 聚合）。
-pub fn apply_default_formulas(
+fn wf_origin_platform(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> String {
+  let idx = o.meta_index.reinterpret_as_int()
+  if idx >= 0 && idx < metas.length() { metas[idx].platform } else { "" }
+}
+
+///| 通过注入的 lookup 按来源平台套用默认公式（多来源按 MAX 聚合）。
+pub fn apply_default_formulas_with_lookup(
   batch : @v3.DanmakuBundle,
   computed_at_ms : UInt64?,
+  lookup : (String) -> @adapter_api.WeightFormulaProfile?,
 ) -> WeightFormulaOutcome {
-  let origin_by_id = index_origins(batch)
-  let origins_by_record : Map[String, Array[@v3.OriginRecord]] = Map([])
-  for link in batch.origin_links {
-    let list = match origins_by_record.get(link.record_id) {
-      Some(v) => v
-      None => {
-        let fresh : Array[@v3.OriginRecord] = []
-        origins_by_record[link.record_id] = fresh
-        fresh
-      }
-    }
-    for att in link.origins {
-      match origin_by_id.get(att.origin_id) {
-        Some(o) => list.push(o)
-        None => ()
-      }
-    }
-  }
+  let origins_by_rec = origins_by_record(batch)
+  let metas = batch.origin_metas
   let config_cache : Map[String, @v3.WeightFormulaConfig?] = Map([])
   let used_algos : Map[String, Bool] = Map([])
   let source_algorithm_ids : Array[String] = []
   let mut used_rule_count = 0
   let signals : Array[@v3.WeightSignal] = []
   for r in batch.records {
-    let origins = match origins_by_record.get(r.id) {
+    let origins = match origins_by_rec.get(r.id) {
       Some(v) => v
       None => continue
     }
@@ -208,11 +429,15 @@ pub fn apply_default_formulas(
     let mut record_algo = ""
     let mut multi_algo = false
     for o in origins {
-      let cfg_opt = match config_cache.get(o.platform) {
+      let plat = wf_origin_platform(metas, o)
+      let cfg_opt = match config_cache.get(plat) {
         Some(cached) => cached
         None => {
-          let loaded = default_config(o.platform)
-          config_cache[o.platform] = loaded
+          let loaded = match lookup(plat) {
+            Some(p) => p.default_formula
+            None => None
+          }
+          config_cache[plat] = loaded
           loaded
         }
       }
@@ -272,129 +497,36 @@ pub fn apply_default_formulas(
   { signals, report }
 }
 
-///| 内置平台默认公式：优先使用官方分档（DIRECT），否则用原始计数的 LOG2（scale=0.1，offset=0，范围 0..1）。
-///| 只覆盖实际写入 *.signals 或 *.raw 且语义为计数/分档的平台。
-pub fn default_config(platform : String) -> @v3.WeightFormulaConfig? {
-  let rules : Array[@v3.WeightRule] = match platform {
-    "danuni" => [
-      { kind: @v3.WEIGHT_RULE_DIRECT, platform: "danuni.v2.signals", signal_key: "weight",
-        scale: 0.090909, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "bili" => [
-      { kind: @v3.WEIGHT_RULE_DIRECT, platform: "bili", signal_key: "weight",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "iqiyi" => [
-      { kind: @v3.WEIGHT_RULE_DIRECT, platform: "iqiyi.raw", signal_key: "scoreLevel",
-        scale: 0.333, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "iqiyi", signal_key: "likeCount",
-        scale: 0.08, offset: 0.0, threshold: 0.0, weight: 0.5, min_value: 0.0, max_value: 1.0 },
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "iqiyi.raw", signal_key: "likeCount",
-        scale: 0.08, offset: 0.0, threshold: 0.0, weight: 0.5, min_value: 0.0, max_value: 1.0 },
-    ]
-    "maiduidui" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "maiduidui", signal_key: "likeNum",
-        scale: 0.15, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "youku" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "youku", signal_key: "voteUp",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "mgtv" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "mgtv", signal_key: "v2_up_count",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "renren" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "renren", signal_key: "like_count",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "hanjutv" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "hanjutv", signal_key: "lc",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "aiyifan" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "aiyifan", signal_key: "good",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "migu" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "migu", signal_key: "praiseCount",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "sohu" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "sohu", signal_key: "fcount",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "hongguo" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "hongguo", signal_key: "digg_count",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "xigua" => [
-      { kind: @v3.WEIGHT_RULE_LOG2, platform: "xigua", signal_key: "digg_count",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    "tencent" => [
-      { kind: @v3.WEIGHT_RULE_DIRECT, platform: "tencent", signal_key: "show_weight",
-        scale: 0.1, offset: 0.0, threshold: 0.0, weight: 1.0, min_value: 0.0, max_value: 1.0 },
-    ]
-    _ => return None
-  }
-  Some(@v3.WeightFormulaConfig::{
-    aggregation: @v3.WEIGHT_AGG_MAX,
-    rules,
-    algorithm_id: "dan_any.formula.default.\{platform}",
-    algorithm_version: "1",
+///| 使用 Registry 中注册的平台配置套用默认公式。
+pub fn apply_default_formulas_with_registry(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+  registry : @adapter_api.Registry,
+) -> WeightFormulaOutcome {
+  apply_default_formulas_with_lookup(batch, computed_at_ms, fn(p) {
+    registry.get_weight_formula(p)
   })
 }
 
-///| 各平台点赞计数字段：(payload_type, signal_key) 优先顺序。
-fn like_count_specs(platform : String) -> Array[(String, String)] {
-  match platform {
-    "bili" => [("bili.elem", "like_count")]
-    "iqiyi" => [("iqiyi.signals", "likeCount"), ("iqiyi.raw", "likeCount")]
-    "tencent" => [("tencent.signals", "up_count")]
-    "youku" => [("youku.signals", "voteUp")]
-    "mgtv" => [("mgtv.signals", "v2_up_count"), ("mgtv.signals", "up")]
-    "hanjutv" => [("hanjutv.signals", "lc")]
-    "migu" => [("migu.signals", "praiseCount")]
-    "sohu" => [("sohu.signals", "fcount")]
-    "hongguo" => [("hongguo.signals", "digg_count")]
-    "xigua" => [("xigua.signals", "digg_count")]
-    "renren" => [("renren.signals", "like_count")]
-    "aiyifan" => [("aiyifan.signals", "good")]
-    "maiduidui" => [("maiduidui.signals", "likeNum")]
-    _ => []
-  }
-}
-
-///| 记录 ID → 来源记录列表
-fn origins_by_record(batch : @v3.DanmakuBundle) -> Map[String, Array[@v3.OriginRecord]] {
-  let origin_by_id = index_origins(batch)
-  let out : Map[String, Array[@v3.OriginRecord]] = Map([])
-  for link in batch.origin_links {
-    let list : Array[@v3.OriginRecord] = match out.get(link.record_id) {
-      Some(v) => v
-      None => {
-        let fresh : Array[@v3.OriginRecord] = []
-        out[link.record_id] = fresh
-        fresh
-      }
-    }
-    for att in link.origins {
-      match origin_by_id.get(att.origin_id) {
-        Some(o) => list.push(o)
-        None => ()
-      }
-    }
-  }
-  out
-}
-
-///| 从各平台来源信号提取点赞计数，追加 like_count 权重信号并返回报告。
-pub fn extract_like_counts(
+///| 使用已注入表按来源平台套用默认公式。
+pub fn apply_default_formulas(
   batch : @v3.DanmakuBundle,
   computed_at_ms : UInt64?,
+) -> WeightFormulaOutcome {
+  apply_default_formulas_with_lookup(batch, computed_at_ms, fn(p) {
+    injected_weight_formulas.val.get(p)
+  })
+}
+
+///| 通过注入的 lookup 从各平台来源信号提取点赞计数，追加 like_count 权重信号并返回报告。
+pub fn extract_like_counts_with_lookup(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+  lookup : (String) -> @adapter_api.WeightFormulaProfile?,
 ) -> (@v3.DanmakuBundle, @v3.LikeCountReport) {
   let origins_by_rec = origins_by_record(batch)
+  let metas = batch.origin_metas
+  let specs_cache : Map[String, Array[(String, String)]] = Map([])
   let entries : Array[@v3.LikeCountEntry] = []
   let signals : Array[@v3.WeightSignal] = batch.weight_signals.copy()
   for r in batch.records {
@@ -407,10 +539,22 @@ pub fn extract_like_counts(
     let mut best_platform = ""
     let mut best_key = ""
     for o in origins {
-      let specs = like_count_specs(o.platform)
+      let plat = wf_origin_platform(metas, o)
+      let specs = match specs_cache.get(plat) {
+        Some(cached) => cached
+        None => {
+          let loaded = match lookup(plat) {
+            Some(p) => p.like_count_specs
+            None => []
+          }
+          specs_cache[plat] = loaded
+          loaded
+        }
+      }
       let mut hit_count : UInt64? = None
       let mut hit_key = ""
-      for (payload_type, key) in specs {
+      for pair in specs {
+        let (payload_type, key) = pair
         match signal_number(o.extensions, payload_type, key) {
           Some(n) =>
             if !n.is_nan() && !n.is_inf() && n >= 0.0 {
@@ -426,7 +570,7 @@ pub fn extract_like_counts(
           if !found || c > best {
             found = true
             best = c
-            best_platform = o.platform
+            best_platform = plat
             best_key = hit_key
           }
         None => ()
@@ -458,6 +602,27 @@ pub fn extract_like_counts(
     algorithm_version: LIKE_COUNT_ALGO_VERSION,
   }
   (out_batch, report)
+}
+
+///| 使用 Registry 中注册的平台配置提取点赞计数。
+pub fn extract_like_counts_with_registry(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+  registry : @adapter_api.Registry,
+) -> (@v3.DanmakuBundle, @v3.LikeCountReport) {
+  extract_like_counts_with_lookup(batch, computed_at_ms, fn(p) {
+    registry.get_weight_formula(p)
+  })
+}
+
+///| 使用已注入表提取点赞计数。
+pub fn extract_like_counts(
+  batch : @v3.DanmakuBundle,
+  computed_at_ms : UInt64?,
+) -> (@v3.DanmakuBundle, @v3.LikeCountReport) {
+  extract_like_counts_with_lookup(batch, computed_at_ms, fn(p) {
+    injected_weight_formulas.val.get(p)
+  })
 }
 
 ///| 构造错误响应（其余字段用默认值）。
@@ -510,9 +675,11 @@ pub fn plugin_manifest() -> @v3.PluginManifest {
   ])
 }
 
-///| 统一插件入口：method="apply" / "apply_default" / "extract_like_counts"，req.payload = DanmakuBundle。
-///| apply/apply_default 产出信号写回 bundle.weight_signals（替换已有派生信号）；extract_like_counts 追加信号。
-pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+///| 统一插件入口（显式注入 lookup）。
+pub fn run_plugin_with_lookup(
+  req : @v3.PluginRequest,
+  lookup : (String) -> @adapter_api.WeightFormulaProfile?,
+) -> @v3.PluginResponse {
   if req.plugin_id != WEIGHT_FORMULA_PLUGIN_ID {
     return error_response(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_PLUGIN,
@@ -532,11 +699,15 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "batch decode failed")
   }
   if req.method_ == "extract_like_counts" {
-    let (out_batch, report) = extract_like_counts(batch, Some(req.created_at_ms))
+    let (out_batch, report) = extract_like_counts_with_lookup(
+      batch,
+      Some(req.created_at_ms),
+      lookup,
+    )
     return ok_response(out_batch, report)
   }
   let outcome = if req.method_ == "apply_default" {
-    apply_default_formulas(batch, Some(req.created_at_ms))
+    apply_default_formulas_with_lookup(batch, Some(req.created_at_ms), lookup)
   } else {
     let config : @v3.WeightFormulaConfig = if req.config.length() == 0 {
       Default::default()
@@ -550,6 +721,28 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
     apply_formulas(batch, config, Some(req.created_at_ms))
   }
   ok_response({ ..batch, weight_signals: outcome.signals }, outcome.report)
+}
+
+///| 统一插件入口（显式注入 Registry）。
+pub fn run_plugin_with_registry(
+  req : @v3.PluginRequest,
+  registry : @adapter_api.Registry,
+) -> @v3.PluginResponse {
+  run_plugin_with_lookup(req, fn(p) { registry.get_weight_formula(p) })
+}
+
+///| 统一插件入口（显式传入 PlatformWeightSpecList 编码字节，无全局状态污染）。
+pub fn run_plugin_with_profiles_bytes(
+  req : @v3.PluginRequest,
+  profiles_bytes : Bytes,
+) -> @v3.PluginResponse {
+  let table = @adapter_api.decode_weight_formula_profiles(profiles_bytes)
+  run_plugin_with_lookup(req, fn(p) { table.get(p) })
+}
+
+///| 统一插件入口（使用已通过 register_weight_formula* 注入的表）。
+pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
+  run_plugin_with_lookup(req, fn(p) { injected_weight_formulas.val.get(p) })
 }
 
 ///| 编码成功响应。

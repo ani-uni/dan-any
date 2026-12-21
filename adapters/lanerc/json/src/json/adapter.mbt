@@ -56,8 +56,8 @@ fn utf8(s : String) -> Bytes {
 
 ///|
 /// 扩展载荷构建
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -348,6 +348,7 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -382,6 +383,7 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
     for item in items {
       @progress.report_advance()
       let tag = "\{field_name}[\{local_index}]"
+      let losses_before = losses.length()
       let current_ordinal = ordinal
       ordinal += 1
       local_index += 1
@@ -423,6 +425,15 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
             "lanerc \{tag} \{reason}",
           )
         @dan_any.DanAnyDecodeResult::Restored(restored) => {
+          let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+            platform: LANERC_PLATFORM,
+            format: LANERC_FORMAT,
+            source_media: if self.media_id != "" { Some({ platform: LANERC_PLATFORM, media_id: self.media_id }) } else { None },
+            adapter_id: LANERC_JSON_ID,
+            adapter_version: LANERC_ADAPTER_VERSION,
+            default_fidelity: None,
+            extensions: [],
+          })
           let (origin, link) = @dan_any.build_restored_origin(
             platform=LANERC_PLATFORM,
             format=LANERC_FORMAT,
@@ -432,6 +443,7 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
             media_id=self.media_id,
             ordinal=current_ordinal,
             extra_extensions=[ext(LANERC_PLATFORM, LANERC_EXT_EXTRA, extra_json)],
+            meta_index=_restored_meta_idx,
           )
           records.push(restored)
           origins.push(origin)
@@ -526,40 +538,51 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
         content_digest: Some(content_digest),
       })
       let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
       extensions.push(ext(LANERC_PLATFORM, LANERC_EXT_EXTRA, extra_json))
       if identity != "" {
-        extensions.push(
-          @json_ext.make_platform_id_ext(LANERC_PLATFORM, identity),
-        )
+        _origin_pid = identity
       }
-      let semantic_fidelity = if losses
-        .iter()
-        .any(l => l.field_path == tag || l.field_path.has_prefix(tag + ".")) {
+      let semantic_fidelity = if losses.length() > losses_before {
         @v3.FIDELITY_PARTIAL
       } else {
         @v3.FIDELITY_EXACT_SEMANTIC
       }
-      origins.push({
-        id: origin_id,
-        platform: LANERC_PLATFORM,
-        format: LANERC_FORMAT,
-        source_media,
-        source_danmaku: if identity != "" {
+      {
+        let _eff_fid : @v3.FidelitySummary? = Some({
+          byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+          semantic_fidelity,
+          note: None,
+        })
+        let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+          Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+          _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+        }
+        let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: LANERC_PLATFORM,
+          format: LANERC_FORMAT,
+          source_media: source_media,
+          adapter_id: LANERC_JSON_ID,
+          adapter_version: LANERC_ADAPTER_VERSION,
+          default_fidelity: _default_fid,
+          extensions: [],
+        })
+        let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+        origins.push({
+          id: origin_id,
+          meta_index: _meta_idx,
+          source_danmaku: if identity != "" {
           Some({ domain: LANERC_PLATFORM, id: identity })
         } else {
           None
         },
-        source_author: Some({ domain: LANERC_PLATFORM, id: "anonymous" }),
-        adapter_id: LANERC_JSON_ID,
-        adapter_version: LANERC_ADAPTER_VERSION,
-        fidelity: Some({
-          byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-          semantic_fidelity,
-          note: None,
-        }),
-        imported_at_ms: None,
-        extensions,
-      })
+          source_author: Some({ domain: LANERC_PLATFORM, id: "anonymous" }),
+          fidelity: _rec_fid,
+          imported_at_ms: None,
+          extensions: extensions,
+          platform_id: _origin_pid,
+        })
+      }
       links.push({
         record_id,
         origins: [
@@ -595,7 +618,8 @@ pub impl @adapter_api.DanmakuAdapter for LanercJsonAdapter with fn import_bytes(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

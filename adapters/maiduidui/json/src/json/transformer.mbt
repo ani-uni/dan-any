@@ -57,6 +57,7 @@ fn uuid_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 /// likeNum, times, isBarrageEmoji, vodUuid, unLikeNum, roleName, sactionUuid,
 /// emojiUuidList
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
@@ -249,12 +250,11 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.MAIDUIDUI_PLATFORM,
     "maiduidui.json",
   )
-  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+  match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
     @dan_any.CarrierAction::Omit => ()
     @dan_any.CarrierAction::Lossy =>
       out.push(
@@ -385,7 +385,7 @@ pub fn MaiduiduiJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    let item = obj_of(item_of(rec, origin, t.embed))
+    let item = obj_of(item_of(batch.origin_metas, rec, origin, t.embed))
     let sec = bucket_second_of(rec, origin)
     // 线性查找桶（记录数在单集量级，桶数 ≤ 秒数；不引入排序依赖）
     let mut placed = false

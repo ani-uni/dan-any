@@ -378,7 +378,7 @@ test "动态样本：VIP 金色十进制转 ARGB" {
 test "media_id 注入进 source_media" {
   let batch = import_text_media(real_static, "297185")
   let o = origin_of(batch, "21865522")
-  match o.source_media {
+  match @json_ext.origin_source_media(batch.origin_metas, o) {
     Some(m) => {
       assert_eq(m.platform, "renren")
       assert_eq(m.media_id, "297185")

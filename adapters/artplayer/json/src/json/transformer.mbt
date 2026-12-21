@@ -131,7 +131,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
     // ---- 媒体编号（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if player_id == "" && m.media_id != "" {
               player_id = m.media_id
@@ -176,7 +176,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
     }
     let ext_mode : Int? = match origin {
       Some(o) =>
-        match @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_EXTRA).get("mode") {
+        match @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.ARTPLAYER_EXT_EXTRA).get("mode") {
           Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -206,7 +206,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
     }
     let raw_color : String? = match origin {
       Some(o) =>
-        match @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_COLOR).get("color") {
+        match @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.ARTPLAYER_EXT_COLOR).get("color") {
           Some(@jsonlib.Json::String(s)) => Some(s)
           _ => None
         }
@@ -229,7 +229,7 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       Map([])
     } else {
       match origin {
-        Some(o) => @json_ext.read_ext_object(o, @common.ARTPLAYER_EXT_STYLE)
+        Some(o) => @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.ARTPLAYER_EXT_STYLE)
         None => Map([])
       }
     }
@@ -242,20 +242,19 @@ pub fn ArtplayerJsonExportSession::new_with_state(t : ArtplayerJsonTransformer, 
       _ => @jsonlib.Json::empty_object()
     }
     // ---- 反向转换器 dan_any 字段 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @common.ARTPLAYER_PLATFORM,
       "artplayer.json",
     )
-    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas)
     let dan_any_value : String? = match action {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Embed => Some(@common.encode_dan_any(r))
       @dan_any.CarrierAction::Lossy => Some(@common.ARTPLAYER_LOSSY_FLAG)
     }
     let write_id = match origin {
-      Some(o) if o.platform == @common.ARTPLAYER_PLATFORM &&
-        o.format == "artplayer.json" =>
+      Some(o) if @json_ext.origin_platform(batch.origin_metas, o) == @common.ARTPLAYER_PLATFORM &&
+        @json_ext.origin_format(batch.origin_metas, o) == "artplayer.json" =>
         (o.source_danmaku is Some(_))
       _ => true
     }

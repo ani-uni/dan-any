@@ -145,10 +145,16 @@ fn handle_normalize_input(
     Err(msg) =>
       return error_response(@abiv1.AbiStatus::ABI_STATUS_CONVERT_ERROR, msg)
   }
-  let (norm, enc) = if req.decode_text_encoding {
-    @parser.normalize_text_encoding(decompressed)
+  let (norm, enc, raw_data) = if req.decode_text_encoding {
+    let (decoded, detected) = @parser.normalize_text_encoding(decompressed)
+    let raw = if detected != "" && detected != "utf-8" && detected != "binary" {
+      decompressed
+    } else {
+      Bytes::make(0, b'\x00')
+    }
+    (decoded, detected, raw)
   } else {
-    (decompressed, "")
+    (decompressed, "", Bytes::make(0, b'\x00'))
   }
   ok_response(
     @abiv1.Response_Payload::NormalizeInput({
@@ -157,12 +163,13 @@ fn handle_normalize_input(
       original_size: req.data.length().to_uint64(),
       normalized_size: norm.length().to_uint64(),
       detected_encoding: enc,
+      raw_data,
     }),
   )
 }
 
 ///| EnvSet 条目目前只在 EnvSet 请求里传输；StreamOpen/JobStart 无独立 env 字段，
 ///| 这里读取进程 env 快照传给处理器插件。
-fn env_entries_of(_req : @abiv1.Request) -> Array[@abiv1.EnvEntry] {
+fn env_entries_of(_req : @abiv1.Request) -> Array[@v3.EnvEntry] {
   []
 }

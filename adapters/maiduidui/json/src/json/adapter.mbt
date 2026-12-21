@@ -158,6 +158,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -231,6 +232,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let map = match item {
       @jsonlib.Json::Object(m) => m
       _ => {
@@ -260,6 +262,15 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         records.push(restored)
         let media = self.media_id
         let exts = build_extensions(map, [])
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.MAIDUIDUI_PLATFORM,
+          format: "maiduidui.json",
+          source_media: if media != "" { Some({ platform: @sem.MAIDUIDUI_PLATFORM, media_id: media }) } else { None },
+          adapter_id: MAIDUIDUI_JSON_ID,
+          adapter_version: MAIDUIDUI_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.MAIDUIDUI_PLATFORM,
           format="maiduidui.json",
@@ -269,6 +280,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
           media_id=media,
           ordinal=index,
           extra_extensions=exts,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         doc_written = true
@@ -435,28 +447,42 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
       danmaku_id=origin_danmaku_id,
       author_id="",
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let exts = build_extensions(map, [])
-    if uid != "" {
-      exts.push(@json_ext.make_platform_id_ext(@sem.MAIDUIDUI_PLATFORM, uid))
-    }
-    origins.push({
-      id: origin_id,
-      platform: @sem.MAIDUIDUI_PLATFORM,
-      format: "maiduidui.json",
-      source_media: Some({ platform: @sem.MAIDUIDUI_PLATFORM, media_id: self.media_id }),
-      source_danmaku: if uid != "" {
+    let _origin_pid = uid
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.MAIDUIDUI_PLATFORM,
+        format: "maiduidui.json",
+        source_media: Some({ platform: @sem.MAIDUIDUI_PLATFORM, media_id: self.media_id }),
+        adapter_id: MAIDUIDUI_JSON_ID,
+        adapter_version: MAIDUIDUI_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if uid != "" {
         Some({ domain: @sem.MAIDUIDUI_PLATFORM, id: uid })
       } else {
         None
       },
-      source_author: match member_uuid {
+        source_author: match member_uuid {
         Some(id) =>
           if id == "" {
             None
@@ -465,16 +491,12 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
           }
         None => None
       },
-      adapter_id: MAIDUIDUI_JSON_ID,
-      adapter_version: MAIDUIDUI_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions: exts,
-    })
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: exts,
+        platform_id: _origin_pid,
+      })
+    }
     doc_written = true
     links.push({
       record_id,
@@ -504,7 +526,8 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

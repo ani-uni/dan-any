@@ -1,7 +1,6 @@
 // 高级弹幕降级契约：平台适配器各自解释本平台的 native 载荷，产出可展示的文字块。
-//
-// 降级函数只解释载荷，不修改记录；把文字块投影回 Danmaku（body/placement/tags/digest）
-// 由调用方统一完成，保证各平台降级产物的形态一致。
+// 跨模块组件 ABI 统一走按平台批量调用（NativeDowngradeBatchRequest -> Response），
+// 消除逐记录跨边界往返开销。
 
 ///| 降级函数的输入：native 载荷 + 该记录关联来源的平台扩展（原始 mode 等定位信息）。
 #derive(Eq, Debug)
@@ -26,109 +25,157 @@ pub(all) struct NativeDowngradeResult {
   blocks : Array[NativeDowngradeBlock]
 }
 
-///| 平台降级函数：解释不出可展示文字时返回 None。
+///| 单条平台降级函数：解释不出可展示文字时返回 None。
 pub type NativeDowngradeFn = (NativeDowngradeInput) -> NativeDowngradeResult?
 
-///| 编码跨模块降级调用请求。
-pub fn encode_native_downgrade_call_request(
-  input : NativeDowngradeInput,
+///| 批量平台降级函数：一次输入同平台多条记录，按序返回每条结果。
+pub type NativeDowngradeBatchFn = (Array[NativeDowngradeInput]) -> Array[NativeDowngradeResult?]
+
+///| 编码批量降级请求。
+pub fn encode_native_downgrade_batch_request(
+  inputs : Array[NativeDowngradeInput],
 ) -> Bytes {
-  let msg : @v3.NativeDowngradeCallRequest = {
-    payload: input.payload,
-    extensions: input.extensions,
+  let items : Array[@v3.NativeDowngradeItem] = Array(capacity=inputs.length())
+  for inp in inputs {
+    items.push({ payload: inp.payload, extensions: inp.extensions })
   }
+  let msg : @v3.NativeDowngradeBatchRequest = { items, }
   let buf : @buffer.Buffer = Buffer()
   ignore(try { msg.write(buf); Ok(()) } catch { e => Err(e) })
   buf.to_bytes()
 }
 
-///| 解码跨模块降级调用请求；解码失败返回 None。
-pub fn decode_native_downgrade_call_request(
+///| 解码批量降级请求；解码失败返回空数组。
+pub fn decode_native_downgrade_batch_request(
   bytes : Bytes,
-) -> NativeDowngradeInput? {
-  let r : Result[@v3.NativeDowngradeCallRequest, Error] = try {
-    Ok(@v3.NativeDowngradeCallRequest::read(@lib.BytesReader::from_bytes(bytes)))
-  } catch {
-    e => Err(e)
-  }
-  match r {
-    Ok(msg) => Some({ payload: msg.payload, extensions: msg.extensions })
-    Err(_) => None
-  }
-}
-
-///| 编码跨模块降级调用响应。
-pub fn encode_native_downgrade_call_response(
-  res : NativeDowngradeResult?,
-) -> Bytes {
-  let msg : @v3.NativeDowngradeCallResponse = match res {
-    Some(v) => {
-      let blocks : Array[@v3.NativeDowngradeBlockMsg] = []
-      for b in v.blocks {
-        blocks.push({
-          text: b.text,
-          size_px: b.size_px,
-          color_argb: b.color_argb,
-          opacity: b.opacity,
-          bold: b.bold,
-        })
-      }
-      { parsed: true, blocks }
-    }
-    None => { parsed: false, blocks: [] }
-  }
-  let buf : @buffer.Buffer = Buffer()
-  ignore(try { msg.write(buf); Ok(()) } catch { e => Err(e) })
-  buf.to_bytes()
-}
-
-///| 解码跨模块降级调用响应；未解析或解码失败返回 None。
-pub fn decode_native_downgrade_call_response(
-  bytes : Bytes,
-) -> NativeDowngradeResult? {
+) -> Array[NativeDowngradeInput] {
   if bytes.length() == 0 {
-    return None
+    return []
   }
-  let r : Result[@v3.NativeDowngradeCallResponse, Error] = try {
-    Ok(@v3.NativeDowngradeCallResponse::read(@lib.BytesReader::from_bytes(bytes)))
+  let r : Result[@v3.NativeDowngradeBatchRequest, Error] = try {
+    Ok(@v3.NativeDowngradeBatchRequest::read(@lib.BytesReader::from_bytes(bytes)))
   } catch {
     e => Err(e)
   }
   match r {
     Ok(msg) => {
-      if !msg.parsed || msg.blocks.length() == 0 {
-        return None
+      let out : Array[NativeDowngradeInput] = Array(capacity=msg.items.length())
+      for item in msg.items {
+        out.push({ payload: item.payload, extensions: item.extensions })
       }
-      let blocks : Array[NativeDowngradeBlock] = []
-      for b in msg.blocks {
-        blocks.push({
-          text: b.text,
-          size_px: b.size_px,
-          color_argb: b.color_argb,
-          opacity: b.opacity,
-          bold: b.bold,
-        })
-      }
-      Some({ blocks, })
+      out
     }
-    Err(_) => None
+    Err(_) => []
   }
 }
 
-///| 把跨模块二进制降级回调 `(Bytes) -> Bytes` 包装为 `NativeDowngradeFn`。
-pub fn wrap_downgrade_bytes_fn(handler : (Bytes) -> Bytes) -> NativeDowngradeFn {
-  fn(input : NativeDowngradeInput) -> NativeDowngradeResult? {
-    let req_bytes = encode_native_downgrade_call_request(input)
-    decode_native_downgrade_call_response(handler(req_bytes))
+///| 编码批量降级响应。
+pub fn encode_native_downgrade_batch_response(
+  results : Array[NativeDowngradeResult?],
+) -> Bytes {
+  let out : Array[@v3.NativeDowngradeItemResult] = Array(capacity=results.length())
+  for res in results {
+    match res {
+      Some(v) => {
+        let blocks : Array[@v3.NativeDowngradeBlockMsg] = Array(capacity=v.blocks.length())
+        for b in v.blocks {
+          blocks.push({
+            text: b.text,
+            size_px: b.size_px,
+            color_argb: b.color_argb,
+            opacity: b.opacity,
+            bold: b.bold,
+          })
+        }
+        out.push({ parsed: true, blocks })
+      }
+      None => out.push({ parsed: false, blocks: [] })
+    }
+  }
+  let msg : @v3.NativeDowngradeBatchResponse = { results: out }
+  let buf : @buffer.Buffer = Buffer()
+  ignore(try { msg.write(buf); Ok(()) } catch { e => Err(e) })
+  buf.to_bytes()
+}
+
+///| 解码批量降级响应；解码失败返回空数组。
+pub fn decode_native_downgrade_batch_response(
+  bytes : Bytes,
+) -> Array[NativeDowngradeResult?] {
+  if bytes.length() == 0 {
+    return []
+  }
+  let r : Result[@v3.NativeDowngradeBatchResponse, Error] = try {
+    Ok(@v3.NativeDowngradeBatchResponse::read(@lib.BytesReader::from_bytes(bytes)))
+  } catch {
+    e => Err(e)
+  }
+  match r {
+    Ok(msg) => {
+      let out : Array[NativeDowngradeResult?] = Array(capacity=msg.results.length())
+      for item in msg.results {
+        if !item.parsed || item.blocks.length() == 0 {
+          out.push(None)
+        } else {
+          let blocks : Array[NativeDowngradeBlock] = Array(capacity=item.blocks.length())
+          for b in item.blocks {
+            blocks.push({
+              text: b.text,
+              size_px: b.size_px,
+              color_argb: b.color_argb,
+              opacity: b.opacity,
+              bold: b.bold,
+            })
+          }
+          out.push(Some({ blocks, }))
+        }
+      }
+      out
+    }
+    Err(_) => []
   }
 }
 
-///| 用跨模块二进制请求调用平台降级函数。
-pub fn call_downgrade_bytes(f : NativeDowngradeFn, bytes : Bytes) -> Bytes {
-  match decode_native_downgrade_call_request(bytes) {
-    Some(input) => encode_native_downgrade_call_response(f(input))
-    None => Bytes::make(0, b'\x00')
+///| 把跨模块批量二进制回调 `(Bytes) -> Bytes` 包装为 `NativeDowngradeBatchFn`。
+pub fn wrap_downgrade_batch_bytes_fn(
+  handler : (Bytes) -> Bytes,
+) -> NativeDowngradeBatchFn {
+  fn(inputs : Array[NativeDowngradeInput]) -> Array[NativeDowngradeResult?] {
+    if inputs.length() == 0 {
+      return []
+    }
+    let req_bytes = encode_native_downgrade_batch_request(inputs)
+    let res = decode_native_downgrade_batch_response(handler(req_bytes))
+    if res.length() == inputs.length() {
+      res
+    } else {
+      Array::make(inputs.length(), None)
+    }
   }
+}
+
+///| 把单条降级函数包装为批量降级函数。
+pub fn lift_single_downgrade(f : NativeDowngradeFn) -> NativeDowngradeBatchFn {
+  fn(inputs : Array[NativeDowngradeInput]) -> Array[NativeDowngradeResult?] {
+    let out : Array[NativeDowngradeResult?] = Array(capacity=inputs.length())
+    for inp in inputs {
+      out.push(f(inp))
+    }
+    out
+  }
+}
+
+///| 用跨模块批量二进制请求调用单条平台降级函数。
+pub fn call_downgrade_batch_bytes(f : NativeDowngradeFn, bytes : Bytes) -> Bytes {
+  let inputs = decode_native_downgrade_batch_request(bytes)
+  if inputs.length() == 0 {
+    return Bytes::make(0, b'\x00')
+  }
+  let out : Array[NativeDowngradeResult?] = Array(capacity=inputs.length())
+  for inp in inputs {
+    out.push(f(inp))
+  }
+  encode_native_downgrade_batch_response(out)
 }
 
 ///| 读取来源扩展的 JSON 对象载荷；非 JSON 或类型不符返回 None。
@@ -147,7 +194,7 @@ pub fn native_downgrade_ext_object(
   None
 }
 
-///| 读取来源扩展对象里的整数字段（JSON number 或数值串）；缺失或非数值返回 None。
+///| 读取来源扩展对象里的整数字段；缺失或非整数返回 None。
 pub fn native_downgrade_ext_int(
   input : NativeDowngradeInput,
   payload_type : String,

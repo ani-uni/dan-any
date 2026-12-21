@@ -158,7 +158,7 @@ test "PB seg 导入：字段映射 / placement / tags / attr 三段规则" {
   assert_true(ext_types0.contains("bili.elem"))
   assert_true(ext_types0.contains("bili.attr"))
   assert_true(ext_types0.contains("bili.origin_mode"))
-  assert_true(ext_types0.contains("bili.seg.meta"))
+  assert_true(@json_ext.find_origin_ext(batch.origin_metas, batch.origins[0], "bili.seg.meta") is Some(_))
   // 记录 1：字幕池 + 直播 attr → [TAG_SUBTITLE, TAG_FROM_LIVE]
   let tags1 = batch.records[1].data.unwrap().classification.unwrap().tags
   assert_eq(tags1, [@v3.Tag::TAG_SUBTITLE, @v3.Tag::TAG_FROM_LIVE])
@@ -197,12 +197,8 @@ test "PB seg 导入：原始字节恢复 / seg meta / Ordinal 定位 / validate_
     Bytes::from_array(@crypto.sha256(bytes)),
   )
   // seg meta 扩展内容：state + segment_rules
-  let meta = batch.origins[0].extensions
-    .iter()
-    .filter(e => e.payload_type == "bili.seg.meta")
-    .collect()
-  assert_eq(meta.length(), 1)
-  assert_true(@utf8.decode(meta[0].data.clamped_view()).contains("360000"))
+  let meta = @json_ext.find_origin_ext(batch.origin_metas, batch.origins[0], "bili.seg.meta").unwrap()
+  assert_true(@utf8.decode(meta.data.clamped_view()).contains("360000"))
   // Ordinal 定位
   match batch.origin_links[2].origins[0].locator.unwrap().locator {
     @v3.RecordLocator_Locator::Ordinal(n) => assert_eq(n, 2U)
@@ -214,11 +210,11 @@ test "PB seg 导入：原始字节恢复 / seg meta / Ordinal 定位 / validate_
   }
   // 高保真：字节 EXACT + 语义 EXACT_SEMANTIC
   assert_eq(
-    batch.origins[0].fidelity.unwrap().byte_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().byte_fidelity,
     @v3.FIDELITY_EXACT_BYTE,
   )
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -332,7 +328,8 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -407,23 +404,17 @@ test "反向转换器：command 来源记录导出默认跳过" {
   }
   let origin : @v3.OriginRecord = {
     id: "cmd-origin-1",
-    platform: "bili",
-    format: "bili.command",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "42087546390839299", }),
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-pb-command",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [
-      {
-        platform: "bili",
-        payload_type: "bili.command",
-        version: 1U,
+      { payload_type: "bili.command",
         data: @utf8.encode("{}"),
       },
     ],
+    platform_id: "",
   }
   let batch : @v3.DanmakuBundle = {
     records: [
@@ -452,7 +443,18 @@ test "反向转换器：command 来源记录导出默认跳过" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [
+      {
+        platform: "bili",
+        format: "bili.command",
+        source_media: None,
+        adapter_id: "dan_any.adapter.bili-pb-command",
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   }
   // 默认（skip_command=true）→ elems 为空
   let t1 : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
@@ -483,13 +485,9 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
   }
   let origin : @v3.OriginRecord = {
     id: "upgrade-1",
-    platform: "bili",
-    format: "bili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "222", }),
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml",
-    adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_PARTIAL,
@@ -497,13 +495,11 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
     }),
     imported_at_ms: None,
     extensions: [
-      {
-        platform: "danuni",
-        payload_type: "dan_any.upgrade.tip",
-        version: 1U,
+      { payload_type: "dan_any.upgrade.tip",
         data: @utf8.encode("{\"version\":\"JS/TS dan-any (v2.0.0)\"}"),
       },
     ],
+    platform_id: "",
   }
   let batch : @v3.DanmakuBundle = {
     records: [
@@ -526,7 +522,18 @@ test "v1/v2 升级标记：PB 导出对升级+运行时有损记录打 dan_any_l
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [
+      {
+        platform: "bili",
+        format: "bili.xml",
+        source_media: None,
+        adapter_id: "dan_any.adapter.bili-xml",
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   }
   // 导出：升级+有损 → dan_any_lossy=true
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
@@ -568,13 +575,9 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
   }
   let origin : @v3.OriginRecord = {
     id: "upgrade-clean",
-    platform: "bili",
-    format: "bili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "333", }),
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml",
-    adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
@@ -582,13 +585,11 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     }),
     imported_at_ms: None,
     extensions: [
-      {
-        platform: "danuni",
-        payload_type: "dan_any.upgrade.tip",
-        version: 1U,
+      { payload_type: "dan_any.upgrade.tip",
         data: @utf8.encode("{}"),
       },
     ],
+    platform_id: "",
   }
   let batch : @v3.DanmakuBundle = {
     records: [
@@ -611,7 +612,16 @@ test "v1/v2 升级标记：升级但无运行时损失的记录导出不带标�
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bili.xml",
+      source_media: None,
+      adapter_id: "dan_any.adapter.bili-xml",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let transformer : &@adapter_api.DanmakuTransformer = @pb.BiliPbTransformer::new()
   let out = transformer.export_bytes(batch)

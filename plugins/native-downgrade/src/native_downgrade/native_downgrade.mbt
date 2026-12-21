@@ -1,6 +1,6 @@
 // 高级弹幕降级插件：按记录关联来源的 platform 自动分发到已注入的各适配器降级函数，
 // 把 content.native 投影为纯文本（TEXT）或有限富文本（RICH_TEXT）。
-// 本包不依赖任何适配器，由调用方按需注入单个适配器或 adapters/all 总打包表。
+// 跨模块调用按平台分组批量执行，避免逐条记录往返序列化开销。
 
 ///|
 pub const NATIVE_DOWNGRADE_PLUGIN_ID : String = "dan_any.plugin.native-downgrade"
@@ -8,25 +8,25 @@ pub const NATIVE_DOWNGRADE_PLUGIN_ID : String = "dan_any.plugin.native-downgrade
 ///|
 const PLUGIN_VERSION : String = "0.1.0"
 
-///| 已注入的平台降级函数表（供组件 ABI 的 run_plugin 使用）。
-let injected_downgrades : Ref[Map[String, @adapter_api.NativeDowngradeFn]] = Ref(
+///| 已注入的平台批量降级函数表（供组件 ABI 的 run_plugin 使用）。
+let injected_downgrades : Ref[Map[String, @adapter_api.NativeDowngradeBatchFn]] = Ref(
   Map([]),
 )
 
-///| 注册单个平台的降级函数（同 platform 后注册覆盖先注册）。
+///| 注册单个平台的单条降级函数（同 platform 后注册覆盖先注册）。
 pub fn register_downgrade(
   platform : String,
   f : @adapter_api.NativeDowngradeFn,
 ) -> Unit {
-  injected_downgrades.val[platform] = f
+  injected_downgrades.val[platform] = @adapter_api.lift_single_downgrade(f)
 }
 
-///| 注册跨模块二进制降级回调（供 JS/WASM 组件 ABI 按需注入单个适配器或总表）。
+///| 注册跨模块批量二进制降级回调（供 JS/WASM 组件 ABI 按需注入单个适配器或总表）。
 pub fn register_downgrade_bytes(
   platform : String,
   handler : (Bytes) -> Bytes,
 ) -> Unit {
-  injected_downgrades.val[platform] = @adapter_api.wrap_downgrade_bytes_fn(
+  injected_downgrades.val[platform] = @adapter_api.wrap_downgrade_batch_bytes_fn(
     handler,
   )
 }
@@ -37,7 +37,7 @@ pub fn register_downgrades_from_registry(
 ) -> Unit {
   for platform in registry.list_native_downgrades() {
     match registry.get_native_downgrade(platform) {
-      Some(f) => injected_downgrades.val[platform] = f
+      Some(f) => injected_downgrades.val[platform] = @adapter_api.lift_single_downgrade(f)
       None => ()
     }
   }
@@ -59,7 +59,7 @@ pub(all) struct NativeDowngradeOutcome {
   report : @v3.NativeDowngradeReport
 }
 
-///| 判定字节序列能否无损解码为可展示的 UTF-8 文本（拒绝非法 UTF-8、空串及非空白控制字符）。
+///| 判定字节序列能否无损解码为可展示的 UTF-8 文本（拒绝非法 UTF-8、空串及非空白 C0/C1/DEL 控制字符）。
 pub fn printable_utf8(bytes : Bytes) -> String? {
   if bytes.length() == 0 {
     return None
@@ -121,7 +121,7 @@ fn build_body(
   is_rich : Bool,
 ) -> @v3.DanmakuContent_Body {
   if is_rich {
-    let rt_blocks : Array[@v3.RichTextBlock] = []
+    let rt_blocks : Array[@v3.RichTextBlock] = Array(capacity=blocks.length() * 2)
     for i = 0; i < blocks.length(); i = i + 1 {
       if i > 0 {
         rt_blocks.push({ block: @v3.RichTextBlock_Block::Text("\n") })
@@ -129,6 +129,8 @@ fn build_body(
       rt_blocks.push({ block: @v3.RichTextBlock_Block::Text(blocks[i].text) })
     }
     @v3.DanmakuContent_Body::RichText({ blocks: rt_blocks })
+  } else if blocks.length() == 1 {
+    @v3.DanmakuContent_Body::Text(blocks[0].text)
   } else {
     let sb = StringBuilder()
     for i = 0; i < blocks.length(); i = i + 1 {
@@ -234,32 +236,42 @@ fn build_classification(existing : @v3.Classification?) -> @v3.Classification {
   { tags, }
 }
 
-///| 对整批应用 native 降级（不修改输入），通过注入的 lookup 查找各平台降级函数。
-pub fn downgrade_batch(
+priv enum RecordPlan {
+  PassThrough
+  Kept(String)
+  Unsupported(String)
+  BatchPending(String, Int, Bytes)
+}
+
+fn meta_platform(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord) -> String {
+  let idx = o.meta_index.reinterpret_as_int()
+  if idx >= 0 && idx < metas.length() { metas[idx].platform } else { "" }
+}
+
+///| 对整批应用 native 降级（不修改输入），按平台分组批量调用 lookup 返回的批量降级函数。
+pub fn downgrade_batch_grouped(
   batch : @v3.DanmakuBundle,
   config : @v3.NativeDowngradeConfig,
-  lookup : (String) -> @adapter_api.NativeDowngradeFn?,
+  lookup : (String) -> @adapter_api.NativeDowngradeBatchFn?,
 ) -> NativeDowngradeOutcome {
   let is_rich = config.target is @v3.NativeDowngradeTarget::NATIVE_DOWNGRADE_TARGET_RICH_TEXT
   let raw_fallback = config.on_unparseable is @v3.NativeDowngradeUnparseable::NATIVE_DOWNGRADE_UNPARSEABLE_RAW_TEXT
   let has_filter = config.apply_platforms.length() > 0
   let origins_by_rec = index_origins_by_record(batch)
+  let metas = batch.origin_metas
 
-  let out_records : Array[@v3.DanmakuRecord] = []
-  let entries : Array[@v3.NativeDowngradeEntry] = []
-  let dropped : Map[String, Bool] = Map([])
+  let n = batch.records.length()
+  let plans : Array[RecordPlan] = Array(capacity=n)
+  let fn_cache : Map[String, @adapter_api.NativeDowngradeBatchFn?] = Map([])
+  let pending_inputs : Map[String, Array[@adapter_api.NativeDowngradeInput]] = Map([])
   let mut native_count : UInt = 0U
-  let mut downgraded_count : UInt = 0U
-  let mut dropped_count : UInt = 0U
-  let mut raw_text_count : UInt = 0U
-  let mut unsupported_count : UInt = 0U
-  let mut kept_count : UInt = 0U
 
+  // 第一遍：按平台分组收集全部待降级 native 载荷（每平台一次批量调用）。
   for r in batch.records {
     let data = match r.data {
       Some(d) => d
       None => {
-        out_records.push(r)
+        plans.push(RecordPlan::PassThrough)
         continue
       }
     }
@@ -268,12 +280,12 @@ pub fn downgrade_batch(
         match c.body {
           @v3.DanmakuContent_Body::Native(b) => b
           _ => {
-            out_records.push(r)
+            plans.push(RecordPlan::PassThrough)
             continue
           }
         }
       None => {
-        out_records.push(r)
+        plans.push(RecordPlan::PassThrough)
         continue
       }
     }
@@ -282,140 +294,198 @@ pub fn downgrade_batch(
       Some(v) => v
       None => []
     }
-    let first_platform = if origins.length() > 0 { origins[0].platform } else { "" }
+    let first_platform = if origins.length() > 0 { meta_platform(metas, origins[0]) } else { "" }
 
-    // 平台过滤：apply_platforms 非空时只处理命中的来源平台
     let eligible_origins : Array[@v3.OriginRecord] = if !has_filter {
       origins
     } else {
       let filtered : Array[@v3.OriginRecord] = []
       for o in origins {
-        if config.apply_platforms.contains(o.platform) {
+        if config.apply_platforms.contains(meta_platform(metas, o)) {
           filtered.push(o)
         }
       }
       filtered
     }
     if has_filter && eligible_origins.length() == 0 {
-      out_records.push(r)
-      kept_count += 1U
-      entries.push({
-        record_id: r.id,
-        platform: first_platform,
-        outcome: @v3.NativeDowngradeEntry_Outcome::KEPT,
-      })
+      plans.push(RecordPlan::Kept(first_platform))
       continue
     }
 
-    // 找到首个已注册降级函数的平台及其全部扩展
     let mut chosen_platform = ""
-    let mut chosen_fn : @adapter_api.NativeDowngradeFn? = None
+    let mut found_fn = false
     for o in eligible_origins {
-      match lookup(o.platform) {
-        Some(f) => {
-          chosen_platform = o.platform
-          chosen_fn = Some(f)
-          break
+      let p = meta_platform(metas, o)
+      let f_opt = match fn_cache.get(p) {
+        Some(cached) => cached
+        None => {
+          let loaded = lookup(p)
+          fn_cache[p] = loaded
+          loaded
         }
-        None => ()
+      }
+      if f_opt is Some(_) {
+        chosen_platform = p
+        found_fn = true
+        break
       }
     }
-    let downgrade_fn = match chosen_fn {
-      Some(f) => f
-      None => {
-        out_records.push(r)
-        unsupported_count += 1U
-        entries.push({
-          record_id: r.id,
-          platform: if eligible_origins.length() > 0 {
-            eligible_origins[0].platform
-          } else {
-            first_platform
-          },
-          outcome: @v3.NativeDowngradeEntry_Outcome::UNSUPPORTED,
-        })
-        continue
+    if !found_fn {
+      let plat = if eligible_origins.length() > 0 {
+        meta_platform(metas, eligible_origins[0])
+      } else {
+        first_platform
       }
+      plans.push(RecordPlan::Unsupported(plat))
+      continue
     }
+
     let exts : Array[@v3.ExtensionPayload] = []
     for o in eligible_origins {
-      if o.platform == chosen_platform {
+      if meta_platform(metas, o) == chosen_platform {
         for e in o.extensions {
           exts.push(e)
         }
       }
     }
-    let parsed_blocks : Array[@adapter_api.NativeDowngradeBlock]? = match downgrade_fn({
-      payload,
-      extensions: exts,
-    }) {
-      Some(res) => {
-        let non_empty : Array[@adapter_api.NativeDowngradeBlock] = []
-        for b in res.blocks {
-          if !b.text.trim().is_empty() {
-            non_empty.push(b)
-          }
-        }
-        if non_empty.length() > 0 { Some(non_empty) } else { None }
+    let list = match pending_inputs.get(chosen_platform) {
+      Some(v) => v
+      None => {
+        let fresh : Array[@adapter_api.NativeDowngradeInput] = []
+        pending_inputs[chosen_platform] = fresh
+        fresh
       }
-      None => None
     }
-    match parsed_blocks {
-      Some(blocks) => {
-        let new_data : @v3.Danmaku = {
-          ..data,
-          classification: Some(build_classification(data.classification)),
-          appearance: Some(build_appearance(data.appearance, blocks, is_rich)),
-          content: Some({ body: build_body(blocks, is_rich) }),
-        }
-        let digest = @digest.semantic_digest(new_data)
-        out_records.push({
-          ..r,
-          data: Some(new_data),
-          content_digest: Some(digest),
-        })
-        downgraded_count += 1U
+    let idx = list.length()
+    list.push({ payload, extensions: exts })
+    plans.push(RecordPlan::BatchPending(chosen_platform, idx, payload))
+  }
+
+  // 每平台执行一次批量降级。
+  let batch_results : Map[String, Array[@adapter_api.NativeDowngradeResult?]] = Map([])
+  for platform, inputs in pending_inputs {
+    match fn_cache.get(platform) {
+      Some(Some(batch_fn)) => batch_results[platform] = batch_fn(inputs)
+      _ => ()
+    }
+  }
+
+  // 第二遍：按原记录顺序回填降级结果、重算摘要并清理丢弃记录的引用。
+  let out_records : Array[@v3.DanmakuRecord] = Array(capacity=n)
+  let entries : Array[@v3.NativeDowngradeEntry] = []
+  let dropped : Map[String, Bool] = Map([])
+  let mut downgraded_count : UInt = 0U
+  let mut dropped_count : UInt = 0U
+  let mut raw_text_count : UInt = 0U
+  let mut unsupported_count : UInt = 0U
+  let mut kept_count : UInt = 0U
+
+  for i = 0; i < n; i = i + 1 {
+    let r = batch.records[i]
+    match plans[i] {
+      RecordPlan::PassThrough => out_records.push(r)
+      RecordPlan::Kept(platform) => {
+        out_records.push(r)
+        kept_count += 1U
         entries.push({
           record_id: r.id,
-          platform: chosen_platform,
-          outcome: @v3.NativeDowngradeEntry_Outcome::DOWNGRADED,
+          platform,
+          outcome: @v3.NativeDowngradeEntry_Outcome::KEPT,
         })
       }
-      None =>
-        if raw_fallback {
-          match printable_utf8(payload) {
-            Some(raw_text) => {
-              let raw_blocks : Array[@adapter_api.NativeDowngradeBlock] = [
-                {
-                  text: raw_text,
-                  size_px: None,
-                  color_argb: None,
-                  opacity: None,
-                  bold: None,
-                },
-              ]
-              let new_data : @v3.Danmaku = {
-                ..data,
-                classification: Some(build_classification(data.classification)),
-                appearance: Some(
-                  build_appearance(data.appearance, raw_blocks, is_rich),
-                ),
-                content: Some({ body: build_body(raw_blocks, is_rich) }),
+      RecordPlan::Unsupported(platform) => {
+        out_records.push(r)
+        unsupported_count += 1U
+        entries.push({
+          record_id: r.id,
+          platform,
+          outcome: @v3.NativeDowngradeEntry_Outcome::UNSUPPORTED,
+        })
+      }
+      RecordPlan::BatchPending(chosen_platform, idx, payload) => {
+        let data = r.data.unwrap()
+        let raw_res : @adapter_api.NativeDowngradeResult? = match batch_results.get(chosen_platform) {
+          Some(arr) if idx < arr.length() => arr[idx]
+          _ => None
+        }
+        let parsed_blocks : Array[@adapter_api.NativeDowngradeBlock]? = match raw_res {
+          Some(res) => {
+            let non_empty : Array[@adapter_api.NativeDowngradeBlock] = []
+            for b in res.blocks {
+              if !b.text.trim().is_empty() {
+                non_empty.push(b)
               }
-              let digest = @digest.semantic_digest(new_data)
-              out_records.push({
-                ..r,
-                data: Some(new_data),
-                content_digest: Some(digest),
-              })
-              raw_text_count += 1U
-              entries.push({
-                record_id: r.id,
-                platform: chosen_platform,
-                outcome: @v3.NativeDowngradeEntry_Outcome::RAW_TEXT,
-              })
             }
-            None => {
+            if non_empty.length() > 0 { Some(non_empty) } else { None }
+          }
+          None => None
+        }
+        match parsed_blocks {
+          Some(blocks) => {
+            let new_data : @v3.Danmaku = {
+              ..data,
+              classification: Some(build_classification(data.classification)),
+              appearance: Some(build_appearance(data.appearance, blocks, is_rich)),
+              content: Some({ body: build_body(blocks, is_rich) }),
+            }
+            let digest = @digest.semantic_digest(new_data)
+            out_records.push({
+              ..r,
+              data: Some(new_data),
+              content_digest: Some(digest),
+            })
+            downgraded_count += 1U
+            entries.push({
+              record_id: r.id,
+              platform: chosen_platform,
+              outcome: @v3.NativeDowngradeEntry_Outcome::DOWNGRADED,
+            })
+          }
+          None =>
+            if raw_fallback {
+              match printable_utf8(payload) {
+                Some(raw_text) => {
+                  let raw_blocks : Array[@adapter_api.NativeDowngradeBlock] = [
+                    {
+                      text: raw_text,
+                      size_px: None,
+                      color_argb: None,
+                      opacity: None,
+                      bold: None,
+                    },
+                  ]
+                  let new_data : @v3.Danmaku = {
+                    ..data,
+                    classification: Some(build_classification(data.classification)),
+                    appearance: Some(
+                      build_appearance(data.appearance, raw_blocks, is_rich),
+                    ),
+                    content: Some({ body: build_body(raw_blocks, is_rich) }),
+                  }
+                  let digest = @digest.semantic_digest(new_data)
+                  out_records.push({
+                    ..r,
+                    data: Some(new_data),
+                    content_digest: Some(digest),
+                  })
+                  raw_text_count += 1U
+                  entries.push({
+                    record_id: r.id,
+                    platform: chosen_platform,
+                    outcome: @v3.NativeDowngradeEntry_Outcome::RAW_TEXT,
+                  })
+                }
+                None => {
+                  dropped[r.id] = true
+                  dropped_count += 1U
+                  entries.push({
+                    record_id: r.id,
+                    platform: chosen_platform,
+                    outcome: @v3.NativeDowngradeEntry_Outcome::DROPPED,
+                  })
+                }
+              }
+            } else {
               dropped[r.id] = true
               dropped_count += 1U
               entries.push({
@@ -424,16 +494,8 @@ pub fn downgrade_batch(
                 outcome: @v3.NativeDowngradeEntry_Outcome::DROPPED,
               })
             }
-          }
-        } else {
-          dropped[r.id] = true
-          dropped_count += 1U
-          entries.push({
-            record_id: r.id,
-            platform: chosen_platform,
-            outcome: @v3.NativeDowngradeEntry_Outcome::DROPPED,
-          })
         }
+      }
     }
   }
 
@@ -523,6 +585,20 @@ pub fn downgrade_batch(
   { batch: out_batch, report }
 }
 
+///| 对整批应用 native 降级（接受单条 lookup）。
+pub fn downgrade_batch(
+  batch : @v3.DanmakuBundle,
+  config : @v3.NativeDowngradeConfig,
+  lookup : (String) -> @adapter_api.NativeDowngradeFn?,
+) -> NativeDowngradeOutcome {
+  downgrade_batch_grouped(batch, config, fn(p) {
+    match lookup(p) {
+      Some(f) => Some(@adapter_api.lift_single_downgrade(f))
+      None => None
+    }
+  })
+}
+
 ///| 使用 Registry 中注册的降级函数对整批执行降级。
 pub fn downgrade_batch_with_registry(
   batch : @v3.DanmakuBundle,
@@ -571,10 +647,10 @@ pub fn plugin_manifest() -> @v3.PluginManifest {
   ])
 }
 
-///| 统一插件入口（显式注入 lookup）。
-pub fn run_plugin_with_lookup(
+///| 统一插件入口（显式注入批量 lookup）。
+pub fn run_plugin_with_batch_lookup(
   req : @v3.PluginRequest,
-  lookup : (String) -> @adapter_api.NativeDowngradeFn?,
+  lookup : (String) -> @adapter_api.NativeDowngradeBatchFn?,
 ) -> @v3.PluginResponse {
   if req.plugin_id != NATIVE_DOWNGRADE_PLUGIN_ID {
     return error_response(
@@ -610,7 +686,7 @@ pub fn run_plugin_with_lookup(
         )
     }
   }
-  let outcome = downgrade_batch(batch, config, lookup)
+  let outcome = downgrade_batch_grouped(batch, config, lookup)
   let batch_bytes = match encode_message(outcome.batch) {
     Some(v) => v
     None =>
@@ -635,6 +711,19 @@ pub fn run_plugin_with_lookup(
   }
 }
 
+///| 统一插件入口（显式注入单条 lookup）。
+pub fn run_plugin_with_lookup(
+  req : @v3.PluginRequest,
+  lookup : (String) -> @adapter_api.NativeDowngradeFn?,
+) -> @v3.PluginResponse {
+  run_plugin_with_batch_lookup(req, fn(p) {
+    match lookup(p) {
+      Some(f) => Some(@adapter_api.lift_single_downgrade(f))
+      None => None
+    }
+  })
+}
+
 ///| 统一插件入口（显式注入 Registry）。
 pub fn run_plugin_with_registry(
   req : @v3.PluginRequest,
@@ -645,5 +734,5 @@ pub fn run_plugin_with_registry(
 
 ///| 统一插件入口（使用已通过 register_downgrade* 注入的表）。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
-  run_plugin_with_lookup(req, fn(p) { injected_downgrades.val.get(p) })
+  run_plugin_with_batch_lookup(req, fn(p) { injected_downgrades.val.get(p) })
 }

@@ -85,8 +85,8 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn detect(
 
 ///|
 /// 扩展载荷
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -194,6 +194,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
@@ -256,6 +257,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
   let id_tracker = @identity.DigestOriginTracker::new()
   for b in seg.bullets {
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let content_id = pbf(b, 1)
     // 反向转换器载体：字段 1000（hex(DanmakuRecord) 或 "lossy"）
     let dan_any_values : Bytes? = b.raw.get(1000)
@@ -283,7 +285,16 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
             )
           @sem.DanAnyDecodeResult::Restored(restored) => {
             records.push(restored)
-            let origin_extensions = build_origin_extensions(b, base_extensions)
+            let origin_extensions = build_origin_extensions(b, [])
+            let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+              platform: @sem.IQIYI_PLATFORM,
+              format: "iqiyi.pb",
+              source_media: if self.tvid != "" { Some({ platform: @sem.IQIYI_PLATFORM, media_id: self.tvid }) } else { None },
+              adapter_id: IQIYI_PB_ID,
+              adapter_version: IQIYI_PB_ADAPTER_VERSION,
+              default_fidelity: None,
+              extensions: base_extensions,
+            })
             let (origin, link) = @dan_any.build_restored_origin(
               platform=@sem.IQIYI_PLATFORM,
               format="iqiyi.pb",
@@ -299,6 +310,7 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
                 }),
               }),
               extra_extensions=origin_extensions,
+              meta_index=_restored_meta_idx,
             )
             origins.push(origin)
             links.push(link)
@@ -451,38 +463,48 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
       p3,
     )
     ignore(weight)
-    let extensions = build_origin_extensions(b, base_extensions)
-    if content_id != "" {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.IQIYI_PLATFORM, content_id))
-    }
-    // tag 形如 "[7]"；必须带上分隔点，否则 "[7]" 会误命中 "[70].x" 这类前缀
-    let tag_prefix = tag + "."
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag_prefix)) {
+    let extensions = build_origin_extensions(b, [])
+    let _origin_pid = content_id
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.IQIYI_PLATFORM,
-      format: "iqiyi.pb",
-      source_media: Some(source_media),
-      source_danmaku: if content_id != "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.IQIYI_PLATFORM,
+        format: "iqiyi.pb",
+        source_media: Some(source_media),
+        adapter_id: IQIYI_PB_ID,
+        adapter_version: IQIYI_PB_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: base_extensions,
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if content_id != "" {
         Some({ domain: @sem.IQIYI_PLATFORM, id: content_id })
       } else {
         None
       },
-      source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
-      adapter_id: IQIYI_PB_ID,
-      adapter_version: IQIYI_PB_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        source_author: Some({ domain: @sem.IQIYI_PLATFORM, id: author_id_str, }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -512,7 +534,8 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

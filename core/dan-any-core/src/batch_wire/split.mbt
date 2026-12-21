@@ -226,8 +226,8 @@ pub fn split(
               None => ()
             }
           }
-        } else if m.number == 8 || m.number == 9 || m.number == 10 {
-          // header / preservation / dedupe_report：整段保留到每片。
+        } else if m.number == 8 || m.number == 9 || m.number == 10 || m.number == 11 {
+          // header / preservation / dedupe_report / origin_metas：整段保留到每片。
           buf.write_bytesview(bytes[m.tag_start:m.field_end])
         } else if m.number == 3 {
           // OriginLink：按 record_id 过滤。

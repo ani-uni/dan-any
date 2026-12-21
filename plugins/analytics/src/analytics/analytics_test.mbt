@@ -2,7 +2,7 @@
 
 ///|
 fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None }
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None, origin_metas: [] }
 }
 
 ///|
@@ -655,16 +655,14 @@ test "field：平台分布按首个来源归属" {
     record_meta("d", None, None, None),
   ]
   let o1 : @v3.OriginRecord = {
-    id: "o1", platform: "bili", format: "bili.xml",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml", adapter_version: "0.1.0",
-    fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o1", meta_index: 0U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let o2 : @v3.OriginRecord = {
-    id: "o2", platform: "youku", format: "youku.json",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "dan_any.adapter.youku-json", adapter_version: "0.1.0",
-    fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o2", meta_index: 1U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let link_a : @v3.OriginLink = {
     record_id: "a",
@@ -687,7 +685,11 @@ test "field：平台分布按首个来源归属" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None, header: None
+    dedupe_report: None, header: None,
+    origin_metas: [
+      { platform: "bili", format: "bili.xml", source_media: None, adapter_id: "dan_any.adapter.bili-xml", adapter_version: "0.1.0", default_fidelity: None, extensions: [] },
+      { platform: "youku", format: "youku.json", source_media: None, adapter_id: "dan_any.adapter.youku-json", adapter_version: "0.1.0", default_fidelity: None, extensions: [] },
+    ],
   }
   let report = field_stats_of(batch, @v3.FieldStatsConfig::default())
   assert_eq(report.platforms.length(), 2)

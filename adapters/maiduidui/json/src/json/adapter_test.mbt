@@ -178,8 +178,8 @@ test "导入：条目数与记录数一致，id 取 uuid" {
   let r = by_id(batch, "74265743")
   assert_eq("74265743", r.id)
   let o = origin_of(batch, "74265743")
-  assert_eq("maiduidui", o.platform)
-  assert_eq("maiduidui.json", o.format)
+  assert_eq("maiduidui", @json_ext.origin_platform(batch.origin_metas, o))
+  assert_eq("maiduidui.json", @json_ext.origin_format(batch.origin_metas, o))
   match o.source_danmaku {
     Some(sd) => assert_eq("74265743", sd.id)
     None => fail("source_danmaku 应当存在")
@@ -745,7 +745,8 @@ test "反向：跨格式记录内嵌 dan_any，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(a, batch)
   let text = @utf8.decode(out)
@@ -777,7 +778,8 @@ test "反向：lossy 标记重导入抛 LossyReimportRejected" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = @adapter_api.DanmakuTransformer::export_bytes(a, foreign)
   let text = @utf8.decode(out)
@@ -813,7 +815,7 @@ test "反向：dan_any 非字符串抛 MalformedInput" {
 test "保真度：单色记录 EXACT_SEMANTIC + EXACT_BYTE" {
   let batch = import_text(real_envelope)
   let o = origin_of(batch, "74265743")
-  match o.fidelity {
+  match @json_ext.origin_fidelity(batch.origin_metas, o) {
     Some(f) => {
       assert_eq(@v3.Fidelity::FIDELITY_EXACT_BYTE, f.byte_fidelity)
       assert_eq(@v3.Fidelity::FIDELITY_EXACT_SEMANTIC, f.semantic_fidelity)
@@ -826,7 +828,7 @@ test "保真度：单色记录 EXACT_SEMANTIC + EXACT_BYTE" {
 test "保真度：渐变记录 EXACT_SEMANTIC（标准 TextGradient 完整承载）" {
   let batch = import_text(real_envelope)
   let o = origin_of(batch, "74231050")
-  match o.fidelity {
+  match @json_ext.origin_fidelity(batch.origin_metas, o) {
     Some(f) => {
       assert_eq(@v3.Fidelity::FIDELITY_EXACT_BYTE, f.byte_fidelity)
       assert_eq(@v3.Fidelity::FIDELITY_EXACT_SEMANTIC, f.semantic_fidelity)
@@ -865,7 +867,7 @@ test "notes 说明位置恒滚动与不发 size_px/opacity" {
 test "media_id 注入后进 source_media" {
   let batch = import_text_media(real_envelope, "48b7f628dda211f19088b8cef6207764")
   let o = origin_of(batch, "74265743")
-  match o.source_media {
+  match @json_ext.origin_source_media(batch.origin_metas, o) {
     Some(m) => {
       assert_eq("maiduidui", m.platform)
       assert_eq("48b7f628dda211f19088b8cef6207764", m.media_id)

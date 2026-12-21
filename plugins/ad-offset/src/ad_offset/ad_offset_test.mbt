@@ -22,7 +22,7 @@ fn mk_record(id : String, pos : UInt) -> @v3.DanmakuRecord {
 
 ///|
 fn empty_batch() -> @v3.DanmakuBundle {
-  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None }
+  { records: [], origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None, origin_metas: [] }
 }
 
 ///|
@@ -33,8 +33,6 @@ test "apply_ad_offset：负时间丢弃，其余前移，报告完整" {
   assert_eq(out.batch.records[0].id, "b")
   guard! out.batch.records[0].data is Some(d)
   assert_eq(d.time.unwrap().position_ms, 3000U)
-  assert_eq(out.report.platform, "renren")
-  assert_eq(out.report.ad_duration_ms, 2000U)
   assert_eq(out.report.input_count, 2U)
   assert_eq(out.report.kept_count, 1U)
   assert_eq(out.report.dropped_count, 1U)
@@ -46,22 +44,28 @@ test "apply_ad_offset：负时间丢弃，其余前移，报告完整" {
 test "apply_ad_offset：只处理指定平台，其它平台记录不动" {
   let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 5000U)] }
   let origin : @v3.OriginRecord = {
-    id: "o1", platform: "renren", format: "renren.json",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "dan_any.adapter.renren-json", adapter_version: "0.1.0",
-    fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o1", meta_index: 0U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let origin2 : @v3.OriginRecord = {
-    id: "o2", platform: "bili", format: "bili.xml",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml", adapter_version: "0.1.0",
-    fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o2", meta_index: 1U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let link : @v3.OriginLink = {
     record_id: "b",
     origins: [{ origin_id: "o2", locator: None, raw: None }],
   }
-  let batch2 = { ..batch, origins: [origin, origin2], origin_links: [link] }
+  let batch2 = {
+    ..batch,
+    origins: [origin, origin2],
+    origin_links: [link],
+    origin_metas: [
+      { platform: "renren", format: "renren.json", source_media: None, adapter_id: "dan_any.adapter.renren-json", adapter_version: "0.1.0", default_fidelity: None, extensions: [] },
+      { platform: "bili", format: "bili.xml", source_media: None, adapter_id: "dan_any.adapter.bili-xml", adapter_version: "0.1.0", default_fidelity: None, extensions: [] },
+    ],
+  }
   let out = apply_ad_offset_for_platform(batch2, "renren", 2000U)
   assert_eq(out.batch.records.length(), 2)
   // b 归属 bili，不受 renren 补偿；a 无来源映射，按默认 platform="" 也不处理
@@ -100,7 +104,7 @@ test "run_plugin：错误 plugin_id 返回 UNKNOWN_PLUGIN" {
 ///|
 test "run_plugin / PluginResponse 往返：apply 产出 bundle 与 report" {
   let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 5000U)] }
-  let config : @v3.AdOffsetConfig = { ..Default::default(), platform: "renren", ad_duration_ms: 2000U, apply_platforms: [""] }
+  let config : @v3.AdOffsetConfig = { ..Default::default(), offset_ms: Some(-2000L), apply_platforms: [""] }
   let req : @v3.PluginRequest = {
     ..Default::default(),
     plugin_id: "dan_any.plugin.ad-offset",
@@ -262,19 +266,23 @@ test "apply_timeline_transform：缩放与偏移组合" {
 ///|
 test "apply_timeline_transform：平台过滤与超上限夹取" {
   let origin_renren : @v3.OriginRecord = {
-    id: "o1", platform: "renren", format: "renren.json",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o1", meta_index: 0U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let origin_bili : @v3.OriginRecord = {
-    id: "o2", platform: "bili", format: "bili.xml",
-    source_media: None, source_danmaku: None, source_author: None,
-    adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+    id: "o2", meta_index: 1U,
+    source_danmaku: None, source_author: None,
+    fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
   }
   let batch : @v3.DanmakuBundle = {
     ..empty_batch(),
     records: [mk_record("a", 1000U), mk_record("b", 1000U)],
     origins: [origin_renren, origin_bili],
+    origin_metas: [
+      { platform: "renren", format: "renren.json", source_media: None, adapter_id: "", adapter_version: "", default_fidelity: None, extensions: [] },
+      { platform: "bili", format: "bili.xml", source_media: None, adapter_id: "", adapter_version: "", default_fidelity: None, extensions: [] },
+    ],
     origin_links: [
       { record_id: "a", origins: [{ origin_id: "o1", locator: None, raw: None }] },
       { record_id: "b", origins: [{ origin_id: "o2", locator: None, raw: None }] },
@@ -293,24 +301,23 @@ test "apply_timeline_transform：平台过滤与超上限夹取" {
 }
 
 ///|
-test "apply_timeline_transform：回退 ad_duration_ms 前移" {
+test "apply_timeline_transform：负 offset_ms 前移并丢弃负时间" {
   let batch = { ..empty_batch(), records: [mk_record("a", 1000U), mk_record("b", 5000U)] }
   let config = timeline_config()
-  config.ad_duration_ms = 2000U
+  config.offset_ms = Some(-2000L)
   let out = apply_timeline_transform(batch, config)
   assert_eq(out.batch.records.length(), 1)
   guard! out.batch.records[0].data is Some(d)
   assert_eq(d.time.unwrap().position_ms, 3000U)
-  assert_eq(out.report.ad_duration_ms, 2000U)
+  assert_eq(out.report.dropped_count, 1U)
 }
 
 ///|
-test "run_plugin：新字段经 protobuf 往返生效" {
+test "run_plugin：时间轴缩放与偏移经 protobuf 往返生效" {
   let batch = { ..empty_batch(), records: [mk_record("a", 1000U)] }
   let config = timeline_config()
   config.scale_ratio = Some(2.0)
   config.offset_ms = Some(250L)
-  config.platform = "renren"
   config.apply_platforms = [""]
   let req : @v3.PluginRequest = {
     ..Default::default(),

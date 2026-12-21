@@ -77,6 +77,7 @@ pub fn make_registry() -> @adapter_api.Registry {
   reg.register(@dan_any_adapter_youku_json.YoukuJsonAdapter::new())
   reg.register_transformer(@dan_any_adapter_youku_json.YoukuJsonTransformer::new())
   register_native_downgrades(reg)
+  register_weight_formulas(reg)
   reg
 }
 
@@ -186,13 +187,65 @@ pub fn native_downgrade_lookup(
   }
 }
 
-///| 跨模块二进制调用总打包表中的平台降级函数。
+///| 跨模块批量二进制调用总打包表中的平台降级函数。
 pub fn native_downgrade_call_bytes(
   platform : String,
   input : Bytes,
 ) -> Bytes {
   match native_downgrade_lookup(platform) {
-    Some(f) => @adapter_api.call_downgrade_bytes(f, input)
+    Some(f) => @adapter_api.call_downgrade_batch_bytes(f, input)
+    None => Bytes::make(0, b'\x00')
+  }
+}
+
+///| 汇总各适配器包导出的默认权重公式与点赞计数字段（同 platform 多载体共享同一声明）。
+pub fn register_weight_formulas(reg : @adapter_api.Registry) -> Unit {
+  for p in weight_formula_profiles() {
+    reg.register_weight_formula(p.platform, p)
+  }
+}
+
+///| 内置支持默认权重公式/点赞提取的全部平台配置列表（不构造完整适配器实例，利于 DCE）。
+pub fn weight_formula_profiles() -> Array[@adapter_api.WeightFormulaProfile] {
+  [
+    @dan_any_adapter_danuni_v2_json.weight_formula_profile(),
+    @dan_any_adapter_bili_pb.weight_formula_profile(),
+    @dan_any_adapter_iqiyi_pb.weight_formula_profile(),
+    @dan_any_adapter_maiduidui_json.weight_formula_profile(),
+    @dan_any_adapter_youku_json.weight_formula_profile(),
+    @dan_any_adapter_mgtv_json.weight_formula_profile(),
+    @dan_any_adapter_renren_json.weight_formula_profile(),
+    @dan_any_adapter_hanjutv_json.weight_formula_profile(),
+    @dan_any_adapter_aiyifan_json.weight_formula_profile(),
+    @dan_any_adapter_migu_json.weight_formula_profile(),
+    @dan_any_adapter_sohu_json.weight_formula_profile(),
+    @dan_any_adapter_hongguo_json.weight_formula_profile(),
+    @dan_any_adapter_xigua_pb.weight_formula_profile(),
+    @dan_any_adapter_tencent_pb.weight_formula_profile(),
+  ]
+}
+
+///| 内置支持默认权重公式/点赞提取的平台名列表（不构造完整适配器实例，利于 DCE）。
+pub fn weight_formula_platforms() -> Array[String] {
+  weight_formula_profiles().map(fn(p) { p.platform })
+}
+
+///| 按 platform 查找内置权重公式与点赞配置（不构造完整适配器实例，利于 DCE）。
+pub fn weight_formula_lookup(
+  platform : String,
+) -> @adapter_api.WeightFormulaProfile? {
+  for p in weight_formula_profiles() {
+    if p.platform == platform {
+      return Some(p)
+    }
+  }
+  None
+}
+
+///| 跨模块二进制查询单平台权重配置（PlatformWeightSpec 编码字节）。
+pub fn weight_formula_profile_bytes(platform : String) -> Bytes {
+  match weight_formula_lookup(platform) {
+    Some(p) => @adapter_api.encode_weight_formula_profile(p)
     None => Bytes::make(0, b'\x00')
   }
 }

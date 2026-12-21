@@ -146,6 +146,20 @@ def has_register_downgrade_bytes(pkg_path: str) -> bool:
     return "pub fn register_downgrade_bytes(" in mbti.read_text(encoding="utf-8")
 
 
+def has_weight_formula_profile(pkg_path: str) -> bool:
+    mbti = mbti_path(pkg_path)
+    if not mbti.exists():
+        return False
+    return "pub fn weight_formula_profile(" in mbti.read_text(encoding="utf-8")
+
+
+def has_register_weight_formula_bytes(pkg_path: str) -> bool:
+    mbti = mbti_path(pkg_path)
+    if not mbti.exists():
+        return False
+    return "pub fn register_weight_formula_bytes(" in mbti.read_text(encoding="utf-8")
+
+
 def plugin_stem(pkg_path: str) -> str:
     mbti = mbti_path(pkg_path)
     m = re.search(r"pub struct (\w+)PluginSession", mbti.read_text(encoding="utf-8"))
@@ -284,7 +298,20 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
                 "",
                 '#export_name("component_downgrade")',
                 "pub fn component_downgrade(bytes : Bytes) -> Bytes {",
-                "  @adapter_api.call_downgrade_bytes(@target.downgrade_native, bytes)",
+                "  @adapter_api.call_downgrade_batch_bytes(@target.downgrade_native, bytes)",
+                "}",
+                "",
+            ]
+        if adapter and has_weight_formula_profile(pkg_path):
+            lines += [
+                '#export_name("component_weight_formula_platform")',
+                "pub fn component_weight_formula_platform() -> Bytes {",
+                "  @utf8.encode(@target.WEIGHT_FORMULA_PLATFORM)",
+                "}",
+                "",
+                '#export_name("component_weight_formula")',
+                "pub fn component_weight_formula() -> Bytes {",
+                "  @adapter_api.encode_weight_formula_profile(@target.weight_formula_profile())",
                 "}",
                 "",
             ]
@@ -292,7 +319,7 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
         lines += plugin_wrappers(pkg_path)
     elif npm_path == "adapters/all":
         lines += [
-            "// 总打包的平台降级表（仅引用各适配器降级函数，不构造完整解析器以利 DCE）。",
+            "// 总打包的平台降级表与权重公式表（仅引用各适配器降级/公式声明，不构造完整解析器以利 DCE）。",
             '#export_name("component_downgrade_platforms")',
             "pub fn component_downgrade_platforms() -> Bytes {",
             '  @utf8.encode(@target.native_downgrade_platforms().join("\\n"))',
@@ -304,6 +331,19 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "    _ => return Bytes::make(0, b'\\x00')",
             "  }",
             "  @target.native_downgrade_call_bytes(platform, input_bytes)",
+            "}",
+            "",
+            '#export_name("component_weight_formula_platforms")',
+            "pub fn component_weight_formula_platforms() -> Bytes {",
+            '  @utf8.encode(@target.weight_formula_platforms().join("\\n"))',
+            "}",
+            "",
+            '#export_name("component_weight_formula_profile")',
+            "pub fn component_weight_formula_profile(platform_bytes : Bytes) -> Bytes {",
+            "  let platform = try @utf8.decode(platform_bytes.clamped_view()) catch {",
+            "    _ => return Bytes::make(0, b'\\x00')",
+            "  }",
+            "  @target.weight_formula_profile_bytes(platform)",
             "}",
             "",
             '#export_name("available")',
@@ -621,12 +661,12 @@ def plugin_wrappers(pkg_path: str) -> list[str]:
             '    if name != "" { allowed[name] = true }',
             "  }",
             "  @progress.begin_plugin(req.plugin_id, req.method_, 0)",
-            "  let resp = @target.run_plugin_with_lookup(req, fn(platform) {",
+            "  let resp = @target.run_plugin_with_batch_lookup(req, fn(platform) {",
             "    if !allowed.contains(platform) {",
             "      return None",
             "    }",
             "    let p_bytes = @utf8.encode(platform)",
-            "    Some(@adapter_api.wrap_downgrade_bytes_fn(fn(in_bytes) { dispatch(p_bytes, in_bytes) }))",
+            "    Some(@adapter_api.wrap_downgrade_batch_bytes_fn(fn(in_bytes) { dispatch(p_bytes, in_bytes) }))",
             "  })",
             "  @progress.finish_run()",
             "  encode_bytes(resp)",
@@ -641,6 +681,38 @@ def plugin_wrappers(pkg_path: str) -> list[str]:
             '#export_name("component_clear_downgrades")',
             "pub fn component_clear_downgrades() -> Unit {",
             "  @target.clear_downgrades()",
+            "}",
+            "",
+        ]
+    if has_register_weight_formula_bytes(pkg_path):
+        lines += [
+            '#export_name("component_call_with_profiles")',
+            "pub fn component_call_with_profiles(",
+            "  bytes : Bytes,",
+            "  profiles_bytes : Bytes,",
+            ") -> Bytes {",
+            "  let req = try @v3.PluginRequest::read(@lib.BytesReader::from_bytes(bytes)) catch {",
+            "    _ => return encode_bytes(@v3.PluginResponse::PluginResponse(",
+            '      @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, Bytes::make(0, b\'\\x00\'), Bytes::make(0, b\'\\x00\'), "request decode failed",',
+            "    ))",
+            "  }",
+            "  for entry in req.env_entries {",
+            "    @env.set_env(entry.key, entry.value)",
+            "  }",
+            "  @progress.begin_plugin(req.plugin_id, req.method_, 0)",
+            "  let resp = @target.run_plugin_with_profiles_bytes(req, profiles_bytes)",
+            "  @progress.finish_run()",
+            "  encode_bytes(resp)",
+            "}",
+            "",
+            '#export_name("component_register_weight_formula")',
+            "pub fn component_register_weight_formula(profile_bytes : Bytes) -> Unit {",
+            "  @target.register_weight_formula_bytes(profile_bytes)",
+            "}",
+            "",
+            '#export_name("component_clear_weight_formulas")',
+            "pub fn component_clear_weight_formulas() -> Unit {",
+            "  @target.clear_weight_formulas()",
             "}",
             "",
         ]
@@ -695,7 +767,9 @@ pub fn dan_any_alloc(len : Int32) -> Int32 {
   if len < 0 {
     return 0
   }
-  input_buf.val = FixedArray::make(len, b'\x00')
+  if len > input_buf.val.length() {
+    input_buf.val = FixedArray::make(len, b'\x00')
+  }
   len
 }
 
@@ -704,6 +778,48 @@ pub fn dan_any_alloc(len : Int32) -> Int32 {
 pub fn dan_any_input_write_byte(offset : Int32, byte : Int32) -> Unit {
   if offset >= 0 && offset < input_buf.val.length() {
     input_buf.val[offset] = byte.to_byte()
+  }
+}
+
+fn write_u32_unchecked(buf : FixedArray[Byte], off : Int32, word : Int32) -> Unit {
+  buf[off] = (word & 0xFF).to_byte()
+  buf[off + 1] = ((word >> 8) & 0xFF).to_byte()
+  buf[off + 2] = ((word >> 16) & 0xFF).to_byte()
+  buf[off + 3] = ((word >> 24) & 0xFF).to_byte()
+}
+
+///| 批量写入输入缓冲：offset 处写 4 字节小端整数；越界忽略
+#export_name("dan_any_input_write_u32")
+pub fn dan_any_input_write_u32(offset : Int32, word : Int32) -> Unit {
+  let buf = input_buf.val
+  if offset >= 0 && buf.length() >= 4 && offset <= buf.length() - 4 {
+    write_u32_unchecked(buf, offset, word)
+  }
+}
+
+///| 批量写入输入缓冲：offset 处写 32 字节（8 个小端 u32）；越界忽略
+#export_name("dan_any_input_write_u32x8")
+pub fn dan_any_input_write_u32x8(
+  offset : Int32,
+  w0 : Int32,
+  w1 : Int32,
+  w2 : Int32,
+  w3 : Int32,
+  w4 : Int32,
+  w5 : Int32,
+  w6 : Int32,
+  w7 : Int32,
+) -> Unit {
+  let buf = input_buf.val
+  if offset >= 0 && buf.length() >= 32 && offset <= buf.length() - 32 {
+    write_u32_unchecked(buf, offset, w0)
+    write_u32_unchecked(buf, offset + 4, w1)
+    write_u32_unchecked(buf, offset + 8, w2)
+    write_u32_unchecked(buf, offset + 12, w3)
+    write_u32_unchecked(buf, offset + 16, w4)
+    write_u32_unchecked(buf, offset + 20, w5)
+    write_u32_unchecked(buf, offset + 24, w6)
+    write_u32_unchecked(buf, offset + 28, w7)
   }
 }
 
@@ -736,10 +852,26 @@ pub fn dan_any_result_read_byte(offset : Int32) -> Int32 {
   }
 }
 
-///| 释放：清空输入与输出缓冲；释放后宿主不得再读取结果
+///| 批量读取：输出结果 offset 处的 4 字节小端整数；越界返回 0
+#export_name("dan_any_result_read_u32")
+pub fn dan_any_result_read_u32(offset : Int32) -> Int32 {
+  let b = output_buf.val
+  if offset >= 0 && b.length() >= 4 && offset <= b.length() - 4 {
+    b[offset].to_int() |
+    (b[offset + 1].to_int() << 8) |
+    (b[offset + 2].to_int() << 16) |
+    (b[offset + 3].to_int() << 24)
+  } else {
+    0
+  }
+}
+
+///| 释放：清空输出缓冲（超大输入缓冲一并归零，常规输入缓冲复用避免反复 zero-fill）
 #export_name("dan_any_release")
 pub fn dan_any_release() -> Unit {
-  input_buf.val = FixedArray::make(0, b'\x00')
+  if input_buf.val.length() > 8 * 1024 * 1024 {
+    input_buf.val = FixedArray::make(0, b'\x00')
+  }
   output_buf.val = Bytes::make(0, b'\x00')
 }
 
@@ -971,6 +1103,25 @@ def write_full(data, target_pkgs):
                 )
         regs.append(
             f'  aux_components.val["{NPM_KEY_PREFIX}adapters/all:downgrade_platforms"] = fn(_payload, _seed, _config) {{ Some(@utf8.encode(downgrade_platforms.join("\\n"))) }}'
+        )
+    if "plugins/weight-formula" in plugins:
+        wf = f"@{alias('plugins/weight-formula')}"
+        regs.append("  let weight_formula_platforms : Array[String] = []")
+        for npm_path, _ in adapters:
+            if wrapper_has(npm_path, "component_weight_formula"):
+                a = f"@{alias(npm_path)}"
+                regs.append(
+                    f"  {{ let p_bytes = {a}.component_weight_formula_platform(); "
+                    f"let p = try @utf8.decode(p_bytes.clamped_view()) catch {{ _ => \"\" }}; "
+                    f"let spec_bytes = {a}.component_weight_formula(); "
+                    f"{wf}.component_register_weight_formula(spec_bytes); "
+                    f'aux_components.val["{NPM_KEY_PREFIX}{npm_path}:weight_formula"] = fn(_payload, _seed, _config) {{ Some(spec_bytes) }}; '
+                    f'aux_components.val["{NPM_KEY_PREFIX}{npm_path}:weight_formula_platform"] = fn(_payload, _seed, _config) {{ Some(p_bytes) }}; '
+                    f'if p != "" {{ if !weight_formula_platforms.contains(p) {{ weight_formula_platforms.push(p) }}; '
+                    f'aux_components.val["{NPM_KEY_PREFIX}adapters/all:weight_formula:" + p] = fn(_payload, _seed, _config) {{ Some(spec_bytes) }} }} }}'
+                )
+        regs.append(
+            f'  aux_components.val["{NPM_KEY_PREFIX}adapters/all:weight_formula_platforms"] = fn(_payload, _seed, _config) {{ Some(@utf8.encode(weight_formula_platforms.join("\\n"))) }}'
         )
     p = f"@{alias(processing)}"
     regs.append(f"  register_processing({p}.extract_dedupe_keys_wrap, {p}.filter_by_keys_wrap)")

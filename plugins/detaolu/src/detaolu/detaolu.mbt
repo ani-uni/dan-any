@@ -175,7 +175,9 @@ fn match_blacklist_rule(text : String, rules : Array[@v3.DetaoluRegexRule]) -> I
 ///| 记录 ID → 去重后的来源平台列表
 fn origin_platforms_by_record(batch : @v3.DanmakuBundle) -> Map[String, Array[String]] {
   let platform_by_origin : Map[String, String] = Map([])
-  for o in batch.origins { platform_by_origin[o.id] = o.platform }
+  for o in batch.origins {
+    platform_by_origin[o.id] = @json_ext.origin_platform(batch.origin_metas, o)
+  }
   let out : Map[String, Array[String]] = Map([])
   for link in batch.origin_links {
     let list : Array[String] = match out.get(link.record_id) {
@@ -286,46 +288,58 @@ fn edit_distance(a : String, b : String, limit : UInt) -> UInt {
   prev[m]
 }
 
-///| 2-gram 向量余弦相似度（0..100，越大越相似）
-fn cosine_2gram(a : String, b : String) -> UInt {
-  let ac : Array[Char] = []
-  for ch in a { ac.push(ch) }
-  let bc : Array[Char] = []
-  for ch in b { bc.push(ch) }
-  if ac.length() < 2 || bc.length() < 2 { return 0U }
-  let grams : Array[String] = []
-  for i in 0..<(ac.length() - 1) {
-    grams.push(ac[i].to_string() + ac[i + 1].to_string())
-  }
-  let va : Map[String, UInt] = Map([])
-  for g in grams { va[g] = match va.get(g) {
-      Some(v) => v + 1U
-      None => 1U
-    } }
-  let vb : Map[String, UInt] = Map([])
-  for i in 0..<(bc.length() - 1) {
-    let g = bc[i].to_string() + bc[i + 1].to_string()
-    vb[g] = match vb.get(g) {
-      Some(v) => v + 1U
-      None => 1U
+///| 预计算单条记录的聚类特征（避免在内层 O(N*C*M) 循环重复归一化、建字符数组和 2-gram Map）。
+priv struct ClusterFeat {
+  norm : String
+  pos : UInt
+  mode : Int
+  grams : Map[UInt64, UInt]
+  gram_norm_sq : UInt
+}
+
+///| 预计算字符级整数 2-gram 频率向量与平方模长（(c1<<32)|c2，避免字符串拼接）。
+fn build_2gram_vec(s : String) -> (Map[UInt64, UInt], UInt) {
+  let vec : Map[UInt64, UInt] = Map([])
+  let mut prev : UInt64 = 0UL
+  let mut has_prev = false
+  for ch in s {
+    let cur = ch.to_int().to_uint64()
+    if has_prev {
+      let key = (prev << 32) | cur
+      vec[key] = match vec.get(key) {
+        Some(v) => v + 1U
+        None => 1U
+      }
     }
+    prev = cur
+    has_prev = true
   }
+  let mut sq : UInt = 0U
+  for _, cnt in vec {
+    sq += cnt * cnt
+  }
+  (vec, sq)
+}
+
+///| 预计算两条已建向量记录的 2-gram 余弦相似度（0..100）。
+fn cosine_2gram_precomputed(
+  va : Map[UInt64, UInt],
+  na : UInt,
+  vb : Map[UInt64, UInt],
+  nb : UInt,
+) -> UInt {
+  if na == 0U || nb == 0U { return 0U }
+  let (small, large) = if va.length() <= vb.length() { (va, vb) } else { (vb, va) }
   let mut dot : UInt = 0U
-  let mut na : UInt = 0U
-  let mut nb : UInt = 0U
-  for (g, cnt) in va {
-    na += cnt * cnt
-    match vb.get(g) {
+  for g, cnt in small {
+    match large.get(g) {
       Some(c2) => dot += cnt * c2
       None => ()
     }
   }
-  for (_, cnt) in vb { nb += cnt * cnt }
-  if na == 0U || nb == 0U { return 0U }
-  // 10000*dot^2 / (na*nb) = score^2；返回 0..100 的整数下界
+  if dot == 0U { return 0U }
   let lhs = 10000UL * dot.to_uint64() * dot.to_uint64()
   let rhs = na.to_uint64() * nb.to_uint64()
-  if rhs == 0UL { return 0U }
   let sq = lhs / rhs
   let mut lo : UInt = 0U
   let mut hi : UInt = 100U
@@ -335,6 +349,30 @@ fn cosine_2gram(a : String, b : String) -> UInt {
     if m64 * m64 <= sq { lo = mid } else { hi = mid - 1U }
   }
   lo
+}
+
+///| 2-gram 向量余弦相似度（0..100，越大越相似）
+fn cosine_2gram(a : String, b : String) -> UInt {
+  let (va, na) = build_2gram_vec(a)
+  let (vb, nb) = build_2gram_vec(b)
+  cosine_2gram_precomputed(va, na, vb, nb)
+}
+
+///| 使用预计算特征判断两条记录是否相似。
+fn similarity_reason_feat(
+  fa : ClusterFeat,
+  fb : ClusterFeat,
+  config : @v3.DetaoluConfig,
+) -> String? {
+  if fa.norm == fb.norm { return Some("identical") }
+  if config.max_edit_distance > 0U && edit_distance(fa.norm, fb.norm, config.max_edit_distance) <= config.max_edit_distance {
+    return Some("edit_distance")
+  }
+  if config.max_cosine < 100U &&
+    cosine_2gram_precomputed(fa.grams, fa.gram_norm_sq, fb.grams, fb.gram_norm_sq) >= config.max_cosine {
+    return Some("cosine_2gram")
+  }
+  None
 }
 
 ///| 判断两条记录是否相似（返回原因）
@@ -368,6 +406,7 @@ pub fn detaolu(
   let ctx = @processing.FilterContext::from_batch(
     batch.records, batch.origins, batch.origin_links, batch.weight_signals,
     @processing.WeightPolicy::new(config.weight_prefixes, @processing.WeightAggregation::Max),
+    origin_metas=batch.origin_metas,
   )
   let origin_platforms = origin_platforms_by_record(batch)
   let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)
@@ -417,22 +456,38 @@ pub fn detaolu(
       })
     }
   }
+  // 预计算全部保留记录的聚类特征一次，消除内层循环重复归一化与 2-gram 分配
+  let need_grams = config.max_cosine < 100U
+  let feats : Array[ClusterFeat] = Array(capacity=kept.length())
+  for r in kept {
+    let norm = apply_force(normalize(text_of(r), config), config)
+    let (grams, gram_norm_sq) = if need_grams {
+      build_2gram_vec(norm)
+    } else {
+      (Map([]), 0U)
+    }
+    feats.push({ norm, pos: position_of(r), mode: mode_of(r), grams, gram_norm_sq })
+  }
   // 时间窗聚类（按输入顺序，只与窗口内同一簇比较）
   let clusters : Array[Array[@v3.DanmakuRecord]] = []
+  let cluster_feats : Array[Array[ClusterFeat]] = []
   let reasons : Array[Array[String]] = []
-  for r in kept {
+  let window_i64 = config.time_window_ms.to_int64()
+  for idx in 0..<kept.length() {
+    let r = kept[idx]
+    let fr = feats[idx]
     if config.keep_whitelist_untouched && rule_matches(text_of(r), config.whitelist) {
-      clusters.push([r]); reasons.push([]); continue
+      clusters.push([r]); cluster_feats.push([fr]); reasons.push([]); continue
     }
-    let pos = position_of(r)
+    let pos_i64 = fr.pos.to_int64()
     let mut target : Int = -1
     for i in 0..<clusters.length() {
-      let group = clusters[i]
-      let last_pos = position_of(group[group.length() - 1])
-      if pos.to_int64() - last_pos.to_int64() <= config.time_window_ms.to_int64() {
-        for m2 in group {
-          if !config.cross_mode && mode_of(m2) != mode_of(r) { continue }
-          match similarity_reason(m2, r, config) {
+      let c_feats = cluster_feats[i]
+      let last_pos = c_feats[c_feats.length() - 1].pos.to_int64()
+      if pos_i64 - last_pos <= window_i64 {
+        for fm in c_feats {
+          if !config.cross_mode && fm.mode != fr.mode { continue }
+          match similarity_reason_feat(fm, fr, config) {
             Some(reason) => {
               target = i
               reasons[i].push(reason)
@@ -446,8 +501,9 @@ pub fn detaolu(
     }
     if target >= 0 {
       clusters[target].push(r)
+      cluster_feats[target].push(fr)
     } else {
-      clusters.push([r]); reasons.push([])
+      clusters.push([r]); cluster_feats.push([fr]); reasons.push([])
     }
   }
   // 生成代表记录与视图
@@ -464,15 +520,26 @@ pub fn detaolu(
       out_records.push(group[0])
       continue
     }
-    // 代表文本：出现次数最多；并列取首个（功能优先）
+    // 代表文本：出现次数最多；并列取首个（O(M) Map 计数）
+    let counts : Map[String, Int] = Map([])
     let mut chosen = text_of(group[0])
     let mut best_count = 0
     for candidate in group {
       let t = text_of(candidate)
-      let mut count = 0
-      for m in group { if text_of(m) == t { count += 1 } }
-      if count > best_count {
-        best_count = count
+      let c = match counts.get(t) {
+        Some(v) => v + 1
+        None => 1
+      }
+      counts[t] = c
+    }
+    for candidate in group {
+      let t = text_of(candidate)
+      let c = match counts.get(t) {
+        Some(v) => v
+        None => 0
+      }
+      if c > best_count {
+        best_count = c
         chosen = t
       }
     }
@@ -694,7 +761,7 @@ fn strict_deduplicate(batch : @v3.DanmakuBundle) -> (@v3.DanmakuBundle, @v3.Deta
         match @json_ext.read_platform_id(o) {
           Some(pid) =>
             if !pid.is_empty() {
-              let key = key_part(o.platform) + key_part(pid)
+              let key = key_part(@json_ext.origin_platform(batch.origin_metas, o)) + key_part(pid)
               keyed[r.id] = true
               match groups.get(key) {
                 Some(arr) => arr.push(r.id)
@@ -800,7 +867,7 @@ fn dedupe_marks(batch : @v3.DanmakuBundle, created_at : UInt64?) -> @v3.DanmakuB
     }
   }
   let origins : Array[@v3.OriginRecord] = []
-  for id in origin_order { origins.push(@processing.merge_origin_group(origin_groups[id])) }
+  for id in origin_order { origins.push(@processing.merge_origin_group(origin_groups[id], batch.origin_metas)) }
   { ..batch, relations, origins }
 }
 
@@ -851,7 +918,11 @@ fn tags_key(r : @v3.DanmakuRecord) -> String {
 }
 
 ///| 严格键：media + platform + placement + 排序 tags + 文本；非文本不参与合并。
-fn merge_key(r : @v3.DanmakuRecord, origin : @v3.OriginRecord?) -> String? {
+fn merge_key(
+  r : @v3.DanmakuRecord,
+  origin : @v3.OriginRecord?,
+  metas : Array[@v3.OriginMeta],
+) -> String? {
   let d = match r.data {
     Some(d) => d
     None => return None
@@ -866,14 +937,14 @@ fn merge_key(r : @v3.DanmakuRecord, origin : @v3.OriginRecord?) -> String? {
   }
   let media = match origin {
     Some(o) =>
-      match o.source_media {
+      match @json_ext.origin_source_media(metas, o) {
         Some(m) => "\{m.platform}/\{m.media_id}"
         None => ""
       }
     None => ""
   }
   let platform = match origin {
-    Some(o) => o.platform
+    Some(o) => @json_ext.origin_platform(metas, o)
     None => ""
   }
   Some(
@@ -959,7 +1030,7 @@ fn merge_plugin(
     return { ..batch, records: sorted }
   }
   for r in sorted {
-    match merge_key(r, primary_origin(r.id, links, by_id)) {
+    match merge_key(r, primary_origin(r.id, links, by_id), batch.origin_metas) {
       None => slots.push(PluginMergeSlot::Single(r))
       Some(k) => {
         let bucket : Array[Array[@v3.DanmakuRecord]] = match buckets.get(k) {

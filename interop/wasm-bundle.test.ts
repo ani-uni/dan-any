@@ -79,9 +79,12 @@ const SCALAR_EXPORTS = [
   "dan_any_abi_version",
   "dan_any_alloc",
   "dan_any_input_write_byte",
+  "dan_any_input_write_u32",
+  "dan_any_input_write_u32x8",
   "dan_any_process",
   "dan_any_result_len",
   "dan_any_result_read_byte",
+  "dan_any_result_read_u32",
   "dan_any_release",
 ];
 
@@ -187,7 +190,7 @@ function sub(pkg: "js" | "wasm", npmPath: string) {
 // ---------- 1. 产物与内置组件 ----------
 
 for (const file of FULL_FILES) {
-  test(`${file}：恰好 7 个标量导出，ECHO 与 JS 核心一致`, async () => {
+  test(`${file}：恰好 9 个标量导出，ECHO 与 JS 核心一致`, async () => {
     const bytes = await readFile(fullUrl(file));
     expect([...bytes.subarray(0, 4)]).toEqual([0, 0x61, 0x73, 0x6d]);
     const exports = await instantiateFull(file);

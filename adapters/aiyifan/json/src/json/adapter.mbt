@@ -186,6 +186,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -225,6 +226,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let map = match item {
       @jsonlib.Json::Object(m) => m
       _ => {
@@ -252,7 +254,16 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
       @sem.DanAnyDecodeResult::Restored(restored) => {
         records.push(restored)
         let media = media_or_fallback(self, map)
-        let extensions = build_extensions(map, [doc_ext])
+        let extensions = build_extensions(map, [])
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.AIYIFAN_PLATFORM,
+          format: "aiyifan.json",
+          source_media: if media != "" { Some({ platform: @sem.AIYIFAN_PLATFORM, media_id: media }) } else { None },
+          adapter_id: AIYIFAN_JSON_ID,
+          adapter_version: AIYIFAN_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [doc_ext],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.AIYIFAN_PLATFORM,
           format="aiyifan.json",
@@ -262,6 +273,7 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
           media_id=media,
           ordinal=index,
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -421,38 +433,48 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
       danmaku_id=origin_danmaku_id,
       author_id=author_str,
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
-    let extensions = build_extensions(map, [doc_ext])
-    if danmaku_id != "" {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.AIYIFAN_PLATFORM, danmaku_id))
-    }
-    origins.push({
-      id: origin_id,
-      platform: @sem.AIYIFAN_PLATFORM,
-      format: "aiyifan.json",
-      source_media: Some({ platform: @sem.AIYIFAN_PLATFORM, media_id: media }),
-      source_danmaku: if danmaku_id != "" {
+    let extensions = build_extensions(map, [])
+    let _origin_pid = danmaku_id
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.AIYIFAN_PLATFORM,
+        format: "aiyifan.json",
+        source_media: Some({ platform: @sem.AIYIFAN_PLATFORM, media_id: media }),
+        adapter_id: AIYIFAN_JSON_ID,
+        adapter_version: AIYIFAN_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [doc_ext],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if danmaku_id != "" {
         Some({ domain: @sem.AIYIFAN_PLATFORM, id: danmaku_id })
       } else {
         None
       },
-      source_author: Some({ domain: @sem.AIYIFAN_PLATFORM, id: author_str }),
-      adapter_id: AIYIFAN_JSON_ID,
-      adapter_version: AIYIFAN_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        source_author: Some({ domain: @sem.AIYIFAN_PLATFORM, id: author_str }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -480,7 +502,8 @@ pub impl @adapter_api.DanmakuAdapter for AiyifanJsonAdapter with fn import_bytes
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

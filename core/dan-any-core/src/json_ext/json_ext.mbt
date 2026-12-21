@@ -3,38 +3,104 @@
 // 收拢前 `jobj` 在 9 个包里各写一遍、`read_ext_object` 在 6 个包里各写一遍，
 // 内容逐字节相同。放在 core 供各适配器包复用。
 
-///| 标准扩展：平台原始弹幕 ID（平台 ID 空间不唯一时可为平台作用域限定形式）。
-///| data 为 ID 的 UTF-8 字节（非 JSON），由各适配器在导入时写入，
-///| core/parser 与 detaolu 只读这一个标准载荷，不碰平台私有 schema。
-pub const PLATFORM_ID_EXT_TYPE : String = "dan_any.platform_id"
-
 ///| 标准扩展：实例标识（federation 场景区分自身/外部实例来源）。
 pub const INSTANCE_ID_EXT_TYPE : String = "dan_any.instance_id"
 
 ///|
-pub fn make_platform_id_ext(platform : String, id : String) -> @v3.ExtensionPayload {
-  {
-    platform,
-    payload_type: PLATFORM_ID_EXT_TYPE,
-    version: 1U,
-    data: @utf8.encode(id),
+pub fn make_instance_id_ext(_platform : String, id : String) -> @v3.ExtensionPayload {
+  { payload_type: INSTANCE_ID_EXT_TYPE, data: @utf8.encode(id) }
+}
+
+///| 按 meta_index 查找 OriginRecord 对应的共享 OriginMeta。
+pub fn origin_meta(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> @v3.OriginMeta? {
+  let idx = o.meta_index.reinterpret_as_int()
+  if idx >= 0 && idx < metas.length() {
+    Some(metas[idx])
+  } else {
+    None
   }
 }
 
-///|
-pub fn make_instance_id_ext(platform : String, id : String) -> @v3.ExtensionPayload {
-  {
-    platform,
-    payload_type: INSTANCE_ID_EXT_TYPE,
-    version: 1U,
-    data: @utf8.encode(id),
+///| 从 OriginMeta 读出平台名（缺失返回 ""）。
+pub fn origin_platform(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> String {
+  match origin_meta(metas, o) {
+    Some(m) => m.platform
+    None => ""
   }
 }
 
-///| 从 origin 读出标准载荷的 UTF-8 文本（缺失/空/解码失败 → None）。
-fn read_std_text(o : @v3.OriginRecord, payload_type : String) -> String? {
+///| 从 OriginMeta 读出格式名（缺失返回 ""）。
+pub fn origin_format(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> String {
+  match origin_meta(metas, o) {
+    Some(m) => m.format
+    None => ""
+  }
+}
+
+///| 从 OriginMeta 读出 adapter_id（缺失返回 ""）。
+pub fn origin_adapter_id(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> String {
+  match origin_meta(metas, o) {
+    Some(m) => m.adapter_id
+    None => ""
+  }
+}
+
+///| 从 OriginMeta 读出 adapter_version（缺失返回 ""）。
+pub fn origin_adapter_version(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> String {
+  match origin_meta(metas, o) {
+    Some(m) => m.adapter_version
+    None => ""
+  }
+}
+
+///| 从 OriginMeta 读出 source_media。
+pub fn origin_source_media(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> @v3.MediaIdentifier? {
+  match origin_meta(metas, o) {
+    Some(m) => m.source_media
+    None => None
+  }
+}
+
+///| 读出记录有效保真：优先 OriginRecord.fidelity，缺省继承 OriginMeta.default_fidelity。
+pub fn origin_fidelity(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> @v3.FidelitySummary? {
+  match o.fidelity {
+    Some(_) as f => f
+    None =>
+      match origin_meta(metas, o) {
+        Some(m) => m.default_fidelity
+        None => None
+      }
+  }
+}
+
+///| 从单条扩展数组读出指定 payload_type 的 UTF-8 文本。
+fn read_ext_text_in(
+  exts : Array[@v3.ExtensionPayload],
+  payload_type : String,
+) -> String? {
   let mut out : String? = None
-  for e in o.extensions {
+  for e in exts {
     if e.payload_type == payload_type {
       let r : Result[Unit, Error] = try {
         let s = @utf8.decode(e.data.clamped_view())
@@ -51,14 +117,111 @@ fn read_std_text(o : @v3.OriginRecord, payload_type : String) -> String? {
   out
 }
 
-///| 从 origin 读出标准平台弹幕 ID（缺失/空/解码失败 → None）。
+///| 从 origin 读出原生平台弹幕 ID（O(1)，无 JSON/UTF-8 解析）。
 pub fn read_platform_id(o : @v3.OriginRecord) -> String? {
-  read_std_text(o, PLATFORM_ID_EXT_TYPE)
+  if o.platform_id.is_empty() { None } else { Some(o.platform_id) }
 }
 
 ///| 从 origin 读出标准实例标识（缺失/空 → None）。
 pub fn read_instance_id(o : @v3.OriginRecord) -> String? {
-  read_std_text(o, INSTANCE_ID_EXT_TYPE)
+  read_ext_text_in(o.extensions, INSTANCE_ID_EXT_TYPE)
+}
+
+///| 从 origin 及所属 OriginMeta 读出标准实例标识（优先记录级，回退文档级）。
+pub fn read_origin_instance_id(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> String? {
+  match read_ext_text_in(o.extensions, INSTANCE_ID_EXT_TYPE) {
+    Some(_) as v => v
+    None =>
+      match origin_meta(metas, o) {
+        Some(m) => read_ext_text_in(m.extensions, INSTANCE_ID_EXT_TYPE)
+        None => None
+      }
+  }
+}
+
+///| 查找 origin 及其所属 OriginMeta 中最后一个匹配 payload_type 的扩展（记录级覆盖文档级）。
+pub fn find_origin_ext(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+  payload_type : String,
+) -> @v3.ExtensionPayload? {
+  let mut found : @v3.ExtensionPayload? = None
+  match origin_meta(metas, o) {
+    Some(m) =>
+      for e in m.extensions {
+        if e.payload_type == payload_type {
+          found = Some(e)
+        }
+      }
+    None => ()
+  }
+  for e in o.extensions {
+    if e.payload_type == payload_type {
+      found = Some(e)
+    }
+  }
+  found
+}
+
+///| 返回 origin 合并后的完整扩展列表（文档级 + 记录级）。
+pub fn origin_all_extensions(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+) -> Array[@v3.ExtensionPayload] {
+  match origin_meta(metas, o) {
+    Some(m) if m.extensions.length() > 0 => {
+      let out : Array[@v3.ExtensionPayload] = Array(
+        capacity=m.extensions.length() + o.extensions.length(),
+      )
+      for e in m.extensions { out.push(e) }
+      for e in o.extensions { out.push(e) }
+      out
+    }
+    _ => o.extensions
+  }
+}
+
+///| 从 origin 及其所属 OriginMeta 读出指定 payload_type 的 JSON 对象。
+pub fn read_origin_ext_object(
+  metas : Array[@v3.OriginMeta],
+  o : @v3.OriginRecord,
+  payload_type : String,
+) -> Map[String, @json.Json] {
+  match find_origin_ext(metas, o, payload_type) {
+    Some(e) => {
+      let mut found : Map[String, @json.Json] = Map([])
+      let r : Result[Unit, Error] = try {
+        match @json.parse(@utf8.decode(e.data.clamped_view())) {
+          @json.Json::Object(m) => found = m
+          _ => ()
+        }
+        Ok(())
+      } catch {
+        _ => Ok(())
+      }
+      ignore(r)
+      found
+    }
+    None => Map([])
+  }
+}
+
+///| 合并两个 OriginMeta 数组，去重并把 origin_metas 注册进列表返回索引。
+pub fn intern_origin_meta(
+  metas : Array[@v3.OriginMeta],
+  meta : @v3.OriginMeta,
+) -> UInt {
+  for i = 0; i < metas.length(); i = i + 1 {
+    if metas[i] == meta {
+      return i.reinterpret_as_uint()
+    }
+  }
+  let idx = metas.length().reinterpret_as_uint()
+  metas.push(meta)
+  idx
 }
 
 ///| 字节是否存在 ASCII 子串（大小写敏感；用于 detect 前置快筛）。

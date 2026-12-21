@@ -73,7 +73,7 @@ pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, ba
 
   let origin_by_record = @dan_any.select_primary_origins_by(
     batch,
-    o => o.format == "danuni.v2.json",
+    o => @json_ext.origin_format(batch.origin_metas, o) == "danuni.v2.json",
   )
   // weight：record_id → 最新 signal 值（computed_at 缺省视为最早）
   let weight_by_record : Map[String, UInt32] = Map([])
@@ -103,7 +103,7 @@ pub fn DanuniV2JsonExportSession::new_with_state(t : DanuniV2JsonTransformer, ba
       cursor = cursor + 1
 
     @progress.report_advance()
-    items.push(record_to_json(t, r, origin_by_record, weight_by_record))
+    items.push(record_to_json(t, r, batch.origin_metas, origin_by_record, weight_by_record))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)
@@ -136,6 +136,7 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV2JsonTransformer with fn exp
 fn record_to_json(
   t : DanuniV2JsonTransformer,
   r : @v3.DanmakuRecord,
+  origin_metas : Array[@v3.OriginMeta],
   origin_by_record : Map[String, @v3.OriginRecord],
   weight_by_record : Map[String, UInt32],
 ) -> @json.Json raise {
@@ -154,7 +155,7 @@ fn record_to_json(
   let mut sem_lossy = false
   match origin {
     Some(o) => {
-      match o.fidelity {
+      match @json_ext.origin_fidelity(origin_metas, o) {
         Some(f) => sem_lossy = semantic_lossy(f)
         None => ()
       }

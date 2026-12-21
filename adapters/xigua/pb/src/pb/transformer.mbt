@@ -94,6 +94,7 @@ fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[String] {
 ///|
 /// 单条记录 → PB Danmaku
 fn danmaku_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
@@ -107,12 +108,11 @@ fn danmaku_of(
   let ui : @xpb.UserInfo = Default::default()
   ui.user_id = author_i64(rec)
   d.user_info = Some(ui)
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.XIGUA_PLATFORM,
     "xigua.pb",
   )
-  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+  match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
     @dan_any.CarrierAction::Omit => ()
     @dan_any.CarrierAction::Lossy => d.dan_any_lossy = @sem.XIGUA_LOSSY_FLAG
     @dan_any.CarrierAction::Embed => {
@@ -225,7 +225,7 @@ pub fn XiguaPbExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = selected.get(rec.id)
-    items.push(danmaku_of(rec, origin, policy))
+    items.push(danmaku_of(batch.origin_metas, rec, origin, policy))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)

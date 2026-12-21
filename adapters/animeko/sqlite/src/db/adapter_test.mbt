@@ -82,8 +82,8 @@ test "import：basic.db 3 条逐字段映射" {
 ///|
 test "import：媒体标识用 subjectId:episodeId" {
   let b = import_bytes(AnimekoSqliteAdapter::new(), b64_bytes(@db.basic_db_b64()))
-  assert_eq(b.origins[0].source_media.unwrap().media_id, "253:1027")
-  assert_eq(b.origins[2].source_media.unwrap().media_id, "253:1028")
+  assert_eq(@json_ext.origin_source_media(b.origin_metas, b.origins[0]).unwrap().media_id, "253:1027")
+  assert_eq(@json_ext.origin_source_media(b.origin_metas, b.origins[2]).unwrap().media_id, "253:1028")
 }
 
 ///|
@@ -189,9 +189,9 @@ test "import：原始字节整块内嵌（EXACT_BYTE）" {
     Bytes::from_array(@crypto.sha256(bytes)),
   )
   for o in b.origins {
-    assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
+    assert_eq(@json_ext.origin_fidelity(b.origin_metas, o).unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
     assert_eq(
-      o.fidelity.unwrap().semantic_fidelity,
+      @json_ext.origin_fidelity(b.origin_metas, o).unwrap().semantic_fidelity,
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
     )
   }

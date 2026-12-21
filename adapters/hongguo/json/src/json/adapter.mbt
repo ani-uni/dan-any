@@ -339,6 +339,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
 
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let skipped : Array[(Int, @jsonlib.Json)] = []
@@ -348,6 +349,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let original = item
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -376,6 +378,15 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
         raise @adapter_api.AdapterError::MalformedInput("hongguo \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
         let exts = build_extensions(map, [])
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.HONGGUO_PLATFORM,
+          format: "hongguo.json",
+          source_media: if self.media_id != "" { Some({ platform: @sem.HONGGUO_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: HONGGUO_JSON_ID,
+          adapter_version: HONGGUO_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.HONGGUO_PLATFORM,
           format="hongguo.json",
@@ -385,6 +396,7 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
           media_id=self.media_id,
           ordinal=index,
           extra_extensions=exts,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -476,42 +488,52 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
       danmaku_id=origin_danmaku_id,
       author_id="",
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".") || l.field_path == tag) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
     let exts = build_extensions(map, [])
-    if src_id != "" {
-      exts.push(@json_ext.make_platform_id_ext(@sem.HONGGUO_PLATFORM, src_id))
-    }
-    origins.push({
-      id: origin_id,
-      platform: @sem.HONGGUO_PLATFORM,
-      format: "hongguo.json",
-      source_media: Some({ platform: @sem.HONGGUO_PLATFORM, media_id }),
-      source_danmaku: if src_id != "" {
+    let _origin_pid = src_id
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.HONGGUO_PLATFORM,
+        format: "hongguo.json",
+        source_media: Some({ platform: @sem.HONGGUO_PLATFORM, media_id }),
+        adapter_id: HONGGUO_JSON_ID,
+        adapter_version: HONGGUO_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if src_id != "" {
         Some({ domain: @sem.HONGGUO_PLATFORM, id: src_id })
       } else {
         None
       },
-      source_author: if author_id == "" {
+        source_author: if author_id == "" {
         None
       } else {
         Some({ domain: @sem.HONGGUO_PLATFORM, id: author_id })
       },
-      adapter_id: HONGGUO_JSON_ID,
-      adapter_version: HONGGUO_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions: exts,
-    })
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: exts,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -548,7 +570,8 @@ pub impl @adapter_api.DanmakuAdapter for HongguoJsonAdapter with fn import_bytes
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

@@ -126,7 +126,7 @@ test "基础字段：contentId/content/showTime/color/contentType/author/addTime
   let ts = d.send_time.unwrap()
   assert_eq(ts.seconds, 1626608551L)
   assert_eq(ts.nanos, 914000000)
-  assert_eq(batch.origins[0].format, "iqiyi.pb")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, batch.origins[0]), "iqiyi.pb")
   assert_eq(
     batch.origins[0].source_danmaku.unwrap().id,
     "1626608551914007805",
@@ -423,7 +423,7 @@ test "反向转换器：Embed 1000 字段内嵌可无损还原" {
   )
   assert_eq(back.send_time.unwrap().seconds, orig.send_time.unwrap().seconds)
   assert_eq(
-    re.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(re.origin_metas, re.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -525,11 +525,11 @@ test "记录级 semantic_fidelity 不跨记录串号（[7] vs [70]）" {
   let batch = import_ok(build_seg_from_hex(hexes), "t")
   assert_eq(batch.records.length(), 71)
   assert_eq(
-    batch.origins[7].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[7]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   assert_eq(
-    batch.origins[70].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[70]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }

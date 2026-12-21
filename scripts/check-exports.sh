@@ -29,6 +29,7 @@ for target in ("js", "wasm"):
     pkg = json.loads((root / "bindings" / target / "package.json").read_text(encoding="utf-8"))
     exports = {
         ".": "./dist/index.js",
+        "./lite": "./dist/lite.js",
         "./package.json": "./package.json",
         "./gen/*": "./dist/gen/*",
     }

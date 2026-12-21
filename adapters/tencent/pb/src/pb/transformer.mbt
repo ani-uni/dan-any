@@ -57,7 +57,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentPbTransformer with fn info(
 
 ///|
 fn ext_obj(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
-  @json_ext.read_ext_object(o, payload_type)
+  @json_ext.read_origin_ext_object([], o, payload_type)
 }
 
 ///|
@@ -184,7 +184,7 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
     }
     let origin : @v3.OriginRecord? = match selected.get(r.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.TENCENT_PLATFORM, "tencent.pb") {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.TENCENT_PLATFORM, "tencent.pb") {
           @dan_any.OriginKind::Foreign => None
           _ => Some(o)
         }
@@ -192,7 +192,7 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
     }
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if media_id == "" && m.media_id != "" {
               media_id = m.media_id
@@ -504,13 +504,12 @@ pub fn TencentPbExportSession::new_with_state(t : TencentPbTransformer, batch : 
       None => []
     }
     // ---- 反向转换器载体 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.TENCENT_PLATFORM,
       "tencent.pb",
     )
     let dan_any_ext : String = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Embed => @sem.encode_dan_any(r)
       @dan_any.CarrierAction::Lossy => @sem.TENCENT_LOSSY_FLAG
       @dan_any.CarrierAction::Omit => ""

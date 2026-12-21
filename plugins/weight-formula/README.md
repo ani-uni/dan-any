@@ -2,7 +2,14 @@
 
 权重公式插件：从 `OriginRecord.extensions` 的 `<platform>.signals`（或指定 `*.raw` 扩展）读取原始信号（支持 JSON 数值与数值字符串；单条扩展解码或解析失败时继续扫描后续匹配扩展），按配置的公式计算 0..1 的 `WeightSignal`，产出信号与报告，不修改输入。
 
-API：`apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`。返回的 `signals` 追加到 `DanmakuBundle.weight_signals` 后由后续聚合/过滤消费。`extract_like_counts(batch, computed_at_ms) -> (DanmakuBundle, LikeCountReport)` 从各平台来源信号提取点赞计数，向 `weight_signals` 追加 `dan_any.signal.like_count` 信号（`clamp01(log2(count + 1) * 0.1)`）并保留已有信号。
+本插件不内置全量平台表，也不依赖任何适配器包；各平台的默认权重公式与点赞计数字段由对应适配器导出（`WEIGHT_FORMULA_PLATFORM` / `weight_formula_profile`），经由 `adapters/all` 总打包表或单适配器按需依赖注入（利于 tree-shaking）。
+
+API：
+- `apply_formulas(batch, config, computed_at_ms) -> WeightFormulaOutcome`：按显式配置计算权重。
+- `apply_default_formulas_with_registry` / `apply_default_formulas_with_lookup` / `apply_default_formulas`：按已注入的平台默认公式计算权重。
+- `extract_like_counts_with_registry` / `extract_like_counts_with_lookup` / `extract_like_counts`：按已注入的平台点赞字段提取点赞计数，向 `weight_signals` 追加 `dan_any.signal.like_count` 信号（`clamp01(log2(count + 1) * 0.1)`）并保留已有信号。
+
+> 说明：WASM 组合包 `@ani-uni/dan-any` 预注入了全部内置适配器的权重公式与点赞字段声明，其子路径上的 `registerWeightFormula` / `registerWeightFormulas` / `clearWeightFormulas` 为对齐签名的空操作；JS 包 `@dan-uni/dan-any` 中 `DanAnyClient` 按实例隔离已注册适配器的权重表，不共享全局可变状态。
 
 ## 字段表
 

@@ -47,6 +47,7 @@ fn id_json_of(origin : @v3.OriginRecord?) -> @jsonlib.Json? {
 /// 键序对齐官方样本：msg/uid/cid/numid/playtime/type/textcolor/... 但以"原值优先，
 /// 标准语义兜底"为原则；导出字节稳定即可（官方响应本身键序不固定）。
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
@@ -184,8 +185,8 @@ fn item_of(
     }
   }
   // ---- 载体标记 ----
-  let kind = @dan_any.classify_origin_opt(origin, @sem.MIGU_PLATFORM, "migu.json")
-  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+  let kind = @dan_any.classify_origin_opt(metas, origin, @sem.MIGU_PLATFORM, "migu.json")
+  match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
     @dan_any.CarrierAction::Omit => ()
     @dan_any.CarrierAction::Lossy =>
       out.push(
@@ -286,7 +287,7 @@ pub fn MiguJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    item_json.push(obj_of(item_of(rec, origin, t.embed)))
+    item_json.push(obj_of(item_of(batch.origin_metas, rec, origin, t.embed)))
     }
     if cursor < total {
       return @adapter_api.ExportStep::Running(cursor, total)

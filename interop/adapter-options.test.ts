@@ -63,8 +63,8 @@ test("ddplay-json：传入 mediaId 影响 source_media、origin.id 与导出 dan
 
   const bDef = fromBinary(DanmakuBundleSchema, defJs);
   const bEp = fromBinary(DanmakuBundleSchema, epJs);
-  expect(bDef.origins[0]!.sourceMedia?.mediaId).toBe("0");
-  expect(bEp.origins[0]!.sourceMedia?.mediaId).toBe("123456");
+  expect(bDef.originMetas[bDef.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("0");
+  expect(bEp.originMetas[bEp.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("123456");
   expect(bEp.origins[0]!.id).not.toBe(bDef.origins[0]!.id);
 
   // 子路径 importBytes 支持 Uint8Array 与对象两种形式
@@ -90,7 +90,8 @@ test("artplayer-json / bili-xml / xigua-json：Embed vs Lossy 与分片导出在
   const artBundleJs = await jsClient.importBytes(ARTPLAYER_JSON, "artplayer-json", { config: artCfg });
   const artBundleWasm = await wasmClient.importBytes(ARTPLAYER_JSON, "artplayer-json", { config: artCfg });
   expect(artBundleWasm).toEqual(artBundleJs);
-  expect(fromBinary(DanmakuBundleSchema, artBundleJs).origins[0]!.sourceMedia?.mediaId).toBe("player-99");
+  const bArt = fromBinary(DanmakuBundleSchema, artBundleJs);
+  expect(bArt.originMetas[bArt.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("player-99");
 
   const lossyCfg = jsDdplay.encodeExportOptions({ embedMode: jsDdplay.ExportEmbedMode.LOSSY });
   const biliLossyCfg = jsBili.encodeExportOptions({

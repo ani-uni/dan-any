@@ -226,8 +226,8 @@ test "import：作者取 uid，不与 ouid 合并" {
 ///|
 test "import：媒体标识取 iid（vid）" {
   let batch = import_src()
-  assert_eq(batch.origins[0].source_media.unwrap().platform, "youku")
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "XMzMzNTc4NTU1Mg==")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().platform, "youku")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "XMzMzNTc4NTU1Mg==")
   assert_eq(batch.origins[0].source_danmaku.unwrap().id, "1551435255")
 }
 
@@ -342,7 +342,7 @@ test "import：空 content 跳过并记 FieldLoss + PARTIAL" {
   assert_eq(losses.length(), 2)
   // 剩下那条是 EXACT_SEMANTIC（它的 FieldLoss 前缀不匹配）
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -354,7 +354,7 @@ test "import：propertis 畸形 → 记录仍导入，PARTIAL，原串进 style.
   let batch = import_text(s)
   assert_eq(batch.records.length(), 1)
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
   // 位置缺省 = 滚动
@@ -393,7 +393,7 @@ test "import：createtime 畸形 → send_time 不置 + PARTIAL" {
   let batch = import_text(s)
   assert_true(batch.records[0].data.unwrap().send_time is None)
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
 }
@@ -442,14 +442,14 @@ test "import：内嵌无损载体 → 语义以内嵌值为权威" {
 test "import：envelope 级文档元数据进 youku.doc（不静默丢失）" {
   // mtop 原始响应：外层 api/ret/traceId/v + 内层 code/cost + data.count/scm 都要保留
   let batch = import_text(@json.youku_mtop_sample())
-  let doc = @json_ext.read_ext_object(batch.origins[0], @sem.YOUKU_EXT_DOC)
+  let doc = @json_ext.read_origin_ext_object(batch.origin_metas, batch.origins[0], @sem.YOUKU_EXT_DOC)
   assert_eq(@json_ext.jstr(doc, "api"), Some("mopen.youku.danmu.list"))
   assert_eq(@json_ext.jstr(doc, "v"), Some("1.0"))
   assert_eq(@json_ext.jint(doc, "code"), Some(1))
   assert_eq(@json_ext.jint(doc, "count"), Some(10))
   // CDN 形态：extendData/httpStatusCode/success 也要保留
   let cdn = import_text(@json.youku_cdn_sample())
-  let doc2 = @json_ext.read_ext_object(cdn.origins[0], @sem.YOUKU_EXT_DOC)
+  let doc2 = @json_ext.read_origin_ext_object(cdn.origin_metas, cdn.origins[0], @sem.YOUKU_EXT_DOC)
   assert_eq(@json_ext.jint(doc2, "httpStatusCode"), Some(200))
   assert_true(doc2.contains("extendData"))
 }
@@ -458,7 +458,7 @@ test "import：envelope 级文档元数据进 youku.doc（不静默丢失）" {
 test "import：每条记录都带 youku.doc（不只在首条）" {
   let batch = import_src()
   for o in batch.origins {
-    let has_doc = o.extensions.iter().any(e => e.payload_type == @sem.YOUKU_EXT_DOC)
+    let has_doc = @json_ext.find_origin_ext(batch.origin_metas, o, @sem.YOUKU_EXT_DOC) is Some(_)
     assert_true(has_doc)
   }
 }

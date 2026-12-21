@@ -88,10 +88,10 @@ fn author_id(rec : @v3.DanmakuRecord) -> String {
 
 ///|
 /// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
-fn source_id(origin : @v3.OriginRecord?) -> String {
+fn source_id(metas : Array[@v3.OriginMeta], origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match @dan_any.classify_origin(o, @sem.RENREN_PLATFORM, "renren.json") {
+      match @dan_any.classify_origin(metas, o, @sem.RENREN_PLATFORM, "renren.json") {
         @dan_any.OriginKind::Native =>
           match o.source_danmaku {
             Some(sd) if sd.id != "" => sd.id
@@ -108,6 +108,7 @@ fn source_id(origin : @v3.OriginRecord?) -> String {
 /// 默认值取当前官方样本观察值（type=1/fontSize=25/颜色白色/fixedType=0/
 /// level=0/style=0/likeCount=0）；跨格式语义无法表达的部分由 dan_any 内嵌保留。
 fn build_p(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   exts : Array[@v3.ExtensionPayload],
   origin : @v3.OriginRecord?,
@@ -120,7 +121,7 @@ fn build_p(
     create_time(rec),
     ext_default(exts, "fixed_type", @sem.RENREN_DEFAULT_FIXED_TYPE),
     author_id(rec),
-    source_id(origin),
+    source_id(metas, origin),
     ext_default(exts, "level", @sem.RENREN_DEFAULT_LEVEL),
     ext_default(exts, "style", @sem.RENREN_DEFAULT_STYLE),
     ext_default(exts, "like_count", @sem.RENREN_DEFAULT_LIKE_COUNT),
@@ -132,6 +133,7 @@ fn build_p(
 /// 原生 p 是否仍与标准语义一致（防下游编辑被旧 raw 覆盖）。
 /// 逐字段核对 p[0] 时间 / p[3] 颜色 / p[4] 发送时间 / p[6] 作者 / p[7] 源 ID。
 fn p_replay_ok(
+  metas : Array[@v3.OriginMeta],
   raw_p : @jsonlib.Json,
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
@@ -149,7 +151,7 @@ fn p_replay_ok(
     fields.color != color_decimal(rec) ||
     fields.create_time != create_time(rec) ||
     fields.author_id != author_id(rec) ||
-    fields.danmu_id != source_id(origin) {
+    fields.danmu_id != source_id(metas, origin) {
     return false
   }
   true
@@ -158,12 +160,12 @@ fn p_replay_ok(
 ///|
 /// 导出单条记录为 `{d,p,a,e}` 对象（键序对齐官方样本）。
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
 ) -> Array[(String, @jsonlib.Json)] raise {
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.RENREN_PLATFORM,
     "renren.json",
   )
@@ -182,15 +184,15 @@ fn item_of(
       // 非字符串 p 是畸形原始证据：原样回放
       Some(v) if !(v is @jsonlib.Json::String(_)) => out.push(("p", v))
       Some(v) =>
-        if p_replay_ok(v, rec, origin) {
+        if p_replay_ok(metas, v, rec, origin) {
           out.push(("p", v))
         } else {
-          out.push(("p", @jsonlib.Json::string(build_p(rec, exts, origin))))
+          out.push(("p", @jsonlib.Json::string(build_p(metas, rec, exts, origin))))
         }
       None => ()
     }
   } else {
-    out.push(("p", @jsonlib.Json::string(build_p(rec, exts, origin))))
+    out.push(("p", @jsonlib.Json::string(build_p(metas, rec, exts, origin))))
   }
   // a/e：原生记录原值优先（含空串/畸形形态/缺失）；跨格式写官方空串
   if is_native {
@@ -222,7 +224,7 @@ fn item_of(
     }
   }
   // 载体标记
-  match @dan_any.resolve_carrier_action(origin, kind, policy) {
+  match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
     @dan_any.CarrierAction::Omit => ()
     @dan_any.CarrierAction::Lossy =>
       out.push(
@@ -554,7 +556,7 @@ pub fn RenrenJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    let item = obj_of(item_of(rec, origin, t.embed))
+    let item = obj_of(item_of(batch.origin_metas, rec, origin, t.embed))
     match ordinal_map.get(rec.id) {
       Some(i) => {
         if !by_index.contains(i) {

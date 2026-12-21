@@ -11,14 +11,22 @@ pub fn semantic_lossy(f : @v3.FidelitySummary) -> Bool {
 ///| 查询批次中有语义损失的记录 id（计划 P2 验收：有损记录可查询）。
 
 ///|
-/// 关联路径：OriginLink.record_id → OriginAttachment.origin_id → OriginRecord.fidelity。
+/// 关联路径：OriginLink.record_id → OriginAttachment.origin_id → effective fidelity（OriginRecord 优先，回退 OriginMeta.default_fidelity）。
 pub fn records_with_loss(
   origins : Array[@v3.OriginRecord],
   origin_links : Array[@v3.OriginLink],
+  metas~ : Array[@v3.OriginMeta] = [],
 ) -> Array[String] {
   let lossy_ids : Map[String, Bool] = Map([])
   for o in origins {
-    match o.fidelity {
+    let eff = match o.fidelity {
+      Some(_) as f => f
+      None => {
+        let idx = o.meta_index.reinterpret_as_int()
+        if idx >= 0 && idx < metas.length() { metas[idx].default_fidelity } else { None }
+      }
+    }
+    match eff {
       Some(f) => if semantic_lossy(f) { lossy_ids[o.id] = true }
       None => ()
     }
@@ -53,14 +61,24 @@ pub struct FidelityStats {
 }
 
 ///|
-pub fn fidelity_stats(origins : Array[@v3.OriginRecord]) -> FidelityStats {
+pub fn fidelity_stats(
+  origins : Array[@v3.OriginRecord],
+  metas~ : Array[@v3.OriginMeta] = [],
+) -> FidelityStats {
   let stats = {
     total_records: origins.length(),
     byte_exact: 0,
     semantic_lossy: 0,
   }
   for o in origins {
-    match o.fidelity {
+    let eff = match o.fidelity {
+      Some(_) as f => f
+      None => {
+        let idx = o.meta_index.reinterpret_as_int()
+        if idx >= 0 && idx < metas.length() { metas[idx].default_fidelity } else { None }
+      }
+    }
+    match eff {
       Some(f) => {
         if byte_exact(f) {
           stats.byte_exact += 1

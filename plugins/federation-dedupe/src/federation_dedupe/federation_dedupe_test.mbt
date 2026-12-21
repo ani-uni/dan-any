@@ -16,14 +16,12 @@ fn d_record(id : String) -> @v3.DanmakuRecord {
 fn d_origin(id : String, instance : String) -> @v3.OriginRecord {
   {
     id,
-    platform: "danuni",
-    format: "danuni.v3.bundle",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "danuni", id: "d1" }),
     source_author: None,
-    adapter_id: "dan_any.adapter.danuni-v3-bundle",
-    adapter_version: "1", fidelity: None, imported_at_ms: None,
+    fidelity: None, imported_at_ms: None,
     extensions: if instance.is_empty() { [] } else { [@json_ext.make_instance_id_ext("danuni", instance)] },
+    platform_id: "",
   }
 }
 
@@ -36,7 +34,12 @@ fn d_call(digests : Array[@v3.DanmakuRecord], origins : Array[@v3.OriginRecord])
   let batch : @v3.DanmakuBundle = {
     records: digests, origins, origin_links: links, attachments: [],
     preservation: None, weight_signals: [], relations: [], merge_groups: [],
-    dedupe_report: None, header: None
+    dedupe_report: None, header: None,
+    origin_metas: [{
+      platform: "danuni", format: "danuni.v3.bundle", source_media: None,
+      adapter_id: "dan_any.adapter.danuni-v3-bundle", adapter_version: "1",
+      default_fidelity: None, extensions: [],
+    }],
   }
   let buf : @buffer.Buffer = Buffer()
   let wr : Result[Unit, Error] = try { batch.write(buf); Ok(()) } catch { e => Err(e) }
@@ -78,7 +81,7 @@ fn d_call_with(
   let batch : @v3.DanmakuBundle = {
     records: [], origins: [], origin_links: [], attachments: [],
     preservation: None, weight_signals: [], relations: [], merge_groups: [],
-    dedupe_report: None, header: None,
+    dedupe_report: None, header: None, origin_metas: [],
   }
   let buf : @buffer.Buffer = Buffer()
   ignore(try { batch.write(buf); Ok(()) } catch { e => Err(e) })

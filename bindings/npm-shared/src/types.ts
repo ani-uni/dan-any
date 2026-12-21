@@ -127,6 +127,19 @@ export interface ComponentModule {
     bytes: Uint8Array,
     handlers: ReadonlyMap<string, (bytes: Uint8Array) => Uint8Array>,
   ) => Uint8Array;
+  /** 适配器导出的平台默认权重公式与点赞计数字段（PlatformWeightSpec 编码字节）。 */
+  component_weight_formula?: () => Uint8Array;
+  /** 适配器导出的权重公式平台名（UTF-8 字节）。 */
+  component_weight_formula_platform?: () => Uint8Array;
+  /** 总打包权重公式表（adapters/all 导出）：platform -> PlatformWeightSpec 字节（或惰性函数）。 */
+  component_weight_formulas?: Record<string, Uint8Array | (() => Uint8Array)>;
+  /** 权重公式插件接收依赖注入（函数式通道）与无全局状态 per-client 调用。 */
+  register_weight_formula?: (profileBytes: Uint8Array) => void;
+  clear_weight_formulas?: () => void;
+  component_call_with_profiles?: (
+    bytes: Uint8Array,
+    profiles: ReadonlyMap<string, Uint8Array>,
+  ) => Uint8Array;
   set_progress_callback?: (cb: (processed: number, total: number) => void) => void;
   progress_snapshot?: () => Uint8Array;
 }

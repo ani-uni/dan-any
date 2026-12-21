@@ -1,0 +1,43 @@
+// Dependency isolation and bundle size guards for @dan-uni/dan-any/lite and @ani-uni/dan-any/lite.
+import { test, expect } from "vite-plus/test";
+import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
+
+const jsLitePath = new URL("../bindings/js/dist/lite.js", import.meta.url);
+const wasmLiteJsPath = new URL("../bindings/wasm/dist/lite.js", import.meta.url);
+const wasmLiteLoaderPath = new URL("../bindings/wasm/dist/lite-loader.js", import.meta.url);
+const wasmLiteGcPath = new URL("../bindings/wasm/moonbit-dist/lite/dan-any-lite.gc.wasm", import.meta.url);
+const wasmLiteLinearPath = new URL("../bindings/wasm/moonbit-dist/lite/dan-any-lite.wasm", import.meta.url);
+
+test("@dan-uni/dan-any/lite：零 protobuf/full 依赖且 gzip 体积 ≤ 60 KB", async () => {
+  const buf = await readFile(jsLitePath);
+  const code = buf.toString("utf8");
+  expect(code).not.toContain("@bufbuild/protobuf");
+  expect(code).not.toContain("DanmakuBundleSchema");
+  expect(code).not.toContain("dan-any-full");
+  expect(code).not.toContain("full-loader");
+  const gz = gzipSync(buf).byteLength;
+  expect(gz, `bindings/js/dist/lite.js gzip=${gz}B`).toBeLessThanOrEqual(60 * 1024);
+});
+
+test("@ani-uni/dan-any/lite：JS 包装层零 protobuf/full 依赖，双 WASM 均 ≤ 150 KB gzip", async () => {
+  const liteCode = await readFile(wasmLiteJsPath, "utf8");
+  const loaderCode = await readFile(wasmLiteLoaderPath, "utf8");
+  for (const [label, code] of [
+    ["lite.js", liteCode],
+    ["lite-loader.js", loaderCode],
+  ] as const) {
+    expect(code, label).not.toContain("@bufbuild/protobuf");
+    expect(code, label).not.toContain("DanmakuBundleSchema");
+    expect(code, label).not.toContain("dan-any-full");
+    expect(code, label).not.toContain("full-loader");
+  }
+  const gcBytes = await readFile(wasmLiteGcPath);
+  const linearBytes = await readFile(wasmLiteLinearPath);
+  expect([...gcBytes.subarray(0, 4)]).toEqual([0, 0x61, 0x73, 0x6d]);
+  expect([...linearBytes.subarray(0, 4)]).toEqual([0, 0x61, 0x73, 0x6d]);
+  const gcGz = gzipSync(gcBytes).byteLength;
+  const linearGz = gzipSync(linearBytes).byteLength;
+  expect(gcGz, `dan-any-lite.gc.wasm gzip=${gcGz}B`).toBeLessThanOrEqual(150 * 1024);
+  expect(linearGz, `dan-any-lite.wasm gzip=${linearGz}B`).toBeLessThanOrEqual(150 * 1024);
+});

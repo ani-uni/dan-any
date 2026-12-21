@@ -337,7 +337,7 @@ test "cli config params convert ddplay to ass" {
   let bundle = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(imported)) catch {
     _ => fail("bundle decode failed")
   }
-  assert_eq(bundle.origins[0].source_media.unwrap().media_id, "98765")
+  assert_eq(bundle.origin_metas[bundle.origins[0].meta_index.reinterpret_as_int()].source_media.unwrap().media_id, "98765")
 
   // 再验证 ddplay-json(episode_id) → ddplay-json(Lossy)
   let lossy_export_config = resolve_component_config(

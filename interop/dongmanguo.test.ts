@@ -83,7 +83,7 @@ test("dongmanguo-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 
   expect(bundle.records.length).toBe(3);
   expect(bundle.records[0]!.id).toBe("326765836264103946");
   expect(bundle.records[1]!.id).toBe("2");
-  expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("video-1");
+  expect(bundle.originMetas[bundle.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("video-1");
   expect(bundle.records[0]!.data?.time?.positionMs).toBe(325);
   expect(bundle.records[1]!.data?.appearance?.placement).toBe(3);
   expect(bundle.records[1]!.data?.appearance?.font?.colorArgb).toBe(0x80ff0000);

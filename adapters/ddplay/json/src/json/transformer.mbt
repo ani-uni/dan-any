@@ -159,7 +159,7 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
     // ---- episodeId（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if episode_id == "0" && m.media_id != "" {
               episode_id = m.media_id
@@ -183,7 +183,7 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
     }
     let orig_mode : Int? = match origin {
       Some(o) =>
-        match @json_ext.read_ext_object(o, @common.DDPLAY_EXT_ORIGIN_MODE).get("mode") {
+        match @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.DDPLAY_EXT_ORIGIN_MODE).get("mode") {
           Some(@jsonlib.Json::Number(n, ..)) => Some(n.to_int())
           _ => None
         }
@@ -234,7 +234,7 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
     // ---- 身份还原（cid/uid 优先扩展原始值）----
     let (ext_cid, ext_uid, ext_color_v2) = match origin {
       Some(o) => {
-        let m = @json_ext.read_ext_object(o, @common.DDPLAY_EXT_EXTRA)
+        let m = @json_ext.read_origin_ext_object(batch.origin_metas, o, @common.DDPLAY_EXT_EXTRA)
         let cid : @jsonlib.Json? = m.get("cid")
         let uid : String? = match m.get("uid") {
           Some(@jsonlib.Json::String(s)) => Some(s)
@@ -287,12 +287,11 @@ pub fn DdplayJsonExportSession::new_with_state(t : DdplayJsonTransformer, batch 
       uid_final,
     ]
     // ---- 反向转换器 dan_any 字段 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @common.DDPLAY_PLATFORM,
       "ddplay.json",
     )
-    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+    let action = @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas)
     let dan_any_value : @jsonlib.Json? = match action {
       @dan_any.CarrierAction::Omit => None
       @dan_any.CarrierAction::Embed =>

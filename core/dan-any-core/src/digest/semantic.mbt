@@ -46,10 +46,13 @@ pub fn semantic_digest(d : @v3.Danmaku) -> @v3.Digest {
   }
 }
 
+let digest_scratch_buf : Buffer = Buffer(capacity=256)
+
 ///|
 /// 规范输入字节（conformance 用：TS 侧按同一 spec 重建并比对 sha256）
 pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes {
-  let buf : Buffer = Buffer()
+  let buf = digest_scratch_buf
+  buf.reset()
   buf.write_string_utf8(CONTENT_DIGEST_PREFIX)
   buf.write_byte(b'\x00')
   // 0x01 time.position_ms
@@ -132,23 +135,36 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes {
     }
     None => buf.write_byte(b'\x00')
   }
-  // 0x09 tags：升序去重（规范化排序，计划 §5.4）
+  // 0x09 tags：升序去重（小数组插入排序，避免每条记录建 Map）
   buf.write_byte(b'\x09')
-  let tags = match d.classification {
-    Some(c) => {
-      let set : Map[UInt32, Bool] = Map([])
-      for t in c.tags {
-        set[to_uint_key(t)] = true
+  match d.classification {
+    Some(c) if c.tags.length() > 0 => {
+      if c.tags.length() == 1 {
+        write_u32_be(buf, 1U)
+        write_u32_be(buf, to_uint_key(c.tags[0]))
+      } else {
+        let arr : Array[UInt32] = Array(capacity=c.tags.length())
+        for t in c.tags {
+          let k = to_uint_key(t)
+          let mut exists = false
+          for x in arr {
+            if x == k {
+              exists = true
+              break
+            }
+          }
+          if !exists {
+            arr.push(k)
+          }
+        }
+        arr.sort()
+        write_u32_be(buf, arr.length().reinterpret_as_uint())
+        for t in arr {
+          write_u32_be(buf, t)
+        }
       }
-      let arr = set.keys().collect()
-      arr.sort()
-      arr
     }
-    None => []
-  }
-  write_u32_be(buf, tags.length().reinterpret_as_uint())
-  for t in tags {
-    write_u32_be(buf, t)
+    _ => write_u32_be(buf, 0U)
   }
   // 0x0A content
   buf.write_byte(b'\x0A')
@@ -167,20 +183,6 @@ pub fn semantic_digest_raw(d : @v3.Danmaku) -> Bytes {
               @v3.RichTextBlock_Block::Text(text) => {
                 buf.write_byte(b'\x01')
                 write_bytes_field(buf, utf8_bytes(text))
-              }
-              @v3.RichTextBlock_Block::Image(img) => {
-                buf.write_byte(b'\x02')
-                write_bytes_field(buf, utf8_bytes(img.uri))
-                write_opt_u32(buf, img.width_px)
-                write_opt_u32(buf, img.height_px)
-                match img.digest {
-                  Some(dg) => {
-                    buf.write_byte(b'\x01')
-                    write_bytes_field(buf, utf8_bytes(dg.algorithm))
-                    write_bytes_field(buf, dg.value)
-                  }
-                  None => buf.write_byte(b'\x00')
-                }
               }
               @v3.RichTextBlock_Block::NotSet => write_u32_be(buf, 0U)
             }

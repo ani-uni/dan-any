@@ -51,11 +51,13 @@ pub fn FieldStatsRun::new(
     if !platform_by_record.contains(link.record_id) {
       for attachment in link.origins {
         match origin_by_id.get(attachment.origin_id) {
-          Some(origin) =>
-            if !origin.platform.is_empty() {
-              platform_by_record[link.record_id] = origin.platform
+          Some(origin) => {
+            let p = @json_ext.origin_platform(batch.origin_metas, origin)
+            if !p.is_empty() {
+              platform_by_record[link.record_id] = p
               break
             }
+          }
           None => ()
         }
       }

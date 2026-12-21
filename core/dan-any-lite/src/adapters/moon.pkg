@@ -1,0 +1,17 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "prowk/moonsqlitefile" @sqlite,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
+}
+
+options(
+  targets: {
+    "json_js_a.mbt": [ "js" ],
+    "json_js.mbt": [ "js" ],
+    "json_js_stub.mbt": [ "native", "wasm", "wasm-gc" ],
+    "json_bytes_a.mbt": [ "native", "wasm", "wasm-gc" ],
+    "json_bytes_b.mbt": [ "native", "wasm", "wasm-gc" ],
+    "json_bytes_dispatch.mbt": [ "native", "wasm", "wasm-gc" ],
+  },
+)

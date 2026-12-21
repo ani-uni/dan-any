@@ -109,6 +109,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
 
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let skipped : Array[(Int, @jsonlib.Json)] = []
@@ -118,6 +119,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let original = item
     let map = match item {
       @jsonlib.Json::Object(m) => m
@@ -145,6 +147,15 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
       @sem.DanAnyDecodeResult::Restored(restored) => {
         let media = if self.media_id != "" { self.media_id } else { media_id_of(map) }
         let exts = build_extensions(map, [])
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.XIGUA_PLATFORM,
+          format: "xigua.json",
+          source_media: if media != "" { Some({ platform: @sem.XIGUA_PLATFORM, media_id: media }) } else { None },
+          adapter_id: XIGUA_JSON_ID,
+          adapter_version: XIGUA_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.XIGUA_PLATFORM,
           format="xigua.json",
@@ -154,6 +165,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
           media_id=media,
           ordinal=index,
           extra_extensions=exts,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -273,32 +285,46 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
       data: Some(data_sem),
       content_digest: Some(content_digest),
     })
-    let semantic_fidelity = if losses.iter().any(l => l.field_path.has_prefix(tag + ".") || l.field_path == tag) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.XIGUA_PLATFORM,
-      format: "xigua.json",
-      source_media: Some({ platform: @sem.XIGUA_PLATFORM, media_id: media }),
-      source_danmaku: if src_id == "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.XIGUA_PLATFORM,
+        format: "xigua.json",
+        source_media: Some({ platform: @sem.XIGUA_PLATFORM, media_id: media }),
+        adapter_id: XIGUA_JSON_ID,
+        adapter_version: XIGUA_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if src_id == "" {
         None
       } else {
         Some({ domain: @sem.XIGUA_PLATFORM, id: src_id })
       },
-      source_author: if author_id == "" { None } else { Some({ domain: @sem.XIGUA_PLATFORM, id: author_id }) },
-      adapter_id: XIGUA_JSON_ID,
-      adapter_version: XIGUA_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions: build_extensions(map, []),
-    })
+        source_author: if author_id == "" { None } else { Some({ domain: @sem.XIGUA_PLATFORM, id: author_id }) },
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: build_extensions(map, []),
+        platform_id: src_id,
+      })
+    }
     links.push({
       record_id,
       origins: [{
@@ -327,7 +353,8 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

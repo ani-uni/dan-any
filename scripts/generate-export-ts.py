@@ -246,6 +246,23 @@ def adapter_ts(npm_path, has_export_cap):
         "  component_downgrade: (mb as typeof mb & { component_downgrade?: (b: Uint8Array) => Uint8Array }).component_downgrade,\n"
         "  component_downgrade_platform: (mb as typeof mb & { component_downgrade_platform?: () => Uint8Array }).component_downgrade_platform,\n"
     ) if has_downgrade else ""
+    has_weight_formula = wrapper_has(npm_path, "component_weight_formula")
+    weight_formula_fn = (
+        "/** 平台默认权重公式与点赞计数字段（PlatformWeightSpec 编码字节）。 */\n"
+        "export function weightFormulaProfile(): Uint8Array {\n"
+        "  return (mb as typeof mb & { component_weight_formula: () => Uint8Array }).component_weight_formula();\n"
+        "}\n\n"
+        "/** 本适配器权重公式对应的平台名。 */\n"
+        "export function weightFormulaPlatform(): string {\n"
+        "  return new TextDecoder().decode(\n"
+        "    (mb as typeof mb & { component_weight_formula_platform: () => Uint8Array }).component_weight_formula_platform(),\n"
+        "  );\n"
+        "}\n\n"
+    ) if has_weight_formula else ""
+    component_weight_formula = (
+        "  component_weight_formula: (mb as typeof mb & { component_weight_formula?: () => Uint8Array }).component_weight_formula,\n"
+        "  component_weight_formula_platform: (mb as typeof mb & { component_weight_formula_platform?: () => Uint8Array }).component_weight_formula_platform,\n"
+    ) if has_weight_formula else ""
     return f'''// 自动生成的适配器子路径：{npm_path}
 {opt_imports}import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
@@ -274,13 +291,13 @@ export async function importBytes(
   return mb.component_import_with_config(bytes, seed as never, {import_cfg_expr}) as Uint8Array;
 }}
 
-{export_fn}{progress_fn}{downgrade_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
+{export_fn}{progress_fn}{downgrade_fn}{weight_formula_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
 export const component: ComponentModule = {{
   component_info: mb.component_info as () => Uint8Array,
   component_detect: mb.component_detect as (b: Uint8Array) => number,
   component_import: (b: Uint8Array, seed?: bigint, config?: Uint8Array) =>
     mb.component_import_with_config(b, (seed ?? 0n) as never, config ?? new Uint8Array(0)) as Uint8Array,
-{component_export}{component_downgrade}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
+{component_export}{component_downgrade}{component_weight_formula}{component_progress}  progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
 {component_export_job}  component_export_step: (mb as typeof mb & {{ component_export_step?: (n: number) => Uint8Array }}).component_export_step,
   component_export_abort: (mb as typeof mb & {{ component_export_abort?: () => void }}).component_export_abort,
 }};
@@ -392,7 +409,7 @@ def wasm_adapter_ts(npm_path, has_export_cap):
     ) if has_export_cap else ""
     has_downgrade = wrapper_has(npm_path, "component_downgrade")
     downgrade_fn = (
-        "/** 平台 native 降级函数（NativeDowngradeCallRequest -> NativeDowngradeCallResponse）。须先 await ready。 */\n"
+        "/** 平台 native 降级函数（NativeDowngradeBatchRequest -> NativeDowngradeBatchResponse）。须先 await ready。 */\n"
         "export function downgradeNative(input: Uint8Array): Uint8Array {\n"
         "  return callComponentSync(`${KEY}:downgrade`, input);\n"
         "}\n\n"
@@ -405,6 +422,21 @@ def wasm_adapter_ts(npm_path, has_export_cap):
         "  component_downgrade: (b) => callComponentSync(`${KEY}:downgrade`, b),\n"
         "  component_downgrade_platform: () => callComponentSync(`${KEY}:downgrade_platform`, new Uint8Array(0)),\n"
     ) if has_downgrade else ""
+    has_weight_formula = wrapper_has(npm_path, "component_weight_formula")
+    weight_formula_fn = (
+        "/** 平台默认权重公式与点赞计数字段（PlatformWeightSpec 编码字节）。须先 await ready。 */\n"
+        "export function weightFormulaProfile(): Uint8Array {\n"
+        "  return callComponentSync(`${KEY}:weight_formula`, new Uint8Array(0));\n"
+        "}\n\n"
+        "/** 本适配器权重公式对应的平台名。须先 await ready。 */\n"
+        "export function weightFormulaPlatform(): string {\n"
+        "  return new TextDecoder().decode(callComponentSync(`${KEY}:weight_formula_platform`, new Uint8Array(0)));\n"
+        "}\n\n"
+    ) if has_weight_formula else ""
+    component_weight_formula = (
+        "  component_weight_formula: () => callComponentSync(`${KEY}:weight_formula`, new Uint8Array(0)),\n"
+        "  component_weight_formula_platform: () => callComponentSync(`${KEY}:weight_formula_platform`, new Uint8Array(0)),\n"
+    ) if has_weight_formula else ""
     return f'''// 自动生成的 WASM 适配器子路径：{npm_path}
 // 薄封装：全部经 full 组合包的 ComponentCall 调用内置适配器，导出名与 JS 包一致。
 {opt_imports}import type {{ ComponentModule, BinaryInput }} from "{up}../npm-shared/src/types.js";
@@ -441,7 +473,7 @@ export async function importBytes(
   return callComponent(KEY, bytes, seed, {import_cfg_expr});
 }}
 
-{export_fn}{progress_fn}{downgrade_fn}/**
+{export_fn}{progress_fn}{downgrade_fn}{weight_formula_fn}/**
  * 作为 ComponentModule 传给 DanAnyClient.registerComponentModule。
  * 注册到本包的 client 是空操作（组件已内置）；注册到 JS 包的 client 时由 JS 核心编排、wasm 执行组件计算。
  * 须先 await ready。
@@ -450,7 +482,7 @@ export const component: ComponentModule = {{
   component_info: () => callComponentSync(`${{KEY}}:info`, new Uint8Array(0)),
   component_detect: (b) => callComponentSync(`${{KEY}}:detect`, b)[0] ?? 0,
   component_import: (b, seed, config) => callComponentSync(KEY, b, seed ?? 0n, config ?? new Uint8Array(0)),
-{component_export}{component_downgrade}}};
+{component_export}{component_downgrade}{component_weight_formula}}};
 '''
 
 
@@ -534,6 +566,120 @@ function callWithLookup(
         "\n  clear_downgrades: () => clearDowngrades(),"
         "\n  component_call_with_lookup: (bytes, handlers) => callWithLookup(bytes, handlers),"
     ) if has_downgrade_reg else ""
+    has_wf_reg = wrapper_has(npm_path, "component_register_weight_formula")
+    wf_exports = (
+        """
+type WeightProfileSource = Uint8Array | (() => Uint8Array);
+const weightFormulaModule = mb as typeof mb & {
+  component_register_weight_formula?: (profileBytes: Uint8Array) => void;
+  component_clear_weight_formulas?: () => void;
+  component_call_with_profiles?: (bytes: Uint8Array, profilesBytes: Uint8Array) => Uint8Array;
+};
+
+function encodeProfileListBytes(profiles: Iterable<Uint8Array>): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (const spec of profiles) {
+    if (!spec || spec.length === 0) continue;
+    const header: number[] = [0x0a];
+    let len = spec.length;
+    while (len > 0x7f) {
+      header.push((len & 0x7f) | 0x80);
+      len >>>= 7;
+    }
+    header.push(len);
+    const h = new Uint8Array(header);
+    chunks.push(h, spec);
+    total += h.length + spec.length;
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+/** 注入单个平台的权重公式与点赞配置（PlatformWeightSpec 字节，供函数式通道按需 tree-shake 组合）。 */
+export function registerWeightFormula(profileBytes: Uint8Array): void {
+  if (!profileBytes || profileBytes.length === 0) return;
+  weightFormulaModule.component_register_weight_formula?.(profileBytes);
+}
+
+/** 批量注入适配器权重公式：接受单个适配器 component、数组，或 adapters/all 导出的总表/组件。 */
+export function registerWeightFormulas(
+  source: ComponentModule | ComponentModule[] | Record<string, WeightProfileSource>,
+): void {
+  const registerOne = (mod: ComponentModule) => {
+    if (mod.component_weight_formula) {
+      registerWeightFormula(mod.component_weight_formula());
+    }
+    if (mod.component_weight_formulas) {
+      for (const entry of Object.values(mod.component_weight_formulas)) {
+        const bytes = typeof entry === "function" ? entry() : entry;
+        registerWeightFormula(bytes);
+      }
+    }
+  };
+  if (Array.isArray(source)) {
+    for (const item of source) registerOne(item);
+    return;
+  }
+  if ("component_weight_formula" in source || "component_weight_formulas" in source || "component_info" in source) {
+    registerOne(source as ComponentModule);
+    return;
+  }
+  for (const entry of Object.values(source as Record<string, WeightProfileSource>)) {
+    const bytes = typeof entry === "function" ? entry() : entry;
+    if (bytes instanceof Uint8Array) registerWeightFormula(bytes);
+  }
+}
+
+/** 清空函数式通道已注入的平台权重公式表。 */
+export function clearWeightFormulas(): void {
+  weightFormulaModule.component_clear_weight_formulas?.();
+}
+
+let cachedProfilesMap: ReadonlyMap<string, Uint8Array> | null = null;
+let cachedProfilesEntries: Array<[string, Uint8Array]> = [];
+let cachedProfilesBytes = new Uint8Array(0);
+
+function profilesMatchCache(profiles: ReadonlyMap<string, Uint8Array>): boolean {
+  if (cachedProfilesMap !== profiles || cachedProfilesEntries.length !== profiles.size) {
+    return false;
+  }
+  let i = 0;
+  for (const [k, v] of profiles) {
+    const prev = cachedProfilesEntries[i++];
+    if (!prev || prev[0] !== k || prev[1] !== v) return false;
+  }
+  return true;
+}
+
+function callWithProfiles(
+  bytes: Uint8Array,
+  profiles: ReadonlyMap<string, Uint8Array>,
+): Uint8Array {
+  if (!weightFormulaModule.component_call_with_profiles) {
+    return runPlugin(bytes);
+  }
+  if (!profilesMatchCache(profiles)) {
+    cachedProfilesEntries = Array.from(profiles.entries());
+    cachedProfilesBytes = encodeProfileListBytes(profiles.values());
+    cachedProfilesMap = profiles;
+  }
+  return weightFormulaModule.component_call_with_profiles(bytes, cachedProfilesBytes);
+}
+"""
+    ) if has_wf_reg else ""
+    wf_component_fields = (
+        "\n  register_weight_formula: (profileBytes) => registerWeightFormula(profileBytes),"
+        "\n  clear_weight_formulas: () => clearWeightFormulas(),"
+        "\n  component_call_with_profiles: (bytes, profiles) => callWithProfiles(bytes, profiles),"
+    ) if has_wf_reg else ""
+    extra_exports = downgrade_exports + wf_exports
+    extra_component_fields = downgrade_component_fields + wf_component_fields
     return f'''// 自动生成的插件子路径：{npm_path}
 // 函数式通道：直接调用 MoonBit 导出的 component_call（PluginRequest bytes → PluginResponse bytes）。
 import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
@@ -638,7 +784,7 @@ export const PLUGIN_METHODS: Record<string, {{
 }}> = {{
 {catalog_lines}
 }};
-{downgrade_exports}
+{extra_exports}
 /** 作为 ComponentModule 传给主入口 DanAnyClient.registerPluginModule（client 式通道）。 */
 export const component: ComponentModule = {{
   component_call: (bytes) => runPlugin(bytes),
@@ -646,7 +792,7 @@ export const component: ComponentModule = {{
   progress_snapshot: (mb as typeof mb & {{ progress_snapshot?: () => Uint8Array }}).progress_snapshot,
   component_call_job: (mb as typeof mb & {{ component_call_job?: (b: Uint8Array) => Uint8Array }}).component_call_job,
   component_call_step: (mb as typeof mb & {{ component_call_step?: (n: number) => Uint8Array }}).component_call_step,
-  component_call_abort: (mb as typeof mb & {{ component_call_abort?: () => void }}).component_call_abort,{downgrade_component_fields}
+  component_call_abort: (mb as typeof mb & {{ component_call_abort?: () => void }}).component_call_abort,{extra_component_fields}
 }};
 '''
 
@@ -672,6 +818,24 @@ export function registerDowngraders(
 export function clearDowngrades(): void {}
 """
     ) if has_downgrade_reg else ""
+    has_wf_reg = wrapper_has(npm_path, "component_register_weight_formula")
+    wf_exports = (
+        """
+type WeightProfileSource = Uint8Array | (() => Uint8Array);
+
+/** WASM full 包已预注入全部内置适配器（no-op，保留同名导出以对齐 JS 包）。 */
+export function registerWeightFormula(_profileBytes: Uint8Array): void {}
+
+/** WASM full 包已预注入全部内置适配器（no-op，保留同名导出以对齐 JS 包）。 */
+export function registerWeightFormulas(
+  _source: ComponentModule | ComponentModule[] | Record<string, WeightProfileSource>,
+): void {}
+
+/** WASM full 包不清空内置预注入表（no-op，保留同名导出以对齐 JS 包）。 */
+export function clearWeightFormulas(): void {}
+"""
+    ) if has_wf_reg else ""
+    extra_wasm_exports = downgrade_exports + wf_exports
     return f'''// 自动生成的 WASM 插件子路径：{npm_path}
 // 薄封装：经 full 组合包的 ComponentCall 调用内置插件，导出名与 JS 包一致。
 import {{ create, toBinary, fromBinary, type Message, type Schema }} from "@bufbuild/protobuf";
@@ -768,7 +932,7 @@ export const PLUGIN_METHODS: Record<string, {{
 }}> = {{
 {catalog_lines}
 }};
-{downgrade_exports}
+{extra_wasm_exports}
 /**
  * 作为 ComponentModule 传给 DanAnyClient.registerPluginModule。
  * 注册到本包的 client 是空操作（插件已内置）；注册到 JS 包的 client 时由 JS 核心编排、wasm 执行插件计算。
@@ -910,9 +1074,31 @@ export function nativeDowngradeTable(): Record<string, (input: Uint8Array) => Ui
 export function downgradeComponent(): ComponentModule {{
   return {{ component_downgrades: nativeDowngradeTable() }};
 }}
+
+/** 全部内置支持默认权重公式/点赞提取的平台名。须先 await ready。 */
+export function weightFormulaPlatforms(): string[] {{
+  const raw = new TextDecoder().decode(
+    callComponentSync("npm:adapters/all:weight_formula_platforms", new Uint8Array(0)),
+  );
+  return raw ? raw.split("\\n").filter(Boolean) : [];
+}}
+
+/** 返回全量平台权重公式与点赞配置表（platform -> PlatformWeightSpec 字节）。须先 await ready。 */
+export function weightFormulaTable(): Record<string, Uint8Array> {{
+  const table: Record<string, Uint8Array> = {{}};
+  for (const platform of weightFormulaPlatforms()) {{
+    table[platform] = callComponentSync(`npm:adapters/all:weight_formula:${{platform}}`, new Uint8Array(0));
+  }}
+  return table;
+}}
+
+/** 可直接传给 client.use() 或 weightFormula.registerWeightFormulas() 的总打包权重公式组件。须先 await ready。 */
+export function weightFormulaComponent(): ComponentModule {{
+  return {{ component_weight_formulas: weightFormulaTable() }};
+}}
 '''
     return f'''// 自动生成的子路径：{npm_path}
-// 总打包的平台降级表（MoonBit DCE 仅保留降级函数，不打包完整适配器解析器）与可用标记。
+// 总打包的平台降级表与权重公式表（MoonBit DCE 仅保留声明与降级函数，不打包完整适配器解析器）与可用标记。
 import * as mb from "{up}moonbit-dist/exports/{npm_path}/api.js";
 import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
 
@@ -924,6 +1110,8 @@ export type {{ DanAnyClient, BinaryInput, ComponentModule }} from "{up}../npm-sh
 const allModule = mb as typeof mb & {{
   component_downgrade_platforms?: () => Uint8Array;
   component_downgrade_call?: (platform: Uint8Array, input: Uint8Array) => Uint8Array;
+  component_weight_formula_platforms?: () => Uint8Array;
+  component_weight_formula_profile?: (platform: Uint8Array) => Uint8Array;
 }};
 
 /** 全部内置支持 native 降级的平台名。 */
@@ -948,6 +1136,30 @@ export function nativeDowngradeTable(): Record<string, (input: Uint8Array) => Ui
 /** 可直接传给 client.use() 或 nativeDowngrade.registerDowngraders() 的总打包降级组件。 */
 export function downgradeComponent(): ComponentModule {{
   return {{ component_downgrades: nativeDowngradeTable() }};
+}}
+
+/** 全部内置支持默认权重公式/点赞提取的平台名。 */
+export function weightFormulaPlatforms(): string[] {{
+  if (!allModule.component_weight_formula_platforms) return [];
+  const raw = new TextDecoder().decode(allModule.component_weight_formula_platforms());
+  return raw ? raw.split("\\n").filter(Boolean) : [];
+}}
+
+/** 返回全量平台权重公式与点赞配置表（platform -> PlatformWeightSpec 字节），可直接注入 weight-formula 插件。 */
+export function weightFormulaTable(): Record<string, Uint8Array> {{
+  const table: Record<string, Uint8Array> = {{}};
+  if (!allModule.component_weight_formula_profile) return table;
+  const enc = new TextEncoder();
+  for (const platform of weightFormulaPlatforms()) {{
+    const bytes = allModule.component_weight_formula_profile!(enc.encode(platform));
+    if (bytes.length > 0) table[platform] = bytes;
+  }}
+  return table;
+}}
+
+/** 可直接传给 client.use() 或 weightFormula.registerWeightFormulas() 的总打包权重公式组件。 */
+export function weightFormulaComponent(): ComponentModule {{
+  return {{ component_weight_formulas: weightFormulaTable() }};
 }}
 '''
 
@@ -1070,6 +1282,7 @@ def sync_package_exports(core, plugins, adapters, all_entry):
         pkg = json.loads(path.read_text(encoding="utf-8"))
         exports = {
             ".": "./dist/index.js",
+            "./lite": "./dist/lite.js",
             "./package.json": "./package.json",
             "./gen/*": "./dist/gen/*",
         }

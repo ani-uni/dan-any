@@ -131,13 +131,13 @@ pub fn infer_transformer(
   batch : @v3.DanmakuBundle,
   registry : @adapter_api.Registry,
 ) -> &@adapter_api.DanmakuTransformer raise ConvertError {
-  for origin in batch.origins {
+  for meta in batch.origin_metas {
     let ids : Array[String] = []
-    if origin.adapter_id != "" {
-      ids.push(origin.adapter_id)
+    if meta.adapter_id != "" {
+      ids.push(meta.adapter_id)
     }
-    if origin.format != "" {
-      let slug = origin.format.replace(old=".", new="-")
+    if meta.format != "" {
+      let slug = meta.format.replace(old=".", new="-")
       ids.push("dan_any.adapter." + slug)
       ids.push(slug)
     }

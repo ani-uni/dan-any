@@ -81,7 +81,7 @@ pub impl @adapter_api.DanmakuTransformer for TencentJsonTransformer with fn info
 ///|
 /// 扩展对象读取（缺失 → 空 Map）
 fn ext_obj(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
-  @json_ext.read_ext_object(o, payload_type)
+  @json_ext.read_origin_ext_object([], o, payload_type)
 }
 
 ///|
@@ -187,7 +187,7 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
     }
     let origin : @v3.OriginRecord? = match selected.get(r.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.TENCENT_PLATFORM, "tencent.json") {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.TENCENT_PLATFORM, "tencent.json") {
           @dan_any.OriginKind::Foreign => None
           _ => Some(o)
         }
@@ -195,7 +195,7 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
     }
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if media_id == "" && m.media_id != "" {
               media_id = m.media_id
@@ -460,13 +460,12 @@ pub fn TencentJsonExportSession::new_with_state(t : TencentJsonTransformer, batc
       }
     }
     // ---- 反向转换器 dan_any 载体 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.TENCENT_PLATFORM,
       "tencent.json",
     )
     let dan_any_value : @jsonlib.Json? = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Embed =>
         Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
       @dan_any.CarrierAction::Lossy =>

@@ -50,6 +50,7 @@ fn make_bundle(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 

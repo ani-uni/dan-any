@@ -15,12 +15,14 @@
   "files": [
     "dist",
     "moonbit-dist/full",
+    "moonbit-dist/lite",
     "README.md"
   ],
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": "./dist/index.js",
+    "./lite": "./dist/lite.js",
     "./package.json": "./package.json",
     "./gen/*": "./dist/gen/*",
     "./init": "./dist/index.js",

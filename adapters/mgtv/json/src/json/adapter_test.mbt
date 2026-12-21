@@ -138,8 +138,8 @@ test "真实样本：全部字段进扩展且可读回" {
   let batch = cdn_adapter().import_bytes(@utf8.encode(sample_cdn()), det_idp())
   // 记录 1（type=3）：uname/avatar 进 mgtv.raw，v2_up_count 进 mgtv.signals
   let o1 = batch.origins[1]
-  assert_eq(o1.platform, "mgtv")
-  assert_eq(o1.format, "mgtv.json")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o1), "mgtv")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o1), "mgtv.json")
   let raw1 = @json_ext.read_ext_object(o1, @sem.MGTV_EXT_RAW)
   // ids 已建模为 source_danmaku（不重复进 raw）
   assert_eq(o1.source_danmaku.unwrap().id, "7430821566267610736")
@@ -158,7 +158,7 @@ test "真实样本：全部字段进扩展且可读回" {
   let decor2 = @json_ext.read_ext_object(batch.origins[2], @sem.MGTV_EXT_DECOR)
   assert_eq(@json_ext.jstr(decor2, "type_data"), Some("{\"id\":1906,\"bType\":10}"))
   // 段级文档元数据
-  let doc = @json_ext.read_ext_object(batch.origins[0], @sem.MGTV_EXT_DOC)
+  let doc = @json_ext.read_origin_ext_object(batch.origin_metas, batch.origins[0], @sem.MGTV_EXT_DOC)
   assert_eq(@json_ext.jint(doc, "status"), Some(0))
   assert_eq(@json_ext.jint(doc, "interval"), Some(60))
   assert_eq(@json_ext.jint(doc, "next"), Some(60000))
@@ -174,7 +174,7 @@ test "真实样本：不生成 WeightSignal（v2_up_count 只作原始信号）"
 test "真实样本：保真等级（无损失记录为 EXACT_SEMANTIC，字节 EXACT_BYTE）" {
   let batch = cdn_adapter().import_bytes(@utf8.encode(sample_cdn()), det_idp())
   for o in batch.origins {
-    let f = o.fidelity.unwrap()
+    let f = @json_ext.origin_fidelity(batch.origin_metas, o).unwrap()
     assert_eq(f.byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
     assert_eq(f.semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   }
@@ -227,7 +227,7 @@ test "颜色：双色渐变 → color_argb 取左端 + 标准 TextGradient + 双
   assert_eq(@json_ext.jint(right, "r"), Some(196))
   // 渐变进标准语义，语义保真保持 EXACT_SEMANTIC
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -337,7 +337,7 @@ test "记录级保真：无损失记录的 note/等级，损失记录的 PARTIAL
   // 有一条记录的 time 缺失 → 该记录 PARTIAL
   let mut partial = 0
   for o in batch.origins {
-    if o.fidelity.unwrap().semantic_fidelity == @v3.FIDELITY_PARTIAL {
+    if @json_ext.origin_fidelity(batch.origin_metas, o).unwrap().semantic_fidelity == @v3.FIDELITY_PARTIAL {
       partial += 1
     }
   }

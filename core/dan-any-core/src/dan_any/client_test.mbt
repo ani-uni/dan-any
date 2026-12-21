@@ -109,20 +109,14 @@ test "内嵌载体：空串=Empty，lossy 哨兵=Lossy，损坏输入=Invalid" {
 ///|
 test "is_upgrade_lossy：升级标记 ∧ 语义有损才成立" {
   let ext : @v3.ExtensionPayload = {
-    platform: "danuni",
     payload_type: @dan_any.UPGRADE_TIP_TYPE,
-    version: 1U,
     data: @utf8.encode("{}"),
   }
   let lossy_origin : @v3.OriginRecord = {
     id: "o1",
-    platform: "bili",
-    format: "bili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml",
-    adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_PARTIAL,
@@ -130,21 +124,19 @@ test "is_upgrade_lossy：升级标记 ∧ 语义有损才成立" {
     }),
     imported_at_ms: None,
     extensions: [ext],
+    platform_id: "",
   }
   assert_true(@dan_any.is_upgrade_lossy(lossy_origin))
   // 无升级标记 → 即使有损也不成立
   let native_origin : @v3.OriginRecord = {
     id: lossy_origin.id,
-    platform: lossy_origin.platform,
-    format: lossy_origin.format,
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: lossy_origin.adapter_id,
-    adapter_version: lossy_origin.adapter_version,
     fidelity: lossy_origin.fidelity,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   assert_true(!@dan_any.is_upgrade_lossy(native_origin))
 }

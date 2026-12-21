@@ -105,7 +105,8 @@ fn batch_of(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 

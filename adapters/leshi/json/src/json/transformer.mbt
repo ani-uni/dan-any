@@ -112,10 +112,10 @@ fn addtime_text(rec : @v3.DanmakuRecord) -> String {
 
 ///|
 /// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
-fn official_id(origin : @v3.OriginRecord?) -> String {
+fn official_id(metas : Array[@v3.OriginMeta], origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match @dan_any.classify_origin(o, @sem.LESHI_PLATFORM, "leshi.json") {
+      match @dan_any.classify_origin(metas, o, @sem.LESHI_PLATFORM, "leshi.json") {
         @dan_any.OriginKind::Native =>
           match o.source_danmaku {
             Some(sd) if sd.id != "" => sd.id
@@ -142,6 +142,7 @@ fn value_text_of(v : @jsonlib.Json?) -> String {
 /// 原生 raw 回放前逐字段核对（防编辑后旧 raw 覆盖新语义）。
 /// 只核对我们映射到标准语义的 8 个键；其余 8 键始终从 raw 保留。
 fn raw_replay_ok(
+  metas : Array[@v3.OriginMeta],
   raw : Map[String, @jsonlib.Json],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
@@ -189,7 +190,7 @@ fn raw_replay_ok(
   if value_text_of(raw.get("addtime")) != addtime_text(rec) {
     return false
   }
-  if value_text_of(raw.get("_id")) != official_id(origin) {
+  if value_text_of(raw.get("_id")) != official_id(metas, origin) {
     return false
   }
   if value_text_of(raw.get("uid")) != uid_text(rec) {
@@ -250,12 +251,12 @@ fn overlay_pair(
 ///|
 /// 生成一条导出 item
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
 ) -> @jsonlib.Json {
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.LESHI_PLATFORM,
     "leshi.json",
   )
@@ -263,19 +264,19 @@ fn item_of(
     Some(o) => raw_item_of(o.extensions)
     None => Map([])
   }
-  let action = @dan_any.resolve_carrier_action(origin, kind, policy)
+  let action = @dan_any.resolve_carrier_action(origin, kind, policy, metas~)
   match action {
     @dan_any.CarrierAction::Lossy => {
       let pairs = if raw.length() > 0 {
         raw_pairs(raw)
       } else {
-        default_pairs(rec, origin)
+        default_pairs(metas, rec, origin)
       }
       overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.LESHI_LOSSY_FLAG))
       obj_of(pairs)
     }
     @dan_any.CarrierAction::Embed => {
-      let pairs = default_pairs(rec, origin)
+      let pairs = default_pairs(metas, rec, origin)
       overlay_pair(pairs, @sem.LESHI_DAN_ANY_FIELD, @jsonlib.Json::string(try {
         @sem.encode_dan_any(rec)
       } catch {
@@ -286,7 +287,7 @@ fn item_of(
     @dan_any.CarrierAction::Omit =>
       if kind is @dan_any.OriginKind::Native && raw.length() > 0 {
         let pairs = raw_pairs(raw)
-        if !raw_replay_ok(raw, rec, origin) {
+        if !raw_replay_ok(metas, raw, rec, origin) {
           // 逐字段按标准语义覆盖；其余 8 键保留原值（含颜色大小写原串在一致时保留）
           overlay_pair(pairs, "uid", @jsonlib.Json::string(uid_text(rec)))
           overlay_pair(pairs, "start", json_number_text(start_text(rec)))
@@ -295,11 +296,11 @@ fn item_of(
           overlay_pair(pairs, "font", @jsonlib.Json::string(font_text(rec)))
           overlay_pair(pairs, "position", json_number_text(position_text(rec)))
           overlay_pair(pairs, "addtime", json_number_text(addtime_text(rec)))
-          overlay_pair(pairs, "_id", @jsonlib.Json::string(official_id(origin)))
+          overlay_pair(pairs, "_id", @jsonlib.Json::string(official_id(metas, origin)))
         }
         obj_of(pairs)
       } else {
-        obj_of(default_pairs(rec, origin))
+        obj_of(default_pairs(metas, rec, origin))
       }
   }
 }
@@ -321,6 +322,7 @@ fn json_number_text(s : String) -> @jsonlib.Json {
 ///|
 /// 跨格式/无来源时的默认 16 键 item
 fn default_pairs(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
 ) -> Array[(String, @jsonlib.Json)] {
@@ -340,7 +342,7 @@ fn default_pairs(
     ("appid", json_int(0)),
     ("sappid", json_int(0)),
     ("platid", json_int(0)),
-    ("_id", @jsonlib.Json::string(official_id(origin))),
+    ("_id", @jsonlib.Json::string(official_id(metas, origin))),
   ]
 }
 
@@ -614,7 +616,7 @@ pub fn LeshiJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    let item = item_of(rec, origin, policy)
+    let item = item_of(batch.origin_metas, rec, origin, policy)
     match ordinal_map.get(rec.id) {
       Some(i) => {
         if by_index.contains(i) {

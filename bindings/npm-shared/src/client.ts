@@ -12,7 +12,6 @@ import {
   WholeImportConfigSchema,
   StreamImportConfigSchema,
   ComponentCallRequestSchema,
-  EnvEntrySchema,
   EnvSetRequestSchema,
   JobStartRequestSchema,
   ValidateRequestSchema,
@@ -44,6 +43,7 @@ import {
   Codec,
 } from "./gen/dan_any/parser/v1/parser_pb.js";
 import { DanmakuBundleSchema } from "./gen/dan_any/v3/bundle_pb.js";
+import { EnvEntrySchema } from "./gen/dan_any/v3/common_pb.js";
 import {
   ProgressOperation,
   ProgressPhase,
@@ -313,6 +313,17 @@ export function createDanAnyClient(
   ): void => {
     if (!platform) return;
     downgradeHandlers.set(platform, handler);
+  };
+  const weightFormulaProfiles = new Map<string, Uint8Array>();
+  const addWeightFormulaProfile = (
+    platform: string,
+    profile: Uint8Array | (() => Uint8Array),
+  ): void => {
+    if (!platform) return;
+    const bytes = typeof profile === "function" ? profile() : profile;
+    if (bytes.length > 0) {
+      weightFormulaProfiles.set(platform, bytes);
+    }
   };
   /** 已注册适配器（id → 注册元数据）；detect/import/export/convert 默认取全部。 */
   const registeredAdapters = new Map<string, AdapterRegistrationInit>();
@@ -658,9 +669,7 @@ export function createDanAnyClient(
           resolvedCodec = p.codec;
           originalSize = Number(p.originalSize);
           normalizedSize = Number(p.normalizedSize);
-          if (detectedEncoding === "" || detectedEncoding === "utf-8" || detectedEncoding === "binary") {
-            rawDecompressedBytes = p.data;
-          }
+          rawDecompressedBytes = p.rawData.length > 0 ? p.rawData : p.data;
         }
       } finally {
         suppressMainProgress -= 1;
@@ -1170,7 +1179,9 @@ export function createDanAnyClient(
       const result = decodePlugin(
         mod?.component_call_with_lookup
           ? mod.component_call_with_lookup(pluginRequest, downgradeHandlers)
-          : callComponent(pluginId, pluginRequest, 0n, "plugin"),
+          : mod?.component_call_with_profiles
+            ? mod.component_call_with_profiles(pluginRequest, weightFormulaProfiles)
+            : callComponent(pluginId, pluginRequest, 0n, "plugin"),
       );
       if (options?.onProgress && !transport.jobs) {
         let records = 1n;
@@ -1314,9 +1325,20 @@ export function createDanAnyClient(
           }
         } else {
           const component = entry as ComponentModule;
-          if (component.component_downgrades && !component.component_info && !component.component_call) {
-            for (const [platform, handler] of Object.entries(component.component_downgrades)) {
-              addDowngradeHandler(platform, handler);
+          if (
+            (component.component_downgrades || component.component_weight_formulas) &&
+            !component.component_info &&
+            !component.component_call
+          ) {
+            if (component.component_downgrades) {
+              for (const [platform, handler] of Object.entries(component.component_downgrades)) {
+                addDowngradeHandler(platform, handler);
+              }
+            }
+            if (component.component_weight_formulas) {
+              for (const [platform, profile] of Object.entries(component.component_weight_formulas)) {
+                addWeightFormulaProfile(platform, profile);
+              }
             }
             continue;
           }
@@ -1404,6 +1426,17 @@ export function createDanAnyClient(
           addDowngradeHandler(platform, handler);
         }
       }
+      if (component.component_weight_formula) {
+        const platform = component.component_weight_formula_platform
+          ? new TextDecoder().decode(component.component_weight_formula_platform())
+          : reg.platform;
+        addWeightFormulaProfile(platform, component.component_weight_formula);
+      }
+      if (component.component_weight_formulas) {
+        for (const [platform, profile] of Object.entries(component.component_weight_formulas)) {
+          addWeightFormulaProfile(platform, profile);
+        }
+      }
       return reg;
     },
     registerPluginModule(id, module) {
@@ -1415,6 +1448,9 @@ export function createDanAnyClient(
       if (module.component_call_with_lookup) {
         transport.registerComponent(pluginId, (payload: Uint8Array) =>
           module.component_call_with_lookup!(payload, downgradeHandlers));
+      } else if (module.component_call_with_profiles) {
+        transport.registerComponent(pluginId, (payload: Uint8Array) =>
+          module.component_call_with_profiles!(payload, weightFormulaProfiles));
       } else {
         transport.registerComponent(pluginId, (payload: Uint8Array) => module.component_call!(payload));
       }

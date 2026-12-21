@@ -23,6 +23,7 @@ fn detaolu_parity_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     dedupe_report: None, header: None,
+    origin_metas: [],
   }
 }
 
@@ -112,14 +113,14 @@ fn detaolu_feature_batch() -> @v3.DanmakuBundle {
   }
   let origins : Array[@v3.OriginRecord] = [
     {
-      id: "o_renren", platform: "renren", format: "renren.json",
-      source_media: None, source_danmaku: None, source_author: None,
-      adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+      id: "o_renren", meta_index: 0U,
+      source_danmaku: None, source_author: None,
+      fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
     },
     {
-      id: "o_bili", platform: "bili", format: "bili.xml",
-      source_media: None, source_danmaku: None, source_author: None,
-      adapter_id: "", adapter_version: "", fidelity: None, imported_at_ms: None, extensions: [],
+      id: "o_bili", meta_index: 1U,
+      source_danmaku: None, source_author: None,
+      fidelity: None, imported_at_ms: None, extensions: [], platform_id: "",
     },
   ]
   let links : Array[@v3.OriginLink] = []
@@ -138,6 +139,7 @@ fn detaolu_feature_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     dedupe_report: None,
     header: None,
+    origin_metas: [],
   }
 }
 

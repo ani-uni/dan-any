@@ -44,6 +44,7 @@ fn digest_key(d : @v3.Digest?) -> String {
 struct MergeAccumulator {
   records_out : Array[@v3.DanmakuRecord]
   seen_digest : Map[String, String]
+  origin_metas_out : Array[@v3.OriginMeta]
   origins_all : Array[@v3.OriginRecord]
   link_map : Map[String, Array[@v3.OriginAttachment]]
   link_order : Array[String]
@@ -68,6 +69,7 @@ fn MergeAccumulator::new() -> MergeAccumulator {
   {
     records_out: [],
     seen_digest: Map([]),
+    origin_metas_out: [],
     origins_all: [],
     link_map: Map([]),
     link_order: [],
@@ -113,9 +115,22 @@ fn MergeAccumulator::add_batch(
       }
     }
   }
-  // ---- origins：先全量收集，末尾按 id 分组合并 ----
+  // ---- origin_metas 去重合并并构造本批 meta_index 映射表 ----
+  let meta_remap : Array[UInt] = Array(capacity=batch.origin_metas.length())
+  for m in batch.origin_metas {
+    meta_remap.push(@json_ext.intern_origin_meta(self.origin_metas_out, m))
+  }
+  // ---- origins：重映射 meta_index 后全量收集，末尾按 id 分组合并 ----
   for o in batch.origins {
-    self.origins_all.push(o)
+    let old_idx = o.meta_index.reinterpret_as_int()
+    let new_idx = if old_idx >= 0 && old_idx < meta_remap.length() {
+      meta_remap[old_idx]
+    } else {
+      o.meta_index
+    }
+    self.origins_all.push(
+      if new_idx == o.meta_index { o } else { { ..o, meta_index: new_idx } },
+    )
   }
   // ---- origin_links：按 (record_id, origin_id) 去重 ----
   for l in batch.origin_links {
@@ -210,7 +225,7 @@ fn MergeAccumulator::finish(
     let grp = origin_groups[id]
     if grp.length() > 1 {
       origins_merged += grp.length() - 1
-      origins_out.push(merge_origin_group(grp))
+      origins_out.push(merge_origin_group(grp, self.origin_metas_out))
     } else {
       origins_out.push(grp[0])
     }
@@ -251,6 +266,7 @@ fn MergeAccumulator::finish(
     merge_groups: self.groups_out,
     header: None,
     dedupe_report: None,
+    origin_metas: self.origin_metas_out,
   }
 
   let mut out = merged

@@ -122,7 +122,8 @@ test "有损策略：lossy 标记且重导入抛 LossyReimportRejected" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
@@ -150,7 +151,8 @@ test "跨格式记录：Embed 内嵌 hex 无损往返" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(stripped)
   assert_true(out.contains("dan_any"))

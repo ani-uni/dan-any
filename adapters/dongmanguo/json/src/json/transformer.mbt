@@ -519,7 +519,7 @@ fn DongmanguoJsonExportSession::new_with_state(
       let origin = origin_by_record.get(r.id)
       match origin {
         Some(o) =>
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) =>
               if media_id == "0" && m.media_id != "" {
                 media_id = m.media_id
@@ -528,8 +528,7 @@ fn DongmanguoJsonExportSession::new_with_state(
           }
         None => ()
       }
-      let kind = @dan_any.classify_origin_opt(
-        origin,
+      let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
         DONGMANGUO_PLATFORM,
         DONGMANGUO_FORMAT,
       )
@@ -549,7 +548,7 @@ fn DongmanguoJsonExportSession::new_with_state(
         Some(t) => t.position_ms
         None => 0U
       }
-      let carrier = @dan_any.resolve_carrier_action(origin, kind, t.embed)
+      let carrier = @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas)
       items.push(
         build_item(
           r,

@@ -38,7 +38,6 @@ fn content_text(content : @v3.DanmakuContent) -> String {
       for block in rich.blocks {
         match block.block {
           @v3.RichTextBlock_Block::Text(text) => sb.write_string(text)
-          @v3.RichTextBlock_Block::Image(_) => sb.write_string("[图片]")
           _ => ()
         }
       }

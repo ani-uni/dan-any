@@ -97,10 +97,10 @@ fn gradient_colors_text(rec : @v3.DanmakuRecord) -> Array[@jsonlib.Json] {
 }
 ///|
 /// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
-fn official_danmaku_id(origin : @v3.OriginRecord?) -> String {
+fn official_danmaku_id(metas : Array[@v3.OriginMeta], origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match @dan_any.classify_origin(o, @sem.XIGUA_PLATFORM, "xigua.json") {
+      match @dan_any.classify_origin(metas, o, @sem.XIGUA_PLATFORM, "xigua.json") {
         @dan_any.OriginKind::Native =>
           match o.source_danmaku {
             Some(sd) if sd.id != "" => sd.id
@@ -115,12 +115,13 @@ fn official_danmaku_id(origin : @v3.OriginRecord?) -> String {
 ///|
 /// 跨格式/无来源默认 item（官方 26 键中核心键 + 常用空值键）
 fn default_pairs(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
 ) -> Array[(String, @jsonlib.Json)] {
   let uid = author_id_text(rec)
   [
-    ("danmaku_id", @jsonlib.Json::string(official_danmaku_id(origin))),
+    ("danmaku_id", @jsonlib.Json::string(official_danmaku_id(metas, origin))),
     ("item_id", @jsonlib.Json::string("")),
     ("text", @jsonlib.Json::string(@text.record_text(rec))),
     ("offset_time", @jsonlib.Json::string(position_text(rec))),
@@ -144,16 +145,16 @@ fn default_pairs(
 ///|
 /// 单条记录 → JSON item
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
 ) -> @jsonlib.Json {
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.XIGUA_PLATFORM,
     "xigua.json",
   )
-  let action = @dan_any.resolve_carrier_action(origin, kind, policy)
+  let action = @dan_any.resolve_carrier_action(origin, kind, policy, metas~)
   let raw = match origin {
     Some(o) => raw_item_of(o.extensions)
     None => Map([])
@@ -163,10 +164,10 @@ fn item_of(
       let mut pairs = if raw.length() > 0 {
         match origin {
           Some(o) => payload_of(o.extensions, @sem.XIGUA_EXT_RAW)
-          None => default_pairs(rec, origin)
+          None => default_pairs(metas, rec, origin)
         }
       } else {
-        default_pairs(rec, origin)
+        default_pairs(metas, rec, origin)
       }
       pairs = overlay_pair(
         pairs,
@@ -178,7 +179,7 @@ fn item_of(
     if raw.length() > 0 {
       let mut pairs = match origin {
         Some(o) => payload_of(o.extensions, @sem.XIGUA_EXT_RAW)
-        None => default_pairs(rec, origin)
+        None => default_pairs(metas, rec, origin)
       }
       if !raw_replay_ok(rec, raw) {
         pairs = overlay_pair(pairs, "text", @jsonlib.Json::string(@text.record_text(rec)))
@@ -187,7 +188,7 @@ fn item_of(
         pairs = overlay_pair(
           pairs,
           "danmaku_id",
-          @jsonlib.Json::string(official_danmaku_id(origin)),
+          @jsonlib.Json::string(official_danmaku_id(metas, origin)),
         )
         let uid = author_id_text(rec)
         let mut ui_pairs : Array[(String, @jsonlib.Json)] = []
@@ -213,9 +214,9 @@ fn item_of(
       }
       return jobj(pairs)
     }
-    return jobj(default_pairs(rec, origin))
+    return jobj(default_pairs(metas, rec, origin))
   }
-  let mut pairs = default_pairs(rec, origin)
+  let mut pairs = default_pairs(metas, rec, origin)
   match action {
     @dan_any.CarrierAction::Embed => {
       let embedded = try {
@@ -394,7 +395,7 @@ pub fn XiguaJsonExportSession::new_with_state(
     match selected.get(rec.id) {
       Some(o) =>
         if media_id == "" {
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) => media_id = m.media_id
             None => ()
           }
@@ -535,7 +536,7 @@ pub fn XiguaJsonExportSession::new_with_state(
       Some(i) => i
       None => -1
     }
-    let item = item_of(rec, origin, policy)
+    let item = item_of(batch.origin_metas, rec, origin, policy)
     if idx >= 0 && !by_index.contains(idx) {
       by_index[idx] = item
     } else {

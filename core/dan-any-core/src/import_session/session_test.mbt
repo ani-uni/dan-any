@@ -71,16 +71,13 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(
     })
     origins.push({
       id: oid,
-      platform: "test",
-      format: "text",
-      source_media: None,
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: self.id,
-      adapter_version: "1",
       fidelity: None,
       imported_at_ms: None,
-      extensions: [@json_ext.make_platform_id_ext("test", line)],
+      extensions: [],
+      platform_id: line,
     })
     links.push({
       record_id: rid,
@@ -101,6 +98,15 @@ impl @adapter_api.DanmakuAdapter for ImportMockAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [{
+      platform: "test",
+      format: "text",
+      source_media: None,
+      adapter_id: self.id,
+      adapter_version: "1",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
 }
 
@@ -393,6 +399,15 @@ impl @adapter_api.DanmakuAdapter for BinaryEchoAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [{
+      platform: "test",
+      format: "text",
+      source_media: None,
+      adapter_id: self.id,
+      adapter_version: "1",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
 }
 

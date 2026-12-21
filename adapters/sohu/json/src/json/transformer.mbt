@@ -68,10 +68,10 @@ fn send_time_of(rec : @v3.DanmakuRecord) -> @protobuf.Timestamp? {
 
 ///|
 /// 官方弹幕 ID：仅原生来源且 source_danmaku 非空时写出；否则空串（adapter 解析为空 = 无官方 ID）。
-fn source_id(origin : @v3.OriginRecord?) -> String {
+fn source_id(metas : Array[@v3.OriginMeta], origin : @v3.OriginRecord?) -> String {
   match origin {
     Some(o) =>
-      match @dan_any.classify_origin(o, @sem.SOHU_PLATFORM, "sohu.json") {
+      match @dan_any.classify_origin(metas, o, @sem.SOHU_PLATFORM, "sohu.json") {
         @dan_any.OriginKind::Native =>
           match o.source_danmaku {
             Some(sd) if sd.id != "" => sd.id
@@ -132,10 +132,11 @@ fn author_text(exts : Array[@v3.ExtensionPayload], key : String) -> String {
 ///|
 /// 原生导出的 `i`：raw 原值优先（保留字符串/数字形态）
 fn id_json(
+  metas : Array[@v3.OriginMeta],
   exts : Array[@v3.ExtensionPayload],
   origin : @v3.OriginRecord?,
 ) -> @jsonlib.Json {
-  let sid = source_id(origin)
+  let sid = source_id(metas, origin)
   match ext_value(exts, @sem.SOHU_EXT_RAW, "i") {
     Some(v) =>
       if value_text(v) == sid {
@@ -243,6 +244,7 @@ fn dd_json(
 ///|
 /// 原生 item：以 raw 为底，按记录覆盖 c/v/i/uid；其它键（含 t/created/dd）保留原值。
 fn native_item(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
@@ -262,7 +264,7 @@ fn native_item(
     out["v"] = num_int(position_seconds(rec))
   }
   // i 是身份锚点：仅原生来源且有官方 ID 时写出；无官方 ID 写空串，不把本地记录 id 当平台 ID
-  out["i"] = id_json(exts, origin)
+  out["i"] = id_json(metas, exts, origin)
   // uid：raw 原值优先（保留空串/非字符串/数字形态）；raw 缺失且无作者时不补
   match uid_json(exts, rec) {
     Some(v) => out["uid"] = v
@@ -275,6 +277,7 @@ fn native_item(
 ///|
 /// 跨格式 item：按官方 15 键顺序重建。
 fn rebuilt_item(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   exts : Array[@v3.ExtensionPayload],
@@ -288,7 +291,7 @@ fn rebuilt_item(
   }
   let dd = dd_json(rec, exts, is_native)
   let uid = author_id(rec)
-  let sid = source_id(origin)
+  let sid = source_id(metas, origin)
   obj_of([
     ("dd", dd),
     ("uid", @jsonlib.Json::string(uid)),
@@ -311,13 +314,13 @@ fn rebuilt_item(
 ///|
 /// 导出单条记录为官方 item。
 fn item_of(
+  metas : Array[@v3.OriginMeta],
   rec : @v3.DanmakuRecord,
   origin : @v3.OriginRecord?,
   policy : @adapter_api.ExportEmbedPolicy,
   default_color : String,
 ) -> @jsonlib.Json raise {
-  let kind = @dan_any.classify_origin_opt(
-    origin,
+  let kind = @dan_any.classify_origin_opt(metas, origin,
     @sem.SOHU_PLATFORM,
     "sohu.json",
   )
@@ -328,13 +331,13 @@ fn item_of(
   }
   // 原生 origin 但 raw 缺失/损坏时退回官方 15 键重建（不让半截 item 流出去）
   let base = if is_native && raw_item_of(exts).length() > 0 {
-    native_item(rec, origin, exts)
+    native_item(metas, rec, origin, exts)
   } else {
-    rebuilt_item(rec, origin, exts, default_color, is_native)
+    rebuilt_item(metas, rec, origin, exts, default_color, is_native)
   }
   match base {
     @jsonlib.Json::Object(m) => {
-      match @dan_any.resolve_carrier_action(origin, kind, policy) {
+      match @dan_any.resolve_carrier_action(origin, kind, policy, metas~) {
         @dan_any.CarrierAction::Omit => ()
         @dan_any.CarrierAction::Lossy =>
           m[@sem.SOHU_DAN_ANY_FIELD] = @jsonlib.Json::string(@sem.SOHU_LOSSY_FLAG)
@@ -608,7 +611,7 @@ pub fn SohuJsonExportSession::new_with_state(
   // 媒体标识取来源记录（Transformer 无适配器配置；与导入侧 with_media_id 同源）。
   let mut media_id = ""
   for o in extraction_origins {
-    match o.source_media {
+    match @json_ext.origin_source_media(batch.origin_metas, o) {
       Some(m) => if media_id == "" && m.media_id != "" { media_id = m.media_id }
       None => ()
     }
@@ -717,7 +720,7 @@ pub fn SohuJsonExportSession::new_with_state(
 
     @progress.report_advance()
     let origin : @v3.OriginRecord? = origin_by_record.get(rec.id)
-    let item = item_of(rec, origin, t.embed, default_color)
+    let item = item_of(batch.origin_metas, rec, origin, t.embed, default_color)
     match ordinal_map.get(rec.id) {
       Some(i) => {
         // 多分片合并时 Ordinal 冲突：后来者追加到尾部，绝不静默丢

@@ -64,8 +64,8 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -395,6 +395,22 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       @sem.TENCENT_EXT_DOC,
       @json_ext.jobj(idx_fields).stringify(),
     )
+    let doc_meta : @v3.OriginMeta = {
+      platform: @sem.TENCENT_PLATFORM,
+      format: "tencent.json",
+      source_media: Some({
+        platform: @sem.TENCENT_PLATFORM,
+        media_id: self.media_id,
+      }),
+      adapter_id: TENCENT_JSON_ID,
+      adapter_version: TENCENT_JSON_ADAPTER_VERSION,
+      default_fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+        note: Some("分片索引文档：无弹幕记录"),
+      }),
+      extensions: [doc_ext],
+    }
     let origin : @v3.OriginRecord = {
       id: @identity.origin_id_v1(
         @sem.TENCENT_PLATFORM,
@@ -402,23 +418,13 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
         danmaku_id="",
         author_id="anonymous",
       ),
-      platform: @sem.TENCENT_PLATFORM,
-      format: "tencent.json",
-      source_media: Some({
-        platform: @sem.TENCENT_PLATFORM,
-        media_id: self.media_id,
-      }),
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: TENCENT_JSON_ID,
-      adapter_version: TENCENT_JSON_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-        note: Some("分片索引文档：无弹幕记录"),
-      }),
+      fidelity: None,
       imported_at_ms: None,
-      extensions: [doc_ext],
+      extensions: [],
+      platform_id: "",
     }
     return {
       records: [],
@@ -432,7 +438,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
       weight_signals: [],
       relations: [],
       merge_groups: [],
-    dedupe_report: None
+      dedupe_report: None,
+      origin_metas: [doc_meta],
     }
   }
   let items = match root_map.get("barrage_list") {
@@ -481,6 +488,24 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
+  let origin_metas : Array[@v3.OriginMeta] = [
+    {
+      platform: @sem.TENCENT_PLATFORM,
+      format: "tencent.json",
+      source_media: Some(source_media),
+      adapter_id: TENCENT_JSON_ID,
+      adapter_version: TENCENT_JSON_ADAPTER_VERSION,
+      default_fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+        note: None,
+      }),
+      extensions: match upgrade_tip_ext {
+        Some(t) => [t]
+        None => []
+      },
+    },
+  ]
   let losses : Array[@v3.FieldLoss] = []
   let origin_tracker = @identity.DigestOriginTracker::new()
   let mut index = 0
@@ -565,7 +590,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentJsonAdapter with fn import_bytes
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -662,10 +688,11 @@ fn import_native(
   idp : &@identity.RecordIdProvider,
   origin_tracker : @identity.DigestOriginTracker,
   media_id : String,
-  source_media : @v3.MediaIdentifier,
+  _source_media : @v3.MediaIdentifier,
   upgrade_tip_ext : @v3.ExtensionPayload?,
   losses : Array[@v3.FieldLoss],
 ) -> ImportedOne? {
+  let losses_before = losses.length()
   // ---- 内容（空文本跳过）----
   let content = match jstr_opt(map, "content") {
     Some(s) => s
@@ -845,36 +872,33 @@ fn import_native(
     Some(t) => extensions.push(t)
     None => ()
   }
-  if id_str != "" {
-    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
-  }
-  let semantic_fidelity = if losses
-    .iter()
-    .any(l => l.field_path.has_prefix(tag + ".")) {
+  let semantic_fidelity = if losses.length() > losses_before {
     @v3.FIDELITY_PARTIAL
   } else {
     @v3.FIDELITY_EXACT_SEMANTIC
   }
+  let fidelity : @v3.FidelitySummary? = if semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC {
+    None
+  } else {
+    Some({
+      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+      semantic_fidelity,
+      note: None,
+    })
+  }
   let origin : @v3.OriginRecord = {
     id: origin_id,
-    platform: @sem.TENCENT_PLATFORM,
-    format: "tencent.json",
-    source_media: Some(source_media),
+    meta_index: 0U,
     source_danmaku: if id_str != "" {
       Some({ domain: @sem.TENCENT_PLATFORM, id: id_str })
     } else {
       None
     },
     source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
-    adapter_id: TENCENT_JSON_ID,
-    adapter_version: TENCENT_JSON_ADAPTER_VERSION,
-    fidelity: Some({
-      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-      semantic_fidelity,
-      note: None,
-    }),
+    fidelity,
     imported_at_ms: None,
     extensions,
+    platform_id: id_str,
   }
   let link : @v3.OriginLink = {
     record_id,

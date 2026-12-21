@@ -76,6 +76,7 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -117,6 +118,7 @@ fn parity_batch() -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -222,8 +224,8 @@ test "old/new 独立 ID 空间：跨桶同 id 不去重；字段映射与扩展"
   // 来源与扩展
   assert_eq(batch.origins.length(), 4)
   let o0 = batch.origins[0]
-  assert_eq(o0.platform, "lanerc")
-  assert_eq(o0.format, "lanerc.json")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "lanerc")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "lanerc.json")
   assert_eq(
     o0.id,
     @identity.origin_id_v1(
@@ -233,7 +235,7 @@ test "old/new 独立 ID 空间：跨桶同 id 不去重；字段映射与扩展"
       author_id="anonymous",
     ),
   )
-  assert_eq(o0.source_media.unwrap(), { platform: "lanerc", media_id: "media-42" })
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap(), { platform: "lanerc", media_id: "media-42" })
   assert_eq(o0.source_danmaku.unwrap(), { domain: "lanerc", id: "old:101" })
   assert_eq(o0.source_author.unwrap(), { domain: "lanerc", id: "anonymous" })
   let extra0 = extra_of_origin(o0)
@@ -241,12 +243,7 @@ test "old/new 独立 ID 空间：跨桶同 id 不去重；字段映射与扩展"
   assert_eq(extra0.get("position"), Some(@jsonlib.Json::number(1.0)))
   assert_eq(extra0.get("bcolor"), Some(@jsonlib.Json::string("#80ff0000")))
   assert_eq(extra0.get("id"), Some(@jsonlib.Json::number(101.0)))
-  let platform_exts = o0.extensions
-    .iter()
-    .filter(e => e.payload_type == "dan_any.platform_id")
-    .collect()
-  assert_eq(platform_exts.length(), 1)
-  assert_eq(@utf8.decode(platform_exts[0].data.clamped_view()), "old:101")
+  assert_eq(@json_ext.read_platform_id(o0), Some("old:101"))
   // 跨桶同 id 的 new 条目是独立身份
   let o3 = batch.origins[3]
   assert_eq(o3.source_danmaku.unwrap(), { domain: "lanerc", id: "new:101" })
@@ -304,11 +301,11 @@ test "position 0/1/2 映射；未知 position 与非法 bcolor 记 FieldLoss 并
   assert_true(paths.contains("old_barrages[3].position"))
   assert_true(paths.contains("old_barrages[3].bcolor"))
   assert_eq(
-    batch.origins[2].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[2]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   assert_eq(
-    batch.origins[3].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[3]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   for r in batch.records {
@@ -333,7 +330,7 @@ test "second 非法/负跳过、空 content 跳过、content 去除首尾空白"
   assert_true(paths.contains("old_barrages[0].second"))
   assert_true(paths.contains("old_barrages[1].content"))
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   assert_eq(@validation.validate_record(batch.records[0]).length(), 0)
@@ -392,7 +389,7 @@ test "import_bytes_with_config 注入 media_id" {
     idp,
     cfg,
   )
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "m-42")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "m-42")
   assert_eq(
     batch.origins[0].id,
     @identity.origin_id_v1(
@@ -618,7 +615,7 @@ test "跨格式 Embed：进入 new_barrages 并内嵌无损还原；bcolor 支�
     { domain: "bili", id: "u1" },
   )
   assert_true(
-    batch2.origins[0].fidelity.unwrap().note.unwrap().contains("内嵌无损还原"),
+    @json_ext.origin_fidelity(batch2.origin_metas, batch2.origins[0]).unwrap().note.unwrap().contains("内嵌无损还原"),
   )
   // 恢复记录二次导出仍携带 dan_any 载体，不退化为原生 lanerc 记录
   let out2 = transformer.export_bytes(batch2)
@@ -756,10 +753,7 @@ test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与�
     ..native,
     id: "restored-origin",
     extensions: [
-      {
-        platform: "lanerc",
-        payload_type: "lanerc.extra",
-        version: 1U,
+      { payload_type: "lanerc.extra",
         data: @utf8.encode("{\"bucket\":\"new\",\"position\":0,\"bcolor\":\"#ffffffff\",\"id\":\"x\"}"),
       },
       @dan_any.make_restored_carrier_ext("lanerc", "dan_any"),
@@ -776,11 +770,22 @@ test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与�
     raw: None,
   }
   let records = base.records
+  let foreign_meta : @v3.OriginMeta = {
+    platform: "bili",
+    format: "bili.json",
+    source_media: None,
+    adapter_id: "dan_any.adapter.bili",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  let foreign_meta_idx = base.origin_metas.length().reinterpret_as_uint()
+  let merged_metas = base.origin_metas.copy()
+  merged_metas.push(foreign_meta)
   let foreign_origin : @v3.OriginRecord = {
     ..native,
     id: "other-origin",
-    platform: "bili",
-    format: "bili.json",
+    meta_index: foreign_meta_idx,
     source_danmaku: None,
     extensions: [],
   }
@@ -792,6 +797,7 @@ test "多 origin 归因：原生 lanerc 优先于 restored 与非 lanerc（与�
   let rid = records[0].id
   let batch_rf : @v3.DanmakuBundle = {
     ..base,
+    origin_metas: merged_metas,
     origins: [foreign_origin, restored, native],
     origin_links: [
       { record_id: rid, origins: [att_other, att_restored, att_native] },
@@ -1097,7 +1103,7 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
   )
   let native_origin : @v3.OriginRecord = {
     ..base.origins[0],
-    source_media: Some({ platform: "lanerc", media_id: "native-media-1" }),
+    meta_index: 0U,
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="lanerc",
@@ -1111,9 +1117,7 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
   let foreign_origin : @v3.OriginRecord = {
     ..native_origin,
     id: "foreign-origin",
-    platform: "bili",
-    format: "bili.json",
-    source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+    meta_index: 1U,
     source_danmaku: None,
     source_author: None,
     extensions: [],
@@ -1124,6 +1128,26 @@ test "统一契约：native/restored/lossy/pure/order/no-id 往返" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+      {
+        platform: "lanerc",
+        format: "lanerc.json",
+        source_media: Some({ platform: "lanerc", media_id: "native-media-1" }),
+        adapter_id: @json.LANERC_JSON_ID,
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+      {
+        platform: "bili",
+        format: "bili.json",
+        source_media: Some({ platform: "foreign", media_id: "foreign-media-999" }),
+        adapter_id: "dan_any.adapter.bili",
+        adapter_version: "0.1.0",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   )
   @contract.assert_no_id_roundtrip_stable(
     adapter,

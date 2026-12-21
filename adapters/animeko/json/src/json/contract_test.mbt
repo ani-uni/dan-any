@@ -54,16 +54,13 @@ test "contract：animeko 多来源顺序无关" {
   let record = foreign_bundle.records[0]
   let native_origin : @v3.OriginRecord = {
     id: "native-origin",
-    platform: "animeko",
-    format: "animeko.json",
-    source_media: Some({ platform: "animeko", media_id: "native-media" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: "animeko", id: "native-id" }),
     source_author: Some({ domain: "animeko", id: "anonymous" }),
-    adapter_id: ANIMEKO_JSON_ID,
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="animeko",
@@ -74,16 +71,13 @@ test "contract：animeko 多来源顺序无关" {
   )
   let foreign_origin : @v3.OriginRecord = {
     id: "foreign-origin",
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: Some({ platform: "foreign", media_id: "foreign-media" }),
+    meta_index: 1U,
     source_danmaku: Some({ domain: "foreign", id: "foreign-rec-1" }),
     source_author: Some({ domain: "foreign", id: "u-foreign" }),
-    adapter_id: "dan_any.adapter.foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let transformer : &@adapter_api.DanmakuTransformer = AnimekoJsonTransformer::new()
   @contract.assert_origin_order_invariant(
@@ -92,5 +86,25 @@ test "contract：animeko 多来源顺序无关" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+  {
+    platform: "animeko",
+    format: "animeko.json",
+    source_media: Some({ platform: "animeko", media_id: "native-media" }),
+    adapter_id: ANIMEKO_JSON_ID,
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  },
+  {
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: Some({ platform: "foreign", media_id: "foreign-media" }),
+    adapter_id: "dan_any.adapter.foreign",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  ],
   )
 }

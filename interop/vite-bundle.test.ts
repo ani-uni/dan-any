@@ -102,3 +102,40 @@ test("Vite dev：依赖被预打包后，两个 full .wasm 仍可按模块 URL �
     await server.close();
   }
 }, 120_000);
+
+test("Vite build（@ani-uni/dan-any/lite）：仅输出 2 个 lite .wasm，不拉入 full 或 protobuf", async () => {
+  const liteRoot = new URL("./.tmp/vite-bundle-lite/", import.meta.url).pathname;
+  const litePkgDir = join(liteRoot, "node_modules", PKG);
+  await rm(liteRoot, { recursive: true, force: true });
+  await mkdir(litePkgDir, { recursive: true });
+  const src = new URL("../bindings/wasm/", import.meta.url);
+  await cp(new URL("package.json", src), join(litePkgDir, "package.json"));
+  const files: string[] = JSON.parse(await readFile(new URL("package.json", src), "utf8")).files;
+  for (const item of files) {
+    await cp(new URL(item, src), join(litePkgDir, item), { recursive: true });
+  }
+  await writeFile(
+    join(liteRoot, "index.html"),
+    '<!doctype html><html><body><script type="module" src="/src/main.js"></script></body></html>',
+  );
+  await mkdir(join(liteRoot, "src"));
+  await writeFile(
+    join(liteRoot, "src/main.js"),
+    `import { importLite } from "${PKG}/lite";\nconst recs = await importLite('{"barrage_list":[{"id":"1","content":"hi","time_offset":"1000"}]}', "tencent-json");\ndocument.body.textContent = String(recs.length);\n`,
+  );
+  await build({ root: liteRoot, configFile: false as const, logLevel: "error" as const, cacheDir: join(liteRoot, ".vite") });
+  const dist = join(liteRoot, "dist");
+  const assets = (await readdir(join(dist, "assets"))).filter((f) => f.endsWith(".wasm"));
+  expect(assets).toHaveLength(2);
+  for (const asset of assets) {
+    expect(asset).toContain("dan-any-lite");
+    expect(asset).not.toContain("dan-any-full");
+  }
+  const jsFiles = (await readdir(dist, { recursive: true }))
+    .map(String)
+    .filter((f) => f.endsWith(".js"));
+  const code = (await Promise.all(jsFiles.map((f) => readFile(join(dist, f), "utf8")))).join("\n");
+  expect(code).not.toContain("dan-any-full");
+  expect(code).not.toContain("DanmakuBundleSchema");
+  await rm(liteRoot, { recursive: true, force: true });
+}, 120_000);

@@ -33,16 +33,13 @@ fn ass_record(
 fn ass_origin(id : String) -> @v3.OriginRecord {
   {
     id,
-    platform: "bili",
-    format: "bili.xml",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id }),
     source_author: None,
-    adapter_id: "dan_any.adapter.bili-xml",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: id,
   }
 }
 
@@ -63,7 +60,16 @@ fn ass_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bili.xml",
+      source_media: None,
+      adapter_id: "dan_any.adapter.bili-xml",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
 }
 

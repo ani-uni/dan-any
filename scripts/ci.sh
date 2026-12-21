@@ -22,6 +22,7 @@ moon test --target wasm-gc
 ./scripts/check-generated.sh
 ./scripts/check-adapter-independence.sh
 ./scripts/check-exports.sh
+./scripts/check-lite-sync.sh
 
 (cd interop && vp test)
 (cd bindings/js && vp check && vp pack)

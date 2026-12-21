@@ -109,7 +109,7 @@ test "导入：track_type=1（顶部弹幕）→ PLACEMENT_TOP，无 FieldLoss" 
   let losses = batch.preservation.unwrap().field_losses
   assert_false(losses.iter().any(l => l.field_path.has_prefix("[0].track_type")))
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -266,7 +266,7 @@ test "导入：分片索引形态不产出记录，只记 doc 扩展" {
   let batch = import_json(sample)
   assert_eq(batch.records.length(), 0)
   assert_eq(batch.origins.length(), 1)
-  assert_eq(batch.origins[0].extensions[0].payload_type, "tencent.doc")
+  assert_true(@json_ext.find_origin_ext(batch.origin_metas, batch.origins[0], "tencent.doc") is Some(_))
 }
 
 ///|
@@ -328,7 +328,8 @@ test "反向转换器：无来源记录 Embed 内嵌，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let t : &@adapter_api.DanmakuTransformer = TencentJsonTransformer::new()
   let out = t.export_bytes(batch)
@@ -356,7 +357,8 @@ test "反向转换器：Lossy 模式产物带标记，重导入被拒绝" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let t : &@adapter_api.DanmakuTransformer = TencentJsonTransformer::with_options(
     @adapter_api.ExportEmbedPolicy::Lossy,

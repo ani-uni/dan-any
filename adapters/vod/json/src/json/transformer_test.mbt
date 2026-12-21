@@ -68,7 +68,8 @@ test "导出：空批次仍产出合法空载体" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(batch)
   assert_true(out.contains("\"code\":23"))
@@ -92,7 +93,8 @@ test "反向：无来源 Embed 内嵌段可无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(b2)
   assert_true(out.contains("dan_any"))
@@ -131,7 +133,8 @@ test "反向：Lossy 有损标记重导入被拒绝" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(b2, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("lossy"))

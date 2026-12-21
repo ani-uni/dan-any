@@ -192,7 +192,7 @@ fn utf8(s : String) -> Bytes {
 
 ///|
 fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform: @sem.ANIMEKO_PLATFORM, payload_type, version: 1U, data: utf8(data) }
+  {payload_type,data: utf8(data) }
 }
 
 ///|
@@ -323,6 +323,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -352,6 +353,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
   let mut index = 0
   for row in rows {
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let values = row.values
     // 列名 → 值（按 DDL 列序对齐存储序）
     let mut id_str = ""
@@ -509,9 +511,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
       danmaku_id=origin_danmaku_id,
       author_id=author,
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
@@ -536,30 +536,42 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
         ),
       )
     }
-    if id_str != "" {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.ANIMEKO_PLATFORM, id_str))
-    }
-    origins.push({
-      id: origin_id,
-      platform: @sem.ANIMEKO_PLATFORM,
-      format: "animeko.db",
-      source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: media }),
-      source_danmaku: if id_str != "" {
+    let _origin_pid = id_str
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.ANIMEKO_PLATFORM,
+        format: "animeko.db",
+        source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: media }),
+        adapter_id: ANIMEKO_SQLITE_ID,
+        adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if id_str != "" {
         Some({ domain: @sem.ANIMEKO_PLATFORM, id: record_id })
       } else {
         None
       },
-      source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
-      adapter_id: ANIMEKO_SQLITE_ID,
-      adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id: record_id,
       origins: [
@@ -596,7 +608,8 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoSqliteAdapter with fn import_byt
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -751,18 +764,14 @@ pub fn import_db_stream(
           records: [record],
           origins: [{
             id: origin_id,
-            platform: @sem.ANIMEKO_PLATFORM,
-            format: "animeko.db",
-            source_media: None,
+            meta_index: 0U,
             source_danmaku: if id_str != "" {
               Some({ domain: @sem.ANIMEKO_PLATFORM, id: rid })
             } else {
               None
             },
             source_author: None,
-            adapter_id: ANIMEKO_SQLITE_ID,
-            adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
-            fidelity: Some({ byte_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, semantic_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, note: Some("流式逐行路径") }),
+            fidelity: None,
             imported_at_ms: None,
             extensions: [
               ext(@sem.ANIMEKO_EXT_RAW, row_to_json(cols, values)),
@@ -771,6 +780,7 @@ pub fn import_db_stream(
                 ("episodeId", @jsonlib.Json::number(episode_id.to_double())),
               ]).stringify()),
             ],
+            platform_id: id_str,
           }],
           origin_links: [],
           attachments: [],
@@ -780,6 +790,15 @@ pub fn import_db_stream(
           merge_groups: [],
           header: None,
           dedupe_report: None,
+          origin_metas: [{
+            platform: @sem.ANIMEKO_PLATFORM,
+            format: "animeko.db",
+            source_media: None,
+            adapter_id: ANIMEKO_SQLITE_ID,
+            adapter_version: ANIMEKO_SQLITE_ADAPTER_VERSION,
+            default_fidelity: Some({ byte_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, semantic_fidelity: @v3.Fidelity::FIDELITY_PARTIAL, note: Some("流式逐行路径") }),
+            extensions: [],
+          }],
         }
         ignore(tag)
         ignore(wal_used)

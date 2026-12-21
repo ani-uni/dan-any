@@ -77,6 +77,7 @@ impl @adapter_api.DanmakuAdapter for TestAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -144,16 +145,13 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(
   }
   let o1 : @v3.OriginRecord = {
     id: "o1",
-    platform: "test",
-    format: "text",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "dan_any.adapter.dup-test",
-    adapter_version: "1",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let o2 : @v3.OriginRecord = { ..o1, id: "o2", }
   let links : Array[@v3.OriginLink] = [
@@ -177,6 +175,17 @@ impl @adapter_api.DanmakuAdapter for DupAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [
+      {
+        platform: "test",
+        format: "text",
+        source_media: None,
+        adapter_id: "dan_any.adapter.dup-test",
+        adapter_version: "1",
+        default_fidelity: None,
+        extensions: [],
+      },
+    ],
   }
 }
 
@@ -697,6 +706,7 @@ impl @adapter_api.DanmakuAdapter for BinaryPrefixAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 

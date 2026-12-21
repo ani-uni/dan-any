@@ -98,7 +98,7 @@ test "real sample：原始字节完整进 BlobAttachment（EXACT_BYTE）" {
   assert_eq(batch.attachments[0].data.length(), @utf8.encode(inner).length())
   for o in batch.origins {
     assert_eq(
-      o.fidelity.unwrap().byte_fidelity,
+      @json_ext.origin_fidelity(batch.origin_metas, o).unwrap().byte_fidelity,
       @v3.Fidelity::FIDELITY_EXACT_BYTE,
     )
   }

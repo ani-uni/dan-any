@@ -52,6 +52,7 @@ impl @adapter_api.DanmakuAdapter for ApiIdAdapter with fn import_bytes(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -144,6 +145,7 @@ fn merge_test_batch(ids : Array[String]) -> @v3.DanmakuBundle {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [],
   }
 }
 

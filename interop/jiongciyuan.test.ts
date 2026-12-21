@@ -57,7 +57,7 @@ test("jiongciyuan-json：detect / import / export (Embed & Pure) 在 JS 与 WASM
   expect(bundle.records.length).toBe(3);
   expect(bundle.records[0]!.id).toBe("1");
   expect(bundle.records[2]!.id).toBe("n-3");
-  expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("vid-1");
+  expect(bundle.originMetas[bundle.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("vid-1");
   expect(bundle.records[0]!.data?.content?.body.case).toBe("text");
   expect(bundle.records[2]!.data?.appearance?.placement).toBe(4);
 
@@ -139,7 +139,7 @@ test("jiongciyuan-json：新 /api/bullet/searchForBulletComments 格式在 JS �
   expect(bundle.records[2]!.data?.appearance?.font?.opacity).toBe(50);
   expect(bundle.records[0]!.data?.author).toBeUndefined();
   expect(bundle.origins[0]!.sourceDanmaku).toBeUndefined();
-  expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("vid-bullet");
+  expect(bundle.originMetas[bundle.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("vid-bullet");
 
   const expJs = jsClient.export(bJs, "jiongciyuan-json");
   const expWasm = wasmClient.export(bWasm, "jiongciyuan-json");

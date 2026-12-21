@@ -311,27 +311,15 @@ fn restore_biliy_raw(
     )
     origins.push({
       id: origin_id,
-      platform: ASS_PLATFORM,
-      format: ASS_PLATFORM + ".ass.v2raw",
-      source_media: None,
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: ASS_ADAPTER_ID,
-      adapter_version: ASS_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity: @v3.FIDELITY_PARTIAL,
-        note: Some("从 v2 old raw（biliy）恢复；字号/类型按原字段"),
-      }),
+      fidelity: None,
       imported_at_ms: None,
       extensions: [
-        {
-          platform: ASS_PLATFORM,
-          payload_type: "ass.v2raw",
-          version: 1U,
-          data: @utf8.encode(item.stringify()),
-        },
+        { payload_type: "ass.v2raw", data: @utf8.encode(item.stringify()) },
       ],
+      platform_id: "",
     })
     links.push({
       record_id: record.id,
@@ -357,7 +345,22 @@ fn restore_biliy_raw(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [
+      {
+        platform: ASS_PLATFORM,
+        format: ASS_PLATFORM + ".ass.v2raw",
+        source_media: None,
+        adapter_id: ASS_ADAPTER_ID,
+        adapter_version: ASS_ADAPTER_VERSION,
+        default_fidelity: Some({
+          byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+          semantic_fidelity: @v3.FIDELITY_PARTIAL,
+          note: Some("从 v2 old raw（biliy）恢复；字号/类型按原字段"),
+        }),
+        extensions: [],
+      },
+    ],
   })
 }
 

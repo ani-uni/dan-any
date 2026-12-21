@@ -91,28 +91,31 @@ test("调用未内置的组件：报错指出宿主自定义组件需用 JS 包"
   );
 });
 
-test("路径守护：new URL 字面量只出现在 dist 根下的一个文件里，两处字面量指向真实 wasm", async () => {
+test("路径守护：new URL 字面量只出现在 dist 根下的 full/lite 加载器里，四处字面量均指向真实 wasm", async () => {
   // 加载器模块可能被提进 dist 根下带 hash 的共享块，但字面量总是相对 dist/ 根，
   // 所以含字面量的文件必须直接位于 dist/ 下。
   const pattern = () =>
     /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*\)/dg;
-  const expected = ["../moonbit-dist/full/dan-any-full.gc.wasm", "../moonbit-dist/full/dan-any-full.wasm"];
-  const carriers: string[] = [];
+  const expectedFull = ["../moonbit-dist/full/dan-any-full.gc.wasm", "../moonbit-dist/full/dan-any-full.wasm"];
+  const expectedLite = ["../moonbit-dist/lite/dan-any-lite.gc.wasm", "../moonbit-dist/lite/dan-any-lite.wasm"];
+  const carriers: { path: string; literals: string[] }[] = [];
   for (const path of await listJs(distDir)) {
     const literals = [...(await readFile(new URL(path, distDir), "utf8")).matchAll(pattern())].map(
       (m) => m[1]!.slice(1, -1),
     );
     if (literals.length === 0) continue;
-    carriers.push(path);
+    carriers.push({ path, literals });
     expect(path.includes("/"), path).toBe(false);
-    expect(literals, path).toEqual(expected);
     for (const literal of literals) {
       const bytes = await readFile(new URL(literal, new URL(path, distDir)));
       expect(bytes.byteLength).toBeGreaterThan(100_000);
       expect([...bytes.subarray(0, 4)]).toEqual([0, 0x61, 0x73, 0x6d]);
     }
   }
-  expect(carriers.length).toBe(1);
+  expect(carriers.length).toBe(2);
+  const literalSets = carriers.map((c) => c.literals);
+  expect(literalSets).toContainEqual(expectedFull);
+  expect(literalSets).toContainEqual(expectedLite);
 });
 
 test("fetchWasm：返回 HTML 时提示 optimizeDeps.exclude", async () => {

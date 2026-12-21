@@ -132,13 +132,9 @@ test "内嵌记录编解码与摘要复核" {
 test "is_upgrade_lossy：升级标记 ∧ 语义有损" {
   let lossy_origin : @v3.OriginRecord = {
     id: "o1",
-    platform: "baha",
-    format: "baha.json",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "x",
-    adapter_version: "0.1.0",
     fidelity: Some({
       byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
       semantic_fidelity: @v3.FIDELITY_PARTIAL,
@@ -147,12 +143,11 @@ test "is_upgrade_lossy：升级标记 ∧ 语义有损" {
     imported_at_ms: None,
     extensions: [
       {
-        platform: "danuni",
         payload_type: @common.DAN_ANY_UPGRADE_TIP_TYPE,
-        version: 1U,
         data: @utf8.encode("{}"),
       },
     ],
+    platform_id: "",
   }
   assert_true(@common.is_upgrade_lossy(lossy_origin))
   // 无升级标记 → false

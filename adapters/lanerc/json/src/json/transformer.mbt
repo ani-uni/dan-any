@@ -194,7 +194,7 @@ fn LanercJsonExportSession::new_with_state(
       let origin = origin_by_record.get(r.id)
       match origin {
         Some(o) =>
-          match o.source_media {
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
             Some(m) =>
               if media_id == "0" && m.media_id != "" {
                 media_id = m.media_id
@@ -218,8 +218,7 @@ fn LanercJsonExportSession::new_with_state(
         None => 0U
       }
       let second_json = lanerc_json_seconds(position_ms)
-      let kind = @dan_any.classify_origin_opt(
-        origin,
+      let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
         LANERC_PLATFORM,
         LANERC_FORMAT,
       )
@@ -270,8 +269,7 @@ fn LanercJsonExportSession::new_with_state(
       let dan_any_json : @jsonlib.Json? = match @dan_any.resolve_carrier_action(
         origin,
         kind,
-        t.embed,
-      ) {
+        t.embed, metas=batch.origin_metas) {
         @dan_any.CarrierAction::Embed =>
           Some(@jsonlib.Json::string(@dan_any.encode_embedded(r)))
         @dan_any.CarrierAction::Lossy =>

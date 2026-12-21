@@ -143,26 +143,70 @@ fn ident_id(i : @v3.Identifier?) -> String {
 /// 防止 bstar 与 bili 两套体系的同一 dmid/mid 产生相同 OriginID。
 /// 无 media 注入时材料与 bili-pb 一致：media_id=dmid(id_str)、author_id=mid_hash；
 /// 有 media 注入时改为 media_id=<注入媒体>、danmaku_id=<dmid>，使 ID 绑定到具体视频。
+fn map_extensions(
+  exts : Array[@v3.ExtensionPayload],
+  to_bstar : Bool,
+) -> Array[@v3.ExtensionPayload] {
+  exts.map(e => {
+    let payload_type = if e.payload_type.has_prefix("dan_any.") {
+      e.payload_type
+    } else {
+      swap_prefix(
+        e.payload_type,
+        if to_bstar { "bili." } else { "bstar." },
+        if to_bstar { "bstar." } else { "bili." },
+      )
+    }
+    { payload_type, data: e.data }
+  })
+}
+
+fn map_origin_meta(
+  m : @v3.OriginMeta,
+  to_bstar : Bool,
+  media_override : String,
+) -> @v3.OriginMeta {
+  let platform = map_platform_name(m.platform, to_bstar)
+  let source_media : @v3.MediaIdentifier? = if media_override != "" {
+    Some({ platform, media_id: media_override })
+  } else {
+    map_media(m.source_media, to_bstar)
+  }
+  {
+    platform,
+    format: map_format_name(m.format, to_bstar),
+    source_media,
+    adapter_id: map_adapter_id(m.adapter_id, to_bstar),
+    adapter_version: m.adapter_version,
+    default_fidelity: m.default_fidelity,
+    extensions: map_extensions(m.extensions, to_bstar),
+  }
+}
+
 fn map_origin(
   o : @v3.OriginRecord,
+  orig_metas : Array[@v3.OriginMeta],
   to_bstar : Bool,
   recompute_id : Bool,
   media_override : String,
   fallback_danmaku_id : String,
 ) -> @v3.OriginRecord {
-  let platform = map_platform_name(o.platform, to_bstar)
+  let orig_platform = @json_ext.origin_platform(orig_metas, o)
+  let orig_format = @json_ext.origin_format(orig_metas, o)
+  let orig_media = @json_ext.origin_source_media(orig_metas, o)
+  let platform = map_platform_name(orig_platform, to_bstar)
   let source_danmaku = map_identifier(o.source_danmaku, to_bstar)
   let source_author = map_identifier(o.source_author, to_bstar)
   let source_media : @v3.MediaIdentifier? = if media_override != "" {
     let sm : @v3.MediaIdentifier = { platform, media_id: media_override }
     Some(sm)
   } else {
-    map_media(o.source_media, to_bstar)
+    map_media(orig_media, to_bstar)
   }
   // 仅对 bili-pb 产物重算（bili.xml/command/up 的 OriginID 材料不同，不可套用）
   let should_recompute = recompute_id &&
-    o.platform == @bilisem.BILI_PLATFORM &&
-    o.format == "bili.pb"
+    orig_platform == @bilisem.BILI_PLATFORM &&
+    orig_format == "bili.pb"
   let is_restored = @dan_any.is_restored_origin(o)
   let restored_media_id = if media_override != "" {
     media_override
@@ -201,32 +245,13 @@ fn map_origin(
   }
   {
     id,
-    platform,
-    format: map_format_name(o.format, to_bstar),
-    source_media,
+    meta_index: o.meta_index,
     source_danmaku,
     source_author,
-    adapter_id: map_adapter_id(o.adapter_id, to_bstar),
-    adapter_version: o.adapter_version,
     fidelity: o.fidelity,
     imported_at_ms: o.imported_at_ms,
-    extensions: o.extensions.map(e => {
-      let payload_type = if e.payload_type.has_prefix("dan_any.") {
-        e.payload_type
-      } else {
-        swap_prefix(
-          e.payload_type,
-          if to_bstar { "bili." } else { "bstar." },
-          if to_bstar { "bstar." } else { "bili." },
-        )
-      }
-      {
-        platform: map_platform_name(e.platform, to_bstar),
-        payload_type,
-        version: e.version,
-        data: e.data,
-      }
-    }),
+    extensions: map_extensions(o.extensions, to_bstar),
+    platform_id: o.platform_id,
   }
 }
 
@@ -289,8 +314,10 @@ pub fn map_batch_import(
       record_of_origin[a.origin_id] = l.record_id
     }
   }
+  let new_metas = batch.origin_metas.map(m => map_origin_meta(m, true, media_id))
   let new_origins = batch.origins.map(o => map_origin(
     o,
+    batch.origin_metas,
     true,
     true,
     media_id,
@@ -347,7 +374,8 @@ pub fn map_batch_import(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: new_metas,
   }
 }
 
@@ -358,7 +386,7 @@ pub fn map_batch_import(
 pub fn map_batch_export(batch : @v3.DanmakuBundle) -> @v3.DanmakuBundle {
   {
     records: batch.records,
-    origins: batch.origins.map(o => map_origin(o, false, false, "", "")),
+    origins: batch.origins.map(o => map_origin(o, batch.origin_metas, false, false, "", "")),
     origin_links: batch.origin_links,
     attachments: batch.attachments,
     preservation: batch.preservation,
@@ -366,7 +394,8 @@ pub fn map_batch_export(batch : @v3.DanmakuBundle) -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: batch.origin_metas.map(m => map_origin_meta(m, false, "")),
   }
 }
 

@@ -60,7 +60,7 @@ fn jstr_opt(m : Map[String, @jsonlib.Json], key : String) -> String? {
 
 ///|
 fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform: @sem.ANIMEKO_PLATFORM, payload_type, version: 1U, data: utf8(data) }
+  {payload_type,data: utf8(data) }
 }
 
 ///|
@@ -102,6 +102,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
   let items = items_of(container)
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -132,6 +133,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
   for item in items {
     @progress.report_advance()
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     let map = match item {
       @jsonlib.Json::Object(m) => m
       _ => {
@@ -158,6 +160,15 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         raise @adapter_api.AdapterError::MalformedInput("animeko \{tag} \{reason}")
       @sem.DanAnyDecodeResult::Restored(restored) => {
         records.push(restored)
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.ANIMEKO_PLATFORM,
+          format: "animeko.json",
+          source_media: if self.media_id != "" { Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: ANIMEKO_JSON_ID,
+          adapter_version: ANIMEKO_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.ANIMEKO_PLATFORM,
           format="animeko.json",
@@ -166,6 +177,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
           restored~,
           media_id=self.media_id,
           ordinal=index,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -324,9 +336,7 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
       danmaku_id=origin_danmaku_id,
       author_id=author,
     )
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.has_prefix(tag + ".")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.Fidelity::FIDELITY_PARTIAL
     } else {
       @v3.Fidelity::FIDELITY_EXACT_SEMANTIC
@@ -339,35 +349,40 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
         None => ()
       }
     }
-    origins.push({
-      id: origin_id,
-      platform: @sem.ANIMEKO_PLATFORM,
-      format: "animeko.json",
-      source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: self.media_id }),
-      source_danmaku: match official_id {
-        Some(s) => Some({ domain: @sem.ANIMEKO_PLATFORM, id: s })
-        None => None
-      },
-      source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
-      adapter_id: ANIMEKO_JSON_ID,
-      adapter_version: ANIMEKO_ADAPTER_VERSION,
-      fidelity: Some({
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.Fidelity::FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions: {
-        let exts = [ext(@sem.ANIMEKO_EXT_RAW, @json_ext.jobj(raw_pairs).stringify())]
-        match jstr_opt(map, "id") {
-          Some(s) if s != "" => {
-            exts.push(@json_ext.make_platform_id_ext(@sem.ANIMEKO_PLATFORM, s))
-          }
-          _ => ()
-        }
-        exts
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: @sem.ANIMEKO_PLATFORM,
+        format: "animeko.json",
+        source_media: Some({ platform: @sem.ANIMEKO_PLATFORM, media_id: self.media_id }),
+        adapter_id: ANIMEKO_JSON_ID,
+        adapter_version: ANIMEKO_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: match official_id {
+        Some(s) => Some({ domain: @sem.ANIMEKO_PLATFORM, id: s })
+        None => None
       },
-    })
+        source_author: Some({ domain: @sem.ANIMEKO_PLATFORM, id: author }),
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: [ext(@sem.ANIMEKO_EXT_RAW, @json_ext.jobj(raw_pairs).stringify())],
+        platform_id: match jstr_opt(map, "id") { Some(s) => s; None => "" },
+      })
+    }
     links.push({
       record_id: record_id,
       origins: [
@@ -395,7 +410,8 @@ pub impl @adapter_api.DanmakuAdapter for AnimekoJsonAdapter with fn import_bytes
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

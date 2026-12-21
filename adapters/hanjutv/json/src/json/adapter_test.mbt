@@ -162,8 +162,8 @@ test "did → 记录 id 与 source_danmaku.id（官方稳定 ID 直用）" {
   let r = by_id(b, "459634633")
   let o = origin_of(b, "459634633")
   assert_eq(r.id, "459634633")
-  assert_eq(o.platform, "hanjutv")
-  assert_eq(o.format, "hanjutv.json")
+  assert_eq(@json_ext.origin_platform(b.origin_metas, o), "hanjutv")
+  assert_eq(@json_ext.origin_format(b.origin_metas, o), "hanjutv.json")
   match o.source_danmaku {
     Some(sd) => {
       assert_eq(sd.domain, "hanjutv")
@@ -358,7 +358,7 @@ test "原始字节整块内嵌（EXACT_BYTE）且记录级 Ordinal 定位" {
     @dan_any.hex_encode(b.attachments[0].sha256),
   )
   for o in b.origins {
-    assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
+    assert_eq(@json_ext.origin_fidelity(b.origin_metas, o).unwrap().byte_fidelity, @v3.Fidelity::FIDELITY_EXACT_BYTE)
   }
   for l in b.origin_links {
     match l.origins[0].locator {
@@ -374,13 +374,13 @@ test "纯色与渐变条目均为 EXACT_SEMANTIC（渐变已进标准语义）" 
   // 纯色 + 无任何损失 → EXACT_SEMANTIC
   let plain = origin_of(b, "454190929")
   assert_eq(
-    plain.fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(b.origin_metas, plain).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
   )
   // 渐变 → EXACT_SEMANTIC（标准 TextGradient 完整承载双色）
   let grad = origin_of(b, "454498282")
   assert_eq(
-    grad.fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(b.origin_metas, grad).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -561,7 +561,8 @@ test "跨格式记录内嵌 dan_any（无损往返）" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = export_text(batch)
   assert_true(out.contains("\"dan_any\":"))
@@ -610,16 +611,13 @@ test "Lossy 策略：非原生来源写 lossy 标记" {
   let rec = b.records[0]
   let other_origin : @v3.OriginRecord = {
     id: "foreign-origin",
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: None,
     source_author: None,
-    adapter_id: "foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
   let foreign : @v3.DanmakuBundle = {
     records: [rec],
@@ -634,6 +632,15 @@ test "Lossy 策略：非原生来源写 lossy 标记" {
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas: [{
+      platform: "foreign",
+      format: "foreign.json",
+      source_media: None,
+      adapter_id: "foreign",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let t = HanjutvJsonTransformer::with_options(@adapter_api.ExportEmbedPolicy::Lossy)
   let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(t, foreign))
@@ -793,7 +800,8 @@ test "Critical1：无来源记录连续两次导出字节一致（did 不被伪�
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let once = export_text(batch)
   let back = import_text(once)
@@ -851,32 +859,8 @@ test "畸形 lc 不同时出现在 signals 与 raw（载荷键集互斥）" {
 test "原生记录判定要求 hanjutv.json 格式（不误收同平台其它格式）" {
   let b = import_text(minimal_item)
   // 把唯一 origin 的 format 改成别的，导出应转为内嵌而不是直转
-  let o = b.origins[0]
-  let tampered = @v3.OriginRecord::{
-    id: o.id,
-    platform: o.platform,
-    format: "hanjutv.xml",
-    source_media: o.source_media,
-    source_danmaku: o.source_danmaku,
-    source_author: o.source_author,
-    adapter_id: o.adapter_id,
-    adapter_version: o.adapter_version,
-    fidelity: o.fidelity,
-    imported_at_ms: o.imported_at_ms,
-    extensions: o.extensions,
-  }
-  let batch : @v3.DanmakuBundle = {
-    records: b.records,
-    origins: [tampered],
-    origin_links: b.origin_links,
-    attachments: b.attachments,
-    preservation: b.preservation,
-    weight_signals: b.weight_signals,
-    relations: [],
-    merge_groups: [],
-    header: None,
-    dedupe_report: None
-  }
+  let tampered_metas = b.origin_metas.map(m => { ..m, format: "hanjutv.xml" })
+  let batch : @v3.DanmakuBundle = { ..b, origin_metas: tampered_metas }
   let out = export_text(batch)
   assert_true(out.contains("\"dan_any\":"))
 }

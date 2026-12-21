@@ -61,7 +61,7 @@ test("5dm-json：detect / import / export (Embed & Pure) 在 JS 与 WASM 逐字�
 
   const bundle = fromBinary(DanmakuBundleSchema, bJs);
   expect(bundle.records.length).toBe(4);
-  expect(bundle.origins[0]!.sourceMedia?.mediaId).toBe("56062:1:7");
+  expect(bundle.originMetas[bundle.origins[0]!.metaIndex]!.sourceMedia?.mediaId).toBe("56062:1:7");
 
   // 官方 records+data 按序配对，records[i].id 绑定到记录/来源
   const bOffJs = await jsClient.importBytes(OFFICIAL, "5dm-json", { config: impCfg });

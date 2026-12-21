@@ -68,7 +68,8 @@ test "跨格式：无来源记录 Embed 内嵌 hex，重导入无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(naked)
   assert_true(out.contains("\"dan_any\":\""))
@@ -97,7 +98,8 @@ test "有损策略：写 lossy 标记，重导入抛 LossyReimportRejected" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport_policy(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   assert_true(out.contains("\"dan_any\":\"lossy\""))
@@ -153,7 +155,8 @@ test "跨格式：重建 item 使用官方 15 键与默认 dfopt" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = texport(naked)
   for key in [

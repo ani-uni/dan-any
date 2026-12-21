@@ -64,7 +64,8 @@ test "原生 Web item 编辑正文后导出写新正文（不回放旧 raw）" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = review_export(edited)
   assert_true(out.contains("编辑后的正文"))
@@ -101,7 +102,8 @@ test "App 原生 item 编辑时间后导出写新 offset_time" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = review_export(edited)
   assert_true(out.contains("\"offset_time\":99999"))
@@ -113,16 +115,7 @@ test "原生 origin 但 raw 缺失：退回官方键序重建（不伪造字段�
   let rec = batch.records[0]
   let o = batch.origins[0]
   let trimmed : @v3.OriginRecord = {
-    id: o.id,
-    platform: o.platform,
-    format: o.format,
-    source_media: o.source_media,
-    source_danmaku: o.source_danmaku,
-    source_author: o.source_author,
-    adapter_id: o.adapter_id,
-    adapter_version: o.adapter_version,
-    fidelity: o.fidelity,
-    imported_at_ms: o.imported_at_ms,
+    ..o,
     extensions: strip_payload(o.extensions, @sem.HONGGUO_EXT_RAW),
   }
   let naked : @v3.DanmakuBundle = {
@@ -135,7 +128,8 @@ test "原生 origin 但 raw 缺失：退回官方键序重建（不伪造字段�
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: batch.origin_metas,
   }
   let out = review_export(naked)
   for key in ["\"offset_time\"", "\"offset_time_ms\"", "\"id\"", "\"content\""] {

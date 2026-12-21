@@ -54,35 +54,26 @@ test "contract：danuni v2-pb 多来源顺序无关" {
   let record = foreign_bundle.records[0]
   let native_origin : @v3.OriginRecord = {
     id: "native-origin",
-    platform: "bili",
-    format: "danuni.v2.binpb",
-    source_media: None,
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "native-soid" }),
     source_author: None,
-    adapter_id: DANUNI_V2_PB_ID,
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [
       {
-        platform: "bili",
         payload_type: "danuni.v2.extra",
-        version: 1U,
         data: @utf8.encode("{\"danuni\":{\"native\":true}}"),
       },
       {
-        platform: "bili",
-        payload_type: "danuni.v2.attr",
-        version: 1U,
-        data: @utf8.encode("[\"Protect\"]"),
+payload_type: "danuni.v2.attr",
+data: @utf8.encode("[\"Protect\"]"),
       },
       {
-        platform: "bili",
-        payload_type: "danuni.v2.platform",
-        version: 1U,
-        data: @utf8.encode("bili"),
+payload_type: "danuni.v2.platform",
+data: @utf8.encode("bili"),
       },
     ],
+    platform_id: "",
   }
   let (restored_origin, _) = @dan_any.build_restored_origin(
     platform="bili",
@@ -93,35 +84,26 @@ test "contract：danuni v2-pb 多来源顺序无关" {
   )
   let foreign_origin : @v3.OriginRecord = {
     id: "foreign-origin",
-    platform: "foreign",
-    format: "foreign.json",
-    source_media: None,
+    meta_index: 1U,
     source_danmaku: Some({ domain: "foreign", id: "foreign-soid" }),
     source_author: None,
-    adapter_id: "dan_any.adapter.foreign",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [
       {
-        platform: "foreign",
         payload_type: "danuni.v2.extra",
-        version: 1U,
         data: @utf8.encode("{\"danuni\":{\"foreign\":true}}"),
       },
       {
-        platform: "foreign",
-        payload_type: "danuni.v2.attr",
-        version: 1U,
-        data: @utf8.encode("[\"FromLive\"]"),
+payload_type: "danuni.v2.attr",
+data: @utf8.encode("[\"FromLive\"]"),
       },
       {
-        platform: "foreign",
-        payload_type: "danuni.v2.platform",
-        version: 1U,
-        data: @utf8.encode("foreign"),
+payload_type: "danuni.v2.platform",
+data: @utf8.encode("foreign"),
       },
     ],
+    platform_id: "",
   }
   let transformer : &@adapter_api.DanmakuTransformer = DanuniV2PbTransformer::new()
   @contract.assert_origin_order_invariant(
@@ -130,5 +112,25 @@ test "contract：danuni v2-pb 多来源顺序无关" {
     native_origin,
     restored_origin,
     foreign_origin,
+    origin_metas=[
+  {
+    platform: "bili",
+    format: "danuni.v2.binpb",
+    source_media: None,
+    adapter_id: DANUNI_V2_PB_ID,
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  },
+  {
+    platform: "foreign",
+    format: "foreign.json",
+    source_media: None,
+    adapter_id: "dan_any.adapter.foreign",
+    adapter_version: "0.1.0",
+    default_fidelity: None,
+    extensions: [],
+  }
+  ],
   )
 }

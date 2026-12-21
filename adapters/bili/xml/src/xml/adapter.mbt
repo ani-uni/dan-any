@@ -119,11 +119,11 @@ fn jnum(n : Int32) -> @json.Json {
 ///|
 /// 扩展载荷构建
 fn ext(
-  platform : String,
+  _platform : String,
   payload_type : String,
   data : String,
 ) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: @utf8.encode(data), }
+  {payload_type,data: @utf8.encode(data), }
 }
 
 ///|
@@ -165,6 +165,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   let doc = parse_bili_xml(bytes)
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
@@ -174,6 +175,23 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
   let source_media = header.source_media
   let header_ext_data = header.header_ext_data
   let upgrade_tip_ext = header.upgrade_tip_ext
+  let doc_exts : Array[@v3.ExtensionPayload] = [
+    ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data),
+  ]
+  match upgrade_tip_ext {
+    Some(t) => doc_exts.push(t)
+    None => ()
+  }
+  let default_fid : @v3.FidelitySummary? = Some({
+    byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+    semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+    note: None,
+  })
+  let mut shared_meta_idx : UInt? = None
+  let default_origin_mode_ext : @v3.ExtensionPayload = {
+    payload_type: "bili.origin_mode",
+    data: b"{\"mode\":1,\"pool\":0}",
+  }
   let mut index = 0
   let id_tracker = @identity.DigestOriginTracker::new()
   @progress.begin_import_batch(doc.danmakus.length())
@@ -181,6 +199,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     @progress.report_advance()
     let pp = parse_p_attr(d.p)
     let tag = "[\{index}]"
+    let losses_before = losses.length()
     // ---- 反向转换器：dan_any 属性处理 ----
     match @sem.decode_dan_any(d.dan_any) {
       @sem.DanAnyDecodeResult::Lossy =>
@@ -193,6 +212,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
         // 无损还原：内嵌记录为权威；p 供来源定位
         records.push(restored)
         let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
         extensions.push(
           ext(
             @sem.BILI_PLATFORM,
@@ -210,6 +230,15 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
           Some(t) => extensions.push(t)
           None => ()
         }
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.BILI_PLATFORM,
+          format: "bili.xml",
+          source_media: if media_id != "" { Some({ platform: @sem.BILI_PLATFORM, media_id: media_id }) } else { None },
+          adapter_id: BILI_XML_ID,
+          adapter_version: XML_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=@sem.BILI_PLATFORM,
           format="bili.xml",
@@ -225,6 +254,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
             }),
           }),
           extra_extensions=extensions,
+          meta_index=_restored_meta_idx,
         )
         origins.push(origin)
         links.push(link)
@@ -376,65 +406,86 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
       data: Some(data),
       content_digest: Some(content_digest),
     })
-    // ---- 扩展（mode/pool 原始值 + XML 头部）----
+    // ---- 扩展（mode/pool 原始值；XML 头部共享于 OriginMeta）----
     let extensions : Array[@v3.ExtensionPayload] = []
-    extensions.push(
-      ext(
-        @sem.BILI_PLATFORM,
-        "bili.origin_mode",
-        @json_ext.jobj([("mode", jnum(mode)), ("pool", jnum(pool))]).stringify(),
-      ),
-    )
+    let mut _origin_pid = ""
+    if mode == 1 && pool == 0 {
+      extensions.push(default_origin_mode_ext)
+    } else {
+      extensions.push(
+        ext(
+          @sem.BILI_PLATFORM,
+          "bili.origin_mode",
+          "{\"mode\":\{mode},\"pool\":\{pool}}",
+        ),
+      )
+    }
     match pp.weight_s {
       Some(w) => {
-        let weight_json = match seg_to_int(w) {
-          Some(v) => jnum(v)
-          None => @json.Json::string(w)
+        match seg_to_int(w) {
+          Some(v) =>
+            extensions.push(ext(
+              @sem.BILI_PLATFORM,
+              @sem.BILI_EXT_SIGNALS,
+              "{\"weight\":\{v},\"weight_raw\":\"\{w}\"}",
+            ))
+          None =>
+            extensions.push(ext(
+              @sem.BILI_PLATFORM,
+              @sem.BILI_EXT_SIGNALS,
+              @json_ext.jobj([("weight", @json.Json::string(w)), ("weight_raw", @json.Json::string(w))]).stringify(),
+            ))
         }
-        extensions.push(ext(
-          @sem.BILI_PLATFORM,
-          @sem.BILI_EXT_SIGNALS,
-          @json_ext.jobj([("weight", weight_json), ("weight_raw", @json.Json::string(w))]).stringify(),
-        ))
       }
       None => ()
     }
-    extensions.push(ext(@sem.BILI_PLATFORM, "bili.xml.header", header_ext_data))
-    match upgrade_tip_ext {
-      Some(t) => extensions.push(t)
-      None => ()
-    }
     if has_reliable_dmid {
-      extensions.push(@json_ext.make_platform_id_ext(@sem.BILI_PLATFORM, dmid))
+      _origin_pid = dmid
     }
     // ---- 来源 ----
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.contains(tag)) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
+    let _meta_idx = match shared_meta_idx {
+      Some(idx) => idx
+      None => {
+        let idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: @sem.BILI_PLATFORM,
+          format: "bili.xml",
+          source_media: source_media,
+          adapter_id: BILI_XML_ID,
+          adapter_version: XML_ADAPTER_VERSION,
+          default_fidelity: default_fid,
+          extensions: doc_exts,
+        })
+        shared_meta_idx = Some(idx)
+        idx
+      }
+    }
+    let _rec_fid : @v3.FidelitySummary? = if semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC {
+      None
+    } else {
+      Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+    }
     origins.push({
       id: origin_id,
-      platform: @sem.BILI_PLATFORM,
-      format: "bili.xml",
-      source_media,
+      meta_index: _meta_idx,
       source_danmaku: if has_reliable_dmid {
         Some({ domain: @sem.BILI_PLATFORM, id: dmid })
       } else {
         None
       },
       source_author: author_id,
-      adapter_id: BILI_XML_ID,
-      adapter_version: XML_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
+      fidelity: _rec_fid,
       imported_at_ms: None,
-      extensions,
+      extensions: extensions,
+      platform_id: _origin_pid,
     })
     links.push({
       record_id,
@@ -466,7 +517,8 @@ pub impl @adapter_api.DanmakuAdapter for BiliXmlAdapter with fn import_bytes(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

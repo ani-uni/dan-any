@@ -79,14 +79,14 @@ test "官方五元组导入：字段映射 / 扩展 / 来源" {
       author_id="author-a",
     ),
   )
-  assert_eq(o0.platform, "dplayer")
-  assert_eq(o0.format, "dplayer.json")
-  assert_eq(o0.source_media.unwrap().media_id, "player-1")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "dplayer")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "dplayer.json")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap().media_id, "player-1")
   // DPlayer 数据没有平台内稳定弹幕 ID
   assert_true(o0.source_danmaku is None)
   assert_eq(o0.source_author.unwrap(), { domain: "dplayer", id: "author-a" })
-  assert_eq(o0.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
-  assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展：type/author 原始值
   let ext_extra = o0.extensions
     .iter()
@@ -125,7 +125,7 @@ test "非官方 type（3）：折叠为滚动 + FieldLoss + PARTIAL（原始值�
   assert_true(paths.contains("[1][1]"))
   // 该记录语义保真度降为 PARTIAL
   assert_eq(
-    batch.origins[1].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   // 原始 type 值仍在扩展
@@ -299,7 +299,8 @@ test "导出：无字号/倒序/时间形态 + SCROLL_LTR 折叠为 0" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = transformer.export_bytes(manual)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()), preserve_number_repr=true)
@@ -393,7 +394,8 @@ test "反向转换器：无来源 Embed 内嵌还原 / Lossy 标记被拒" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let adapter : &@adapter_api.DanmakuAdapter = @json.DplayerJsonAdapter::new()
   let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
@@ -514,7 +516,7 @@ test "原生行（升级产物 + 运行时有损）→ 强制 lossy 标记；原
   )
   let batch = adapter.import_bytes(src, idp)
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   let transformer : &@adapter_api.DanmakuTransformer = @json.DplayerJsonTransformer::new()

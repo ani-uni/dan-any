@@ -4,6 +4,8 @@ syntax = "proto3";
 // payload / config / report 由各插件按 method 约定解释。
 package dan_any.v3;
 
+import "dan_any/v3/common.proto";
+
 // 插件调用请求。
 message PluginRequest {
   string plugin_id = 1;
@@ -11,13 +13,7 @@ message PluginRequest {
   bytes payload = 3;            // DanmakuBundle 或插件专有输入（如 CurationInput）
   bytes config = 4;             // 插件专有 Config proto 字节，空 = 默认
   uint64 created_at_ms = 5;     // 派生记录 ID 的时间种子
-  repeated PluginEnvEntry env_entries = 6; // 宿主 env 快照，跨 JS 模块实例传递
-}
-
-// 跨实例 env 传递项：插件入口在调用前写入本地 env store。
-message PluginEnvEntry {
-  string key = 1;
-  bytes value = 2;
+  repeated EnvEntry env_entries = 6; // 宿主 env 快照，跨 JS 模块实例传递
 }
 
 // 插件调用响应。

@@ -39,7 +39,7 @@ fn config() -> @v3.DetaoluConfig {
 
 ///|
 fn batch(records : Array[@v3.DanmakuRecord]) -> @v3.DanmakuBundle {
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None }
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], dedupe_report: None, header: None, origin_metas: [] }
 }
 
 ///|
@@ -233,19 +233,29 @@ fn record_text(r : @v3.DanmakuRecord) -> String {
 }
 
 ///|
-fn mk_origin(id : String, platform : String) -> @v3.OriginRecord {
+fn mk_origin_meta(platform : String) -> @v3.OriginMeta {
   {
-    id,
     platform,
     format: "\{platform}.json",
     source_media: None,
-    source_danmaku: None,
-    source_author: None,
     adapter_id: "",
     adapter_version: "",
+    default_fidelity: None,
+    extensions: [],
+  }
+}
+
+///|
+fn mk_origin(id : String, meta_index : UInt) -> @v3.OriginRecord {
+  {
+    id,
+    meta_index,
+    source_danmaku: None,
+    source_author: None,
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "",
   }
 }
 
@@ -291,7 +301,8 @@ test "normalize_by_distinct_origins：按不同来源数归一化计数" {
   ]
   let b : @v3.DanmakuBundle = {
     ..batch(recs),
-    origins: [mk_origin("o1", "renren"), mk_origin("o2", "bili")],
+    origins: [mk_origin("o1", 0U), mk_origin("o2", 1U)],
+    origin_metas: [mk_origin_meta("renren"), mk_origin_meta("bili")],
     origin_links: [
       { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
       { record_id: "r2", origins: [{ origin_id: "o1", locator: None, raw: None }] },
@@ -316,7 +327,8 @@ test "normalize_by_distinct_origins：按不同来源数归一化计数" {
   ]
   let b3 : @v3.DanmakuBundle = {
     ..batch(recs3),
-    origins: [mk_origin("o1", "renren"), mk_origin("o2", "bili")],
+    origins: [mk_origin("o1", 0U), mk_origin("o2", 1U)],
+    origin_metas: [mk_origin_meta("renren"), mk_origin_meta("bili")],
     origin_links: [
       { record_id: "a", origins: [{ origin_id: "o1", locator: None, raw: None }] },
       { record_id: "b", origins: [{ origin_id: "o2", locator: None, raw: None }] },

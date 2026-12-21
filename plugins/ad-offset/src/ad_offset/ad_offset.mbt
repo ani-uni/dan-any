@@ -14,7 +14,7 @@ pub(all) struct AdOffsetOutcome {
 ///| platform 仅写入报告；是否对某条记录生效由 should_apply 决定（例如按来源平台过滤）。
 pub fn apply_ad_offset(
   batch : @v3.DanmakuBundle,
-  platform : String,
+  _platform : String,
   ad_duration_ms : UInt,
   should_apply : (String) -> Bool,
 ) -> AdOffsetOutcome {
@@ -22,7 +22,12 @@ pub fn apply_ad_offset(
   let decisions : Array[@v3.AdOffsetDecision] = []
   let platform_by_origin : Map[String, String] = Map([])
   for o in batch.origins {
-    platform_by_origin[o.id] = o.platform
+    let idx = o.meta_index.reinterpret_as_int()
+    platform_by_origin[o.id] = if idx >= 0 && idx < batch.origin_metas.length() {
+      batch.origin_metas[idx].platform
+    } else {
+      ""
+    }
   }
   let platform_by_record : Map[String, String] = Map([])
   for link in batch.origin_links {
@@ -127,8 +132,6 @@ pub fn apply_ad_offset(
     merge_groups,
   }
   let report : @v3.AdOffsetReport = @v3.AdOffsetReport::AdOffsetReport(
-    platform,
-    ad_duration_ms,
     batch.records.length().reinterpret_as_uint(),
     kept_count,
     dropped_count,
@@ -176,7 +179,7 @@ fn effective_scale_ratio(config : @v3.AdOffsetConfig) -> Double {
 fn effective_offset_ms(config : @v3.AdOffsetConfig) -> Int64 {
   match config.offset_ms {
     Some(off) => off
-    None => -(config.ad_duration_ms.to_int64())
+    None => 0L
   }
 }
 
@@ -188,10 +191,14 @@ pub fn apply_timeline_transform(
   let scale_ratio = effective_scale_ratio(config)
   let offset_ms = effective_offset_ms(config)
   let use_apply_list = config.apply_platforms.length() > 0
-  let use_platform = config.platform != ""
   let platform_by_origin : Map[String, String] = Map([])
   for o in batch.origins {
-    platform_by_origin[o.id] = o.platform
+    let idx = o.meta_index.reinterpret_as_int()
+    platform_by_origin[o.id] = if idx >= 0 && idx < batch.origin_metas.length() {
+      batch.origin_metas[idx].platform
+    } else {
+      ""
+    }
   }
   let platform_by_record : Map[String, String] = Map([])
   for link in batch.origin_links {
@@ -219,8 +226,6 @@ pub fn apply_timeline_transform(
     }
     let apply = if use_apply_list {
       config.apply_platforms.contains(origin_platform)
-    } else if use_platform {
-      origin_platform == config.platform
     } else {
       true
     }
@@ -311,8 +316,6 @@ pub fn apply_timeline_transform(
     merge_groups,
   }
   let report : @v3.AdOffsetReport = @v3.AdOffsetReport::AdOffsetReport(
-    config.platform,
-    config.ad_duration_ms,
     batch.records.length().reinterpret_as_uint(),
     kept_count,
     dropped_count,
@@ -321,14 +324,6 @@ pub fn apply_timeline_transform(
     AD_OFFSET_ALGO_VERSION,
   )
   { batch: out_batch, report }
-}
-
-///| 配置是否启用时间轴变换新字段。
-fn has_timeline_fields(config : @v3.AdOffsetConfig) -> Bool {
-  config.offset_ms is Some(_) ||
-  config.scale_ratio is Some(_) ||
-  config.source_duration_ms is Some(_) ||
-  config.target_duration_ms is Some(_)
 }
 
 ///| 构造错误响应（其余字段用默认值）。
@@ -394,11 +389,7 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "config decode failed")
     }
   }
-  let outcome = if !has_timeline_fields(config) && config.apply_platforms.length() == 0 {
-    apply_ad_offset_for_platform(batch, config.platform, config.ad_duration_ms)
-  } else {
-    apply_timeline_transform(batch, config)
-  }
+  let outcome = apply_timeline_transform(batch, config)
   let batch_bytes = match encode_message(outcome.batch) {
     Some(v) => v
     None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "batch encode failed")

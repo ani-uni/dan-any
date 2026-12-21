@@ -240,7 +240,7 @@ test "完整响应：5 条全部导入、字段映射与 validate 全绿" {
   let r1 = by_id(batch, "1227198140226002944")
   assert_eq(author_of(r1), Some("0"))
   // 媒体标识取 info.vid
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "10129772")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "10129772")
   // 原始字节附件
   assert_eq(batch.attachments[0].data, @utf8.encode(real_response))
   assert_eq(
@@ -252,7 +252,7 @@ test "完整响应：5 条全部导入、字段映射与 validate 全绿" {
 test "info-only：等价导入，导出与原文逐字节一致" {
   let batch = import_text(real_info_only)
   assert_eq(batch.records.length(), 5)
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "10129772")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "10129772")
   let t : &@adapter_api.DanmakuTransformer = SohuJsonTransformer::new()
   let out = @adapter_api.DanmakuTransformer::export_bytes(t, batch)
   assert_eq(out, @utf8.encode(real_info_only))
@@ -444,5 +444,5 @@ test "style/signals/author 载荷：命名镜像完整" {
 
 test "媒体标识：显式注入覆盖响应 vid" {
   let batch = import_text_media(real_response, "custom-vid")
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "custom-vid")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "custom-vid")
 }

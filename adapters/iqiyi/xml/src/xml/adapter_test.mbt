@@ -273,8 +273,8 @@ test "基础字段映射：contentId/showTime/color/author/send_time" {
   assert_eq(ts.nanos, 914000000)
   // source_danmaku = contentId
   assert_eq(batch.origins[0].source_danmaku.unwrap().id, "1626608551914007805")
-  assert_eq(batch.origins[0].format, "iqiyi.xml")
-  assert_eq(batch.origins[0].platform, "iqiyi")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, batch.origins[0]), "iqiyi.xml")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, batch.origins[0]), "iqiyi")
 }
 
 ///|
@@ -301,7 +301,7 @@ test "扩展载荷：原始字段与 userInfo 全量保留" {
   assert_true(utext.contains("senderAvatar"))
   assert_true(utext.contains("name"))
   // 文档级元数据
-  let doc = find_ext(o0.extensions, "iqiyi.doc").unwrap()
+  let doc = @json_ext.find_origin_ext(batch.origin_metas, o0, "iqiyi.doc").unwrap()
   assert_true(@utf8.decode(doc.data).contains("make_version"))
 }
 
@@ -519,7 +519,7 @@ test "反向转换器：Embed 内嵌可无损还原（含 send_time 与 tags）"
     orig0.classification.unwrap().tags,
   )
   assert_eq(
-    re.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(re.origin_metas, re.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }
@@ -597,15 +597,15 @@ test "记录级 semantic_fidelity 不跨记录串号（[7] vs [70]）" {
   assert_eq(batch.records.length(), 71)
   // 第 7 条 PARTIAL，第 70 条必须仍是 EXACT_SEMANTIC
   assert_eq(
-    batch.origins[7].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[7]).unwrap().semantic_fidelity,
     @v3.FIDELITY_PARTIAL,
   )
   assert_eq(
-    batch.origins[70].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[70]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.FIDELITY_EXACT_SEMANTIC,
   )
 }

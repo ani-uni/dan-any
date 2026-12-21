@@ -61,8 +61,8 @@ fn utf8(s : String) -> Bytes {
 }
 
 ///|
-fn ext(platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
-  { platform, payload_type, version: 1U, data: utf8(data), }
+fn ext(_platform : String, payload_type : String, data : String) -> @v3.ExtensionPayload {
+  {payload_type,data: utf8(data), }
 }
 
 ///|
@@ -219,6 +219,22 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     notes.push(
       "输入是分片索引（barrage/app/base）形态：只含分片清单，没有弹幕记录；元数据记录在 tencent.doc 扩展里",
     )
+    let doc_meta : @v3.OriginMeta = {
+      platform: @sem.TENCENT_PLATFORM,
+      format: "tencent.pb",
+      source_media: Some({
+        platform: @sem.TENCENT_PLATFORM,
+        media_id: self.media_id,
+      }),
+      adapter_id: TENCENT_PB_ID,
+      adapter_version: TENCENT_PB_ADAPTER_VERSION,
+      default_fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+        note: Some("分片索引文档：无弹幕记录"),
+      }),
+      extensions: [doc_ext],
+    }
     let origin : @v3.OriginRecord = {
       id: @identity.origin_id_v1(
         @sem.TENCENT_PLATFORM,
@@ -226,23 +242,13 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
         danmaku_id="",
         author_id="anonymous",
       ),
-      platform: @sem.TENCENT_PLATFORM,
-      format: "tencent.pb",
-      source_media: Some({
-        platform: @sem.TENCENT_PLATFORM,
-        media_id: self.media_id,
-      }),
+      meta_index: 0U,
       source_danmaku: None,
       source_author: None,
-      adapter_id: TENCENT_PB_ID,
-      adapter_version: TENCENT_PB_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
-        note: Some("分片索引文档：无弹幕记录"),
-      }),
+      fidelity: None,
       imported_at_ms: None,
-      extensions: [doc_ext],
+      extensions: [],
+      platform_id: "",
     }
     return {
       records: [],
@@ -256,13 +262,29 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
       weight_signals: [],
       relations: [],
       merge_groups: [],
-    dedupe_report: None
+      dedupe_report: None,
+      origin_metas: [doc_meta],
     }
   }
   let source_media : @v3.MediaIdentifier = {
     platform: @sem.TENCENT_PLATFORM,
     media_id: self.media_id,
   }
+  let origin_metas : Array[@v3.OriginMeta] = [
+    {
+      platform: @sem.TENCENT_PLATFORM,
+      format: "tencent.pb",
+      source_media: Some(source_media),
+      adapter_id: TENCENT_PB_ID,
+      adapter_version: TENCENT_PB_ADAPTER_VERSION,
+      default_fidelity: Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+        note: None,
+      }),
+      extensions: [],
+    },
+  ]
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
   let links : Array[@v3.OriginLink] = []
@@ -342,7 +364,8 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 
@@ -367,9 +390,10 @@ fn pb_import_native(
   idp : &@identity.RecordIdProvider,
   origin_tracker : @identity.DigestOriginTracker,
   media_id : String,
-  source_media : @v3.MediaIdentifier,
+  _source_media : @v3.MediaIdentifier,
   losses : Array[@v3.FieldLoss],
 ) -> PbImportedOne? raise {
+  let losses_before = losses.length()
   // ---- 内容（空文本跳过）----
   if c.s_content == "" {
     losses.push({
@@ -493,36 +517,33 @@ fn pb_import_native(
     content_digest: Some(content_digest),
   }
   let extensions = pb_build_extensions(c, id_str != "0", author_id != "anonymous")
-  if id_str != "0" {
-    extensions.push(@json_ext.make_platform_id_ext(@sem.TENCENT_PLATFORM, id_str))
-  }
-  let semantic_fidelity = if losses
-    .iter()
-    .any(l => l.field_path.has_prefix(tag + ".")) {
+  let semantic_fidelity = if losses.length() > losses_before {
     @v3.FIDELITY_PARTIAL
   } else {
     @v3.FIDELITY_EXACT_SEMANTIC
   }
+  let fidelity : @v3.FidelitySummary? = if semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC {
+    None
+  } else {
+    Some({
+      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+      semantic_fidelity,
+      note: None,
+    })
+  }
   let origin : @v3.OriginRecord = {
     id: origin_id,
-    platform: @sem.TENCENT_PLATFORM,
-    format: "tencent.pb",
-    source_media: Some(source_media),
+    meta_index: 0U,
     source_danmaku: if id_str != "0" {
       Some({ domain: @sem.TENCENT_PLATFORM, id: id_str })
     } else {
       None
     },
     source_author: Some({ domain: @sem.TENCENT_PLATFORM, id: author_id, }),
-    adapter_id: TENCENT_PB_ID,
-    adapter_version: TENCENT_PB_ADAPTER_VERSION,
-    fidelity: Some({
-      byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-      semantic_fidelity,
-      note: None,
-    }),
+    fidelity,
     imported_at_ms: None,
     extensions,
+    platform_id: if id_str != "0" { id_str } else { "" },
   }
   let link : @v3.OriginLink = {
     record_id,

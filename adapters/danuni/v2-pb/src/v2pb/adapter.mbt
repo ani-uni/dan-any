@@ -73,6 +73,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   )
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
@@ -88,6 +89,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
   @progress.begin_import_batch(resp.danmakus.length())
   for d in resp.danmakus {
     @progress.report_advance()
+    let losses_before = losses.length()
     // ---- 枚举数值（PB Mode/Pool 与 JSON 数字编码同映射）----
     let mode = d.mode.to_enum().0.reinterpret_as_int()
     let pool = d.pool.to_enum().0.reinterpret_as_int()
@@ -209,13 +211,12 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     })
     // ---- 来源与扩展 ----
     let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
     match extra_json {
       Some(e) =>
         extensions.push({
-          platform: soid_domain,
-          payload_type: "danuni.v2.extra",
-          version: 1U,
-          data: utf8(e.stringify()),
+payload_type: "danuni.v2.extra",
+data: utf8(e.stringify()),
         })
       None => ()
     }
@@ -225,25 +226,19 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
         attr_arr.push(@json.Json::string(n))
       }
       extensions.push({
-        platform: soid_domain,
-        payload_type: "danuni.v2.attr",
-        version: 1U,
-        data: utf8(@json.Json::array(attr_arr).stringify()),
+payload_type: "danuni.v2.attr",
+data: utf8(@json.Json::array(attr_arr).stringify()),
       })
     }
     match d.platform {
       Some(p) =>
         extensions.push({
-          platform: soid_domain,
-          payload_type: "danuni.v2.platform",
-          version: 1U,
-          data: utf8(p),
+payload_type: "danuni.v2.platform",
+data: utf8(p),
         })
       None => ()
     }
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.contains("[\{index}]")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -252,24 +247,38 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     // platform_id，同一视频的所有弹幕会被 import_dedupe 塌成一条。
     // v1 无可靠 DMID 时 record_id 是 idp 生成的 UUID，同样可用；SOID 仍由
     // source_danmaku 保留，导出时据此还原。
-    extensions.push(@json_ext.make_platform_id_ext(soid_domain, record_id))
-    origins.push({
-      id: origin_id,
-      platform: soid_domain,
-      format: "danuni.v2.binpb",
-      source_media: None,
-      source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
-      source_author: None,
-      adapter_id: DANUNI_V2_PB_ID,
-      adapter_version: PB_ADAPTER_VERSION,
-      fidelity: Some({
+    _origin_pid = record_id
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
         byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
         semantic_fidelity,
         note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: soid_domain,
+        format: "danuni.v2.binpb",
+        source_media: None,
+        adapter_id: DANUNI_V2_PB_ID,
+        adapter_version: PB_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -297,7 +306,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2PbAdapter with fn import_bytes(
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

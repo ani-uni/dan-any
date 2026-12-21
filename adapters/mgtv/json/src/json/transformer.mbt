@@ -92,8 +92,8 @@ pub impl @adapter_api.DanmakuTransformer for MgtvJsonTransformer with fn info(
 
 ///|
 /// 扩展对象读取（缺失 → 空 Map）
-fn ext_obj(o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
-  @json_ext.read_ext_object(o, payload_type)
+fn ext_obj(metas : Array[@v3.OriginMeta], o : @v3.OriginRecord, payload_type : String) -> Map[String, @jsonlib.Json] {
+  @json_ext.read_origin_ext_object(metas, o, payload_type)
 }
 
 ///|
@@ -271,7 +271,7 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
     }
     let origin : @v3.OriginRecord? = match selected.get(r.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.MGTV_PLATFORM, "mgtv.json") {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.MGTV_PLATFORM, "mgtv.json") {
           @dan_any.OriginKind::Foreign => None
           _ => Some(o)
         }
@@ -281,7 +281,7 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
     match origin {
       Some(o) =>
         if doc_interval is None || doc_seq is None {
-          let doc = ext_obj(o, @sem.MGTV_EXT_DOC)
+          let doc = ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_DOC)
           match doc_interval {
             None =>
               match ext_int64(doc, "interval") {
@@ -304,7 +304,7 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
     // ---- 媒体编号（首个带来源媒体的记录）----
     match origin {
       Some(o) =>
-        match o.source_media {
+        match @json_ext.origin_source_media(batch.origin_metas, o) {
           Some(m) =>
             if media_id == "" && m.media_id != "" {
               media_id = m.media_id
@@ -334,31 +334,31 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
     }
     // ---- 来源扩展（原样回放）----
     let raw = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_RAW)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_RAW)
       None => Map([])
     }
     let signals = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_SIGNALS)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_SIGNALS)
       None => Map([])
     }
     let decor = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_DECOR)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_DECOR)
       None => Map([])
     }
     let render = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_RENDER)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_RENDER)
       None => Map([])
     }
     let color_ext = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_COLOR)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_COLOR)
       None => Map([])
     }
     let bg_ext = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_BACKGROUND)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_BACKGROUND)
       None => Map([])
     }
     let ad_ext = match origin {
-      Some(o) => ext_obj(o, @sem.MGTV_EXT_AD_LAYOUT)
+      Some(o) => ext_obj(batch.origin_metas, o, @sem.MGTV_EXT_AD_LAYOUT)
       None => Map([])
     }
     // ---- ids（来源身份；缺省回退记录 id 为纯数字时）----
@@ -616,13 +616,12 @@ pub fn MgtvJsonExportSession::new_with_state(t : MgtvJsonTransformer, batch : @v
       }
     }
     // ---- 反向转换器 dan_any 载体 ----
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.MGTV_PLATFORM,
       "mgtv.json",
     )
     let dan_any_value : @jsonlib.Json? = match
-      @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+      @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Embed =>
         Some(@jsonlib.Json::string(@sem.encode_dan_any(r)))
       @dan_any.CarrierAction::Lossy =>

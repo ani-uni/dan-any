@@ -15,6 +15,7 @@ moon test --target wasm-gc
 ./scripts/check-generated.sh
 ./scripts/check-adapter-independence.sh
 ./scripts/check-exports.sh
+./scripts/check-lite-sync.sh
 (cd interop && vp install && vp test)
 (cd bindings/js && vp check && vp pack)
 (cd bindings/wasm && vp check && vp pack)
@@ -41,6 +42,7 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
 - Adapter 只接收已解压字节；解压与格式识别属于 `core/dan-any-core/src/parser`。
 - 平台字段放 `OriginRecord.extensions`；标准语义放不下时不得静默丢弃，需写入保真报告。
 - 导入结果必须通过 `@validation.validate_record`。
+- **Full ↔ Lite 同步约束**：新增、删改适配器、调整核心字段映射（时间/位置/颜色/渐变/字号/透明度/发送时间/作者/正文/导出格式）或增改 `weight-formula` 的 `like_count_specs` 时，必须在同一次变更中同步更新 `core/dan-any-lite/`（导入、导出、检测，JSON 载体同步更新字节扫描与 JS 宿主 FFI 两条路径），并通过 `./scripts/check-lite-sync.sh`、`interop/lite-parity.test.ts` 与 `interop/lite-bundle.test.ts`。构建流（`scripts/build-npm.sh`、`scripts/ci.sh` 与 npm 发布工作流）已内置这些门禁。
 
 ## 命名规范
 
@@ -98,9 +100,10 @@ npm 依赖与脚本统一用 `vp`（pnpm）：`vp install` / `vp add` / `vp run 
 
 - JS：`@dan-uni/dan-any`（vite-plus 打包，TS 友好对象 API）。
 - WASM：`@ani-uni/dan-any`（同一 API，初始化异步）。组件都在 `full` 组合包里：ABI 分发 +
-  全部组件薄包装链成一个模块，对外仍是 7 个标量 ABI，由 `scripts/generate-exports.py` 一并生成，
+  全部组件薄包装链成一个模块，对外是 9 个标量 ABI（含 `u32` 批量读写），由 `scripts/generate-exports.py` 一并生成，
   `scripts/build-wasm.sh` 构建到 `bindings/wasm/moonbit-dist/full/`（wasm-gc 与线性内存各一个文件）。
-- 两者都以干净路径导出子包：`./core/<name>`、`./adapters/<platform>/<format>`、
+- 实时轻量入口（`./lite`）：由 `core/dan-any-lite/` 与 `bindings/lite/src/api` 独立构建，不依赖 `dan-any-core` 或 `@bufbuild/protobuf`。`scripts/build-wasm.sh` 构建到 `bindings/wasm/moonbit-dist/lite/dan-any-lite.{gc.,}wasm`，`scripts/build-js.sh` 构建到 `bindings/js/moonbit-dist/lite/api.js`；双包均通过 `./lite` 子路径导出，由 `scripts/check-lite-sync.sh` 与 `interop/lite-{parity,bundle}.test.ts` 强制与 Full 语义和体积预算保持同步。
+- 两者都以干净路径导出子包：`./lite`、`./core/<name>`、`./adapters/<platform>/<format>`、
   `./adapters/catalog`（由 `scripts/packages-manifest.json` 生成的适配器元信息清单）、
   `./adapters/all`（发行包包含全量适配器的可用性标记，不导出注册表数组）、
   `./plugins/<name>`、`./plugins/all`、`./gen/*`。

@@ -1,8 +1,10 @@
 import {
   "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/json" @json,
   "moonbitlang/core/math" @math,
+  "moonbitlang/core/string" @string,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/buffer" @buffer,
 }

@@ -64,7 +64,7 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 ### 子路径与配置传参
 
-可用子路径：`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
+可用子路径：`./lite`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
 
 - **按次配置（并发安全）**：主入口导出 `ass`（`AssOptionsSchema` / `AssFontSizeMode`）、`adapterOptions`（`AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` 含 `EMBED`/`LOSSY`/`NONE`、`biliXmlLegacyP8`、`ddplayEmitColorV2`）与 `transform`（`TransformConfigSchema` / `ColorTransformMode`）。`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）均按次传入编码后的 protobuf `Uint8Array`。`client.detect` 与 `client.import` 均自动执行压缩流预解压（gzip/zlib/deflate/brotli）及 UTF-8 BOM / UTF-16LE/BE 文本编码归一化；合法 0 字节 Protobuf 导出返回空 `Uint8Array(0)` 而非报错。
 - **子路径直调**：`./adapters/generic/ass` 重导出 `AssOptionsSchema` / `AssFontSizeMode` / `encodeAssOptions`，`exportBytes(bundle, config?)` 接受 `Uint8Array` 或 `AssOptionsInit` 对象；其余适配器子路径重导出 `AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` / `encodeImportOptions` / `encodeExportOptions`，`importBytes(input, seed?, config?)` 与 `exportBytes(bundle, config?)` 均接受 `Uint8Array` 或选项对象。
@@ -80,7 +80,31 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 `process` 走 ABI v1（`dan_any.abi.v1.Request` / `Response`，见 `proto/dan_any/abi/v1/abi.proto`）：`Request.payload` 与 `Response.payload` 均为 `oneof`；`Response.status` 为非负枚举 `AbiStatus`（`0=OK`、`1=VALIDATION_ISSUES`、`2=IN_PROGRESS`、`3=REQUEST_DECODE_ERROR`、`4=BUNDLE_DECODE_ERROR`、`5=UNSUPPORTED_OP`、`6=INTERNAL_ERROR`、`7=CONVERT_ERROR`）。
 
+## 实时轻量入口（`./lite`）
+
+`@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `236.5 KiB`（gzip `57.9 KiB`），内置全 38 个适配器与 35 个可导出格式，适用于 Workers、边缘节点、实时 API 与低性能设备：
+
+```js
+import {
+  detectLiteSync,
+  importLiteSync,
+  importLiteObjectSync,
+  importLiteColumnsSync,
+  importLiteChunked,
+  exportLiteTextSync,
+  transcodeLiteTextSync,
+} from "@dan-uni/dan-any/lite";
+
+const records = importLiteObjectSync(parsedJson, "tencent-json"); // 跳过 JSON.stringify 往返
+const xml = exportLiteTextSync(records, "bili-xml", { biliXmlLegacyP8: true });
+const out = transcodeLiteTextSync(rawBytes, "tencent-json", "ddplay-json");
+```
+
+- **同步/异步双套导出**：`detectLite[Sync]`、`importLite[Sync]`、`importLiteObject[Sync]`、`importLiteColumns[Sync]`、`exportLite[Sync]`、`exportLiteText[Sync]`、`transcodeLite[Sync]`、`transcodeLiteText[Sync]`，以及分块流式 `importLiteChunked(input, adapterId, { chunkSize, onChunk })`。
+- **列式零拷贝视图**：`importLiteColumns` 返回基于 `DLT1` 二进制布局的 `Uint32Array`/`Int32Array` 零拷贝视图，并可直接传回 `exportLite`。
+- **数值精度说明**：JS 侧 JSON 通道通过宿主原生 `JSON.parse` 与对象直通提速；未加引号的 JSON 整数受 IEEE-754 安全整数（`≤ 2^53 - 1`）限制，带引号的大整数 ID（如 `id_str`）或 WASM 字节扫描路径保留完整 64 位精度。
+
 ## 体积与性能
 
-- 根入口体积约 `936.6 KiB`（gzip `178.0 KiB`），按需叠加单个适配器（例如 `bili/xml` gzip `90.7 KiB`、`ddplay/json` gzip `59.5 KiB`）。
-- 若无需按单适配器裁剪或自定义组件，可优先使用 WASM 包 `@ani-uni/dan-any`（重计算路径比 JS 快约 2.1–3.4×，完整对比见仓库根 [README.md](../../README.md)）。
+- Full 根入口体积约 `948.3 KiB`（gzip `182.2 KiB`），按需叠加单个适配器；实时轻量入口 `./lite` 单文件约 `236.5 KiB`（gzip `57.9 KiB`）即可覆盖全 38 平台。
+- 完整 Full vs Lite 与 WASM 对比数据见仓库根 [README.md](../../README.md)。

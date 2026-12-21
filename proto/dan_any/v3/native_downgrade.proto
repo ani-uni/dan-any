@@ -48,10 +48,14 @@ message NativeDowngradeReport {
   uint32 kept_count = 7;
 }
 
-// 跨模块组件 ABI 线缆消息：适配器导出 component_downgrade 的请求/响应。
-message NativeDowngradeCallRequest {
+// 跨模块组件 ABI 批量线缆消息：适配器导出 component_downgrade 的请求/响应。
+message NativeDowngradeItem {
   bytes payload = 1;
   repeated ExtensionPayload extensions = 2;
+}
+
+message NativeDowngradeBatchRequest {
+  repeated NativeDowngradeItem items = 1;
 }
 
 message NativeDowngradeBlockMsg {
@@ -62,7 +66,11 @@ message NativeDowngradeBlockMsg {
   optional bool bold = 5;
 }
 
-message NativeDowngradeCallResponse {
+message NativeDowngradeItemResult {
   bool parsed = 1;
   repeated NativeDowngradeBlockMsg blocks = 2;
+}
+
+message NativeDowngradeBatchResponse {
+  repeated NativeDowngradeItemResult results = 1;
 }

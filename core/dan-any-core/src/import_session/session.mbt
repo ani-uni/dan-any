@@ -308,9 +308,11 @@ pub fn ImportSession::pull(self : ImportSession, max_bytes : Int32) -> Bytes {
   } else {
     total
   }
-  let chunk = Bytes::from_iter(
-    self.output[self.output_pos:end].to_array().iter(),
-  )
+  let chunk = if self.output_pos == 0 && end == total {
+    self.output
+  } else {
+    self.output[self.output_pos:end].to_owned()
+  }
   self.output_pos = end
   chunk
 }
@@ -364,51 +366,56 @@ fn encode_bundle(bundle : @v3.DanmakuBundle) -> Result[Bytes, String] {
 ///|
 fn encode_bundle_raise(bundle : @v3.DanmakuBundle) -> Bytes raise {
   let buf : Buffer = Buffer()
+  let tmp : Buffer = Buffer()
   for r in bundle.records {
-    write_field(buf, 1, encode_msg_raise(r))
+    write_msg_field(buf, tmp, 1, r)
   }
   for o in bundle.origins {
-    write_field(buf, 2, encode_msg_raise(o))
+    write_msg_field(buf, tmp, 2, o)
   }
   for l in bundle.origin_links {
-    write_field(buf, 3, encode_msg_raise(l))
+    write_msg_field(buf, tmp, 3, l)
   }
   for a in bundle.attachments {
-    write_field(buf, 4, encode_msg_raise(a))
+    write_msg_field(buf, tmp, 4, a)
   }
   for s in bundle.weight_signals {
-    write_field(buf, 5, encode_msg_raise(s))
+    write_msg_field(buf, tmp, 5, s)
   }
   for rel in bundle.relations {
-    write_field(buf, 6, encode_msg_raise(rel))
+    write_msg_field(buf, tmp, 6, rel)
   }
   for m in bundle.merge_groups {
-    write_field(buf, 7, encode_msg_raise(m))
+    write_msg_field(buf, tmp, 7, m)
   }
   match bundle.header {
-    Some(h) => write_field(buf, 8, encode_msg_raise(h))
+    Some(h) => write_msg_field(buf, tmp, 8, h)
     None => ()
   }
   match bundle.preservation {
-    Some(p) => write_field(buf, 9, encode_msg_raise(p))
+    Some(p) => write_msg_field(buf, tmp, 9, p)
     None => ()
   }
   match bundle.dedupe_report {
-    Some(d) => write_field(buf, 10, encode_msg_raise(d))
+    Some(d) => write_msg_field(buf, tmp, 10, d)
     None => ()
+  }
+  for meta in bundle.origin_metas {
+    write_msg_field(buf, tmp, 11, meta)
   }
   buf.to_bytes()
 }
 
 ///|
-fn[T : @lib.Write] encode_msg_raise(msg : T) -> Bytes raise {
-  let tmp : Buffer = Buffer()
+fn[T : @lib.Write] write_msg_field(
+  buf : Buffer,
+  tmp : Buffer,
+  field : Int32,
+  msg : T,
+) -> Unit raise {
+  tmp.reset()
   msg.write(tmp)
-  tmp.to_bytes()
-}
-
-///|
-fn write_field(buf : Buffer, field : Int32, payload : Bytes) -> Unit {
+  let payload = tmp.to_bytes()
   buf.write_byte(((field << 3) | 2).to_byte())
   @wire.write_varint(buf, payload.length().to_uint64())
   buf.write_bytesview(payload[:])

@@ -138,7 +138,8 @@ test "export：无 animeko 来源 → 内嵌载体" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let items = items_in(export_of(foreign, @adapter_api.ExportEmbedPolicy::Embed))
   for item in items {
@@ -162,7 +163,8 @@ test "export：Lossy 模式写 lossy 哨兵，重导入被拒绝" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = export_of(foreign, @adapter_api.ExportEmbedPolicy::Lossy)
   let items = items_in(out)

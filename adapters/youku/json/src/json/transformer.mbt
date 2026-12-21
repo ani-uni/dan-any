@@ -256,10 +256,10 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
     }
     match selected.get(rec.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.YOUKU_PLATFORM, "youku.json") {
           @dan_any.OriginKind::Foreign => ()
           _ => {
-            let m = ext_obj(o, @sem.YOUKU_EXT_DOC)
+            let m = @json_ext.read_origin_ext_object(batch.origin_metas, o, @sem.YOUKU_EXT_DOC)
             if m.keys().to_array().length() > 0 {
               doc_scanned = true
               for key in replay_keys {
@@ -280,10 +280,10 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
     if media_id == "" {
       match selected.get(rec.id) {
         Some(o) =>
-          match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+          match @dan_any.classify_origin(batch.origin_metas, o, @sem.YOUKU_PLATFORM, "youku.json") {
             @dan_any.OriginKind::Foreign => ()
             _ =>
-              match o.source_media {
+              match @json_ext.origin_source_media(batch.origin_metas, o) {
                 Some(m) => if m.media_id != "" { media_id = m.media_id }
                 None => ()
               }
@@ -343,7 +343,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
     }
     let origin : @v3.OriginRecord? = match selected.get(r.id) {
       Some(o) =>
-        match @dan_any.classify_origin(o, @sem.YOUKU_PLATFORM, "youku.json") {
+        match @dan_any.classify_origin(batch.origin_metas, o, @sem.YOUKU_PLATFORM, "youku.json") {
           @dan_any.OriginKind::Foreign => None
           _ => Some(o)
         }
@@ -361,8 +361,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       Some(o) => ext_obj(o, @sem.YOUKU_EXT_MEDIA)
       None => Map([])
     }
-    let kind = @dan_any.classify_origin_opt(
-      origin,
+    let kind = @dan_any.classify_origin_opt(batch.origin_metas, origin,
       @sem.YOUKU_PLATFORM,
       "youku.json",
     )
@@ -395,7 +394,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       None => {
         match origin {
           Some(o) =>
-            match o.source_media {
+            match @json_ext.origin_source_media(batch.origin_metas, o) {
               Some(m) if m.media_id != "" =>
                 add(item, "iid", @jsonlib.Json::string(m.media_id))
               _ => ()
@@ -518,7 +517,7 @@ pub fn YoukuJsonExportSession::new_with_state(t : YoukuJsonTransformer, batch : 
       add(item, "extFields", @json_ext.jobj(ef))
     }
     // ---- 反向载体 ----
-    match @dan_any.resolve_carrier_action(origin, kind, t.embed) {
+    match @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
       @dan_any.CarrierAction::Embed =>
         add(item, @sem.YOUKU_DAN_ANY_FIELD, @jsonlib.Json::string(@sem.encode_dan_any(r)))
       @dan_any.CarrierAction::Lossy =>

@@ -67,13 +67,13 @@ test "基础导入：字段映射 / 扩展 / 来源 / 保真" {
     o0.id,
     @identity.origin_id_v1("baha", media_id="35412", danmaku_id="1001", author_id="alice"),
   )
-  assert_eq(o0.platform, "baha")
-  assert_eq(o0.format, "baha.json")
-  assert_eq(o0.source_media.unwrap().media_id, "35412")
+  assert_eq(@json_ext.origin_platform(batch.origin_metas, o0), "baha")
+  assert_eq(@json_ext.origin_format(batch.origin_metas, o0), "baha.json")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, o0).unwrap().media_id, "35412")
   assert_eq(o0.source_danmaku.unwrap(), { domain: "baha", id: "1001" })
   assert_eq(o0.source_author.unwrap(), { domain: "baha", id: "alice" })
-  assert_eq(o0.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
-  assert_eq(o0.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o0).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展三类
   let by_type = fn(o : @v3.OriginRecord, t : String) -> Array[@v3.ExtensionPayload] {
     o.extensions.iter().filter(e => e.payload_type == t).collect()
@@ -145,9 +145,9 @@ test "畸形输入：跳过 / 回退 / FieldLoss 与 PARTIAL 保真" {
     16777215U,
   )
   // 有损记录 → PARTIAL；正常尾行 → EXACT_SEMANTIC
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
-  assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
-  assert_eq(batch.origins[4].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[4]).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 全部仍通过验证
   for r in batch.records {
     assert_eq(@validation.validate_record(r).length(), 0)
@@ -316,7 +316,8 @@ fn foreign_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -479,8 +480,8 @@ test "v1/v2 升级标记：仅运行时检出有损的记录带显式 lossy 标�
   for o in batch.origins {
     assert_true(o.extensions.iter().any(e => e.payload_type == "dan_any.upgrade.tip"))
   }
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
-  assert_eq(batch.origins[1].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[1]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
   let root = @jsonlib.parse(@utf8.decode(out.clamped_view()))
@@ -516,7 +517,7 @@ test "原生 baha 行（无版本标记）运行时检出有损 → 导出不带
   )
   let native = "{\"data\":{\"danmu\":[{\"sn\":7,\"text\":\"坏时间\",\"time\":\"x\",\"color\":\"#FFFFFF\",\"size\":1,\"position\":0,\"userid\":\"a\"}]}}"
   let batch = adapter.import_bytes(@utf8.encode(native), idp)
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
     batch.origins[0].extensions.iter().all(e => e.payload_type != "dan_any.upgrade.tip"),
   )
@@ -574,7 +575,8 @@ fn edited_batch() -> @v3.DanmakuBundle {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
 }
 
@@ -781,7 +783,8 @@ test "导出 totalCount 恒为真实条数（不受 3001 影响）" {
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let transformer : &@adapter_api.DanmakuTransformer = @json.BahaJsonTransformer::new()
   let out = transformer.export_bytes(batch)
@@ -872,7 +875,7 @@ test "超长文本：仅记提示，内容完整保留不截断不拆分" {
   assert_eq(t, text)
   assert_eq(@common.utf8_byte_len(t), @common.utf8_byte_len(text))
   // 不是损失：内容语义完整 → EXACT_SEMANTIC，且无 text 相关 FieldLoss
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   assert_true(
     batch.preservation.unwrap().field_losses.iter().all(l => !l.field_path.contains("text")),
   )
@@ -912,7 +915,7 @@ test "超长文本提示的适用范围：dan-any 产物同样不改变行为" {
   assert_eq(batch.records.length(), 1)
   guard! batch.records[0].data.unwrap().content.unwrap().body is @v3.DanmakuContent_Body::Text(t)
   assert_eq(t, text)
-  assert_eq(batch.origins[0].fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
 }
 
 ///|

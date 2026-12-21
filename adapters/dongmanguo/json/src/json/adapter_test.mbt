@@ -234,9 +234,9 @@ test "字段映射：毫秒时间、位置、颜色、字号、作者、特效/�
   // origins / media / ordinal / extra
   for i in 0..<batch.origins.length() {
     let o = batch.origins[i]
-    assert_eq(o.platform, "dongmanguo")
-    assert_eq(o.format, "dongmanguo.json")
-    assert_eq(o.source_media.unwrap().media_id, "video-1")
+    assert_eq(@json_ext.origin_platform(batch.origin_metas, o), "dongmanguo")
+    assert_eq(@json_ext.origin_format(batch.origin_metas, o), "dongmanguo.json")
+    assert_eq(@json_ext.origin_source_media(batch.origin_metas, o).unwrap().media_id, "video-1")
     assert_true(extra_of_origin(o).get("text") is Some(_))
     match batch.origin_links[i].origins[0].locator {
       Some(loc) =>
@@ -483,7 +483,7 @@ test "导入配置注入 media_id；重复 id 保留并由 import_dedupe 折叠"
   let batch = adapter.import_bytes_with_config(
     @utf8.encode(sample_dongmanguo()), idp, cfg,
   )
-  assert_eq(batch.origins[0].source_media.unwrap().media_id, "vid-9|x")
+  assert_eq(@json_ext.origin_source_media(batch.origin_metas, batch.origins[0]).unwrap().media_id, "vid-9|x")
   let dup = "{\"data\":{\"list\":[{\"id\":1,\"text\":\"a\",\"time\":1,\"color\":\"#FFFFFF\"},{\"id\":1,\"text\":\"a\",\"time\":2,\"color\":\"#FFFFFF\"}]}}"
   let b = adapter.import_bytes(@utf8.encode(dup), idp)
   assert_eq(b.records.length(), 2)
@@ -505,11 +505,8 @@ test "契约：native 往返、restored/lossy/pure 往返、篡改载体拒绝" 
     1764312000000L,
   )
   let b = adapter.import_bytes(bytes, idp)
-  let foreign_origins : Array[@v3.OriginRecord] = []
-  for o in b.origins {
-    foreign_origins.push({ ..o, platform: "other", format: "other.json", })
-  }
-  let foreign_bundle : @v3.DanmakuBundle = { ..b, origins: foreign_origins, }
+  let foreign_metas : Array[@v3.OriginMeta] = b.origin_metas.map(m => { ..m, platform: "other", format: "other.json" })
+  let foreign_bundle : @v3.DanmakuBundle = { ..b, origin_metas: foreign_metas, }
   @contract.assert_restored_roundtrip(adapter, transformer, foreign_bundle)
   let foreign_out = @adapter_api.DanmakuTransformer::export_bytes(
     transformer, foreign_bundle,

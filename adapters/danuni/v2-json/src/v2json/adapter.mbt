@@ -101,6 +101,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
   }
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let signals : Array[@v3.WeightSignal] = []
   let losses : Array[@v3.FieldLoss] = []
@@ -130,6 +131,7 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
   @progress.begin_import_batch(items.length())
   for item in items {
     @progress.report_advance()
+    let losses_before = losses.length()
     let map = match item {
       @json.Json::Object(m) => m
       _ => {
@@ -340,37 +342,30 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     })
     // ---- 来源 ----
     let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
     match extra_json {
       Some(e) =>
         extensions.push({
-          platform: soid_domain,
-          payload_type: "danuni.v2.extra",
-          version: 1U,
-          data: utf8(e.stringify()),
+payload_type: "danuni.v2.extra",
+data: utf8(e.stringify()),
         })
       None => ()
     }
     if attr_names.length() > 0 {
       extensions.push({
-        platform: soid_domain,
-        payload_type: "danuni.v2.attr",
-        version: 1U,
-        data: utf8(json_string_array(attr_names)),
+payload_type: "danuni.v2.attr",
+data: utf8(json_string_array(attr_names)),
       })
     }
     match platform {
       Some(p) =>
         extensions.push({
-          platform: soid_domain,
-          payload_type: "danuni.v2.platform",
-          version: 1U,
-          data: utf8(p),
+payload_type: "danuni.v2.platform",
+data: utf8(p),
         })
       None => ()
     }
-    let semantic_fidelity = if losses
-      .iter()
-      .any(l => l.field_path.contains("[\{index}]")) {
+    let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
@@ -379,25 +374,39 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     // platform_id，同一视频的所有弹幕会被 import_dedupe 塌成一条。
     // v1 无可靠 DMID 时 record_id 是 idp 生成的 UUID，同样可用；SOID 仍由
     // source_danmaku 保留，导出时据此还原。
-    extensions.push(@json_ext.make_platform_id_ext(soid_domain, record_id))
-    origins.push({
-      id: origin_id,
-      platform: soid_domain,
-      format: "danuni.v2.json",
-      source_media: None,
-      source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
-      source_author: None,
-      adapter_id: DANUNI_V2_JSON_ID,
-      adapter_version: ADAPTER_VERSION,
-      fidelity: Some({
+    _origin_pid = record_id
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
           byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
           semantic_fidelity,
           note: None,
         }, // 原始文件以内嵌附件保留
-      ),
-      imported_at_ms: None, // 不伪造导入时间；宿主可在持久化时补充
-      extensions,
-    })
+      )
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: soid_domain,
+        format: "danuni.v2.json",
+        source_media: None,
+        adapter_id: DANUNI_V2_JSON_ID,
+        adapter_version: ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: Some({ domain: soid_domain, id: soid_id, }),
+        source_author: None,
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -413,10 +422,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     match map.get("weight") {
       Some(@json.Json::Number(n, ..)) =>
         extensions.push({
-          platform: soid_domain,
-          payload_type: "danuni.v2.signals",
-          version: 1U,
-          data: utf8(@json_ext.jobj([("weight", @json.Json::number(n))]).stringify()),
+payload_type: "danuni.v2.signals",
+data: utf8(@json_ext.jobj([("weight", @json.Json::number(n))]).stringify()),
         })
       _ => ()
     }
@@ -435,7 +442,8 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV2JsonAdapter with fn import_byte
     relations: [],
     merge_groups: [],
     header: None,
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas,
   }
 }
 

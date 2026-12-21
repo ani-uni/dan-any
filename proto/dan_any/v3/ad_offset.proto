@@ -15,23 +15,19 @@ message AdOffsetDecision {
 }
 
 message AdOffsetReport {
-  string platform = 1;
-  uint32 ad_duration_ms = 2;
-  uint32 input_count = 3;
-  uint32 kept_count = 4;
-  uint32 dropped_count = 5;
-  repeated AdOffsetDecision decisions = 6;
-  string algorithm_id = 7;
-  string algorithm_version = 8;
+  uint32 input_count = 1;
+  uint32 kept_count = 2;
+  uint32 dropped_count = 3;
+  repeated AdOffsetDecision decisions = 4;
+  string algorithm_id = 5;
+  string algorithm_version = 6;
 }
 
-// 插件入口配置：前置广告补偿与通用时间轴偏移/缩放。
+// 插件入口配置：时间轴偏移与倍率缩放（支持按来源平台过滤）。
 message AdOffsetConfig {
-  string platform = 1;
-  uint32 ad_duration_ms = 2;
-  repeated string apply_platforms = 3;
-  optional sint64 offset_ms = 4;
-  optional double scale_ratio = 5;
-  optional uint64 source_duration_ms = 6;
-  optional uint64 target_duration_ms = 7;
+  repeated string apply_platforms = 1;
+  optional sint64 offset_ms = 2;
+  optional double scale_ratio = 3;
+  optional uint64 source_duration_ms = 4;
+  optional uint64 target_duration_ms = 5;
 }

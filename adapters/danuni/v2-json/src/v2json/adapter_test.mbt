@@ -58,16 +58,15 @@ test "v2 JSON 导入：字段映射、tags、send_time、来源与扩展" {
   let o = batch.origins[0]
   assert_eq(o.id, @identity.origin_id_v1("bili", danmaku_id="abcd1234"))
   assert_eq(o.source_danmaku.unwrap().id, "123456")
-  assert_eq(o.fidelity.unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
-  assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o).unwrap().byte_fidelity, @v3.FIDELITY_EXACT_BYTE)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o).unwrap().semantic_fidelity, @v3.FIDELITY_EXACT_SEMANTIC)
   // 扩展：extra / attr / platform 原样保留
-  assert_eq(o.extensions.length(), 5)
+  assert_eq(o.extensions.length(), 4)
   let ext_types = o.extensions.map(e => e.payload_type)
   assert_true(ext_types.contains("danuni.v2.extra"))
   assert_true(ext_types.contains("danuni.v2.attr"))
   assert_true(ext_types.contains("danuni.v2.platform"))
   assert_true(ext_types.contains("danuni.v2.signals"))
-  assert_true(ext_types.contains(@json_ext.PLATFORM_ID_EXT_TYPE))
   // 严格去重键必须是单条弹幕 ID（DMID），不能用 SOID：SOID 是视频级共享标识，
   // 同一视频的几百/几十万条弹幕会全部塌成一条（并触发 import_dedupe 的 O(n²) 合并）。
   // SOID 仍由 source_danmaku 保留，导出时据此还原。
@@ -111,7 +110,7 @@ test "v1 JSON 导入：progress 秒迁移、extraStr 转换、DMID 重新生成"
   guard! bili.get("dmid") is Some(@json.Json::String(dmid_str))
   assert_eq(dmid_str, "123456")
   // 语义保真：v1 迁移有精度截断 → PARTIAL
-  assert_eq(o.fidelity.unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
+  assert_eq(@json_ext.origin_fidelity(batch.origin_metas, o).unwrap().semantic_fidelity, @v3.FIDELITY_PARTIAL)
   assert_true(
     batch.preservation.unwrap().field_losses
     .iter()

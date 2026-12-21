@@ -94,39 +94,38 @@ pub impl @adapter_api.DanmakuAdapter for DanuniV3BundleAdapter with fn import_by
     }
     @progress.finish_import_batch()
   }
-  // v3 bundle 直通：仅对已有可靠来源 ID 的 origin 补标准扩展（幂等）。
+  // v3 bundle 直通：仅对已有可靠来源 ID 的 origin 补原生 platform_id（幂等）。
   for o in bundle.origins {
     match o.source_danmaku {
-      Some(d) if d.id != "" => {
-        let mut has_platform_id = false
-        for e in o.extensions {
-          if e.payload_type == @json_ext.PLATFORM_ID_EXT_TYPE {
-            has_platform_id = true
-            break
-          }
-        }
-        if !has_platform_id {
-          o.extensions.push(@json_ext.make_platform_id_ext(d.domain, d.id))
-        }
-      }
+      Some(d) if d.id != "" && o.platform_id.is_empty() =>
+        o.platform_id = d.id
       _ => ()
     }
-    // 联邦自身实例标识（幂等：已有标准扩展不覆盖）
-    match self.instance_id {
-      Some(id) if !id.is_empty() => {
+  }
+  // 联邦自身实例标识优先挂在共享 OriginMeta.extensions 上（幂等：已有不覆盖）；
+  // 对 origin_metas 为空或 meta_index 越界的 origin 回退挂到记录级 extensions。
+  match self.instance_id {
+    Some(id) if !id.is_empty() => {
+      for m in bundle.origin_metas {
         let mut has_instance_id = false
-        for e in o.extensions {
+        for e in m.extensions {
           if e.payload_type == @json_ext.INSTANCE_ID_EXT_TYPE {
             has_instance_id = true
             break
           }
         }
         if !has_instance_id {
-          o.extensions.push(@json_ext.make_instance_id_ext(o.platform, id))
+          m.extensions.push(@json_ext.make_instance_id_ext(m.platform, id))
         }
       }
-      _ => ()
+      for o in bundle.origins {
+        if @json_ext.origin_meta(bundle.origin_metas, o) is None &&
+          @json_ext.read_instance_id(o) is None {
+          o.extensions.push(@json_ext.make_instance_id_ext("danuni", id))
+        }
+      }
     }
+    _ => ()
   }
   bundle
 }
@@ -166,9 +165,9 @@ pub impl @adapter_api.DanmakuTransformer for DanuniV3BundleTransformer with fn e
         Some(t) => Some(t)
         None => h.title
       }
-      { ..h, format_version: 1U, title, }
+      { format_version: 1U, title }
     }
-    None => { format_version: 1U, title: self.title, media: [], }
+    None => { format_version: 1U, title: self.title }
   }
   let bundle : @v3.DanmakuBundle = {
     ..batch,

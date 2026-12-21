@@ -62,10 +62,8 @@ fn utf8(s : String) -> Bytes {
 ///|
 fn ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
   {
-    platform: DONGMANGUO_PLATFORM,
-    payload_type,
-    version: 1U,
-    data: utf8(data),
+payload_type,
+data: utf8(data),
   }
 }
 
@@ -374,6 +372,7 @@ fn import_items(
 ) -> @v3.DanmakuBundle raise {
   let records : Array[@v3.DanmakuRecord] = []
   let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
   let links : Array[@v3.OriginLink] = []
   let losses : Array[@v3.FieldLoss] = []
   let notes : Array[String] = []
@@ -439,6 +438,15 @@ fn import_items(
           "dongmanguo \{tag} \{reason}",
         )
       @dan_any.DanAnyDecodeResult::Restored(restored) => {
+        let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: DONGMANGUO_PLATFORM,
+          format: DONGMANGUO_FORMAT,
+          source_media: if self.media_id != "" { Some({ platform: DONGMANGUO_PLATFORM, media_id: self.media_id }) } else { None },
+          adapter_id: DONGMANGUO_JSON_ID,
+          adapter_version: DONGMANGUO_ADAPTER_VERSION,
+          default_fidelity: None,
+          extensions: [],
+        })
         let (origin, link) = @dan_any.build_restored_origin(
           platform=DONGMANGUO_PLATFORM,
           format=DONGMANGUO_FORMAT,
@@ -448,6 +456,7 @@ fn import_items(
           media_id=self.media_id,
           ordinal=current_ordinal,
           extra_extensions=[ext(DONGMANGUO_EXT_EXTRA, extra_item_json(map))],
+          meta_index=_restored_meta_idx,
         )
         records.push(restored)
         origins.push(origin)
@@ -675,42 +684,55 @@ fn import_items(
       content_digest: Some(content_digest),
     })
     let extensions : Array[@v3.ExtensionPayload] = []
+    let mut _origin_pid = ""
     extensions.push(ext(DONGMANGUO_EXT_EXTRA, extra_item_json(map)))
     if id_str != "" {
-      extensions.push(
-        @json_ext.make_platform_id_ext(DONGMANGUO_PLATFORM, id_str),
-      )
+      _origin_pid = id_str
     }
     let semantic_fidelity = if losses.length() > losses_before {
       @v3.FIDELITY_PARTIAL
     } else {
       @v3.FIDELITY_EXACT_SEMANTIC
     }
-    origins.push({
-      id: origin_id,
-      platform: DONGMANGUO_PLATFORM,
-      format: DONGMANGUO_FORMAT,
-      source_media,
-      source_danmaku: if id_str != "" {
+    {
+      let _eff_fid : @v3.FidelitySummary? = Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity,
+        note: None,
+      })
+      let _default_fid : @v3.FidelitySummary? = match _eff_fid {
+        Some(ff) if ff.semantic_fidelity == @v3.FIDELITY_EXACT_SEMANTIC && ff.note is None => Some(ff)
+        _ => Some({ byte_fidelity: @v3.FIDELITY_EXACT_BYTE, semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC, note: None })
+      }
+      let _meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+        platform: DONGMANGUO_PLATFORM,
+        format: DONGMANGUO_FORMAT,
+        source_media: source_media,
+        adapter_id: DONGMANGUO_JSON_ID,
+        adapter_version: DONGMANGUO_ADAPTER_VERSION,
+        default_fidelity: _default_fid,
+        extensions: [],
+      })
+      let _rec_fid = if _eff_fid == _default_fid { None } else { _eff_fid }
+      origins.push({
+        id: origin_id,
+        meta_index: _meta_idx,
+        source_danmaku: if id_str != "" {
         Some({ domain: DONGMANGUO_PLATFORM, id: id_str, })
       } else {
         None
       },
-      source_author: if author_id != "" {
+        source_author: if author_id != "" {
         Some({ domain: DONGMANGUO_PLATFORM, id: author_id, })
       } else {
         None
       },
-      adapter_id: DONGMANGUO_JSON_ID,
-      adapter_version: DONGMANGUO_ADAPTER_VERSION,
-      fidelity: Some({
-        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
-        semantic_fidelity,
-        note: None,
-      }),
-      imported_at_ms: None,
-      extensions,
-    })
+        fidelity: _rec_fid,
+        imported_at_ms: None,
+        extensions: extensions,
+        platform_id: _origin_pid,
+      })
+    }
     links.push({
       record_id,
       origins: [
@@ -740,6 +762,7 @@ fn import_items(
     merge_groups: [],
     header: None,
     dedupe_report: None,
+    origin_metas,
   }
 }
 

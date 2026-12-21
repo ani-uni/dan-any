@@ -56,7 +56,7 @@ impl @adapter_api.DanmakuAdapter for FakeAdapter with fn import_bytes(
   let records : Array[@v3.DanmakuRecord] = [
     { id: idp.new_record_id(), data: None, content_digest: None },
   ]
-  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], header: None, dedupe_report: None }
+  { records, origins: [], origin_links: [], attachments: [], preservation: None, weight_signals: [], relations: [], merge_groups: [], header: None, dedupe_report: None, origin_metas: [] }
 }
 
 ///|

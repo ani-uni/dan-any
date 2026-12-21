@@ -131,7 +131,8 @@ test "export：无来源记录 Embed → dan_any 内嵌可无损还原" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = export_of(orphan, @adapter_api.ExportEmbedPolicy::Embed)
   let arr = items_in(out)
@@ -160,7 +161,8 @@ test "export：有损模式（无来源记录）写 lossy，重导入被拒" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let out = export_of(orphan, @adapter_api.ExportEmbedPolicy::Lossy)
   let arr = items_in(out)
@@ -230,7 +232,8 @@ test "export：place/颜色缺失时按标准语义合成 propertis" {
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [],
   }
   let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
@@ -258,16 +261,13 @@ test "回归 C1：跨格式 origin 必须写 dan_any 载体（不能当原生 yo
   // 把来源改成一个别平台（模拟 bili/mgtv 来源跨格式导出）
   let foreign : @v3.OriginRecord = {
     id: b1.origins[0].id,
-    platform: "bili",
-    format: "bilibili.xml",
-    source_media: Some({ platform: "bili", media_id: "cid123" }),
+    meta_index: 0U,
     source_danmaku: Some({ domain: "bili", id: "999" }),
     source_author: Some({ domain: "bili", id: "mid1" }),
-    adapter_id: "dan_any.adapter.bili-xml",
-    adapter_version: "0.1.0",
     fidelity: None,
     imported_at_ms: None,
     extensions: [],
+    platform_id: "999",
   }
   let link : @v3.OriginLink = {
     record_id: b1.records[0].id,
@@ -283,7 +283,16 @@ test "回归 C1：跨格式 origin 必须写 dan_any 载体（不能当原生 yo
     weight_signals: [],
     relations: [],
     merge_groups: [],
-    dedupe_report: None
+    dedupe_report: None,
+    origin_metas: [{
+      platform: "bili",
+      format: "bilibili.xml",
+      source_media: Some({ platform: "bili", media_id: "cid123" }),
+      adapter_id: "dan_any.adapter.bili-xml",
+      adapter_version: "0.1.0",
+      default_fidelity: None,
+      extensions: [],
+    }],
   }
   let arr = items_in(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   guard arr[0] is @jsonlib.Json::Object(it) else { fail("元素应为对象") }
@@ -324,7 +333,7 @@ test "回归 I3：非字符串 createtime/uid 不静默丢失（进 raw + 记 Fi
   assert_eq(@json_ext.jint(raw, "createtime"), Some(1700000000))
   // createtime 非字符串也要记损失
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
   // 导出时 raw 原值回放（不被合成值覆盖）
@@ -349,7 +358,7 @@ test "回归 I4：time 缺失时导出不伪造 playat:0" {
   let back = build_batch(export_of(batch, @adapter_api.ExportEmbedPolicy::Embed))
   assert_true(back.records[0].data.unwrap().time is None)
   assert_eq(
-    back.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(back.origin_metas, back.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
 }
@@ -381,7 +390,7 @@ test "回归 I5b：propertis 非字符串 → 记 FieldLoss + 原值进 raw" {
   let batch = build_batch(s)
   assert_eq(batch.records.length(), 1)
   assert_eq(
-    batch.origins[0].fidelity.unwrap().semantic_fidelity,
+    @json_ext.origin_fidelity(batch.origin_metas, batch.origins[0]).unwrap().semantic_fidelity,
     @v3.Fidelity::FIDELITY_PARTIAL,
   )
   let raw = @json_ext.read_ext_object(batch.origins[0], @sem.YOUKU_EXT_RAW)

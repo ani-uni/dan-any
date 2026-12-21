@@ -298,7 +298,7 @@ test "导入：uid=0 或缺 uid → anonymous（不伪造）" {
 test "导入：媒体标识 = {lid}_{vid}（= 官方 uniqueKey）" {
   let b = import_web()
   // 样本第 0 条 lid=35448 vid=877903
-  match b.origins[0].source_media {
+  match @json_ext.origin_source_media(b.origin_metas, b.origins[0]) {
     Some(m) => {
       assert_eq(m.platform, "aiyifan")
       assert_eq(m.media_id, "35448_877903")
@@ -306,7 +306,7 @@ test "导入：媒体标识 = {lid}_{vid}（= 官方 uniqueKey）" {
     None => fail("source_media 应存在")
   }
   // 第 1 条 lid=38166 vid=986901
-  match b.origins[1].source_media {
+  match @json_ext.origin_source_media(b.origin_metas, b.origins[1]) {
     Some(m) => assert_eq(m.media_id, "38166_986901")
     None => fail("source_media 应存在")
   }
@@ -317,7 +317,7 @@ test "导入：App 通道无 lid/vid 时用适配器配置兜底" {
   let s = "{\"data\":{\"list\":[{\"guid\":\"g\",\"contxt\":\"x\",\"second\":1,\"position\":0,\"uid\":5}]}}"
   let a = AiyifanJsonAdapter::with_media_id("custom_media")
   let b = @adapter_api.DanmakuAdapter::import_bytes(a, @utf8.encode(s), det())
-  match b.origins[0].source_media {
+  match @json_ext.origin_source_media(b.origin_metas, b.origins[0]) {
     Some(m) => assert_eq(m.media_id, "custom_media")
     None => fail("source_media 应存在")
   }
@@ -421,7 +421,7 @@ test "扩展：uid 被标准语义消费后从 raw 摘掉" {
 test "扩展：doc 元数据每条都带" {
   let b = import_web()
   for o in b.origins {
-    let d = ext(o, "aiyifan.doc")
+    let d = @utf8.decode(@json_ext.find_origin_ext(b.origin_metas, o, "aiyifan.doc").unwrap().data.clamped_view())
     assert_true(d.contains("ret"))
   }
 }

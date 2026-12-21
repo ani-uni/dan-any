@@ -89,6 +89,12 @@ jobs:
       - name: Build npm packages
         run: ./scripts/build-npm.sh
 
+      - name: Verify Full/Lite parity and bundle isolation before publish
+        run: |
+          ./scripts/check-exports.sh
+          ./scripts/check-lite-sync.sh
+          (cd interop && vp test lite-parity.test.ts lite-bundle.test.ts wasm-source.test.ts vite-bundle.test.ts)
+
       - name: Publish @dan-uni/dan-any
         run: |
           cd bindings/js
