@@ -1,22 +1,21 @@
-name = "ani-uni/dan-any-adapter-<platform>-<format>"
+name = "ani-uni/dan-any-adapter-<platform>-<carrier>"
 
 version = "0.1.0"
 
-readme = ""
+readme = "README.md"
 
 repository = ""
 
-license = ""
+license = "LGPL-3.0-or-later"
 
 keywords = [ ]
 
-description = "<平台> <格式> 适配器（dan-any v3 独立包）"
+description = "<平台> <格式> 适配器（dan-any v3 外部独立包）"
 
 source = "src"
 
 import {
-  "ani-uni/dan-any-proto@0.1.0",
-  "ani-uni/dan-any-core@0.1.0",
+  "ani-uni/dan-any/v3@3.5.0",
   "moonbitlang/protobuf@0.2.0",
   "moonbitlang/x@0.5.9",
 }

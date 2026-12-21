@@ -1,0 +1,179 @@
+// <平台> <格式> 反向转换器与可分片导出会话。
+
+///|
+pub const TRANSFORMER_ID : String = "dan_any.transformer.<platform>-<carrier>"
+
+///|
+#derive(Eq)
+pub struct MyTransformer {
+  embed : @adapter_api.ExportEmbedPolicy
+}
+
+///|
+pub fn MyTransformer::new() -> Self {
+  { embed: @adapter_api.ExportEmbedPolicy::Embed }
+}
+
+///|
+pub fn MyTransformer::with_options(
+  embed : @adapter_api.ExportEmbedPolicy,
+) -> Self {
+  { embed, }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MyTransformer with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  ignore(self)
+  {
+    id: TRANSFORMER_ID,
+    version: ADAPTER_VERSION,
+    platform: PLATFORM,
+    carrier: "<carrier>",
+    format_version: None,
+    source: None,
+  }
+}
+
+///| 分片导出会话（导出生成器按 `<Stem>ExportSession` 约定自动发现）。
+pub struct MyExportSession {
+  step_fn : (Int32) -> @adapter_api.ExportStep raise
+}
+
+///|
+pub fn MyExportSession::new(
+  t : MyTransformer,
+  batch : @v3.DanmakuBundle,
+) -> MyExportSession raise {
+  let origin_by_record = @dan_any.select_primary_origins(batch, PLATFORM, FORMAT)
+  let items : Array[@jsonlib.Json] = []
+  let mut media_id = ""
+  let total = batch.records.length()
+  let mut cursor = 0
+
+  let finish = fn() -> Bytes raise {
+    let root : Array[(String, @jsonlib.Json)] = []
+    if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
+      let ci = @dan_any.ClientInfo::for_transformer(
+        TRANSFORMER_ID,
+        ADAPTER_VERSION,
+        media_id,
+      )
+      let ci_fields : Array[(String, @jsonlib.Json)] = []
+      for pair in ci.fields() {
+        ci_fields.push((pair.0, @jsonlib.Json::string(pair.1)))
+      }
+      root.push((@dan_any.DAN_ANY_KEY, @json_ext.jobj(ci_fields)))
+    }
+    root.push(("data", @jsonlib.Json::array(items)))
+    @utf8.encode(@json_ext.jobj(root).stringify())
+  }
+
+  let step_fn = fn(budget : Int32) -> @adapter_api.ExportStep raise {
+    let limit = if budget <= 0 || cursor + budget > total {
+      total
+    } else {
+      cursor + budget
+    }
+    while cursor < limit {
+      let r = batch.records[cursor]
+      cursor += 1
+      @progress.report_advance()
+      let d = match r.data {
+        Some(v) => v
+        None => continue
+      }
+      let origin = origin_by_record.get(r.id)
+      match origin {
+        Some(o) if media_id == "" =>
+          match @json_ext.origin_source_media(batch.origin_metas, o) {
+            Some(m) => media_id = m.media_id
+            None => ()
+          }
+        _ => ()
+      }
+      let kind = @dan_any.classify_origin_opt(
+        batch.origin_metas,
+        origin,
+        PLATFORM,
+        FORMAT,
+      )
+      let fields : Array[(String, @jsonlib.Json)] = []
+      match origin {
+        Some(o) if kind is @dan_any.OriginKind::Native && o.platform_id != "" =>
+          fields.push(("id", @jsonlib.Json::string(o.platform_id)))
+        _ => ()
+      }
+      let pos_ms = match d.time {
+        Some(tm) => tm.position_ms
+        None => 0U
+      }
+      fields.push(("time", @jsonlib.Json::number(pos_ms.to_double() / 1000.0)))
+      fields.push(("text", @jsonlib.Json::string(@text.record_text(r))))
+      match @dan_any.resolve_carrier_action(origin, kind, t.embed, metas=batch.origin_metas) {
+        @dan_any.CarrierAction::Omit => ()
+        @dan_any.CarrierAction::Embed =>
+          fields.push((@dan_any.DAN_ANY_KEY, @jsonlib.Json::string(@dan_any.encode_embedded(r))))
+        @dan_any.CarrierAction::Lossy =>
+          fields.push((@dan_any.DAN_ANY_KEY, @jsonlib.Json::string(@dan_any.LOSSY)))
+      }
+      items.push(@json_ext.jobj(fields))
+    }
+    if cursor < total {
+      return @adapter_api.ExportStep::Running(cursor, total)
+    }
+    @adapter_api.ExportStep::Done(finish())
+  }
+  { step_fn, }
+}
+
+///|
+pub fn MyExportSession::new_with_config(
+  t : MyTransformer,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> MyExportSession raise {
+  let policy = @adapter_api.decode_embed_policy_export_option(
+    @adapter_api.DanmakuTransformer::info(t).id,
+    config,
+  )
+  let effective = match policy {
+    Some(p) => MyTransformer::with_options(p)
+    None => t
+  }
+  MyExportSession::new(effective, batch)
+}
+
+///|
+pub fn MyExportSession::step(
+  self : MyExportSession,
+  budget : Int32,
+) -> @adapter_api.ExportStep raise {
+  (self.step_fn)(budget)
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MyTransformer with fn export_bytes(
+  self,
+  batch : @v3.DanmakuBundle,
+) -> Bytes raise {
+  let session = MyExportSession::new(self, batch)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}
+
+///|
+pub impl @adapter_api.DanmakuTransformer for MyTransformer with fn export_bytes_with_config(
+  self,
+  batch : @v3.DanmakuBundle,
+  config : Bytes,
+) -> Bytes raise {
+  let session = MyExportSession::new_with_config(self, batch, config)
+  match session.step(0) {
+    @adapter_api.ExportStep::Done(bytes) => bytes
+    @adapter_api.ExportStep::Running(_, _) => Bytes::make(0, b'\x00')
+  }
+}

@@ -1,0 +1,13 @@
+// 可选：高级弹幕（content.native）降级入口（供 adapters/all 汇总或按需注入 native-downgrade 插件）。
+
+///|
+pub const DOWNGRADE_PLATFORM : String = PLATFORM
+
+///|
+pub fn downgrade_native(
+  input : @adapter_api.NativeDowngradeInput,
+) -> @adapter_api.NativeDowngradeResult? {
+  ignore(input)
+  // TODO: 解析本平台 native 载荷，投影为纯文本或有限富文本；不可恢复文本时返回 None
+  None
+}

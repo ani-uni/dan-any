@@ -1,0 +1,70 @@
+// 统一适配器契约测试。
+
+///|
+const SAMPLE_INPUT : String = "{\"data\":[{\"id\":\"1\",\"time\":1.5,\"text\":\"hello\"}]}"
+
+///|
+test "contract：统一核心契约（import/export/restored/lossy/pure/order）" {
+  let adapter : &@adapter_api.DanmakuAdapter = MyAdapter::with_media_id("media-1")
+  let embed : &@adapter_api.DanmakuTransformer = MyTransformer::new()
+  let lossy : &@adapter_api.DanmakuTransformer = MyTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Lossy,
+  )
+  let pure : &@adapter_api.DanmakuTransformer = MyTransformer::with_options(
+    @adapter_api.ExportEmbedPolicy::Pure,
+  )
+  let input = @utf8.encode(SAMPLE_INPUT)
+  let idp = @identity.DeterministicRecordIdProvider::new(1700000000000L)
+  let bundle = adapter.import_bytes(input, idp)
+  @contract.assert_bundle_contract(bundle)
+  @contract.assert_native_roundtrip(adapter, embed, input)
+
+  let foreign = @contract.sample_foreign_bundle()
+  @contract.assert_restored_roundtrip(adapter, embed, foreign)
+  @contract.assert_lossy_and_pure(adapter, lossy, pure, foreign)
+
+  let rec = foreign.records[0]
+  let native_origin : @v3.OriginRecord = {
+    id: @identity.origin_id_v1(PLATFORM, media_id="media-1", danmaku_id="native-1"),
+    meta_index: 0U,
+    source_danmaku: Some({ domain: PLATFORM, id: "native-1" }),
+    source_author: None,
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: [],
+    platform_id: "native-1",
+  }
+  let (restored_origin, _) = @dan_any.build_restored_origin(
+    platform=PLATFORM,
+    format=FORMAT,
+    adapter_id=ADAPTER_ID,
+    adapter_version=ADAPTER_VERSION,
+    restored=rec,
+    media_id="media-1",
+    ordinal=0,
+    meta_index=0U,
+  )
+  let foreign_origin : @v3.OriginRecord = {
+    ..foreign.origins[0],
+    meta_index: 1U,
+  }
+  @contract.assert_origin_order_invariant(
+    embed,
+    rec,
+    native_origin,
+    restored_origin,
+    foreign_origin,
+    origin_metas=[
+      {
+        platform: PLATFORM,
+        format: FORMAT,
+        source_media: Some({ platform: PLATFORM, media_id: "media-1" }),
+        adapter_id: ADAPTER_ID,
+        adapter_version: ADAPTER_VERSION,
+        default_fidelity: None,
+        extensions: [],
+      },
+      foreign.origin_metas[0],
+    ],
+  )
+}

@@ -1,55 +1,319 @@
-// <平台> <格式> 适配器（dan-any v3 独立包模板）。
-// 字段映射表（填写后删除本提示）：
+// <平台> <格式> 适配器。
+// 字段映射表：
 // | 平台字段 | v3 去向 |
 // |---|---|
-// | ... | ... |
-
-const ADAPTER_ID : String = "dan_any.adapter.<platform>-<format>"
-const ADAPTER_VERSION : String = "0.1.0"
+// | id | DanmakuRecord.id / OriginRecord.platform_id / source_danmaku |
+// | time | Danmaku.time.position_ms |
+// | text | Danmaku.content (Text) |
 
 ///|
-pub struct MyAdapter {}
+pub const PLATFORM : String = "<platform>"
+
+///|
+pub const FORMAT : String = "<platform>.<carrier>"
+
+///|
+pub const ADAPTER_ID : String = "dan_any.adapter.<platform>-<carrier>"
+
+///|
+pub const ADAPTER_VERSION : String = "0.1.0"
+
+///|
+const EXT_RAW : String = "<platform>.raw"
+
+///|
+const EXT_DOC : String = "<platform>.doc"
+
+///|
+#derive(Eq)
+pub struct MyAdapter {
+  media_id : String
+}
 
 ///|
 pub fn MyAdapter::new() -> Self {
-  {}
+  { media_id: "" }
 }
 
-///| 元信息
-pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn info(self) {
+///|
+pub fn MyAdapter::with_media_id(media_id : String) -> Self {
+  { media_id, }
+}
+
+///|
+fn make_ext(payload_type : String, data : String) -> @v3.ExtensionPayload {
+  { payload_type, data: @utf8.encode(data) }
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn info(
+  self,
+) -> @adapter_api.AdapterInfo {
+  ignore(self)
   {
     id: ADAPTER_ID,
     version: ADAPTER_VERSION,
-    format: "<platform>.<format>",
+    platform: PLATFORM,
+    carrier: "<carrier>",
+    format_version: None,
+    source: None,
   }
 }
 
-///| 格式检测（宽松但避免误判；命中仍须真正解析）
+///| 结构特征检测（不得用试导入伪装）。
 pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn detect(
   self,
   bytes : Bytes,
 ) -> Bool {
-  // TODO: 结构特征检查（不要只看“能解码”）
-  ignore(bytes)
+  ignore(self)
+  if bytes.length() == 0 {
+    return false
+  }
+  // TODO: 按实际载体做结构特征判定
   false
 }
 
-///| 导入：原始字节 → DanmakuBundle
+///| 导入：已解压字节 → DanmakuBundle（不在适配器内做去重）。
 pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn import_bytes(
   self,
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.DanmakuBundle raise {
-  ignore(idp)
-  // TODO:
-  // 1. 解析 bytes；失败 → raise @adapter_api.AdapterError::MalformedInput("...")
-  // 2. 每条记录：
-  //    - 标准语义（time/content/appearance/classification/author/send_time）
-  //    - content_digest = @digest.semantic_digest(data)
-  //    - 原始字段进 OriginRecord.extensions（payload_type = "<platform>.<name>"）
-  //    - 原始字节内嵌 attachments（EXACT_BYTE）+ locator
-  //    - weight → WeightSignal
-  //    - 记录必须通过 @validation.validate_record
-  // 3. 返回 DanmakuBundle
-  raise @adapter_api.AdapterError::UnsupportedFormat
+  let text = try @utf8.decode(bytes[:]) catch {
+    _ => raise @adapter_api.AdapterError::MalformedInput("UTF-8 解码失败")
+  }
+  let parsed = try @jsonlib.parse(text) catch {
+    _ => raise @adapter_api.AdapterError::MalformedInput("JSON 解析失败")
+  }
+  let items : Array[@jsonlib.Json] = match parsed {
+    @jsonlib.Json::Object(root) =>
+      match root.get("data") {
+        Some(@jsonlib.Json::Array(arr)) => arr
+        _ => raise @adapter_api.AdapterError::MalformedInput("缺少 data 数组")
+      }
+    _ => raise @adapter_api.AdapterError::MalformedInput("根节点须为 JSON 对象")
+  }
+
+  let records : Array[@v3.DanmakuRecord] = []
+  let origins : Array[@v3.OriginRecord] = []
+  let origin_metas : Array[@v3.OriginMeta] = []
+  let links : Array[@v3.OriginLink] = []
+  let losses : Array[@v3.FieldLoss] = []
+  let tracker = @identity.DigestOriginTracker::new()
+
+  let source_media : @v3.MediaIdentifier? = if self.media_id != "" {
+    Some({ platform: PLATFORM, media_id: self.media_id })
+  } else {
+    None
+  }
+  let default_fid : @v3.FidelitySummary? = Some({
+    byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+    semantic_fidelity: @v3.FIDELITY_EXACT_SEMANTIC,
+    note: None,
+  })
+  // 文档级元数据挂在共享 OriginMeta.extensions（每批仅存一份）
+  let doc_exts : Array[@v3.ExtensionPayload] = [make_ext(EXT_DOC, "{}")]
+  let mut shared_meta_idx : UInt? = None
+
+  @progress.begin_import_batch(items.length())
+  for i in 0..<items.length() {
+    @progress.report_advance()
+    let map = match items[i] {
+      @jsonlib.Json::Object(m) => m
+      _ => {
+        losses.push({ field_path: "[\{i}]", reason: "非对象元素已跳过" })
+        continue
+      }
+    }
+    let losses_before = losses.length()
+
+    // 反向转换器内嵌载体恢复（优先于原生字段）
+    match map.get(@dan_any.DAN_ANY_KEY) {
+      Some(@jsonlib.Json::String(raw_carrier)) if raw_carrier != "" =>
+        match @dan_any.decode_embedded(raw_carrier) {
+          @dan_any.DanAnyDecodeResult::Lossy =>
+            raise @adapter_api.AdapterError::LossyReimportRejected(
+              "\{FORMAT} [\{i}] 有损转换产物不允许反向还原",
+            )
+          @dan_any.DanAnyDecodeResult::Invalid(reason) =>
+            raise @adapter_api.AdapterError::MalformedInput(
+              "\{FORMAT} [\{i}] \{reason}",
+            )
+          @dan_any.DanAnyDecodeResult::Restored(restored) => {
+            let meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+              platform: PLATFORM,
+              format: FORMAT,
+              source_media,
+              adapter_id: ADAPTER_ID,
+              adapter_version: ADAPTER_VERSION,
+              default_fidelity: None,
+              extensions: doc_exts,
+            })
+            let (origin, link) = @dan_any.build_restored_origin(
+              platform=PLATFORM,
+              format=FORMAT,
+              adapter_id=ADAPTER_ID,
+              adapter_version=ADAPTER_VERSION,
+              restored~,
+              media_id=self.media_id,
+              ordinal=i,
+              meta_index=meta_idx,
+            )
+            records.push(restored)
+            origins.push(origin)
+            links.push(link)
+            continue
+          }
+          @dan_any.DanAnyDecodeResult::Empty => ()
+        }
+      _ => ()
+    }
+
+    let content = match map.get("text") {
+      Some(@jsonlib.Json::String(s)) if !s.trim().is_empty() => s
+      _ => {
+        losses.push({ field_path: "[\{i}].text", reason: "空文本已跳过" })
+        continue
+      }
+    }
+    let position_ms : UInt? = match map.get("time") {
+      Some(@jsonlib.Json::Number(n, ..)) =>
+        @time.decimal_seconds_to_ms(n.to_string())
+      Some(@jsonlib.Json::String(s)) => @time.decimal_seconds_to_ms(s)
+      _ => None
+    }
+    let data : @v3.Danmaku = {
+      time: match position_ms {
+        Some(ms) => Some({ position_ms: ms, duration_ms: None })
+        None => None
+      },
+      author: None,
+      classification: Some({ tags: [] }),
+      appearance: Some({
+        placement: @v3.PLACEMENT_SCROLL_RTL,
+        font: None,
+      }),
+      content: Some({ body: @v3.DanmakuContent_Body::Text(content) }),
+      send_time: None,
+    }
+    let content_digest = @digest.semantic_digest(data)
+
+    let platform_id = match map.get("id") {
+      Some(@jsonlib.Json::String(s)) => s
+      _ => ""
+    }
+    let record_id = if platform_id != "" {
+      platform_id
+    } else {
+      idp.new_record_id()
+    }
+    let danmaku_id_for_origin = if platform_id != "" {
+      platform_id
+    } else {
+      tracker.next_fallback_danmaku_id(content_digest)
+    }
+    let origin_id = @identity.origin_id_v1(
+      PLATFORM,
+      media_id=self.media_id,
+      danmaku_id=danmaku_id_for_origin,
+      author_id="",
+    )
+    records.push({
+      id: record_id,
+      data: Some(data),
+      content_digest: Some(content_digest),
+    })
+
+    let meta_idx = match shared_meta_idx {
+      Some(idx) => idx
+      None => {
+        let idx = @json_ext.intern_origin_meta(origin_metas, {
+          platform: PLATFORM,
+          format: FORMAT,
+          source_media,
+          adapter_id: ADAPTER_ID,
+          adapter_version: ADAPTER_VERSION,
+          default_fidelity: default_fid,
+          extensions: doc_exts,
+        })
+        shared_meta_idx = Some(idx)
+        idx
+      }
+    }
+    let rec_fid : @v3.FidelitySummary? = if losses.length() > losses_before {
+      Some({
+        byte_fidelity: @v3.FIDELITY_EXACT_BYTE,
+        semantic_fidelity: @v3.FIDELITY_PARTIAL,
+        note: None,
+      })
+    } else {
+      None
+    }
+    origins.push({
+      id: origin_id,
+      meta_index: meta_idx,
+      source_danmaku: if platform_id != "" {
+        Some({ domain: PLATFORM, id: platform_id })
+      } else {
+        None
+      },
+      source_author: None,
+      fidelity: rec_fid,
+      imported_at_ms: None,
+      extensions: [make_ext(EXT_RAW, items[i].stringify())],
+      platform_id,
+    })
+    links.push({
+      record_id,
+      origins: [
+        {
+          origin_id,
+          locator: Some({
+            locator: @v3.RecordLocator_Locator::Ordinal(i.reinterpret_as_uint()),
+          }),
+          raw: None,
+        },
+      ],
+    })
+  }
+  @progress.finish_import_batch()
+
+  {
+    records,
+    origins,
+    origin_links: links,
+    attachments: [{ sha256: Bytes::from_array(@crypto.sha256(bytes)), data: bytes }],
+    preservation: Some({ field_losses: losses, note: None }),
+    weight_signals: [],
+    relations: [],
+    merge_groups: [],
+    header: None,
+    dedupe_report: None,
+    origin_metas,
+  }
+}
+
+///|
+pub impl @adapter_api.StreamParsable for MyAdapter with fn new_stream(
+  self,
+) -> @adapter_api.ChunkAccumulatingStream {
+  @adapter_api.ChunkAccumulatingStream::new(self)
+}
+
+///|
+pub impl @adapter_api.DanmakuAdapter for MyAdapter with fn import_bytes_with_config(
+  self,
+  bytes : Bytes,
+  idp : &@identity.RecordIdProvider,
+  config : Bytes,
+) -> @v3.DanmakuBundle raise {
+  let media_id = @adapter_api.decode_media_id_import_option(
+    @adapter_api.DanmakuAdapter::info(self).id,
+    config,
+  )
+  let target = match media_id {
+    Some(id) => MyAdapter::with_media_id(id)
+    None => self
+  }
+  @adapter_api.DanmakuAdapter::import_bytes(target, bytes, idp)
 }
