@@ -13,34 +13,81 @@ import {
   LITE_PLACEMENT_UNSPECIFIED,
   decodeLiteSoa,
   encodeLiteAlignOptions,
+  encodeLiteAnalyticsOptions,
   encodeLiteExportOptions,
+  encodeLiteForceRules,
   encodeLiteImportOptions,
   encodeLiteProcessOptions,
+  encodeLiteScriptConvertCustom,
+  encodeLiteScriptConvertOptions,
   encodeLiteSoa,
+  encodeLiteTimelineSegments,
   encodeLiteTranscodeOptions,
   isLiteColumns,
   packLiteBatches,
+  parseLiteAnalyticsReport,
+  parseLiteContentStatsReport,
+  parseLiteCurateReport,
+  parseLiteDailyHeatmapReport,
+  parseLiteFieldStatsReport,
+  parseLiteFindPeakReport,
+  parseLiteHeatmapReport,
   parseLiteWatermarkReport,
   toLiteBytes,
+  unpackLiteAlignBatches,
+  unpackLiteCurateBatches,
+  unpackLitePackedBatches,
+  unpackLiteProcessWithReport,
+  type LiteAlignBatchesResult,
+  type LiteAlignEstimate,
   type LiteAlignOptions,
+  type LiteAnalyticsMethod,
+  type LiteAnalyticsOptions,
+  type LiteAnalyticsReportFor,
+  type LiteBlacklistRuleStats,
   type LiteChunkInfo,
   type LiteChunkedOptions,
   type LiteColumns,
+  type LiteContentStatsEntry,
+  type LiteContentStatsReport,
+  type LiteCrossMatch,
+  type LiteCurateOptions,
+  type LiteCurateReport,
+  type LiteCurateResult,
+  type LiteDailyCount,
+  type LiteDailyHeatmapReport,
   type LiteExportOptions,
+  type LiteFieldStatsReport,
+  type LiteForceRule,
+  type LiteHeatmapPoint,
+  type LiteHeatmapReport,
   type LiteImportOptions,
   type LiteInput,
+  type LiteNumericFieldCount,
   type LiteProcessOptions,
+  type LiteProcessReport,
+  type LiteProcessResult,
   type LiteRecord,
+  type LiteScriptConvertCustomEntry,
+  type LiteScriptConvertOptions,
+  type LiteStatsFilter,
+  type LiteStringFieldCount,
+  type LiteTimelineSegment,
   type LiteTranscodeOptions,
   type LiteWatermarkMatch,
   type LiteWatermarkVerifyReport,
 } from "../../../npm-shared/src/lite.js";
 import {
+  LITE_OP_ALIGN_BATCHES_SOA,
   LITE_OP_ALIGN_MERGE_SOA,
+  LITE_OP_ANALYTICS,
+  LITE_OP_CONVERT_SCRIPT_SOA,
+  LITE_OP_CURATE_BATCHES_SOA,
   LITE_OP_DETECT,
   LITE_OP_EXPORT_FROM_SOA,
   LITE_OP_IMPORT_SOA,
   LITE_OP_PROCESS_SOA,
+  LITE_OP_PROCESS_SOA_WITH_REPORT,
   LITE_OP_STRIP_WATERMARK,
   LITE_OP_TRANSCODE,
   LITE_OP_VERIFY_WATERMARK,
@@ -50,15 +97,41 @@ import {
 } from "./lite-loader.js";
 
 export type {
+  LiteAlignBatchesResult,
+  LiteAlignEstimate,
   LiteAlignOptions,
+  LiteAnalyticsMethod,
+  LiteAnalyticsOptions,
+  LiteAnalyticsReportFor,
+  LiteBlacklistRuleStats,
   LiteChunkInfo,
   LiteChunkedOptions,
   LiteColumns,
+  LiteContentStatsEntry,
+  LiteContentStatsReport,
+  LiteCrossMatch,
+  LiteCurateOptions,
+  LiteCurateReport,
+  LiteCurateResult,
+  LiteDailyCount,
+  LiteDailyHeatmapReport,
   LiteExportOptions,
+  LiteFieldStatsReport,
+  LiteForceRule,
+  LiteHeatmapPoint,
+  LiteHeatmapReport,
   LiteImportOptions,
   LiteInput,
+  LiteNumericFieldCount,
   LiteProcessOptions,
+  LiteProcessReport,
+  LiteProcessResult,
   LiteRecord,
+  LiteScriptConvertCustomEntry,
+  LiteScriptConvertOptions,
+  LiteStatsFilter,
+  LiteStringFieldCount,
+  LiteTimelineSegment,
   LiteTranscodeOptions,
   LiteWatermarkMatch,
   LiteWatermarkVerifyReport,
@@ -77,13 +150,29 @@ export {
   LITE_PLACEMENT_UNSPECIFIED,
   decodeLiteSoa,
   encodeLiteAlignOptions,
+  encodeLiteAnalyticsOptions,
   encodeLiteExportOptions,
+  encodeLiteForceRules,
   encodeLiteImportOptions,
   encodeLiteProcessOptions,
+  encodeLiteScriptConvertCustom,
+  encodeLiteScriptConvertOptions,
   encodeLiteSoa,
+  encodeLiteTimelineSegments,
   encodeLiteTranscodeOptions,
   packLiteBatches,
+  parseLiteAnalyticsReport,
+  parseLiteContentStatsReport,
+  parseLiteCurateReport,
+  parseLiteDailyHeatmapReport,
+  parseLiteFieldStatsReport,
+  parseLiteFindPeakReport,
+  parseLiteHeatmapReport,
   parseLiteWatermarkReport,
+  unpackLiteAlignBatches,
+  unpackLiteCurateBatches,
+  unpackLitePackedBatches,
+  unpackLiteProcessWithReport,
 };
 
 const EMPTY = new Uint8Array(0);
@@ -224,6 +313,25 @@ export async function processLite(
   return cols.toRecords();
 }
 
+export async function processLiteColumnsWithReport(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteProcessOptions & LiteWasmOptions,
+): Promise<{ columns: LiteColumns; report: LiteProcessReport }> {
+  const abi = await loadLiteWasm(options?.target ?? "auto");
+  const soaBytes = isLiteColumns(input) ? input.raw : encodeLiteSoa(input);
+  const optsBytes = encodeLiteProcessOptions(options);
+  const frame = packLiteFrame("", "", optsBytes, soaBytes);
+  return unpackLiteProcessWithReport(abi.call(LITE_OP_PROCESS_SOA_WITH_REPORT, frame));
+}
+
+export async function processLiteWithReport(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteProcessOptions & LiteWasmOptions,
+): Promise<LiteProcessResult<LiteRecord[]>> {
+  const { columns, report } = await processLiteColumnsWithReport(input, options);
+  return { records: columns.toRecords(), report };
+}
+
 export async function alignAndMergeLiteColumns(
   batches: readonly (readonly LiteRecord[] | LiteColumns)[],
   options?: LiteAlignOptions & LiteWasmOptions,
@@ -264,4 +372,150 @@ export async function stripWatermarkLite(
   const soaBytes = isLiteColumns(input) ? input.raw : encodeLiteSoa(input);
   const frame = packLiteFrame("", "", EMPTY, soaBytes);
   return decodeLiteSoa(abi.call(LITE_OP_STRIP_WATERMARK, frame)).toRecords();
+}
+
+function toLiteSoa(input: readonly LiteRecord[] | LiteColumns): Uint8Array {
+  return isLiteColumns(input) ? input.raw : encodeLiteSoa(input);
+}
+
+async function analyticsLiteJson(
+  input: readonly LiteRecord[] | LiteColumns,
+  method: LiteAnalyticsMethod,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<string> {
+  const abi = await loadLiteWasm(options?.target ?? "auto");
+  const frame = packLiteFrame(method, "", encodeLiteAnalyticsOptions(options), toLiteSoa(input));
+  return textDecoder.decode(abi.call(LITE_OP_ANALYTICS, frame));
+}
+
+export async function analyticsLite<M extends LiteAnalyticsMethod>(
+  input: readonly LiteRecord[] | LiteColumns,
+  method: M,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteAnalyticsReportFor<M>> {
+  return parseLiteAnalyticsReport(method, await analyticsLiteJson(input, method, options));
+}
+
+export async function heatmapLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteHeatmapReport> {
+  return parseLiteHeatmapReport(await analyticsLiteJson(input, "heatmap", options));
+}
+
+export async function findPeakLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteHeatmapPoint> {
+  return parseLiteFindPeakReport(await analyticsLiteJson(input, "find_peak", options));
+}
+
+export async function contentStatsLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteContentStatsReport> {
+  return parseLiteContentStatsReport(await analyticsLiteJson(input, "content_stats", options));
+}
+
+export async function fieldStatsLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteFieldStatsReport> {
+  return parseLiteFieldStatsReport(await analyticsLiteJson(input, "field_stats", options));
+}
+
+export async function dailyHeatmapLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteAnalyticsOptions & LiteWasmOptions,
+): Promise<LiteDailyHeatmapReport> {
+  return parseLiteDailyHeatmapReport(await analyticsLiteJson(input, "daily_heatmap", options));
+}
+
+export async function convertScriptLiteColumns(
+  input: readonly LiteRecord[] | LiteColumns,
+  options: LiteScriptConvertOptions & LiteWasmOptions,
+): Promise<LiteColumns> {
+  const abi = await loadLiteWasm(options.target ?? "auto");
+  const frame = packLiteFrame("", "", encodeLiteScriptConvertOptions(options), toLiteSoa(input));
+  return decodeLiteSoa(abi.call(LITE_OP_CONVERT_SCRIPT_SOA, frame));
+}
+
+export async function convertScriptLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options: LiteScriptConvertOptions & LiteWasmOptions,
+): Promise<LiteRecord[]> {
+  return (await convertScriptLiteColumns(input, options)).toRecords();
+}
+
+export async function convertScriptTextLite(
+  text: string,
+  options: LiteScriptConvertOptions & LiteWasmOptions,
+): Promise<string> {
+  const single = encodeLiteSoa([
+    {
+      id: "",
+      positionMs: 0,
+      placement: LITE_PLACEMENT_SCROLL_RTL,
+      colorRgb: 0xffffff,
+      gradEndRgb: -1,
+      likeCount: -1,
+      fontSize: 25,
+      opacity: -1,
+      sendTime: 0,
+      author: "",
+      text,
+      sourceTag: "",
+      flags: 0,
+    },
+  ]);
+  const abi = await loadLiteWasm(options.target ?? "auto");
+  const frame = packLiteFrame("", "", encodeLiteScriptConvertOptions(options), single);
+  return decodeLiteSoa(abi.call(LITE_OP_CONVERT_SCRIPT_SOA, frame)).textAt(0);
+}
+
+export async function alignBatchesLiteColumns(
+  batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+  options?: LiteAlignOptions & LiteWasmOptions,
+): Promise<LiteAlignBatchesResult> {
+  const abi = await loadLiteWasm(options?.target ?? "auto");
+  const frame = packLiteFrame("", "", encodeLiteAlignOptions(options), packLiteBatches(batches));
+  return unpackLiteAlignBatches(abi.call(LITE_OP_ALIGN_BATCHES_SOA, frame));
+}
+
+export async function alignBatchesLite(
+  batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+  options?: LiteAlignOptions & LiteWasmOptions,
+): Promise<LiteAlignBatchesResult<LiteRecord[][]>> {
+  const result = await alignBatchesLiteColumns(batches, options);
+  return {
+    batches: result.batches.map((c) => c.toRecords()),
+    estimates: result.estimates,
+  };
+}
+
+export async function curateLiteColumns(
+  batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+  options?: LiteCurateOptions & LiteWasmOptions,
+): Promise<LiteCurateResult<LiteColumns[]>> {
+  const abi = await loadLiteWasm(options?.target ?? "auto");
+  const tolerance =
+    Math.max(0, Math.min(0xffffffff, Math.trunc(options?.timeToleranceMs ?? 0))) >>> 0;
+  const frame = packLiteFrame(
+    String(tolerance),
+    options?.applyAlignment === true ? "1" : "0",
+    encodeLiteAlignOptions(options),
+    packLiteBatches(batches),
+  );
+  return unpackLiteCurateBatches(abi.call(LITE_OP_CURATE_BATCHES_SOA, frame));
+}
+
+export async function curateLite(
+  batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+  options?: LiteCurateOptions & LiteWasmOptions,
+): Promise<LiteCurateResult> {
+  const result = await curateLiteColumns(batches, options);
+  return {
+    batches: result.batches.map((c) => c.toRecords()),
+    report: result.report,
+  };
 }

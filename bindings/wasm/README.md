@@ -31,10 +31,10 @@ const { bytes, bundle } = await client.convert(file, { to: "ddplay-json" });
 
 | 目标                  | 文件                                     | 原始 / Gzip 体积      | 说明                                                           |
 | --------------------- | ---------------------------------------- | --------------------- | -------------------------------------------------------------- |
-| `wasm-gc`             | `moonbit-dist/full/dan-any-full.gc.wasm` | 2,140.9 / 753.5 KiB   | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+           |
-| `wasm`                | `moonbit-dist/full/dan-any-full.wasm`    | 2,740.0 / 1,075.4 KiB | 线性内存，兼容更早的运行环境                                   |
-| `wasm-gc`（`./lite`） | `moonbit-dist/lite/dan-any-lite.gc.wasm` | 280.2 / 98.3 KiB      | 实时轻量引擎，全 38 适配器 + 35 导出器 + 处理管线，零 Protobuf |
-| `wasm`（`./lite`）    | `moonbit-dist/lite/dan-any-lite.wasm`    | 367.5 / 144.3 KiB     | 实时轻量引擎线性内存回退                                       |
+| `wasm-gc`             | `moonbit-dist/full/dan-any-full.gc.wasm` | 2,231.3 / 790.9 KiB   | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+           |
+| `wasm`                | `moonbit-dist/full/dan-any-full.wasm`    | 2,834.7 / 1,104.3 KiB | 线性内存，兼容更早的运行环境                                   |
+| `wasm-gc`（`./lite`） | `moonbit-dist/lite/dan-any-lite.gc.wasm` | 450.7 / 168.6 KiB     | 实时轻量引擎，全 38 适配器 + 35 导出器 + 轻量插件，零 Protobuf |
+| `wasm`（`./lite`）    | `moonbit-dist/lite/dan-any-lite.wasm`    | 542.0 / 213.3 KiB     | 实时轻量引擎线性内存回退                                       |
 
 `"auto"` 按宿主能力选择，不支持 `wasm-gc` 时自动回退 `wasm`；显式指定时不回退。两个 `.wasm` 按需加载，只拉取选中的一份。根入口同时导出运行时探测与后端选择工具（`detectRuntimeProfile` / `selectRecommendedBackend` / `detectWasmCapability` / `supportsWasmGc` / `isMemoryUnderPressure`）。性能对比见仓库根 [README.md](../../README.md)。
 
@@ -88,7 +88,7 @@ const direct = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml"); //
 ```
 
 - 支持 `{ target: "auto" | "wasm-gc" | "wasm" }` 选项；`importLiteChunked` 支持字节、字符串或已解析 JSON 对象输入。
-- 新增 `processLite`（时间轴/真正则过滤/去重聚合/点赞角标/采样折叠染色/水印）、`alignAndMergeLite`（跨源自动对齐合并）、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
+- 内置 `processLite[WithReport]`（时间轴分段/词级繁简/真正则+白名单+强制规则+点赞过滤/滑动窗+分桶+连续微容差+相似度去重/点赞角标/采样折叠染色/水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite` / `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
 - 统一模型新增 `sourceTag` 与 `flags`（含 `LITE_FLAG_LOSSY_REIMPORT`）；`placement` 采用与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`；Lite 导出默认注入 `DANANY|1|...|lite|...` 独立标记条目（`lossyMarker: false` 可关闭），导入遇到合法标记自动剥离并打标，遇到损坏标记默认拒收（`allowLossyReimport: true` 显式放行）。
 - Vite 构建仅引用 `./lite` 时只会输出两个 `dan-any-lite*.wasm` 资源，不会打包 `dan-any-full` 或 `@bufbuild/protobuf`。
 

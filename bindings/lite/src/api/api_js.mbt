@@ -131,6 +131,12 @@ pub fn js_lite_process_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
 }
 
 ///|
+#export_name("js_lite_process_soa_with_report")
+pub fn js_lite_process_soa_with_report(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
+  @liteabi.process_soa_with_report(soa_bytes, opts_bytes)
+}
+
+///|
 #export_name("js_lite_process_records")
 pub fn js_lite_process_records(
   records_js : @scan.JsVal,
@@ -170,4 +176,74 @@ pub fn js_lite_verify_watermark_soa(
 #export_name("js_lite_strip_watermark_soa")
 pub fn js_lite_strip_watermark_soa(soa_bytes : Bytes) -> Bytes {
   @liteabi.strip_watermark_soa(soa_bytes)
+}
+
+///|
+#export_name("js_lite_analytics_soa")
+pub fn js_lite_analytics_soa(
+  soa_bytes : Bytes,
+  method_ : String,
+  opts_bytes : Bytes,
+) -> String {
+  match @liteabi.analytics_soa(soa_bytes, method_, opts_bytes) {
+    Ok(json) => json
+    Err(msg) => {
+      @scan.js_throw_error(msg)
+      ""
+    }
+  }
+}
+
+///|
+#export_name("js_lite_convert_script_soa")
+pub fn js_lite_convert_script_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
+  @liteabi.convert_script_soa(soa_bytes, opts_bytes)
+}
+
+///|
+#export_name("js_lite_convert_script_text")
+pub fn js_lite_convert_script_text(
+  text : String,
+  direction : String,
+  custom_raw : String,
+) -> String {
+  @liteabi.convert_script_text(text, direction, custom_raw)
+}
+
+///|
+#export_name("js_lite_align_batches_soa")
+pub fn js_lite_align_batches_soa(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+) -> Bytes {
+  match @liteabi.align_batches_packed(packed_batches, opts_bytes) {
+    Ok(out) => out
+    Err(msg) => {
+      @scan.js_throw_error(msg)
+      Bytes::make(0, b'\x00')
+    }
+  }
+}
+
+///|
+#export_name("js_lite_curate_batches_soa")
+pub fn js_lite_curate_batches_soa(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+  time_tolerance_ms : UInt,
+  apply_alignment : Bool,
+) -> Bytes {
+  match
+    @liteabi.curate_batches_packed(
+      packed_batches,
+      opts_bytes,
+      time_tolerance_ms,
+      apply_alignment,
+    ) {
+    Ok(out) => out
+    Err(msg) => {
+      @scan.js_throw_error(msg)
+      Bytes::make(0, b'\x00')
+    }
+  }
 }

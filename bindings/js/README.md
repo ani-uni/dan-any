@@ -86,7 +86,7 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 ## 实时轻量入口（`./lite`）
 
-`@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `326.1 KiB`（gzip `80.0 KiB`），内置全 38 个适配器、35 个可导出格式与完整轻量处理管线，适用于 Workers、边缘节点、实时 API 与低性能设备：
+`@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `475.8 KiB`（gzip `127.0 KiB`），内置全 38 个适配器、35 个可导出格式与完整轻量插件能力，适用于 Workers、边缘节点、实时 API 与低性能设备：
 
 ```js
 import {
@@ -105,12 +105,12 @@ const out = transcodeLiteTextSync(rawBytes, "tencent-json", "ddplay-json");
 ```
 
 - **同步/异步双套导出**：`detectLite[Sync]`、`importLite[Sync]`、`importLiteObject[Sync]`、`importLiteColumns[Sync]`、`exportLite[Sync]`、`exportLiteText[Sync]`、`transcodeLite[Sync]`、`transcodeLiteText[Sync]`，以及分块流式 `importLiteChunked(input, adapterId, { chunkSize, onChunk })`。
-- **处理、对齐与水印**：新增 `processLite`（时间轴/真正则过滤/去重聚合/点赞角标/采样折叠染色/水印）、`alignAndMergeLite`（跨源自动对齐合并）、`verifyWatermarkLite` / `stripWatermarkLite`，以及一步 `transcodeLite(..., { process })`。
+- **处理、统计、繁简、对齐与水印**：内置 `processLite[WithReport]`（时间轴分段/词级繁简/真正则+白名单+强制规则+点赞过滤/滑动窗+分桶+连续微容差+相似度去重/点赞角标/采样折叠染色/水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite` / `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite`，以及一步 `transcodeLite(..., { process })`。
 - **`DLT2` 与统一模型**：列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），每行新增 `sourceTag` 与 `flags`；`placement` 统一为与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`。
 - **列式零拷贝视图**：`importLiteColumns` 返回基于 `DLT2` 二进制布局的 `Uint32Array`/`Int32Array` 零拷贝视图，并可直接传回 `exportLite` / `processLite`。
 - **数值精度说明**：JS 侧 JSON 通道通过宿主原生 `JSON.parse` 与对象直通提速；未加引号的 JSON 整数受 IEEE-754 安全整数（`≤ 2^53 - 1`）限制，带引号的大整数 ID（如 `id_str`）或 WASM 字节扫描路径保留完整 64 位精度。
 
 ## 体积与性能
 
-- Full 根入口体积约 `993.3 KiB`（gzip `195.3 KiB`），按需叠加单个适配器；实时轻量入口 `./lite` 单文件约 `326.1 KiB`（gzip `80.0 KiB`）即可覆盖全 38 平台与完整轻量处理管线。
+- Full 根入口体积约 `999.8 KiB`（gzip `196.4 KiB`），按需叠加单个适配器；实时轻量入口 `./lite` 单文件约 `475.8 KiB`（gzip `127.0 KiB`）即可覆盖全 38 平台与完整轻量插件能力。
 - 完整 Full vs Lite 与 WASM 对比数据见仓库根 [README.md](../../README.md)。

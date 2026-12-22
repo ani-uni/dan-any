@@ -39,7 +39,7 @@ test "lite abi v2 process, align, watermark and transcode ops" {
   let soa = encode_soa(recs)
   let processed = process_soa(
     soa,
-    @utf8.encode("append_count_suffix=true\naggregate_likes=true\n"),
+    @utf8.encode("dedupe=true\nappend_count_suffix=true\naggregate_likes=true\n"),
   )
   let recs2 = decode_soa(processed)
   assert_eq(recs2.length(), 1)
@@ -87,7 +87,7 @@ test "lite abi v2 process, align, watermark and transcode ops" {
     pack_frame(
       "tencent-json",
       "tencent-json",
-      @utf8.encode("append_count_suffix=true\n"),
+      @utf8.encode("dedupe=true\nappend_count_suffix=true\n"),
       @utf8.encode(
         "{\"barrage_list\":[{\"id\":\"1\",\"content\":\"hi\",\"time_offset\":\"1500\"},{\"id\":\"2\",\"content\":\"hi\",\"time_offset\":\"1500\"}]}",
       ),
@@ -243,6 +243,151 @@ test "lite transcode honours export marker on both sides" {
     Ok(out) => {
       let text = @model.decode_utf8_lossy(out, 0, out.length())
       assert_eq(text.split("<d ").collect().length(), 1)
+    }
+    Err(e) => fail(e)
+  }
+}
+
+///|
+test "lite op 9 process_soa_with_report frame roundtrip" {
+  assert_eq(LITE_ABI_VERSION, 2)
+  assert_eq(LITE_OP_PROCESS_SOA_WITH_REPORT, 9)
+  let recs = [
+    @model.LiteRecord::new(id="a", position_ms=1000U, text="hi", like_count=10),
+    @model.LiteRecord::new(id="b", position_ms=1000U, text="spam", like_count=1),
+    @model.LiteRecord::new(id="c", position_ms=1000U, text="hi", like_count=20),
+  ]
+  let soa = encode_soa(recs)
+  let opts = ascii(
+    "dedupe=true\nblocked_words=spam\nappend_count_suffix=true\naggregate_likes=true\n",
+  )
+  match handle_lite_op(9, pack_frame("", "", opts, soa)) {
+    Ok(out) => {
+      let expected_soa = encode_soa([
+        @model.LiteRecord::new(
+          id="a", position_ms=1000U, text="hi\u{200A}x\u{200A}2", like_count=30,
+        ),
+      ])
+      let soa_len = read_u32_le(out, 0)
+      assert_eq(soa_len, expected_soa.length())
+      assert_eq(out, process_soa_with_report(soa, opts))
+      let processed = decode_soa(out[4:4 + soa_len].to_owned())
+      assert_eq(processed.length(), 1)
+      assert_eq(processed[0].text, "hi\u{200A}x\u{200A}2")
+      assert_eq(processed[0].like_count, 30)
+      let report_json = @model.decode_utf8_lossy(out, 4 + soa_len, out.length())
+      assert_true(report_json.contains("\"input_count\":3"))
+      assert_true(report_json.contains("\"timeline_kept_count\":3"))
+      assert_true(report_json.contains("\"filtered_count\":2"))
+      assert_true(report_json.contains("\"grouped_count\":1"))
+      assert_true(report_json.contains("\"output_count\":1"))
+      assert_true(
+        report_json.contains("\"pattern\":\"spam\",\"hit_count\":1,\"samples\":[\"spam\"]"),
+      )
+    }
+    Err(e) => fail(e)
+  }
+}
+
+///|
+test "lite ops 10..13 analytics, script convert, align and curate batches" {
+  assert_eq(LITE_OP_ANALYTICS, 10)
+  assert_eq(LITE_OP_CONVERT_SCRIPT_SOA, 11)
+  assert_eq(LITE_OP_ALIGN_BATCHES_SOA, 12)
+  assert_eq(LITE_OP_CURATE_BATCHES_SOA, 13)
+
+  let soa = encode_soa([
+    @model.LiteRecord::new(id="1", position_ms=1000U, text="動畫彈幕"),
+    @model.LiteRecord::new(id="2", position_ms=2500U, text="动画弹幕"),
+  ])
+  match
+    handle_lite_op(
+      10,
+      pack_frame("heatmap", "", ascii("granularity_ms=1000\n"), soa),
+    ) {
+    Ok(out) => {
+      let json = @model.decode_utf8_lossy(out, 0, out.length())
+      assert_true(json.contains("\"granularity_ms\":1000"))
+      assert_true(
+        json.contains(
+          "\"points\":[{\"time_ms\":0,\"count\":0},{\"time_ms\":1000,\"count\":1},{\"time_ms\":2000,\"count\":1}]",
+        ),
+      )
+    }
+    Err(e) => fail(e)
+  }
+  assert_true(handle_lite_op(10, pack_frame("unknown", "", b"", soa)) is Err(_))
+
+  match
+    handle_lite_op(
+      11,
+      pack_frame("", "", ascii("script_convert=simplified\n"), soa),
+    ) {
+    Ok(out) => {
+      let rs = decode_soa(out)
+      assert_eq(rs.length(), 2)
+      assert_eq(rs[0].text, "动画弹幕")
+      assert_eq(rs[1].text, "动画弹幕")
+    }
+    Err(e) => fail(e)
+  }
+  assert_eq(convert_script_text("動畫彈幕", "simplified", ""), "动画弹幕")
+  assert_eq(convert_script_text("hello", "traditional", "hello=>你好"), "你好")
+
+  let b0 = [@model.LiteRecord::new(id="a", position_ms=1000U, text="hello")]
+  let b1 = [@model.LiteRecord::new(id="b", position_ms=6000U, text="hello")]
+  let packed = pack_soa_batches([b0, b1])
+  match unpack_soa_batches(packed) {
+    Ok(bs) => {
+      assert_eq(bs.length(), 2)
+      assert_eq(bs[0].length(), 1)
+      assert_eq(bs[1][0].position_ms, 6000U)
+    }
+    Err(e) => fail(e)
+  }
+  match
+    handle_lite_op(
+      12,
+      pack_frame("", "", ascii("reference_index=0\n"), packed),
+    ) {
+    Ok(out) => {
+      let packed_len = read_u32_le(out, 0)
+      let batches = unpack_soa_batches(out[4:4 + packed_len].to_owned()).unwrap()
+      assert_eq(batches.length(), 2)
+      assert_eq(batches[1][0].position_ms, 1000U)
+      let estimates = @model.decode_utf8_lossy(out, 4 + packed_len, out.length())
+      assert_true(estimates.contains("\"batch_index\":1"))
+      assert_true(estimates.contains("\"applied\":true"))
+    }
+    Err(e) => fail(e)
+  }
+  match
+    handle_lite_op(
+      13,
+      pack_frame("500", "1", ascii("reference_index=0\n"), packed),
+    ) {
+    Ok(out) => {
+      let packed_len = read_u32_le(out, 0)
+      let batches = unpack_soa_batches(out[4:4 + packed_len].to_owned()).unwrap()
+      assert_eq(batches[1][0].position_ms, 1000U)
+      let report = @model.decode_utf8_lossy(out, 4 + packed_len, out.length())
+      assert_true(report.contains("\"input_record_count\":2"))
+      assert_true(report.contains("\"matched_group_count\":1"))
+      assert_true(report.contains("\"confidence\":0.6"))
+    }
+    Err(e) => fail(e)
+  }
+  match
+    handle_lite_op(
+      13,
+      pack_frame("500", "0", ascii("reference_index=0\n"), packed),
+    ) {
+    Ok(out) => {
+      let packed_len = read_u32_le(out, 0)
+      let batches = unpack_soa_batches(out[4:4 + packed_len].to_owned()).unwrap()
+      assert_eq(batches[1][0].position_ms, 6000U)
+      let report = @model.decode_utf8_lossy(out, 4 + packed_len, out.length())
+      assert_true(report.contains("\"matched_group_count\":0"))
     }
     Err(e) => fail(e)
   }

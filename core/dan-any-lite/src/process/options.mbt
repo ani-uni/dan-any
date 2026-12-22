@@ -1,3 +1,10 @@
+pub(all) struct LiteTimelineSegment {
+  clip_start_ms : UInt
+  clip_end_ms : UInt?
+  offset_ms : Int64
+  scale_ratio : Double
+}
+
 pub(all) struct LiteProcessOptions {
   mut clip_start_ms : UInt?
   mut clip_end_ms : UInt?
@@ -6,9 +13,25 @@ pub(all) struct LiteProcessOptions {
   mut source_duration_ms : UInt64?
   mut target_duration_ms : UInt64?
   mut negative_policy : String
+  mut timeline_segments : Array[LiteTimelineSegment]
   mut blocked_words : String
+  mut whitelist : String
+  mut keep_whitelist_untouched : Bool
+  mut force_rules : Array[(String, String, Bool, String)]
+  mut min_likes : Int
+  mut script_convert : String
+  mut script_convert_custom : Array[(String, String)]
   mut group_bucket_ms : Int
   mut time_point_tolerance_ms : Int
+  mut time_window_ms : Int
+  mut max_edit_distance : Int
+  mut max_cosine : Int
+  mut trim_ending : Bool
+  mut trim_space : Bool
+  mut trim_width : Bool
+  mut dedupe : Bool?
+  mut sort_by_position : Bool
+  mut blacklist_sample_limit : Int
   mut cross_mode : Bool
   mut strip_count_suffix : Bool
   mut append_count_suffix : Bool
@@ -58,9 +81,25 @@ pub fn LiteProcessOptions::default() -> LiteProcessOptions {
     source_duration_ms: None,
     target_duration_ms: None,
     negative_policy: "drop",
+    timeline_segments: [],
     blocked_words: "",
+    whitelist: "",
+    keep_whitelist_untouched: true,
+    force_rules: [],
+    min_likes: 0,
+    script_convert: "",
+    script_convert_custom: [],
     group_bucket_ms: 0,
     time_point_tolerance_ms: 0,
+    time_window_ms: 0,
+    max_edit_distance: 0,
+    max_cosine: 100,
+    trim_ending: false,
+    trim_space: false,
+    trim_width: false,
+    dedupe: None,
+    sort_by_position: false,
+    blacklist_sample_limit: 3,
     cross_mode: false,
     strip_count_suffix: false,
     append_count_suffix: false,
@@ -255,6 +294,199 @@ fn parse_platform_thresholds(raw : String) -> Map[String, Int] {
   map
 }
 
+fn slice_chars(chars : ArrayView[Char], start : Int, end : Int) -> String {
+  let sb = StringBuilder()
+  for i in start..<end {
+    sb.write_char(chars[i])
+  }
+  sb.to_string()
+}
+
+fn find_char_from(chars : ArrayView[Char], start : Int, target : Char) -> Int {
+  for i in start..<chars.length() {
+    if chars[i] == target {
+      return i
+    }
+  }
+  -1
+}
+
+fn find_arrow(chars : ArrayView[Char]) -> Int {
+  let n = chars.length()
+  for i in 0..<n {
+    if chars[i] == '=' && i + 1 < n && chars[i + 1] == '>' {
+      return i
+    }
+  }
+  -1
+}
+
+fn parse_segment_u32(raw : String) -> UInt {
+  let v = option_i64(raw)
+  if v < 0L {
+    0U
+  } else if v > 4294967295L {
+    4294967295U
+  } else {
+    v.to_uint()
+  }
+}
+
+fn parse_timeline_segments(raw : String) -> Array[LiteTimelineSegment] {
+  let out : Array[LiteTimelineSegment] = []
+  for entry in split_option_list(raw) {
+    let chars = entry.to_array()
+    let colon = find_char_from(chars, 0, ':')
+    if colon <= 0 {
+      continue
+    }
+    let bounds = chars[0:colon]
+    let dash = find_char_from(bounds, 0, '-')
+    if dash <= 0 {
+      continue
+    }
+    let start = parse_segment_u32(slice_chars(bounds, 0, dash))
+    let end_raw = slice_chars(bounds, dash + 1, bounds.length()).trim().to_owned()
+    let end_ms = if end_raw.length() > 0 {
+      Some(parse_segment_u32(end_raw))
+    } else {
+      None
+    }
+    let rest = chars[colon + 1:chars.length()]
+    let colon2 = find_char_from(rest, 0, ':')
+    let offset_raw = if colon2 >= 0 {
+      slice_chars(rest, 0, colon2)
+    } else {
+      slice_chars(rest, 0, rest.length())
+    }
+    let scale_raw = if colon2 >= 0 {
+      slice_chars(rest, colon2 + 1, rest.length())
+    } else {
+      ""
+    }
+    let scale = option_f64(scale_raw)
+    let ratio = if scale.is_nan() || scale.is_inf() || scale <= 0.0 {
+      1.0
+    } else {
+      scale
+    }
+    out.push({
+      clip_start_ms: start,
+      clip_end_ms: end_ms,
+      offset_ms: option_i64(offset_raw),
+      scale_ratio: ratio,
+    })
+  }
+  out
+}
+
+fn split_custom_entries(raw : String) -> Array[String] {
+  let chars = raw.to_array()
+  let n = chars.length()
+  let out : Array[String] = []
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < n {
+    if chars[i] == ';' || (chars[i] == '|' && i + 1 < n && chars[i + 1] == '|') {
+      let item = sb.to_string().trim().to_owned()
+      if item.length() > 0 {
+        out.push(item)
+      }
+      sb.reset()
+      i += if chars[i] == ';' { 1 } else { 2 }
+    } else {
+      sb.write_char(chars[i])
+      i += 1
+    }
+  }
+  let item = sb.to_string().trim().to_owned()
+  if item.length() > 0 {
+    out.push(item)
+  }
+  out
+}
+
+fn parse_custom_pairs(raw : String) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for entry in split_custom_entries(raw) {
+    let chars = entry.to_array()
+    let arrow = find_arrow(chars)
+    if arrow > 0 {
+      let from = slice_chars(chars, 0, arrow).trim().to_owned()
+      let to = slice_chars(chars, arrow + 2, chars.length()).trim().to_owned()
+      if from.length() > 0 {
+        out.push((from, to))
+      }
+    }
+  }
+  out
+}
+
+fn parse_force_rules(raw : String) -> Array[(String, String, Bool, String)] {
+  let out : Array[(String, String, Bool, String)] = []
+  for entry in split_option_delimited(raw, "||") {
+    let chars = entry.to_array()
+    let arrow = find_arrow(chars)
+    if arrow <= 0 {
+      continue
+    }
+    let pat_raw = slice_chars(chars, 0, arrow).trim().to_owned()
+    let replacement = slice_chars(chars, arrow + 2, chars.length()).trim().to_owned()
+    if pat_raw.length() == 0 {
+      continue
+    }
+    if pat_raw.has_prefix("/") {
+      let parsed = @danregex.parse_blocked_word(pat_raw)
+      if parsed.is_regex {
+        let compiled = @danregex.compile_rule(parsed.pattern, true, flags=parsed.flags)
+        if !compiled.invalid_regex {
+          out.push((parsed.pattern, replacement, true, parsed.flags))
+          continue
+        }
+      }
+    }
+    out.push((pat_raw, replacement, false, ""))
+  }
+  out
+}
+
+fn split_option_delimited(raw : String, sep : String) -> Array[String] {
+  let chars = raw.to_array()
+  let seps = sep.to_array()
+  let n = chars.length()
+  let m = seps.length()
+  let out : Array[String] = []
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < n {
+    if i + m <= n {
+      let mut matched = true
+      for k in 0..<m {
+        if chars[i + k] != seps[k] {
+          matched = false
+          break
+        }
+      }
+      if matched {
+        let item = sb.to_string().trim().to_owned()
+        if item.length() > 0 {
+          out.push(item)
+        }
+        sb.reset()
+        i += m
+        continue
+      }
+    }
+    sb.write_char(chars[i])
+    i += 1
+  }
+  let item = sb.to_string().trim().to_owned()
+  if item.length() > 0 {
+    out.push(item)
+  }
+  out
+}
+
 fn strip_process_prefix(key : String) -> String {
   if key.has_prefix("proc.") {
     key[5:].to_owned()
@@ -269,8 +501,12 @@ fn is_process_option_key(key : String) -> Bool {
   match key {
     "clip_start_ms" | "clip_end_ms" | "offset_ms" | "scale_ratio"
     | "source_duration_ms" | "target_duration_ms" | "negative_policy"
-    | "blocked_words"
-    | "group_bucket_ms" | "time_point_tolerance_ms" | "cross_mode"
+    | "timeline_segments" | "blocked_words" | "whitelist" | "keep_whitelist_untouched"
+    | "force_rules" | "min_likes" | "script_convert" | "script_convert_custom"
+    | "group_bucket_ms" | "time_point_tolerance_ms" | "time_window_ms"
+    | "max_edit_distance" | "max_cosine" | "trim_ending" | "trim_space" | "trim_width"
+    | "dedupe"
+    | "sort_by_position" | "blacklist_sample_limit" | "cross_mode"
     | "strip_count_suffix" | "append_count_suffix" | "count_suffix_format"
     | "normalize_by_distinct_sources" | "aggregate_likes" | "inherit_gradient"
     | "like_badge_enabled" | "like_min_display" | "like_hot_threshold"
@@ -374,9 +610,42 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
       "source_duration_ms" => o.source_duration_ms = Some(option_u64(val))
       "target_duration_ms" => o.target_duration_ms = Some(option_u64(val))
       "negative_policy" => o.negative_policy = val.to_lower()
+      "timeline_segments" => o.timeline_segments = parse_timeline_segments(val)
       "blocked_words" => o.blocked_words = val
+      "whitelist" => o.whitelist = val
+      "keep_whitelist_untouched" => o.keep_whitelist_untouched = option_bool(val)
+      "force_rules" => o.force_rules = parse_force_rules(val)
+      "min_likes" => o.min_likes = option_i64(val).to_int()
+      "script_convert" => {
+        let dir = val.trim().to_lower().to_owned()
+        if dir == "simplified" || dir == "traditional" {
+          o.script_convert = dir
+        } else {
+          o.script_convert = ""
+        }
+      }
+      "script_convert_custom" => o.script_convert_custom = parse_custom_pairs(val)
       "group_bucket_ms" => o.group_bucket_ms = option_i64(val).to_int()
       "time_point_tolerance_ms" => o.time_point_tolerance_ms = option_i64(val).to_int()
+      "time_window_ms" => o.time_window_ms = option_i64(val).to_int()
+      "max_edit_distance" => o.max_edit_distance = option_i64(val).to_int()
+      "max_cosine" => {
+        let v = option_i64(val).to_int()
+        o.max_cosine = if v < 0 { 0 } else if v > 100 { 100 } else { v }
+      }
+      "trim_ending" => o.trim_ending = option_bool(val)
+      "trim_space" => o.trim_space = option_bool(val)
+      "trim_width" => o.trim_width = option_bool(val)
+      "dedupe" => {
+        let s = val.trim().to_lower()
+        if s == "1" || s == "true" {
+          o.dedupe = Some(true)
+        } else if s == "0" || s == "false" {
+          o.dedupe = Some(false)
+        }
+      }
+      "sort_by_position" => o.sort_by_position = option_bool(val)
+      "blacklist_sample_limit" => o.blacklist_sample_limit = option_i64(val).to_int()
       "cross_mode" => o.cross_mode = option_bool(val)
       "strip_count_suffix" => o.strip_count_suffix = option_bool(val)
       "append_count_suffix" => o.append_count_suffix = option_bool(val)

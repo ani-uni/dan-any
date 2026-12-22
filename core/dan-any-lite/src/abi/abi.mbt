@@ -28,6 +28,21 @@ pub const LITE_OP_VERIFY_WATERMARK : Int32 = 7
 pub const LITE_OP_STRIP_WATERMARK : Int32 = 8
 
 ///|
+pub const LITE_OP_PROCESS_SOA_WITH_REPORT : Int32 = 9
+
+///|
+pub const LITE_OP_ANALYTICS : Int32 = 10
+
+///|
+pub const LITE_OP_CONVERT_SCRIPT_SOA : Int32 = 11
+
+///|
+pub const LITE_OP_ALIGN_BATCHES_SOA : Int32 = 12
+
+///|
+pub const LITE_OP_CURATE_BATCHES_SOA : Int32 = 13
+
+///|
 fn read_u16_le(b : Bytes, off : Int32) -> Int32 {
   b[off].to_int() | (b[off + 1].to_int() << 8)
 }
@@ -83,6 +98,14 @@ fn unpack_frame(
 }
 
 ///|
+fn write_u32_le(buf : Buffer, v : Int32) -> Unit {
+  buf.write_byte((v & 0xFF).to_byte())
+  buf.write_byte(((v >> 8) & 0xFF).to_byte())
+  buf.write_byte(((v >> 16) & 0xFF).to_byte())
+  buf.write_byte(((v >> 24) & 0xFF).to_byte())
+}
+
+///|
 pub fn process_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
   let records = @model.decode_soa(soa_bytes)
   let opts = @process.parse_process_options(opts_bytes)
@@ -90,35 +113,185 @@ pub fn process_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
 }
 
 ///|
-pub fn align_merge_packed(
+pub fn process_soa_with_report(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
+  let records = @model.decode_soa(soa_bytes)
+  let opts = @process.parse_process_options(opts_bytes)
+  let (out, report) = @process.process_lite_with_report(records, opts)
+  let soa = @model.encode_soa(out)
+  let report_bytes = @utf8.encode(@process.encode_process_report_json(report))
+  let buf = Buffer(capacity=4 + soa.length() + report_bytes.length())
+  write_u32_le(buf, soa.length())
+  buf.write_bytesview(soa[:])
+  buf.write_bytesview(report_bytes[:])
+  buf.to_bytes()
+}
+
+///|
+pub fn pack_soa_batches(
+  batches : Array[Array[@model.LiteRecord]],
+) -> Bytes {
+  let encoded : Array[Bytes] = []
+  let mut total = 4
+  for batch in batches {
+    let soa = @model.encode_soa(batch)
+    encoded.push(soa)
+    total += 4 + soa.length()
+  }
+  let buf = Buffer(capacity=total)
+  write_u32_le(buf, encoded.length())
+  for soa in encoded {
+    write_u32_le(buf, soa.length())
+    buf.write_bytesview(soa[:])
+  }
+  buf.to_bytes()
+}
+
+///|
+pub fn unpack_soa_batches(
   packed_batches : Bytes,
-  opts_bytes : Bytes,
-) -> Result[Bytes, String] {
+) -> Result[Array[Array[@model.LiteRecord]], String] {
   let n = packed_batches.length()
   if n < 4 {
-    return Err("align merge payload too short")
+    return Err("lite packed batches too short")
   }
   let count = read_u32_le(packed_batches, 0)
   if count < 0 || count > n {
-    return Err("align merge count invalid")
+    return Err("lite packed batches count invalid")
   }
   let batches : Array[Array[@model.LiteRecord]] = []
   let mut off = 4
   for _ in 0..<count {
     if off + 4 > n {
-      return Err("align merge batch header truncated")
+      return Err("lite packed batches header truncated")
     }
     let len = read_u32_le(packed_batches, off)
     off += 4
     if len < 0 || off + len > n {
-      return Err("align merge batch body truncated")
+      return Err("lite packed batches body truncated")
     }
-    let bytes = packed_batches[off:off + len].to_owned()
-    batches.push(@model.decode_soa(bytes))
+    batches.push(@model.decode_soa(packed_batches[off:off + len].to_owned()))
     off += len
+  }
+  Ok(batches)
+}
+
+///|
+pub fn align_merge_packed(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+) -> Result[Bytes, String] {
+  let batches = match unpack_soa_batches(packed_batches) {
+    Ok(v) => v
+    Err(e) => return Err(e)
   }
   let opts = @process.parse_align_options(opts_bytes)
   Ok(@model.encode_soa(@process.align_and_merge_lite(batches, opts)))
+}
+
+///|
+pub fn analytics_soa(
+  soa_bytes : Bytes,
+  method_ : String,
+  opts_bytes : Bytes,
+) -> Result[String, String] {
+  @analytics.run_analytics_lite(@model.decode_soa(soa_bytes), method_, opts_bytes)
+}
+
+///|
+pub fn convert_script_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
+  @model.encode_soa(
+    @process.convert_script_lite(@model.decode_soa(soa_bytes), opts_bytes),
+  )
+}
+
+///|
+pub fn convert_script_text(
+  text : String,
+  direction : String,
+  custom_raw : String,
+) -> String {
+  let opts = if custom_raw.length() > 0 {
+    @process.parse_process_options(
+      @utf8.encode("script_convert_custom=\{custom_raw}\n"),
+    )
+  } else {
+    @process.LiteProcessOptions::default()
+  }
+  @process.convert_script_text_lite(
+    text,
+    direction,
+    custom_entries=opts.script_convert_custom,
+  )
+}
+
+///|
+pub fn align_batches_packed(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+) -> Result[Bytes, String] {
+  let batches = match unpack_soa_batches(packed_batches) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let (aligned, estimates) = @process.align_batches_lite(
+    batches,
+    @process.parse_align_options(opts_bytes),
+  )
+  let packed = pack_soa_batches(aligned)
+  let estimates_json = @utf8.encode(@process.encode_align_estimates_json(estimates))
+  let buf = Buffer(capacity=4 + packed.length() + estimates_json.length())
+  write_u32_le(buf, packed.length())
+  buf.write_bytesview(packed[:])
+  buf.write_bytesview(estimates_json[:])
+  Ok(buf.to_bytes())
+}
+
+///|
+pub fn curate_batches_packed(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+  time_tolerance_ms : UInt,
+  apply_alignment : Bool,
+) -> Result[Bytes, String] {
+  let batches = match unpack_soa_batches(packed_batches) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let (result, report_json) = @process.curate_lite_json(
+    batches,
+    @process.parse_align_options(opts_bytes),
+    time_tolerance_ms,
+    apply_alignment,
+  )
+  let packed = pack_soa_batches(result)
+  let report_bytes = @utf8.encode(report_json)
+  let buf = Buffer(capacity=4 + packed.length() + report_bytes.length())
+  write_u32_le(buf, packed.length())
+  buf.write_bytesview(packed[:])
+  buf.write_bytesview(report_bytes[:])
+  Ok(buf.to_bytes())
+}
+
+///|
+fn parse_u32_decimal(s : String) -> UInt {
+  let b = @utf8.encode(s)
+  let mut acc : UInt = 0U
+  for i in 0..<b.length() {
+    let c = b[i].to_int()
+    if c < 48 || c > 57 {
+      return acc
+    }
+    let digit = (c - 48).reinterpret_as_uint()
+    if acc > 429496729U {
+      return 4294967295U
+    }
+    let next = acc * 10U + digit
+    if next < acc {
+      return 4294967295U
+    }
+    acc = next
+  }
+  acc
 }
 
 ///|
@@ -223,6 +396,21 @@ pub fn handle_lite_op(op : Int32, frame : Bytes) -> Result[Bytes, String] {
     6 => align_merge_packed(payload, opts_bytes)
     7 => Ok(@utf8.encode(verify_watermark_soa(payload, str_a, str_b)))
     8 => Ok(strip_watermark_soa(payload))
+    9 => Ok(process_soa_with_report(payload, opts_bytes))
+    10 =>
+      match analytics_soa(payload, str_a, opts_bytes) {
+        Ok(json) => Ok(@utf8.encode(json))
+        Err(e) => Err(e)
+      }
+    11 => Ok(convert_script_soa(payload, opts_bytes))
+    12 => align_batches_packed(payload, opts_bytes)
+    13 =>
+      curate_batches_packed(
+        payload,
+        opts_bytes,
+        parse_u32_decimal(str_a),
+        str_b == "1",
+      )
     _ => Err("unknown lite op: \{op}")
   }
 }

@@ -147,7 +147,7 @@ const outXml = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml");
 ```
 
 - 统一 13 字段 `LiteRecord`：`id`、`positionMs`、`placement`（与 Full 对齐的 `Placement` 枚举：`1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`）、`colorRgb`、`gradEndRgb`、`likeCount`（内置 13 平台点赞直出，免 `weight-formula` 二次解码）、`fontSize`、`opacity`、`sendTime`、`author`、`text`、`sourceTag`、`flags`。
-- 列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），新增 `sourceTag` 与 `flags`；新增 `processLite`（时间轴/真正则过滤/去重聚合/点赞角标/采样折叠染色/水印）、`alignAndMergeLite`（跨源自动对齐合并）、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
+- 列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），新增 `sourceTag` 与 `flags`；内置完整轻量插件能力：`processLite` / `processLiteWithReport`（时间轴分段、词级繁简转换、真正则/白名单/强制规则/点赞阈值过滤、滑动窗/固定桶/连续微容差/编辑距离/2-gram 余弦去重、点赞角标、采样折叠染色、水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite`（保留独立批次与偏移估算）/ `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
 - 覆盖全部 38 个适配器与 35 个可导出格式，并与 Full 管道保持语义同步门禁（`./scripts/check-lite-sync.sh` + `interop/lite-parity.test.ts`）。
 - 严格隔离 Full 依赖：打包产物不含 `@bufbuild/protobuf`、`DanmakuBundleSchema` 与 `dan-any-full`。
 
@@ -322,39 +322,39 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 
 | 操作（10,000 条弹幕） | Full JS | Full WASM-GC | Lite JS (`./lite`) | Lite WASM-GC (`./lite`) | Lite WASM 线性 (`./lite`) |
 |---|---:|---:|---:|---:|---:|
-| `import` (bili-xml) | 916.9 | 287.7 | 13.2 | 12.6 | **11.5** |
-| `import` (bili-pb) | 828.9 | 242.9 | 24.0 | **10.6** | 12.7 |
-| `import` (ddplay-json) | 820.6 | 245.9 | **13.5** | 14.9 | **13.5** |
-| `import` (tencent-json bytes) | 1,169.8 | 334.6 | **16.6** | 21.8 | 27.0 |
-| `importLiteObject` (tencent-json 对象直通) | — | — | **9.0** | — | — |
-| `export` (bili-xml) | 303.1 | 109.4 | **4.2** | 10.0 | 9.3 |
-| `export` (ddplay-json) | 509.7 | 140.5 | **5.4** | 9.7 | 8.1 |
-| `export` (generic-ass) | 999.1 | 331.2 | 33.1 | **20.6** | 24.9 |
-| `transcode` (tencent → bili-xml) | 2,005.2 | 565.3 | 29.0 | **21.0** | 26.1 |
-| `processLite` (regex + 分桶 + 变换) | — | — | 40.3 | **26.1** | 44.3 |
+| `import` (bili-xml) | 1,954.0 | 563.8 | 29.3 | 23.6 | **21.5** |
+| `import` (bili-pb) | 1,658.3 | 455.2 | 43.5 | **23.1** | 25.3 |
+| `import` (ddplay-json) | 1,777.9 | 503.7 | 31.3 | **24.1** | 25.2 |
+| `import` (tencent-json bytes) | 2,255.6 | 750.7 | **31.5** | 39.0 | 50.2 |
+| `importLiteObject` (tencent-json 对象直通) | — | — | **19.2** | — | — |
+| `export` (bili-xml) | 666.0 | 263.7 | **8.4** | 24.5 | 21.8 |
+| `export` (ddplay-json) | 1,343.7 | 359.5 | **12.9** | 21.8 | 18.1 |
+| `export` (generic-ass) | 1,788.3 | 624.7 | 63.0 | **40.1** | 43.3 |
+| `transcode` (tencent → bili-xml) | 4,138.5 | 1,222.5 | 69.2 | **42.3** | 51.2 |
+| `processLite` (regex + 分桶 + 变换) | — | — | 89.3 | **57.6** | 85.5 |
 
 ### 2. 真实大包实时场景（23,290 条腾讯 JSON）
 
 | 场景（23,290 条腾讯 JSON） | Node 26.15.1 |
 |---|---:|
-| Lite JS `importLiteObject` | 31.8 ms |
-| Lite JS `importLiteChunked`（每块 1,000 条） | 28.4 ms（TTFB `0.72 ms`） |
-| Lite JS `exportLite`（→ `bili-xml`） | 12.4 ms |
-| Lite WASM-GC `transcodeLite`（→ `bili-xml`） | 51.3 ms |
-| Lite WASM 线性 `transcodeLite`（→ `bili-xml`） | 62.6 ms |
+| Lite JS `importLiteObject` | 56.2 ms |
+| Lite JS `importLiteChunked`（每块 1,000 条） | 56.1 ms（TTFB `1.43 ms`） |
+| Lite JS `exportLite`（→ `bili-xml`） | 28.3 ms |
+| Lite WASM-GC `transcodeLite`（→ `bili-xml`） | 123.9 ms |
+| Lite WASM 线性 `transcodeLite`（→ `bili-xml`） | 119.8 ms |
 
 ### 3. 产物大小与冷启动
 
 | 产物 | 原始大小 | Gzip（level 9） | 说明 |
 |---|---:|---:|---|
-| JS Lite 全量（`@dan-uni/dan-any/lite`） | 326.1 KiB | **80.0 KiB** | 单文件零外部依赖，内置全 38 适配器 + 35 导出器 + 完整轻量处理管线 |
-| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 280.2 KiB | **98.3 KiB** | 内置全 38 适配器 + 35 导出器 + 完整轻量处理管线；冷初始化约 `2.9 ms` |
-| WASM 线性 Lite（`dan-any-lite.wasm`） | 367.5 KiB | **144.3 KiB** | 兼容无 WasmGC 环境；冷初始化约 `2.5 ms` |
-| JS Full 核心（`@dan-uni/dan-any` 根入口） | 993.3 KiB | 195.3 KiB | 完整 `DanmakuBundle` 与插件框架，按需叠加单适配器 |
-| WASM-GC Full（`dan-any-full.gc.wasm`） | 2,140.9 KiB | 753.5 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `37.3 ms` |
-| WASM 线性 Full（`dan-any-full.wasm`） | 2,740.0 KiB | 1,075.4 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `25.9 ms` |
+| JS Lite 全量（`@dan-uni/dan-any/lite`） | 475.8 KiB | **127.0 KiB** | 单文件零外部依赖，内置全 38 适配器 + 35 导出器 + 完整轻量插件（处理/统计/繁简/对齐/水印） |
+| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 450.7 KiB | **168.6 KiB** | 内置全 38 适配器 + 35 导出器 + 完整轻量插件；冷初始化约 `16.4 ms` |
+| WASM 线性 Lite（`dan-any-lite.wasm`） | 542.0 KiB | **213.3 KiB** | 兼容无 WasmGC 环境；冷初始化约 `12.1 ms` |
+| JS Full 核心（`@dan-uni/dan-any` 根入口） | 999.8 KiB | 196.4 KiB | 完整 `DanmakuBundle` 与插件框架，按需叠加单适配器 |
+| WASM-GC Full（`dan-any-full.gc.wasm`） | 2,231.3 KiB | 790.9 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `76.2 ms` |
+| WASM 线性 Full（`dan-any-full.wasm`） | 2,834.7 KiB | 1,104.3 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `48.0 ms` |
 
-> 小结：相比 Full 无损归档引擎，Lite 实时轻量引擎在解析、导出与互转热路径上提速 **30–95×**、产物压缩 **7–10×**、冷启动降至 `~2.5–2.9 ms`，同时内置正则过滤、去重、对齐与水印管线；Full 引擎继续服务需要无损还原、`OriginRecord` 溯源、跨批互补合并与全量插件链的归档/分析场景。
+> 小结：相比 Full 无损归档引擎，Lite 实时轻量引擎在解析、导出与互转热路径上提速 **30–100×**、产物压缩 **5–7×**、冷启动降至 `~12–16 ms`，同时内置正则/白名单/相似度去重、统计热力图、词级繁简、跨源对齐与水印能力；Full 引擎继续服务需要无损还原、`OriginRecord` 溯源、跨批互补合并与全量插件链的归档/分析场景。
 
 ## Awesome Projects
 

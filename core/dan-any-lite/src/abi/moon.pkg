@@ -5,6 +5,7 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-lite/src/adapters",
   "ani-uni/dan-any/v3/core/dan-any-lite/src/exporters",
   "ani-uni/dan-any/v3/core/dan-any-lite/src/process",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/analytics" @analytics,
 }
 
 options(

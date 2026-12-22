@@ -116,6 +116,25 @@ export interface LiteExportOptions {
   assDropOverflow?: boolean;
 }
 
+export interface LiteTimelineSegment {
+  clipStartMs: number | bigint;
+  clipEndMs?: number | bigint;
+  offsetMs: number | bigint;
+  scaleRatio?: number;
+}
+
+export interface LiteScriptConvertCustomEntry {
+  from: string;
+  to: string;
+}
+
+export interface LiteForceRule {
+  pattern: string;
+  replacement: string;
+  isRegex?: boolean;
+  flags?: string;
+}
+
 export interface LiteProcessOptions {
   clipStartMs?: number;
   clipEndMs?: number;
@@ -124,9 +143,26 @@ export interface LiteProcessOptions {
   sourceDurationMs?: number | bigint;
   targetDurationMs?: number | bigint;
   negativePolicy?: string;
+  timelineSegments?: LiteTimelineSegment[];
   blockedWords?: string;
+  whitelist?: string;
+  keepWhitelistUntouched?: boolean;
+  forceRules?: LiteForceRule[];
+  minLikes?: number;
+  scriptConvert?: "simplified" | "traditional";
+  scriptConvertCustom?: LiteScriptConvertCustomEntry[];
   groupBucketMs?: number;
   timePointToleranceMs?: number;
+  timeWindowMs?: number;
+  maxEditDistance?: number;
+  maxCosine?: number;
+  trimEnding?: boolean;
+  trimSpace?: boolean;
+  trimWidth?: boolean;
+  /** Explicit dedupe switch; unset preserves legacy auto-detection from bucket/tolerance. */
+  dedupe?: boolean;
+  sortByPosition?: boolean;
+  blacklistSampleLimit?: number;
   crossMode?: boolean;
   stripCountSuffix?: boolean;
   appendCountSuffix?: boolean;
@@ -165,6 +201,34 @@ export interface LiteProcessOptions {
   watermarkTimestampMs?: number | bigint;
   watermarkNonce?: number;
   watermarkSeed?: number | bigint;
+}
+
+export interface LiteBlacklistRuleStats {
+  pattern: string;
+  hitCount: number;
+  samples: string[];
+}
+
+export interface LiteProcessReport {
+  inputCount: number;
+  timelineKeptCount: number;
+  scriptConverted: number;
+  filteredCount: number;
+  groupedCount: number;
+  outputCount: number;
+  sampledDropped: number;
+  placementFolded: number;
+  colorChanged: number;
+  gradientChanged: number;
+  likeBadgesApplied: number;
+  watermarksInjected: number;
+  blacklistHits: LiteBlacklistRuleStats[];
+  invalidPatterns: string[];
+}
+
+export interface LiteProcessResult<T = LiteRecord[]> {
+  records: T;
+  report: LiteProcessReport;
 }
 
 export interface LiteAlignOptions {
@@ -648,9 +712,36 @@ export function encodeLiteProcessOptions(options?: LiteProcessOptions): Uint8Arr
   addInt("source_duration_ms", options.sourceDurationMs);
   addInt("target_duration_ms", options.targetDurationMs);
   addStr("negative_policy", options.negativePolicy);
+  if (options.timelineSegments !== undefined && options.timelineSegments !== null) {
+    const segments = options.timelineSegments.map((s) => {
+      const end = s.clipEndMs != null ? formatIntLike(s.clipEndMs) : "";
+      const scale = s.scaleRatio != null ? `:${s.scaleRatio}` : "";
+      return `${formatIntLike(s.clipStartMs)}-${end}:${formatIntLike(s.offsetMs)}${scale}`;
+    });
+    pairs.push(`timeline_segments=${segments.join(",")}`);
+  }
   addStr("blocked_words", options.blockedWords);
+  addStr("whitelist", options.whitelist);
+  addBool("keep_whitelist_untouched", options.keepWhitelistUntouched);
+  if (options.forceRules !== undefined && options.forceRules !== null) {
+    pairs.push(`force_rules=${encodeLiteForceRules(options.forceRules)}`);
+  }
+  addInt("min_likes", options.minLikes);
+  addStr("script_convert", options.scriptConvert);
+  if (options.scriptConvertCustom !== undefined && options.scriptConvertCustom !== null) {
+    pairs.push(`script_convert_custom=${encodeLiteScriptConvertCustom(options.scriptConvertCustom)}`);
+  }
   addInt("group_bucket_ms", options.groupBucketMs);
   addInt("time_point_tolerance_ms", options.timePointToleranceMs);
+  addInt("time_window_ms", options.timeWindowMs);
+  addInt("max_edit_distance", options.maxEditDistance);
+  addInt("max_cosine", options.maxCosine);
+  addBool("trim_ending", options.trimEnding);
+  addBool("trim_space", options.trimSpace);
+  addBool("trim_width", options.trimWidth);
+  addBool("dedupe", options.dedupe);
+  addBool("sort_by_position", options.sortByPosition);
+  addInt("blacklist_sample_limit", options.blacklistSampleLimit);
   addBool("cross_mode", options.crossMode);
   addBool("strip_count_suffix", options.stripCountSuffix);
   addBool("append_count_suffix", options.appendCountSuffix);
@@ -800,5 +891,594 @@ export function parseLiteWatermarkReport(jsonText: string): LiteWatermarkVerifyR
     })),
     algorithmId: String(raw.algorithm_id ?? ""),
     algorithmVersion: String(raw.algorithm_version ?? ""),
+  };
+}
+
+interface RawLiteBlacklistRuleStats {
+  pattern?: unknown;
+  hit_count?: unknown;
+  samples?: unknown;
+}
+
+interface RawLiteProcessReport {
+  input_count?: unknown;
+  timeline_kept_count?: unknown;
+  script_converted?: unknown;
+  filtered_count?: unknown;
+  grouped_count?: unknown;
+  output_count?: unknown;
+  sampled_dropped?: unknown;
+  placement_folded?: unknown;
+  color_changed?: unknown;
+  gradient_changed?: unknown;
+  like_badges_applied?: unknown;
+  watermarks_injected?: unknown;
+  blacklist_hits?: unknown;
+  invalid_patterns?: unknown;
+}
+
+function parseLiteProcessReport(jsonText: string): LiteProcessReport {
+  const raw = JSON.parse(jsonText) as RawLiteProcessReport;
+  const rawHits = Array.isArray(raw.blacklist_hits)
+    ? (raw.blacklist_hits as RawLiteBlacklistRuleStats[])
+    : [];
+  const rawInvalid = Array.isArray(raw.invalid_patterns) ? raw.invalid_patterns : [];
+  return {
+    inputCount: Number(raw.input_count ?? 0),
+    timelineKeptCount: Number(raw.timeline_kept_count ?? 0),
+    scriptConverted: Number(raw.script_converted ?? 0),
+    filteredCount: Number(raw.filtered_count ?? 0),
+    groupedCount: Number(raw.grouped_count ?? 0),
+    outputCount: Number(raw.output_count ?? 0),
+    sampledDropped: Number(raw.sampled_dropped ?? 0),
+    placementFolded: Number(raw.placement_folded ?? 0),
+    colorChanged: Number(raw.color_changed ?? 0),
+    gradientChanged: Number(raw.gradient_changed ?? 0),
+    likeBadgesApplied: Number(raw.like_badges_applied ?? 0),
+    watermarksInjected: Number(raw.watermarks_injected ?? 0),
+    blacklistHits: rawHits.map((h) => ({
+      pattern: String(h.pattern ?? ""),
+      hitCount: Number(h.hit_count ?? 0),
+      samples: Array.isArray(h.samples) ? h.samples.map((s) => String(s)) : [],
+    })),
+    invalidPatterns: rawInvalid.map((p) => String(p)),
+  };
+}
+
+/** Unpack `[soa_len:u32][soa][report_json]` returned by op 9 / process_soa_with_report. */
+export function unpackLiteProcessWithReport(
+  frame: Uint8Array,
+): { columns: LiteColumns; report: LiteProcessReport } {
+  const emptyReport = parseLiteProcessReport("{}");
+  if (frame.byteLength < 4) {
+    return { columns: emptyLiteColumns(), report: emptyReport };
+  }
+  const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const soaLen = dv.getUint32(0, true);
+  if (soaLen > frame.byteLength - 4) {
+    return { columns: emptyLiteColumns(), report: emptyReport };
+  }
+  const columns = decodeLiteSoa(frame.subarray(4, 4 + soaLen));
+  const reportJson = textDecoder.decode(frame.subarray(4 + soaLen));
+  const report = reportJson.length > 0 ? parseLiteProcessReport(reportJson) : emptyReport;
+  return { columns, report };
+}
+
+/** Encode `from=>to` custom script entries joined by `||`. */
+export function encodeLiteScriptConvertCustom(
+  entries: readonly LiteScriptConvertCustomEntry[],
+): string {
+  return entries
+    .map((e) => `${singleLine(e.from)}=>${singleLine(e.to)}`)
+    .join("||");
+}
+
+/** Encode force rules as `/pat/flags=>rep` (regex) or `pat=>rep`, joined by `||`. */
+export function encodeLiteForceRules(rules: readonly LiteForceRule[]): string {
+  return rules
+    .map((r) => {
+      const pattern = singleLine(r.pattern);
+      const pat = r.isRegex
+        ? `/${pattern}/${(r.flags ?? "").replace(/[^a-z]/g, "")}`
+        : pattern;
+      return `${pat}=>${singleLine(r.replacement)}`;
+    })
+    .join("||");
+}
+
+/** Encode timeline segments as `start-end:offset[:scale],...`. */
+export function encodeLiteTimelineSegments(
+  segments: readonly LiteTimelineSegment[],
+): string {
+  return segments
+    .map((s) => {
+      const end = s.clipEndMs != null ? formatIntLike(s.clipEndMs) : "";
+      const scale = s.scaleRatio != null ? `:${s.scaleRatio}` : "";
+      return `${formatIntLike(s.clipStartMs)}-${end}:${formatIntLike(s.offsetMs)}${scale}`;
+    })
+    .join(",");
+}
+
+export type LiteAnalyticsMethod =
+  | "heatmap"
+  | "find_peak"
+  | "content_stats"
+  | "field_stats"
+  | "daily_heatmap";
+
+export interface LiteStatsFilter {
+  minPositionMs?: number;
+  maxPositionMs?: number;
+  minSendTimeSec?: number | bigint;
+  maxSendTimeSec?: number | bigint;
+  placements?: readonly number[];
+}
+
+export interface LiteAnalyticsOptions {
+  filter?: LiteStatsFilter;
+  granularityMs?: number;
+  videoDurationMs?: number;
+  maxBuckets?: number;
+  targetBuckets?: number;
+  topN?: number;
+  minCount?: number;
+  startDate?: string;
+  endDate?: string;
+  tzOffsetSeconds?: number;
+}
+
+export interface LiteHeatmapPoint {
+  timeMs: number;
+  count: number;
+}
+
+export interface LiteHeatmapReport {
+  granularityMs: number;
+  totalRecords: number;
+  filteredRecords: number;
+  points: LiteHeatmapPoint[];
+  algorithmId: string;
+  algorithmVersion: string;
+}
+
+export interface LiteContentStatsEntry {
+  text: string;
+  count: number;
+}
+
+export interface LiteContentStatsReport {
+  totalRecords: number;
+  filteredRecords: number;
+  uniqueContents: number;
+  entries: LiteContentStatsEntry[];
+  algorithmId: string;
+  algorithmVersion: string;
+}
+
+export interface LiteNumericFieldCount {
+  key: number;
+  count: number;
+}
+
+export interface LiteStringFieldCount {
+  key: string;
+  count: number;
+}
+
+export interface LiteFieldStatsReport {
+  totalRecords: number;
+  filteredRecords: number;
+  placements: LiteNumericFieldCount[];
+  colors: LiteStringFieldCount[];
+  fontSizes: LiteNumericFieldCount[];
+  authors: LiteStringFieldCount[];
+  sources: LiteStringFieldCount[];
+  algorithmId: string;
+  algorithmVersion: string;
+}
+
+export interface LiteDailyCount {
+  date: string;
+  count: number;
+}
+
+export interface LiteDailyHeatmapReport {
+  totalRecords: number;
+  filteredRecords: number;
+  recordsWithoutSendTime: number;
+  tzOffsetSeconds: number;
+  days: LiteDailyCount[];
+  algorithmId: string;
+  algorithmVersion: string;
+}
+
+export type LiteAnalyticsReport =
+  | LiteHeatmapReport
+  | LiteHeatmapPoint
+  | LiteContentStatsReport
+  | LiteFieldStatsReport
+  | LiteDailyHeatmapReport;
+
+export type LiteAnalyticsReportFor<M extends LiteAnalyticsMethod> =
+  M extends "heatmap" ? LiteHeatmapReport
+    : M extends "find_peak" ? LiteHeatmapPoint
+    : M extends "content_stats" ? LiteContentStatsReport
+    : M extends "field_stats" ? LiteFieldStatsReport
+    : M extends "daily_heatmap" ? LiteDailyHeatmapReport
+    : never;
+
+export interface LiteScriptConvertOptions {
+  direction: "simplified" | "traditional";
+  customEntries?: LiteScriptConvertCustomEntry[];
+}
+
+export interface LiteAlignEstimate {
+  batchIndex: number;
+  estimatedOffsetMs: number;
+  votes: number;
+  matchCount: number;
+  matchRatio: number;
+  effectiveRatio: number;
+  consensusRatio: number;
+  applied: boolean;
+}
+
+export interface LiteAlignBatchesResult<T = LiteColumns[]> {
+  batches: T;
+  estimates: LiteAlignEstimate[];
+}
+
+export interface LiteCrossMatch {
+  leftBatchIndex: number;
+  leftRecordIndex: number;
+  leftId: string;
+  rightBatchIndex: number;
+  rightRecordIndex: number;
+  rightId: string;
+  confidence: number;
+}
+
+export interface LiteCurateOptions extends LiteAlignOptions {
+  timeToleranceMs?: number;
+  applyAlignment?: boolean;
+}
+
+export interface LiteCurateReport {
+  estimates: LiteAlignEstimate[];
+  matches: LiteCrossMatch[];
+  inputRecordCount: number;
+  matchedGroupCount: number;
+}
+
+export interface LiteCurateResult<T = LiteRecord[][]> {
+  batches: T;
+  report: LiteCurateReport;
+}
+
+/** Serialize LiteAnalyticsOptions into `key=value\n` bytes matching parse_analytics_options. */
+export function encodeLiteAnalyticsOptions(options?: LiteAnalyticsOptions): Uint8Array {
+  if (!options) return new Uint8Array(0);
+  const pairs: string[] = [];
+  const add = (
+    key: string,
+    value: number | bigint | string | null | undefined,
+  ): void => {
+    if (value !== undefined && value !== null) {
+      pairs.push(`${key}=${typeof value === "string" ? singleLine(value) : formatIntLike(value)}`);
+    }
+  };
+  const f = options.filter;
+  if (f) {
+    add("min_position_ms", f.minPositionMs);
+    add("max_position_ms", f.maxPositionMs);
+    add("min_send_time_sec", f.minSendTimeSec);
+    add("max_send_time_sec", f.maxSendTimeSec);
+    if (f.placements != null) {
+      add("placements", f.placements.map((p) => Math.trunc(p)).join(","));
+    }
+  }
+  add("granularity_ms", options.granularityMs);
+  add("video_duration_ms", options.videoDurationMs);
+  add("max_buckets", options.maxBuckets);
+  add("target_buckets", options.targetBuckets);
+  add("top_n", options.topN);
+  add("min_count", options.minCount);
+  add("start_date", options.startDate);
+  add("end_date", options.endDate);
+  add("tz_offset_seconds", options.tzOffsetSeconds);
+  return pairs.length === 0 ? new Uint8Array(0) : textEncoder.encode(pairs.join("\n"));
+}
+
+/** Serialize LiteScriptConvertOptions into `key=value\n` bytes matching parse_process_options. */
+export function encodeLiteScriptConvertOptions(
+  options: LiteScriptConvertOptions,
+): Uint8Array {
+  const pairs = [`script_convert=${options.direction}`];
+  if (options.customEntries && options.customEntries.length > 0) {
+    pairs.push(`script_convert_custom=${encodeLiteScriptConvertCustom(options.customEntries)}`);
+  }
+  return textEncoder.encode(pairs.join("\n"));
+}
+
+interface RawLitePoint {
+  time_ms?: unknown;
+  count?: unknown;
+}
+
+interface RawLiteCount {
+  key?: unknown;
+  count?: unknown;
+  text?: unknown;
+  date?: unknown;
+}
+
+interface RawLiteAnalyticsReport {
+  granularity_ms?: unknown;
+  total_records?: unknown;
+  filtered_records?: unknown;
+  points?: unknown;
+  unique_contents?: unknown;
+  entries?: unknown;
+  placements?: unknown;
+  colors?: unknown;
+  font_sizes?: unknown;
+  authors?: unknown;
+  sources?: unknown;
+  records_without_send_time?: unknown;
+  tz_offset_seconds?: unknown;
+  days?: unknown;
+  algorithm_id?: unknown;
+  algorithm_version?: unknown;
+}
+
+function rawNumber(v: unknown): number {
+  return Number(v ?? 0);
+}
+
+function rawString(v: unknown): string {
+  return String(v ?? "");
+}
+
+function parseLitePoints(raw: unknown): LiteHeatmapPoint[] {
+  return Array.isArray(raw)
+    ? raw.map((p) => {
+        const o = p as RawLitePoint;
+        return { timeMs: rawNumber(o.time_ms), count: rawNumber(o.count) };
+      })
+    : [];
+}
+
+function parseLiteNumericCounts(raw: unknown): LiteNumericFieldCount[] {
+  return Array.isArray(raw)
+    ? raw.map((e) => {
+        const o = e as RawLiteCount;
+        return { key: rawNumber(o.key), count: rawNumber(o.count) };
+      })
+    : [];
+}
+
+function parseLiteStringCounts(raw: unknown): LiteStringFieldCount[] {
+  return Array.isArray(raw)
+    ? raw.map((e) => {
+        const o = e as RawLiteCount;
+        return { key: rawString(o.key), count: rawNumber(o.count) };
+      })
+    : [];
+}
+
+export function parseLiteHeatmapReport(jsonText: string): LiteHeatmapReport {
+  const raw = JSON.parse(jsonText) as RawLiteAnalyticsReport;
+  return {
+    granularityMs: rawNumber(raw.granularity_ms),
+    totalRecords: rawNumber(raw.total_records),
+    filteredRecords: rawNumber(raw.filtered_records),
+    points: parseLitePoints(raw.points),
+    algorithmId: rawString(raw.algorithm_id),
+    algorithmVersion: rawString(raw.algorithm_version),
+  };
+}
+
+export function parseLiteFindPeakReport(jsonText: string): LiteHeatmapPoint {
+  const raw = JSON.parse(jsonText) as RawLitePoint;
+  return { timeMs: rawNumber(raw.time_ms), count: rawNumber(raw.count) };
+}
+
+export function parseLiteContentStatsReport(jsonText: string): LiteContentStatsReport {
+  const raw = JSON.parse(jsonText) as RawLiteAnalyticsReport;
+  const entries = Array.isArray(raw.entries)
+    ? raw.entries.map((e) => {
+        const o = e as RawLiteCount;
+        return { text: rawString(o.text), count: rawNumber(o.count) };
+      })
+    : [];
+  return {
+    totalRecords: rawNumber(raw.total_records),
+    filteredRecords: rawNumber(raw.filtered_records),
+    uniqueContents: rawNumber(raw.unique_contents),
+    entries,
+    algorithmId: rawString(raw.algorithm_id),
+    algorithmVersion: rawString(raw.algorithm_version),
+  };
+}
+
+export function parseLiteFieldStatsReport(jsonText: string): LiteFieldStatsReport {
+  const raw = JSON.parse(jsonText) as RawLiteAnalyticsReport;
+  return {
+    totalRecords: rawNumber(raw.total_records),
+    filteredRecords: rawNumber(raw.filtered_records),
+    placements: parseLiteNumericCounts(raw.placements),
+    colors: parseLiteStringCounts(raw.colors),
+    fontSizes: parseLiteNumericCounts(raw.font_sizes),
+    authors: parseLiteStringCounts(raw.authors),
+    sources: parseLiteStringCounts(raw.sources),
+    algorithmId: rawString(raw.algorithm_id),
+    algorithmVersion: rawString(raw.algorithm_version),
+  };
+}
+
+export function parseLiteDailyHeatmapReport(jsonText: string): LiteDailyHeatmapReport {
+  const raw = JSON.parse(jsonText) as RawLiteAnalyticsReport;
+  const days = Array.isArray(raw.days)
+    ? raw.days.map((d) => {
+        const o = d as RawLiteCount;
+        return { date: rawString(o.date), count: rawNumber(o.count) };
+      })
+    : [];
+  return {
+    totalRecords: rawNumber(raw.total_records),
+    filteredRecords: rawNumber(raw.filtered_records),
+    recordsWithoutSendTime: rawNumber(raw.records_without_send_time),
+    tzOffsetSeconds: rawNumber(raw.tz_offset_seconds),
+    days,
+    algorithmId: rawString(raw.algorithm_id),
+    algorithmVersion: rawString(raw.algorithm_version),
+  };
+}
+
+export function parseLiteAnalyticsReport<M extends LiteAnalyticsMethod>(
+  method: M,
+  jsonText: string,
+): LiteAnalyticsReportFor<M> {
+  switch (method) {
+    case "heatmap":
+      return parseLiteHeatmapReport(jsonText) as LiteAnalyticsReportFor<M>;
+    case "find_peak":
+      return parseLiteFindPeakReport(jsonText) as LiteAnalyticsReportFor<M>;
+    case "content_stats":
+      return parseLiteContentStatsReport(jsonText) as LiteAnalyticsReportFor<M>;
+    case "field_stats":
+      return parseLiteFieldStatsReport(jsonText) as LiteAnalyticsReportFor<M>;
+    case "daily_heatmap":
+      return parseLiteDailyHeatmapReport(jsonText) as LiteAnalyticsReportFor<M>;
+    default:
+      throw new Error(`dan-any lite: unknown analytics method ${method}`);
+  }
+}
+
+interface RawLiteAlignEstimate {
+  batch_index?: unknown;
+  estimated_offset_ms?: unknown;
+  votes?: unknown;
+  match_count?: unknown;
+  match_ratio?: unknown;
+  effective_ratio?: unknown;
+  consensus_ratio?: unknown;
+  applied?: unknown;
+}
+
+interface RawLiteCrossMatch {
+  left_batch_index?: unknown;
+  left_record_index?: unknown;
+  left_id?: unknown;
+  right_batch_index?: unknown;
+  right_record_index?: unknown;
+  right_id?: unknown;
+  confidence?: unknown;
+}
+
+interface RawLiteCurateReport {
+  estimates?: unknown;
+  matches?: unknown;
+  input_record_count?: unknown;
+  matched_group_count?: unknown;
+}
+
+function parseLiteAlignEstimates(jsonText: string): LiteAlignEstimate[] {
+  const raw = JSON.parse(jsonText) as unknown;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((e) => {
+    const o = e as RawLiteAlignEstimate;
+    return {
+      batchIndex: rawNumber(o.batch_index),
+      estimatedOffsetMs: rawNumber(o.estimated_offset_ms),
+      votes: rawNumber(o.votes),
+      matchCount: rawNumber(o.match_count),
+      matchRatio: rawNumber(o.match_ratio),
+      effectiveRatio: rawNumber(o.effective_ratio),
+      consensusRatio: rawNumber(o.consensus_ratio),
+      applied: o.applied === true,
+    };
+  });
+}
+
+export function parseLiteCurateReport(jsonText: string): LiteCurateReport {
+  const raw = JSON.parse(jsonText) as RawLiteCurateReport;
+  const estimates = Array.isArray(raw.estimates)
+    ? parseLiteAlignEstimates(JSON.stringify(raw.estimates))
+    : [];
+  const matches = Array.isArray(raw.matches)
+    ? raw.matches.map((m) => {
+        const o = m as RawLiteCrossMatch;
+        return {
+          leftBatchIndex: rawNumber(o.left_batch_index),
+          leftRecordIndex: rawNumber(o.left_record_index),
+          leftId: rawString(o.left_id),
+          rightBatchIndex: rawNumber(o.right_batch_index),
+          rightRecordIndex: rawNumber(o.right_record_index),
+          rightId: rawString(o.right_id),
+          confidence: rawNumber(o.confidence),
+        };
+      })
+    : [];
+  return {
+    estimates,
+    matches,
+    inputRecordCount: rawNumber(raw.input_record_count),
+    matchedGroupCount: rawNumber(raw.matched_group_count),
+  };
+}
+
+/** Unpack `[count:u32][len0:u32][dlt2_0]...` into columnar batches. */
+export function unpackLitePackedBatches(bytes: Uint8Array): LiteColumns[] {
+  if (bytes.byteLength < 4) return [];
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = dv.getUint32(0, true);
+  const out: LiteColumns[] = [];
+  let off = 4;
+  for (let i = 0; i < count; i++) {
+    if (off + 4 > bytes.byteLength) break;
+    const len = dv.getUint32(off, true);
+    off += 4;
+    if (off + len > bytes.byteLength) break;
+    out.push(decodeLiteSoa(bytes.subarray(off, off + len)));
+    off += len;
+  }
+  return out;
+}
+
+function splitLitePackedFrame(frame: Uint8Array): { packed: Uint8Array; json: string } | null {
+  if (frame.byteLength < 4) return null;
+  const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const packedLen = dv.getUint32(0, true);
+  if (packedLen > frame.byteLength - 4) return null;
+  return {
+    packed: frame.subarray(4, 4 + packedLen),
+    json: textDecoder.decode(frame.subarray(4 + packedLen)),
+  };
+}
+
+/** Unpack `[packed_len:u32][packed_aligned_dlt2_batches][estimates_json_utf8]` from op 12. */
+export function unpackLiteAlignBatches(frame: Uint8Array): LiteAlignBatchesResult {
+  const parts = splitLitePackedFrame(frame);
+  if (!parts) return { batches: [], estimates: [] };
+  return {
+    batches: unpackLitePackedBatches(parts.packed),
+    estimates: parts.json.length > 0 ? parseLiteAlignEstimates(parts.json) : [],
+  };
+}
+
+/** Unpack `[packed_len:u32][packed_batches][report_json_utf8]` from op 13. */
+export function unpackLiteCurateBatches(frame: Uint8Array): LiteCurateResult<LiteColumns[]> {
+  const parts = splitLitePackedFrame(frame);
+  const emptyReport: LiteCurateReport = {
+    estimates: [],
+    matches: [],
+    inputRecordCount: 0,
+    matchedGroupCount: 0,
+  };
+  if (!parts) return { batches: [], report: emptyReport };
+  return {
+    batches: unpackLitePackedBatches(parts.packed),
+    report: parts.json.length > 0 ? parseLiteCurateReport(parts.json) : emptyReport,
   };
 }

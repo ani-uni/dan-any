@@ -1041,3 +1041,140 @@ test("Lite 有损标记：默认注入 DANANY|1|...|lite|...、重导入自动�
   expect(allowedJs.length).toBe(1);
   expect(allowedJs[0]!.text).toBe("hello lite");
 });
+
+test("Lite 去重开关 + 连续微容差聚簇 + processLiteWithReport + detaolu/timeline/scriptConvert/minLikes（三后端一致）", async () => {
+  // 1. 默认 groupBucketMs=0 & timePointToleranceMs=0 跳过去重，保留精确重复；sortByPosition 仍生效。
+  const dupInput: LiteRecord[] = [
+    mkLite({ id: "b", positionMs: 2000, text: "same" }),
+    mkLite({ id: "a", positionMs: 1000, text: "same" }),
+    mkLite({ id: "c", positionMs: 1000, text: "same" }),
+  ];
+  const noDedupeJs = jsLite.processLiteSync(dupInput, { sortByPosition: true });
+  const noDedupeGc = await wasmLite.processLite(dupInput, { sortByPosition: true, target: "wasm-gc" });
+  expect(noDedupeGc).toEqual(noDedupeJs);
+  expect(noDedupeJs.map((r) => r.id)).toEqual(["a", "c", "b"]);
+
+  // 2. 连续微容差排序聚簇 [251260, 251240, 251250] 取最早时间 251240。
+  const tolInput: LiteRecord[] = [
+    mkLite({ id: "t3", positionMs: 251260, text: "drifted" }),
+    mkLite({ id: "t1", positionMs: 251240, text: "drifted" }),
+    mkLite({ id: "t2", positionMs: 251250, text: "drifted" }),
+  ];
+  const tolJs = jsLite.processLiteSync(tolInput, {
+    timePointToleranceMs: 10,
+    appendCountSuffix: true,
+  });
+  const tolGc = await wasmLite.processLite(tolInput, {
+    timePointToleranceMs: 10,
+    appendCountSuffix: true,
+    target: "wasm-gc",
+  });
+  expect(tolGc).toEqual(tolJs);
+  expect(tolJs.length).toBe(1);
+  expect(tolJs[0]!.positionMs).toBe(251240);
+  expect(tolJs[0]!.text).toBe(`drifted${HAIR}x${HAIR}3`);
+
+  // 3. processLiteWithReport + timelineSegments + scriptConvert + minLikes + whitelist/forceRules/相似度。
+  const rich: LiteRecord[] = [
+    mkLite({ id: "w", positionMs: 1200, text: "保留垃圾", likeCount: 10 }),
+    mkLite({ id: "s", positionMs: 1500, text: "普通垃圾", likeCount: 10 }),
+    mkLite({ id: "k1", positionMs: 1800, text: "這裡的軟體很好", likeCount: 10 }),
+    mkLite({ id: "k2", positionMs: 2100, text: "这里的软件很赞", likeCount: 8 }),
+    mkLite({ id: "low", positionMs: 2200, text: "低赞过滤", likeCount: 2 }),
+  ];
+  const opts = {
+    timelineSegments: [{ clipStartMs: 1000, clipEndMs: 3000, offsetMs: 0 }],
+    scriptConvert: "simplified" as const,
+    blockedWords: "垃圾",
+    whitelist: "保留",
+    keepWhitelistUntouched: true,
+    minLikes: 5,
+    timeWindowMs: 5000,
+    maxEditDistance: 1,
+    appendCountSuffix: true,
+    blacklistSampleLimit: 2,
+  };
+  const repJs = jsLite.processLiteWithReportSync(rich, opts);
+  const repGc = await wasmLite.processLiteWithReport(rich, { ...opts, target: "wasm-gc" });
+  const repLin = await wasmLite.processLiteWithReport(rich, { ...opts, target: "wasm" });
+  expect(repGc).toEqual(repJs);
+  expect(repLin).toEqual(repJs);
+  expect(repJs.report.inputCount).toBe(5);
+  expect(repJs.report.scriptConverted).toBeGreaterThanOrEqual(1);
+  expect(repJs.report.blacklistHits[0]?.hitCount).toBe(1);
+  expect(repJs.report.blacklistHits[0]?.samples).toContain("普通垃圾");
+  expect(repJs.records.map((r) => r.id)).toEqual(["w", "k1"]);
+  expect(repJs.records[1]!.text).toBe(`这里的软件很好${HAIR}x${HAIR}2`);
+});
+
+test("Lite 插件全覆盖：analyticsLite / convertScriptLite / alignBatchesLite / curateLite（三后端一致）", async () => {
+  const sample: LiteRecord[] = [
+    mkLite({ id: "a1", positionMs: 1000, text: "前方高能", sendTime: 1700000000, author: "u1", sourceTag: "bili" }),
+    mkLite({ id: "a2", positionMs: 1500, text: "前方高能", sendTime: 1700000000, author: "u2", sourceTag: "bili" }),
+    mkLite({ id: "a3", positionMs: 5000, text: "動畫軟體", sendTime: 1700086400, author: "u1", sourceTag: "baha" }),
+  ];
+
+  // analytics: 5 methods
+  const hmJs = jsLite.heatmapLiteSync(sample, { granularityMs: 2000 });
+  const hmGc = await wasmLite.heatmapLite(sample, { granularityMs: 2000, target: "wasm-gc" });
+  const hmLin = await wasmLite.heatmapLite(sample, { granularityMs: 2000, target: "wasm" });
+  expect(hmGc).toEqual(hmJs);
+  expect(hmLin).toEqual(hmJs);
+  expect(hmJs.totalRecords).toBe(3);
+
+  const pkJs = jsLite.findPeakLiteSync(sample, { granularityMs: 2000 });
+  const pkGc = await wasmLite.findPeakLite(sample, { granularityMs: 2000, target: "wasm-gc" });
+  expect(pkGc).toEqual(pkJs);
+  expect(pkJs).toEqual({ timeMs: 0, count: 2 });
+
+  const csJs = jsLite.contentStatsLiteSync(sample, { topN: 5 });
+  const csGc = await wasmLite.contentStatsLite(sample, { topN: 5, target: "wasm-gc" });
+  expect(csGc).toEqual(csJs);
+  expect(csJs.entries[0]).toEqual({ text: "前方高能", count: 2 });
+
+  const fsJs = jsLite.fieldStatsLiteSync(sample, { topN: 5 });
+  const fsGc = await wasmLite.fieldStatsLite(sample, { topN: 5, target: "wasm-gc" });
+  expect(fsGc).toEqual(fsJs);
+  expect(fsJs.sources.length).toBe(2);
+
+  const dhJs = jsLite.dailyHeatmapLiteSync(sample, { tzOffsetSeconds: 28800 });
+  const dhGc = await wasmLite.dailyHeatmapLite(sample, { tzOffsetSeconds: 28800, target: "wasm-gc" });
+  expect(dhGc).toEqual(dhJs);
+  expect(dhJs.days.length).toBeGreaterThanOrEqual(2);
+
+  // script-convert: records + pure text
+  const scJs = jsLite.convertScriptTextLiteSync("这里的软件和内存鼠标", { direction: "traditional" });
+  const scGc = await wasmLite.convertScriptTextLite("这里的软件和内存鼠标", { direction: "traditional", target: "wasm-gc" });
+  expect(scGc).toBe(scJs);
+  expect(scJs).toBe("這裡的軟件和記憶體滑鼠");
+  const scRecsJs = jsLite.convertScriptLiteSync(sample, { direction: "simplified" });
+  const scRecsGc = await wasmLite.convertScriptLite(sample, { direction: "simplified", target: "wasm-gc" });
+  expect(scRecsGc).toEqual(scRecsJs);
+  expect(scRecsJs[2]!.text).toBe("动画软件");
+
+  // curation: alignBatchesLite (preserves separate batches) + curateLite
+  const ref: LiteRecord[] = [
+    mkLite({ id: "r1", positionMs: 1000, text: "alpha" }),
+    mkLite({ id: "r2", positionMs: 5000, text: "beta" }),
+    mkLite({ id: "r3", positionMs: 10000, text: "gamma" }),
+  ];
+  const shifted: LiteRecord[] = [
+    mkLite({ id: "s1", positionMs: 16000, text: "alpha" }),
+    mkLite({ id: "s2", positionMs: 20000, text: "beta" }),
+    mkLite({ id: "s3", positionMs: 25000, text: "gamma" }),
+  ];
+  const abJs = jsLite.alignBatchesLiteSync([ref, shifted]);
+  const abGc = await wasmLite.alignBatchesLite([ref, shifted], { target: "wasm-gc" });
+  const abLin = await wasmLite.alignBatchesLite([ref, shifted], { target: "wasm" });
+  expect(abGc).toEqual(abJs);
+  expect(abLin).toEqual(abJs);
+  expect(abJs.batches.length).toBe(2);
+  expect(abJs.estimates[1]!.estimatedOffsetMs).toBe(15000);
+  expect(abJs.estimates[1]!.applied).toBe(true);
+  expect(abJs.batches[1]!.map((r) => r.positionMs)).toEqual([1000, 5000, 10000]);
+
+  const cuJs = jsLite.curateLiteSync([ref, shifted], { applyAlignment: true, timeToleranceMs: 500 });
+  const cuGc = await wasmLite.curateLite([ref, shifted], { applyAlignment: true, timeToleranceMs: 500, target: "wasm-gc" });
+  expect(cuGc).toEqual(cuJs);
+  expect(cuJs.report.matches.length).toBe(3);
+});

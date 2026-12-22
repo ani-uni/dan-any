@@ -19,6 +19,11 @@ export const LITE_OP_PROCESS_SOA = 5;
 export const LITE_OP_ALIGN_MERGE_SOA = 6;
 export const LITE_OP_VERIFY_WATERMARK = 7;
 export const LITE_OP_STRIP_WATERMARK = 8;
+export const LITE_OP_PROCESS_SOA_WITH_REPORT = 9;
+export const LITE_OP_ANALYTICS = 10;
+export const LITE_OP_CONVERT_SCRIPT_SOA = 11;
+export const LITE_OP_ALIGN_BATCHES_SOA = 12;
+export const LITE_OP_CURATE_BATCHES_SOA = 13;
 
 export const LITE_ABI_VERSION = 2;
 const REQUIRED_EXPORTS = [
