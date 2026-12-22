@@ -149,7 +149,7 @@ pub impl @adapter_api.DanmakuAdapter for LeshiJsonAdapter with fn import_bytes(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.DanmakuBundle raise {
-  let env = match detect_envelope(bytes) {
+  let env = match detect_import_envelope(bytes) {
     Some(e) => e
     None => raise @adapter_api.AdapterError::UnsupportedFormat
   }

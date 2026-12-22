@@ -10,6 +10,22 @@ enum ColorTransformMode {
   COLOR_TRANSFORM_PALETTE = 2;
 }
 
+message PlatformHotThreshold {
+  string platform = 1;
+  uint32 hot_threshold = 2;
+}
+
+message LikeBadgeConfig {
+  bool enabled = 1;
+  uint32 min_display = 2;
+  uint32 hot_threshold = 3;
+  repeated PlatformHotThreshold platform_hot_thresholds = 4;
+  string normal_icon = 5;
+  string hot_icon = 6;
+  string separator = 7;
+  optional bool compact_numbers = 8;
+}
+
 message TransformConfig {
   optional uint32 max_records = 1;
   optional bool fold_top_bottom_to_scroll = 2;
@@ -23,6 +39,9 @@ message TransformConfig {
   optional double gradient_chance = 10;
   optional uint32 gradient_cycle_ms = 11;
   optional uint64 random_seed = 12;
+  optional string gradient_skin = 13;
+  repeated string force_recolor_platforms = 14;
+  optional LikeBadgeConfig like_badge = 15;
 }
 
 message TransformReport {
@@ -33,4 +52,5 @@ message TransformReport {
   uint32 color_changed = 5;
   string algorithm_id = 6;
   string algorithm_version = 7;
+  uint32 like_badges_applied = 8;
 }

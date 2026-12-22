@@ -16,7 +16,8 @@ if [ "$OLD" = "$NEW" ]; then
 fi
 
 CLIENT=core/dan-any-core/src/dan_any/client.mbt
-for f in moon.mod "$CLIENT" bindings/js/package.json bindings/wasm/package.json; do
+LITE_CLIENT=core/dan-any-lite/src/exporters/dispatch.mbt
+for f in moon.mod "$CLIENT" "$LITE_CLIENT" bindings/js/package.json bindings/wasm/package.json; do
   [ -f "$f" ] || { echo "missing file: $f" >&2; exit 1; }
 done
 
@@ -32,7 +33,8 @@ sedi() {
 
 sedi "s/^version = \".*\"\$/version = \"$NEW\"/" moon.mod
 sedi "s/^(pub const CLIENT_VERSION : String = \").*(\")\$/\1$NEW\2/" "$CLIENT"
+sedi "s/^(pub const LITE_CLIENT_VERSION : String = \").*(\")\$/\1$NEW\2/" "$LITE_CLIENT"
 sedi "s/^  \"version\": \".*\",\$/  \"version\": \"$NEW\",/" bindings/js/package.json
 sedi "s/^  \"version\": \".*\",\$/  \"version\": \"$NEW\",/" bindings/wasm/package.json
 
-echo "synced: moon.mod, $CLIENT, bindings/js/package.json, bindings/wasm/package.json"
+echo "synced: moon.mod, $CLIENT, $LITE_CLIENT, bindings/js/package.json, bindings/wasm/package.json"

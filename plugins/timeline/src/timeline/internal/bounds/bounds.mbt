@@ -1,13 +1,13 @@
-///| 前置广告扣除边界：小于广告时长丢弃，否则前移（无下溢）。
-pub fn ad_offset_shift(original : UInt, ad_duration_ms : UInt) -> UInt? where {
+///| 时间前移：原位置小于前移量时丢弃，否则返回前移后的非负位置（无下溢）。
+pub fn timeline_shift(original : UInt, shift_ms : UInt) -> UInt? where {
   proof_require: 0U <= original && original <= 4294967295U &&
-    0U <= ad_duration_ms && ad_duration_ms <= 4294967295U,
-  proof_ensure: res => ad_offset_shift_ok(original, ad_duration_ms, res),
+    0U <= shift_ms && shift_ms <= 4294967295U,
+  proof_ensure: res => timeline_shift_ok(original, shift_ms, res),
 } {
-  if original < ad_duration_ms {
+  if original < shift_ms {
     None
   } else {
-    Some(original - ad_duration_ms)
+    Some(original - shift_ms)
   }
 }
 
@@ -47,5 +47,37 @@ pub fn combine_high_offset(excess : Int64, offset_ms : Int64) -> Int64 where {
     4294967295L
   } else {
     excess + delta
+  }
+}
+
+///| 闭区间裁剪判定：`clip_start_ms <= position_ms <= clip_end_ms`。
+pub fn in_clip_window(
+  position_ms : UInt,
+  clip_start_ms : UInt,
+  clip_end_ms : UInt,
+) -> Bool where {
+  proof_require: 0U <= position_ms && position_ms <= 4294967295U &&
+    0U <= clip_start_ms && clip_start_ms <= 4294967295U &&
+    0U <= clip_end_ms && clip_end_ms <= 4294967295U,
+  proof_ensure: res =>
+    res == (position_ms >= clip_start_ms && position_ms <= clip_end_ms),
+} {
+  position_ms >= clip_start_ms && position_ms <= clip_end_ms
+}
+
+///| 负值策略：policy=0 丢弃，policy=1 夹到 0；非负值原样返回。
+pub fn apply_negative_policy(adjusted : Int64, policy : Int) -> Int64? where {
+  proof_require: -9223372036854775808L <= adjusted &&
+    adjusted <= 9223372036854775807L && (policy == 0 || policy == 1),
+  proof_ensure: res => apply_negative_policy_ok(adjusted, policy, res),
+} {
+  if adjusted < 0L {
+    if policy == 1 {
+      Some(0L)
+    } else {
+      None
+    }
+  } else {
+    Some(adjusted)
   }
 }

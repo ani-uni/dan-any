@@ -26,6 +26,8 @@ pub(all) struct AssOptions {
   override_opacity : Bool
   override_bold : Bool
   scroll_area : Double
+  reference_height : UInt?
+  reference_height_applied : Bool
 }
 
 ///|
@@ -52,6 +54,8 @@ pub fn AssOptions::default() -> Self {
     override_opacity: false,
     override_bold: false,
     scroll_area: 1.0,
+    reference_height: None,
+    reference_height_applied: false,
   }
 }
 
@@ -92,6 +96,78 @@ fn clamp_scroll_area(v : Double, fallback : Double) -> Double {
   }
 }
 
+///| 清理 ASS 字体名中的字段分隔符与控制换行。
+fn sanitize_ass_font_name(name : String) -> String {
+  let sb = StringBuilder()
+  for ch in name {
+    match ch {
+      ',' | '\r' | '\n' => sb.write_char(' ')
+      _ => sb.write_char(ch)
+    }
+  }
+  let trimmed = sb.to_string().trim().to_owned()
+  if trimmed.length() == 0 {
+    "SimHei"
+  } else {
+    trimmed
+  }
+}
+
+///| 将对话文本中的 ASCII 控制字符替换为空格，保留换行作为 ASS 行分隔。
+fn sanitize_ass_text(text : String) -> String {
+  let sb = StringBuilder()
+  for ch in text {
+    let code = ch.to_int()
+    if code == 0x0A {
+      sb.write_char(ch)
+    } else if (code >= 0x00 && code <= 0x1F) || code == 0x7F {
+      sb.write_char(' ')
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn scale_to_3_decimals(value : Double, scale : Double) -> Double {
+  let scaled = non_negative(value) * scale
+  let rounded = ((scaled * 1000.0).round()) / 1000.0
+  if rounded < 0.0 {
+    0.0
+  } else {
+    rounded
+  }
+}
+
+///| 按 reference_height 缩放导出尺寸参数；已缩放配置保持幂等。
+fn resolve_ass_options(options : AssOptions) -> AssOptions {
+  let should_scale = match options.reference_height {
+    Some(ref_h) => ref_h > 0U && !options.reference_height_applied
+    None => false
+  }
+  if !should_scale {
+    return options
+  }
+  let ref_h = options.reference_height.unwrap()
+  let scale = options.play_res_y.to_double() / ref_h.to_double()
+  let font_scaled = (options.base_font_size.to_double() * scale).round()
+  let base_font_size = if font_scaled < 1.0 { 1U } else { font_scaled.to_uint() }
+  let bottom_scaled = (options.bottom_reserve_px.to_double() * scale).round()
+  let bottom_reserve_px = if bottom_scaled < 0.0 { 0 } else { bottom_scaled.to_int() }
+  {
+    ..options,
+    font_name: sanitize_ass_font_name(options.font_name),
+    base_font_size,
+    bottom_reserve_px,
+    outline: scale_to_3_decimals(options.outline, scale),
+    shadow: scale_to_3_decimals(options.shadow, scale),
+    line_gap: scale_to_3_decimals(options.line_gap, scale),
+    side_margin: scale_to_3_decimals(options.side_margin, scale),
+    reference_height_applied: true,
+  }
+}
+
 ///|
 /// 将 protobuf AssOptions 叠加到基础配置上；未设置的 optional 字段沿用 base。
 pub fn AssOptions::merge_proto(
@@ -107,8 +183,8 @@ pub fn AssOptions::merge_proto(
     _ => base.play_res_y
   }
   let font_name = match proto.font_name {
-    Some(v) if v.trim().length() > 0 => v
-    _ => base.font_name
+    Some(v) if v.trim().length() > 0 => sanitize_ass_font_name(v)
+    _ => sanitize_ass_font_name(base.font_name)
   }
   let base_font_size = match proto.base_font_size {
     Some(v) if v > 0U => v
@@ -187,7 +263,15 @@ pub fn AssOptions::merge_proto(
     Some(v) => clamp_scroll_area(v, base.scroll_area)
     None => base.scroll_area
   }
-  {
+  let reference_height = match proto.reference_height {
+    Some(v) => Some(v)
+    None => base.reference_height
+  }
+  let reference_height_applied = match proto.reference_height {
+    None => base.reference_height_applied
+    Some(v) => base.reference_height_applied && base.reference_height == Some(v)
+  }
+  resolve_ass_options({
     play_res_x,
     play_res_y,
     font_name,
@@ -209,7 +293,9 @@ pub fn AssOptions::merge_proto(
     override_opacity,
     override_bold,
     scroll_area,
-  }
+    reference_height,
+    reference_height_applied,
+  })
 }
 
 ///|
@@ -317,6 +403,7 @@ pub fn encode_ass_params(
       "override_opacity" => proto.override_opacity = Some(parse_param_bool(key, value))
       "override_bold" => proto.override_bold = Some(parse_param_bool(key, value))
       "scroll_area" => proto.scroll_area = Some(parse_param_double(key, value))
+      "reference_height" => proto.reference_height = Some(parse_param_uint(key, value))
       _ => raise @adapter_api.AdapterError::MalformedInput("未知 ASS 参数: \{key}")
     }
   }

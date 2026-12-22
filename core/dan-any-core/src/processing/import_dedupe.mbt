@@ -6,7 +6,8 @@
 // ① platform_id 严格去重：键 (adapter_id, platform, dan_any.platform_id)。
 // ② 内容主键兜底：键 (adapter_id, content_digest)，只作用于「没有可靠 platform_id」的记录。
 //    有 platform_id 的记录不参与内容层，也绝不因 digest 相同而折叠（不同 dmid 同文本必须保留）。
-// 同一键的重复记录以「最后一条提交」为准（整条记录胜出），来源关联并到保留记录。
+// 同一键的重复记录合并为一条：信息最完整者胜出，缺失字段由其余记录互补；并列时以最后一条提交为准。
+// 保留记录沿用胜出记录的 id，来源关联与权重信号一并指向该 id。
 // 两层互不交叉；无可靠平台 ID / 无合法 digest 的记录跳过对应层。
 //
 // 不记 FieldLoss、不写 relation/merge_group——这是无重复约束，不是有损处理。
@@ -194,153 +195,200 @@ fn make_report(stats : ImportDedupeStats) -> @v3.ImportDedupeReport {
   }
 }
 
+const STRICT_KEY_PREFIX : String = "strict\u{0}"
+
+const CONTENT_KEY_PREFIX : String = "content\u{0}"
+
 ///| 公共去重核心：seen_strict/seen_content 为外部已存键（空集合 = 单批次去重）。
-///| 返回 (约束后 batch, 新键, 统计)。重复记录以最后一条提交为准。
+///| 返回 (约束后 batch, 新键, 统计)。同键记录合并为最完整的一条，并列时以最后一条提交为准。
 fn dedupe_core(
   batch : @v3.DanmakuBundle,
   seen_strict : Map[String, Bool],
   seen_content : Map[String, Bool],
 ) -> (@v3.DanmakuBundle, DedupeKeys, ImportDedupeStats) {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let metas = batch.origin_metas
+  let keys : Array[String?] = []
+  let drop : Map[String, Bool] = Map([])
+  for r in batch.records {
+    match strict_key(r.id, links, by_id, metas) {
+      Some(k) => {
+        keys.push(Some(STRICT_KEY_PREFIX + k))
+        if seen_strict.contains(k) {
+          drop[STRICT_KEY_PREFIX + k] = true
+        }
+      }
+      None =>
+        match content_key(r.id, r, links, by_id, metas) {
+          Some(k) => {
+            keys.push(Some(CONTENT_KEY_PREFIX + k))
+            if seen_content.contains(k) {
+              drop[CONTENT_KEY_PREFIX + k] = true
+            }
+          }
+          None => keys.push(None)
+        }
+    }
+  }
+  let collapsed = collapse_record_groups(
+    batch.records,
+    links,
+    by_id,
+    metas,
+    keys,
+    drop,
+    prefer_later_on_tie=true,
+  )
   let stats = ImportDedupeStats::{
     input_records: batch.records.length(),
-    output_records: 0,
+    output_records: collapsed.records.length(),
     platform_id_removed: 0,
     content_key_removed: 0,
     origin_merged: 0,
     link_merged: 0,
   }
-  let by_id = origins_by_id(batch.origins)
-  let links = links_by_record(batch.origin_links)
-  let metas = batch.origin_metas
-  let record_of : Map[String, @v3.DanmakuRecord] = Map([])
-  for r in batch.records {
-    record_of[r.id] = r
-  }
-
-  // ---- ① platform_id 严格去重：组内最后一条记录胜出，位置保留首次出现 ----
-  // strict_of：记录 id → 严格键；决定该记录是否进入内容兜底层。
-  let strict_of : Map[String, String] = Map([])
-  let groups : Map[String, Array[String]] = Map([])
-  let order : Array[String] = []
-  let in_seen : Map[String, Bool] = Map([]) // 外部已有键：组内全部丢弃
-  for r in batch.records {
-    match strict_key(r.id, links, by_id, metas) {
-      Some(k) => {
-        strict_of[r.id] = k
-        match groups.get(k) {
-          Some(arr) => arr.push(r.id)
-          None => {
-            groups[k] = [r.id]
-            order.push(k)
-          }
-        }
-        if seen_strict.contains(k) {
-          in_seen[k] = true
-        }
-      }
-      None => ()
-    }
-  }
-  let winner_of : Map[String, String] = Map([]) // 位置持有者 → 记录胜出者（末条）
-  let strict_head : Map[String, Bool] = Map([]) // 保留的严格组首位
   let new_strict : Array[String] = []
-  for k in order {
-    let ids = groups[k]
-    let head = ids[0]
-    if in_seen.contains(k) {
-      for _ in ids {
-        stats.platform_id_removed += 1
-      }
-    } else {
+  let new_content : Array[String] = []
+  for i in 0..<collapsed.out_indices.length() {
+    let key = keys[collapsed.out_indices[i]].unwrap()
+    if key.has_prefix(STRICT_KEY_PREFIX) {
+      let k = strip_key_prefix(key, STRICT_KEY_PREFIX)
       if !seen_strict.contains(k) {
         new_strict.push(k)
       }
-      winner_of[head] = ids[ids.length() - 1]
-      strict_head[head] = true
-      let mut i = 1
-      while i < ids.length() {
-        let dropped = ids[i]
-        merge_links(head, dropped, links)
-        winner_of[head] = dropped
-        stats.platform_id_removed += 1
-        i += 1
+    } else {
+      let k = strip_key_prefix(key, CONTENT_KEY_PREFIX)
+      if !seen_content.contains(k) {
+        new_content.push(k)
       }
     }
   }
+  for key in collapsed.removed {
+    if key.has_prefix(STRICT_KEY_PREFIX) {
+      stats.platform_id_removed += 1
+    } else {
+      stats.content_key_removed += 1
+    }
+  }
 
-  // ---- ② 内容主键兜底：只对无严格键的记录；同键最后一条胜出，位置保留首次出现 ----
-  let keep_order : Array[String] = [] // 保留记录的位置持有者 id（输入顺序）
-  let kept : Map[String, Bool] = Map([]) // record id 可能重复（如同 dmid），同一位置只保留一次
-  let content_head : Map[String, String] = Map([]) // 内容键 → 位置持有者
-  let new_content : Array[String] = []
+  // ---- 重建 origin_links / origins / weight_signals ----
+  let origin_links = links_for_survivors(collapsed.survivors, links)
+  let weight_signals = rebind_weight_signals(batch.weight_signals, collapsed.id_remap)
+  let (origins, origin_merged) = merge_origins(batch.origins, metas)
+  stats.origin_merged = origin_merged
+  stats.link_merged = stats.platform_id_removed + stats.content_key_removed
+  let report = make_report(stats)
+  (
+    {
+      ..batch,
+      records: collapsed.records,
+      origin_links,
+      origins,
+      weight_signals,
+      dedupe_report: Some(report),
+    },
+    { strict: new_strict, content: new_content },
+    stats,
+  )
+}
+
+///| 跨 adapter 同 (platform, platform_id) 合并：完整度最高者胜出（并列取先出现），
+///| 来源关联与权重信号并到保留记录。
+pub fn merge_same_platform_origins(
+  batch : @v3.DanmakuBundle,
+) -> (@v3.DanmakuBundle, ImportDedupeStats) {
+  let by_id = origins_by_id(batch.origins)
+  let links = links_by_record(batch.origin_links)
+  let metas = batch.origin_metas
+  let keys : Array[String?] = []
   for r in batch.records {
-    match strict_of.get(r.id) {
-      Some(_) => {
-        // 严格键记录只保留非 seen 组的首位；重复成员与 seen 组绝不进入内容层
-        if strict_head.contains(r.id) && !kept.contains(r.id) {
-          kept[r.id] = true
-          keep_order.push(r.id)
-        }
-      }
-      None => {
-        match content_key(r.id, r, links, by_id, metas) {
-          Some(k) => {
-            match content_head.get(k) {
-              Some(head) => {
-                merge_links(head, r.id, links)
-                winner_of[head] = r.id
-                stats.content_key_removed += 1
-              }
-              None => {
-                if seen_content.contains(k) {
-                  stats.content_key_removed += 1
-                } else {
-                  content_head[k] = r.id
-                  winner_of[r.id] = r.id
-                  if !kept.contains(r.id) {
-                    kept[r.id] = true
-                    keep_order.push(r.id)
-                  }
-                  new_content.push(k)
-                }
-              }
-            }
-          }
-          None => {
-            if !kept.contains(r.id) {
-              kept[r.id] = true
-              winner_of[r.id] = r.id
-              keep_order.push(r.id)
-            }
-          }
-        }
-      }
-    }
+    keys.push(platform_identity_key(r.id, links, by_id, metas))
   }
+  let collapsed = collapse_record_groups(
+    batch.records,
+    links,
+    by_id,
+    metas,
+    keys,
+    Map([]),
+    prefer_later_on_tie=false,
+  )
+  let origin_links = links_for_survivors(collapsed.survivors, links)
+  let weight_signals = rebind_weight_signals(batch.weight_signals, collapsed.id_remap)
+  let (origins, origin_merged) = merge_origins(batch.origins, metas)
+  let removed = collapsed.removed.length()
+  let stats : ImportDedupeStats = {
+    input_records: batch.records.length(),
+    output_records: collapsed.records.length(),
+    platform_id_removed: removed,
+    content_key_removed: 0,
+    origin_merged,
+    link_merged: removed,
+  }
+  (
+    {
+      ..batch,
+      records: collapsed.records,
+      origin_links,
+      origins,
+      weight_signals,
+      dedupe_report: Some(make_report(stats)),
+    },
+    stats,
+  )
+}
 
-  // ---- 重建 records / origin_links / origins ----
-  let out_records : Array[@v3.DanmakuRecord] = []
+///| 去掉键的层前缀。
+fn strip_key_prefix(key : String, prefix : String) -> String {
+  key[prefix.length():key.length()].to_owned()
+}
+
+///| 保留记录的来源关联（保持保留顺序）。
+fn links_for_survivors(
+  survivors : Array[String],
+  links : Map[String, Array[@v3.OriginAttachment]],
+) -> Array[@v3.OriginLink] {
   let origin_links : Array[@v3.OriginLink] = []
-  for id in keep_order {
-    let wid = match winner_of.get(id) {
-      Some(w) => w
-      None => id
-    }
-    out_records.push(record_of[wid])
-    match links.get(id) {
+  for sid in survivors {
+    match links.get(sid) {
       Some(arr) =>
         if arr.length() > 0 {
-          origin_links.push({ record_id: id, origins: copy_array(arr) })
+          origin_links.push({ record_id: sid, origins: copy_array(arr) })
         }
       None => ()
     }
   }
-  let (origins, origin_merged) = merge_origins(batch.origins, metas)
-  stats.origin_merged = origin_merged
-  stats.link_merged = stats.platform_id_removed + stats.content_key_removed
-  stats.output_records = out_records.length()
-  let report = make_report(stats)
-  ({ ..batch, records: out_records, origin_links, origins, dedupe_report: Some(report) }, { strict: new_strict, content: new_content }, stats)
+  origin_links
+}
+
+///| 记录的平台来源身份键：(platform, platform_id)，取首个带 platform_id 的关联来源；无 → None。
+fn platform_identity_key(
+  record_id : String,
+  links : Map[String, Array[@v3.OriginAttachment]],
+  by_id : Map[String, @v3.OriginRecord],
+  metas : Array[@v3.OriginMeta],
+) -> String? {
+  let mut key : String? = None
+  match links.get(record_id) {
+    Some(atts) =>
+      for att in atts {
+        if key is None {
+          match by_id.get(att.origin_id) {
+            Some(o) =>
+              if !o.platform_id.is_empty() {
+                key = Some(
+                  length_key(@json_ext.origin_platform(metas, o)) +
+                  length_key(o.platform_id),
+                )
+              }
+            None => ()
+          }
+        }
+      }
+    None => ()
+  }
+  key
 }
 
 ///| 导入期去重主入口。输入 adapter.import_bytes 的产物，输出约束后的 batch。
@@ -401,21 +449,6 @@ fn[T : @lib.Write] encode_or_empty(msg : T) -> Bytes {
   match r {
     Ok(_) => buf.to_bytes()
     Err(_) => Bytes::make(0, b'\x00')
-  }
-}
-
-///| 把 dup_id 的来源关联并入 keep_id（去重后 keep_id 才保留）。
-fn merge_links(
-  keep_id : String,
-  dup_id : String,
-  links : Map[String, Array[@v3.OriginAttachment]],
-) -> Unit {
-  match (links.get(keep_id), links.get(dup_id)) {
-    (Some(dst), Some(src)) =>
-      for a in src {
-        append_attachment(dst, a)
-      }
-    _ => ()
   }
 }
 

@@ -6,6 +6,7 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/api" @api,
   "ani-uni/dan-any/v3/core/dan-any-core/src/batch_wire" @batch_wire,
   "ani-uni/dan-any/v3/core/dan-any-core/src/identity" @identity,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
   "ani-uni/dan-any/v3/core/dan-any-core/src/validation" @validation,
   "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
   "ani-uni/dan-any/v3/core/dan-any-core/src/stream" @stream,

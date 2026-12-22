@@ -1,18 +1,74 @@
 // Lightweight ASS collision layout and writer directly over LiteRecord[].
 
+///|
 priv struct AssOccupied {
-  top : Int
-  bottom : Int
+  top : Int32
+  bottom : Int32
   scroll : Bool
   mut tf : Int64
   mut td : Int64
 }
 
-fn ass_is_scroll(mode : Int) -> Bool {
-  mode != @model.MODE_TOP && mode != @model.MODE_BOTTOM
+///|
+fn ass_is_scroll(mode : Int32) -> Bool {
+  mode != @model.PLACEMENT_TOP && mode != @model.PLACEMENT_BOTTOM
 }
 
-fn ass_estimate_width(text : String, size_px : Int) -> Int {
+///|
+fn ass_non_negative(v : Double) -> Double {
+  if v.is_nan() || v.is_inf() || v < 0.0 {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
+fn ass_scale_to_3_decimals(v : Double, scale : Double) -> Double {
+  let scaled = ass_non_negative(v) * scale
+  let rounded = (scaled * 1000.0).round() / 1000.0
+  if rounded < 0.0 {
+    0.0
+  } else {
+    rounded
+  }
+}
+
+///|
+fn ass_sanitize_font_name(name : String) -> String {
+  let sb = StringBuilder()
+  for ch in name {
+    match ch {
+      ',' | '\r' | '\n' => sb.write_char(' ')
+      _ => sb.write_char(ch)
+    }
+  }
+  let trimmed = sb.to_string().trim().to_owned()
+  if trimmed.length() == 0 {
+    "SimHei"
+  } else {
+    trimmed
+  }
+}
+
+///|
+fn ass_sanitize_text(text : String) -> String {
+  let sb = StringBuilder()
+  for ch in text {
+    let code = ch.to_int()
+    if code == 0x0A {
+      sb.write_char(ch)
+    } else if (code >= 0x00 && code <= 0x1F) || code == 0x7F {
+      sb.write_char(' ')
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn ass_estimate_width(text : String, size_px : Int32) -> Int32 {
   let mut max_w = 0.0
   let mut cur = 0.0
   let sz = size_px.to_double()
@@ -35,10 +91,15 @@ fn ass_estimate_width(text : String, size_px : Int) -> Int {
     max_w = cur
   }
   let w = max_w.round().to_int()
-  if w < 1 { 1 } else { w }
+  if w < 1 {
+    1
+  } else {
+    w
+  }
 }
 
-fn ass_line_count(text : String) -> Int {
+///|
+fn ass_line_count(text : String) -> Int32 {
   let mut lines = 1
   for ch in text {
     if ch == '\n' {
@@ -48,12 +109,14 @@ fn ass_line_count(text : String) -> Int {
   lines
 }
 
-fn write_ass_pad2(buf : Buffer, v : Int) -> Unit {
+///|
+fn write_ass_pad2(buf : Buffer, v : Int32) -> Unit {
   buf.write_byte((48 + v / 10).to_byte())
   buf.write_byte((48 + v % 10).to_byte())
 }
 
-fn write_ass_time(buf : Buffer, ms : UInt) -> Unit {
+///|
+fn write_ass_time(buf : Buffer, ms : UInt32) -> Unit {
   let total_cs = (ms.to_int64() + 5L) / 10L
   let cs = (total_cs % 100L).to_int()
   let total_s = total_cs / 100L
@@ -70,16 +133,19 @@ fn write_ass_time(buf : Buffer, ms : UInt) -> Unit {
   write_ass_pad2(buf, cs)
 }
 
-fn ass_hex_byte(nibble : Int) -> Byte {
+///|
+fn ass_hex_byte(nibble : Int32) -> Byte {
   (if nibble < 10 { 48 + nibble } else { 55 + nibble }).to_byte()
 }
 
-fn write_ass_hex2(buf : Buffer, v : UInt) -> Unit {
+///|
+fn write_ass_hex2(buf : Buffer, v : UInt32) -> Unit {
   buf.write_byte(ass_hex_byte(((v >> 4) & 0xFU).reinterpret_as_int()))
   buf.write_byte(ass_hex_byte((v & 0xFU).reinterpret_as_int()))
 }
 
-fn write_ass_color_bgr(buf : Buffer, rgb : UInt) -> Unit {
+///|
+fn write_ass_color_bgr(buf : Buffer, rgb : UInt32) -> Unit {
   buf.write_byte(b'&')
   buf.write_byte(b'H')
   write_ass_hex2(buf, rgb & 0xFFU)
@@ -88,7 +154,8 @@ fn write_ass_color_bgr(buf : Buffer, rgb : UInt) -> Unit {
   buf.write_byte(b'&')
 }
 
-fn write_ass_outline_color(buf : Buffer, rgb : UInt) -> Unit {
+///|
+fn write_ass_outline_color(buf : Buffer, rgb : UInt32) -> Unit {
   let r = ((rgb >> 16) & 0xFFU).reinterpret_as_int()
   let g = ((rgb >> 8) & 0xFFU).reinterpret_as_int()
   let b = (rgb & 0xFFU).reinterpret_as_int()
@@ -99,16 +166,25 @@ fn write_ass_outline_color(buf : Buffer, rgb : UInt) -> Unit {
   }
 }
 
-fn ass_clamp_opacity(op : Int) -> Int {
-  if op < 0 { 0 } else if op > 100 { 100 } else { op }
+///|
+fn ass_clamp_opacity(op : Int32) -> Int32 {
+  if op < 0 {
+    0
+  } else if op > 100 {
+    100
+  } else {
+    op
+  }
 }
 
-fn ass_opacity_alpha(op : Int) -> UInt {
+///|
+fn ass_opacity_alpha(op : Int32) -> UInt32 {
   let clamped = ass_clamp_opacity(op)
   ((100 - clamped) * 255 / 100).reinterpret_as_uint()
 }
 
-fn ass_hex2(v : UInt) -> String {
+///|
+fn ass_hex2(v : UInt32) -> String {
   let hi = ((v >> 4) & 0xFU).reinterpret_as_int()
   let lo = (v & 0xFU).reinterpret_as_int()
   let sb = StringBuilder()
@@ -117,6 +193,7 @@ fn ass_hex2(v : UInt) -> String {
   sb.to_string()
 }
 
+///|
 fn ass_format_num(v : Double) -> String {
   if v <= 0.0 {
     return "0"
@@ -128,7 +205,7 @@ fn ass_format_num(v : Double) -> String {
     return whole.to_string()
   }
   let d1 = frac / 100
-  let d2 = (frac / 10) % 10
+  let d2 = frac / 10 % 10
   let d3 = frac % 10
   if d3 != 0 {
     "\{whole}.\{d1}\{d2}\{d3}"
@@ -139,6 +216,7 @@ fn ass_format_num(v : Double) -> String {
   }
 }
 
+///|
 fn write_ass_escaped(buf : Buffer, text : String) -> Unit {
   for ch in text {
     match ch {
@@ -155,7 +233,8 @@ fn write_ass_escaped(buf : Buffer, text : String) -> Unit {
   }
 }
 
-///| 原地移除已过期轨道，避免每条弹幕分配新数组。
+///|
+/// 原地移除已过期轨道，避免每条弹幕分配新数组。
 fn prune_ass_in_place(pool : Array[AssOccupied], desired : Int64) -> Unit {
   let mut w = 0
   let len = pool.length()
@@ -172,29 +251,41 @@ fn prune_ass_in_place(pool : Array[AssOccupied], desired : Int64) -> Unit {
   }
 }
 
-///| 合并相同 (top, bottom, scroll) 轨道为单一 max(tf)/max(td) 区间（与全量比较数学等价）。
+///|
+/// 合并相同 (top, bottom, scroll) 轨道为单一 max(tf)/max(td) 区间（与全量比较数学等价）。
 fn merge_ass_occupied(
   pool : Array[AssOccupied],
-  top : Int,
-  bottom : Int,
+  top : Int32,
+  bottom : Int32,
   scroll : Bool,
   tf : Int64,
   td : Int64,
 ) -> Unit {
   for o in pool {
     if o.top == top && o.bottom == bottom && o.scroll == scroll {
-      if tf > o.tf { o.tf = tf }
-      if td > o.td { o.td = td }
+      if tf > o.tf {
+        o.tf = tf
+      }
+      if td > o.td {
+        o.td = td
+      }
       return
     }
   }
-  pool.push({ top, bottom, scroll, tf, td })
+  pool.push({ top, bottom, scroll, tf, td, })
 }
 
-fn ass_overlap(top : Int, height : Int, gap : Int, occ : AssOccupied) -> Bool {
+///|
+fn ass_overlap(
+  top : Int32,
+  height : Int32,
+  gap : Int32,
+  occ : AssOccupied,
+) -> Bool {
   top < occ.bottom + gap && top + height + gap > occ.top
 }
 
+///|
 fn ass_required_delay(
   desired : Int64,
   head_leave : Int64,
@@ -204,11 +295,16 @@ fn ass_required_delay(
   if !scroll || !occ.scroll {
     return occ.td - desired
   }
-  let need_start = if occ.tf > occ.td - head_leave { occ.tf } else { occ.td - head_leave }
+  let need_start = if occ.tf > occ.td - head_leave {
+    occ.tf
+  } else {
+    occ.td - head_leave
+  }
   need_start - desired
 }
 
-fn write_int_ascii(buf : Buffer, v : Int) -> Unit {
+///|
+fn write_int_ascii(buf : Buffer, v : Int32) -> Unit {
   if v < 0 {
     buf.write_byte(b'-')
     @model.write_u64_ascii(buf, (-v.to_int64()).reinterpret_as_uint64())
@@ -217,62 +313,143 @@ fn write_int_ascii(buf : Buffer, v : Int) -> Unit {
   }
 }
 
+///|
 pub fn export_generic_ass(
   records : Array[@model.LiteRecord],
   opts : @model.LiteExportOptions,
 ) -> Bytes {
   let n = records.length()
-  let order : Array[Int] = Array::makei(n, fn(i) { i })
+  let order : Array[Int32] = Array::makei(n, fn(i) { i })
   order.sort_by(fn(a, b) {
     let pa = records[a].position_ms
     let pb = records[b].position_ms
-    if pa < pb { -1 } else if pa > pb { 1 } else if a < b { -1 } else if a > b { 1 } else { 0 }
+    if pa < pb {
+      -1
+    } else if pa > pb {
+      1
+    } else if a < b {
+      -1
+    } else if a > b {
+      1
+    } else {
+      0
+    }
   })
 
-  let screen_w = if opts.ass_play_res_x > 0 { opts.ass_play_res_x } else { 1920 }
-  let screen_h = if opts.ass_play_res_y > 0 { opts.ass_play_res_y } else { 1080 }
-  let base_fs = if opts.ass_base_font_size > 0 { opts.ass_base_font_size } else { 25 }
-  let outline = if opts.ass_outline < 0.0 { 0.0 } else { opts.ass_outline }
+  let screen_w = if opts.ass_play_res_x > 0 {
+    opts.ass_play_res_x
+  } else {
+    1920
+  }
+  let screen_h = if opts.ass_play_res_y > 0 {
+    opts.ass_play_res_y
+  } else {
+    1080
+  }
+  let font_name = ass_sanitize_font_name(opts.ass_font_name)
+  let mut base_fs_raw = if opts.ass_base_font_size > 0 {
+    opts.ass_base_font_size
+  } else {
+    25
+  }
+  let mut outline = if opts.ass_outline < 0.0 { 0.0 } else { opts.ass_outline }
+  let mut line_gap = if opts.ass_line_gap < 0.0 {
+    0.0
+  } else {
+    opts.ass_line_gap
+  }
+  let mut side_margin = if opts.ass_side_margin < 0.0 {
+    0.0
+  } else {
+    opts.ass_side_margin
+  }
+  let mut bottom_reserve_px = if opts.ass_bottom_reserve_px < 0 {
+    0
+  } else {
+    opts.ass_bottom_reserve_px
+  }
+  if opts.ass_reference_height > 0 {
+    let scale = screen_h.to_double() / opts.ass_reference_height.to_double()
+    let fs_scaled = (base_fs_raw.to_double() * scale).round()
+    base_fs_raw = if fs_scaled < 1.0 { 1 } else { fs_scaled.to_int() }
+    let br_scaled = (bottom_reserve_px.to_double() * scale).round()
+    bottom_reserve_px = if br_scaled < 0.0 { 0 } else { br_scaled.to_int() }
+    outline = ass_scale_to_3_decimals(outline, scale)
+    line_gap = ass_scale_to_3_decimals(line_gap, scale)
+    side_margin = ass_scale_to_3_decimals(side_margin, scale)
+  }
+  let base_fs = base_fs_raw
   let outline_pad = (outline * 2.0).round().to_int()
-  let gap = if opts.ass_line_gap < 0.0 { 0 } else { opts.ass_line_gap.round().to_int() }
-  let margin = if opts.ass_side_margin < 0.0 { 0 } else { opts.ass_side_margin.round().to_int() }
+  let gap = line_gap.round().to_int()
+  let margin = side_margin.round().to_int()
   let top_bound = gap
-  let usable_h = screen_h - opts.ass_bottom_reserve_px - gap
-  let scroll_area = if opts.ass_scroll_area <= 0.0 || opts.ass_scroll_area > 1.0 { 1.0 } else { opts.ass_scroll_area }
+  let usable_h = screen_h - bottom_reserve_px - gap
+  let scroll_area = if opts.ass_scroll_area <= 0.0 || opts.ass_scroll_area > 1.0 {
+    1.0
+  } else {
+    opts.ass_scroll_area
+  }
   let scroll_usable_h = {
     let area_b = (screen_h.to_double() * scroll_area).round().to_int()
-    if area_b < usable_h { area_b } else { usable_h }
+    if area_b < usable_h {
+      area_b
+    } else {
+      usable_h
+    }
   }
-  let scroll_dur = (if opts.ass_scroll_time_ms > 0 { opts.ass_scroll_time_ms } else { 8000 }).to_int64()
-  let fix_dur = (if opts.ass_fix_time_ms > 0 { opts.ass_fix_time_ms } else { 4000 }).to_int64()
-  let travel = if screen_w > margin { (screen_w - margin).to_int64() } else { 0L }
+  let scroll_dur = (if opts.ass_scroll_time_ms > 0 {
+    opts.ass_scroll_time_ms
+  } else {
+    8000
+  }).to_int64()
+  let fix_dur = (if opts.ass_fix_time_ms > 0 {
+    opts.ass_fix_time_ms
+  } else {
+    4000
+  }).to_int64()
+  let travel = if screen_w > margin {
+    (screen_w - margin).to_int64()
+  } else {
+    0L
+  }
   let style_op = ass_clamp_opacity(opts.ass_opacity)
   let style_alpha = ass_hex2(ass_opacity_alpha(style_op))
   let bold_val = if opts.ass_bold { 1 } else { 0 }
 
   let buf = Buffer(capacity=512 + n * 110)
-  buf.write_string_utf8("[Script Info]\nTitle: dan-any ass\nScriptType: v4.00+\nCollisions: Normal\n")
-  buf.write_string_utf8("PlayResX: \{screen_w}\nPlayResY: \{screen_h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n")
-  buf.write_string_utf8("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
-  buf.write_string_utf8("Style: Default,\{opts.ass_font_name},\{base_fs},&H\{style_alpha}FFFFFF,&H\{style_alpha}FFFFFF,&H\{style_alpha}000000,&H\{style_alpha}000000,\{bold_val},0,0,0,100,100,0,0,1,\{ass_format_num(outline)},0,7,0,0,0,0\n\n")
-  buf.write_string_utf8("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+  buf.write_string_utf8(
+    "[Script Info]\nTitle: dan-any ass\nScriptType: v4.00+\nCollisions: Normal\n",
+  )
+  buf.write_string_utf8(
+    "PlayResX: \{screen_w}\nPlayResY: \{screen_h}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n",
+  )
+  buf.write_string_utf8(
+    "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+  )
+  buf.write_string_utf8(
+    "Style: Default,\{font_name},\{base_fs},&H\{style_alpha}FFFFFF,&H\{style_alpha}FFFFFF,&H\{style_alpha}000000,&H\{style_alpha}000000,\{bold_val},0,0,0,100,100,0,0,1,\{ass_format_num(outline)},0,7,0,0,0,0\n\n",
+  )
+  buf.write_string_utf8(
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+  )
 
   let rtl_occ : Array[AssOccupied] = []
   let ltr_occ : Array[AssOccupied] = []
   let fix_occ : Array[AssOccupied] = []
-  let cands : Array[Int] = []
+  let cands : Array[Int32] = []
 
   for idx in order {
     let r = records[idx]
-    if r.text.length() == 0 {
+    let clean_text = ass_sanitize_text(r.text)
+    if clean_text.trim().length() == 0 {
       continue
     }
     let rec_fs = if r.font_size > 0 { r.font_size } else { base_fs }
-    let width = ass_estimate_width(r.text, rec_fs) + outline_pad
-    let height = rec_fs * ass_line_count(r.text) + outline_pad
+    let width = ass_estimate_width(clean_text, rec_fs) + outline_pad
+    let height = rec_fs * ass_line_count(clean_text) + outline_pad
     let scroll = ass_is_scroll(r.placement)
-    let is_ltr = r.placement == @model.MODE_REVERSE
-    let is_bottom = r.placement == @model.MODE_BOTTOM
+    let is_ltr = r.placement == @model.PLACEMENT_SCROLL_LTR
+    let is_bottom = r.placement == @model.PLACEMENT_BOTTOM
     let duration = if scroll { scroll_dur } else { fix_dur }
     let desired = r.position_ms.to_int64()
     let head_leave = if scroll {
@@ -351,18 +528,39 @@ pub fn export_generic_ass(
       let tf = if scroll {
         let denom = (screen_w + width).to_int64()
         let tf_raw = desired + (width + margin).to_int64() * duration / denom
-        if tf_raw > end_time { end_time } else { tf_raw }
+        if tf_raw > end_time {
+          end_time
+        } else {
+          tf_raw
+        }
       } else {
         end_time
       }
-      merge_ass_occupied(occupied, best_top, best_top + height, scroll, tf, end_time)
-      buf.write_string_utf8(if scroll { "Dialogue: 0," } else { "Dialogue: 1," })
+      merge_ass_occupied(
+        occupied,
+        best_top,
+        best_top + height,
+        scroll,
+        tf,
+        end_time,
+      )
+      buf.write_string_utf8(
+        if scroll {
+          "Dialogue: 0,"
+        } else {
+          "Dialogue: 1,"
+        },
+      )
       write_ass_time(buf, start_ms)
       buf.write_byte(b',')
       write_ass_time(buf, end_ms)
       buf.write_string_utf8(",Default,,0,0,0,,{")
       if scroll {
-        let (x1, x2) = if is_ltr { (-width, screen_w) } else { (screen_w, -width) }
+        let (x1, x2) = if is_ltr {
+          (-width, screen_w)
+        } else {
+          (screen_w, -width)
+        }
         buf.write_string_utf8("\\an7\\move(")
         write_int_ascii(buf, x1)
         buf.write_byte(b',')
@@ -404,7 +602,7 @@ pub fn export_generic_ass(
       buf.write_byte(b'&')
     }
     buf.write_byte(b'}')
-    write_ass_escaped(buf, r.text)
+    write_ass_escaped(buf, clean_text)
     buf.write_byte(b'\n')
   }
   buf.to_bytes()

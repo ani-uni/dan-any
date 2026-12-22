@@ -3,7 +3,8 @@ pkgtype(kind: "foreign_library")
 import {
   "moonbitlang/core/encoding/utf8",
   "ani-uni/dan-any/v3/core/dan-any-lite/src/abi" @liteabi,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/process",
 }
 
 options(
@@ -12,4 +13,5 @@ options(
     "api_wasm.mbt": [ "wasm", "wasm-gc", "native" ],
   },
 )
+
 warnings = "-unused_package"

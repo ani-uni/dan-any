@@ -59,8 +59,8 @@
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/curation/src/curation"
     },
     {
-      "npmPath": "plugins/ad-offset",
-      "moonbitPkg": "ani-uni/dan-any/v3/plugins/ad-offset/src/ad_offset"
+      "npmPath": "plugins/timeline",
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/timeline/src/timeline"
     },
     {
       "npmPath": "plugins/detaolu",
@@ -75,12 +75,20 @@
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/native-downgrade/src/native_downgrade"
     },
     {
+      "npmPath": "plugins/script-convert",
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/script-convert/src/script_convert"
+    },
+    {
       "npmPath": "plugins/weight-formula",
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/weight-formula/src/weight_formula"
     },
     {
       "npmPath": "plugins/transform",
       "moonbitPkg": "ani-uni/dan-any/v3/plugins/transform/src/transform"
+    },
+    {
+      "npmPath": "plugins/watermark",
+      "moonbitPkg": "ani-uni/dan-any/v3/plugins/watermark/src/watermark"
     }
   ],
   "adaptersAll": {
@@ -1126,7 +1134,8 @@
           "font_size_mode",
           "override_opacity",
           "override_bold",
-          "scroll_area"
+          "scroll_area",
+          "reference_height"
         ]
       }
     },

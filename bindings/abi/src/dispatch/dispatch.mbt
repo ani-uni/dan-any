@@ -124,6 +124,7 @@ fn process(req : @abiv1.Request) -> @abiv1.Response {
       { ..@abiv1.Response::default(), status: @abiv1.AbiStatus::ABI_STATUS_OK, progress_state: Some(@progress.snapshot()), }
     }
     @abiv1.Request_Payload::NormalizeInput(r) => handle_normalize_input(r)
+    @abiv1.Request_Payload::RunPipeline(r) => handle_run_pipeline(r)
     @abiv1.Request_Payload::NotSet => error_response(
       @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP,
       "unsupported op",

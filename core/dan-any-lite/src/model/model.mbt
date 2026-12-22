@@ -1,54 +1,98 @@
-pub const PLACEMENT_UNSPECIFIED : Int = 0
+///|
+pub const PLACEMENT_UNSPECIFIED : Int32 = 0
 
-pub const PLACEMENT_SCROLL : Int = 1
+///|
+pub const PLACEMENT_SCROLL_RTL : Int32 = 1
 
-pub const PLACEMENT_SCROLL_REVERSE : Int = 2
+///|
+pub const PLACEMENT_SCROLL_LTR : Int32 = 2
 
-pub const PLACEMENT_TOP : Int = 3
+///|
+pub const PLACEMENT_TOP : Int32 = 3
 
-pub const PLACEMENT_BOTTOM : Int = 4
+///|
+pub const PLACEMENT_BOTTOM : Int32 = 4
 
-pub const PLACEMENT_POSITIONED : Int = 5
+///|
+pub const PLACEMENT_SCROLL : Int32 = 1
 
-pub const MODE_SCROLL : Int = 1
+///|
+pub const PLACEMENT_SCROLL_REVERSE : Int32 = 2
 
-pub const MODE_BOTTOM : Int = 4
+///|
+pub const PLACEMENT_POSITIONED : Int32 = 5
 
-pub const MODE_TOP : Int = 5
+///|
+pub const MODE_SCROLL : Int32 = 1
 
-pub const MODE_REVERSE : Int = 6
+///|
+pub const MODE_BOTTOM : Int32 = 4
 
-pub const COLOR_WHITE : UInt = 0xFFFFFFU
+///|
+pub const MODE_TOP : Int32 = 5
 
-pub const DEFAULT_FONT_SIZE : Int = 25
+///|
+pub const MODE_REVERSE : Int32 = 6
 
+///|
+pub const COLOR_WHITE : UInt32 = 0xFFFFFFU
+
+///|
+pub const DEFAULT_FONT_SIZE : Int32 = 25
+
+///|
+pub const FLAG_HAS_GRADIENT : UInt32 = 1U
+
+///|
+pub const FLAG_DOWNGRADED : UInt32 = 2U
+
+///|
+pub const FLAG_PROTECTED : UInt32 = 4U
+
+///|
+pub const FLAG_FROM_LIVE : UInt32 = 8U
+
+///|
+pub const FLAG_LOSSY_REIMPORT : UInt32 = 16U
+
+///|
 pub(all) struct LiteRecord {
   id : String
-  position_ms : UInt
-  placement : Int
-  color_rgb : UInt
-  grad_end_rgb : Int
-  like_count : Int
-  font_size : Int
-  opacity : Int
+  position_ms : UInt32
+  placement : Int32
+  color_rgb : UInt32
+  grad_end_rgb : Int32
+  like_count : Int32
+  font_size : Int32
+  opacity : Int32
   send_time : Int64
   author : String
   text : String
+  source_tag : String
+  flags : UInt32
 }
 
+///|
 pub fn LiteRecord::new(
   id~ : String = "",
-  position_ms~ : UInt = 0U,
-  placement~ : Int = MODE_SCROLL,
-  color_rgb~ : UInt = COLOR_WHITE,
-  grad_end_rgb~ : Int = -1,
-  like_count~ : Int = -1,
-  font_size~ : Int = DEFAULT_FONT_SIZE,
-  opacity~ : Int = -1,
+  position_ms~ : UInt32 = 0U,
+  placement~ : Int32 = PLACEMENT_SCROLL_RTL,
+  color_rgb~ : UInt32 = COLOR_WHITE,
+  grad_end_rgb~ : Int32 = -1,
+  like_count~ : Int32 = -1,
+  font_size~ : Int32 = DEFAULT_FONT_SIZE,
+  opacity~ : Int32 = -1,
   send_time~ : Int64 = 0L,
   author~ : String = "",
   text~ : String = "",
+  source_tag~ : String = "",
+  flags~ : UInt32 = 0U,
 ) -> LiteRecord {
+  let effective_flags = if grad_end_rgb >= 0 {
+    flags | FLAG_HAS_GRADIENT
+  } else {
+    flags & (0xFFFFFFFFU ^ FLAG_HAS_GRADIENT)
+  }
   {
     id,
     position_ms,
@@ -61,34 +105,41 @@ pub fn LiteRecord::new(
     send_time,
     author,
     text,
+    source_tag,
+    flags: effective_flags,
   }
 }
 
+///|
 pub(all) struct LiteExportOptions {
   bili_xml_legacy_p8 : Bool
   ddplay_emit_color_v2 : Bool
-  ass_play_res_x : Int
-  ass_play_res_y : Int
+  ass_play_res_x : Int32
+  ass_play_res_y : Int32
+  ass_reference_height : Int32
   ass_font_name : String
-  ass_base_font_size : Int
+  ass_base_font_size : Int32
   ass_bold : Bool
   ass_outline : Double
-  ass_opacity : Int
-  ass_bottom_reserve_px : Int
+  ass_opacity : Int32
+  ass_bottom_reserve_px : Int32
   ass_scroll_area : Double
-  ass_scroll_time_ms : Int
-  ass_fix_time_ms : Int
+  ass_scroll_time_ms : Int32
+  ass_fix_time_ms : Int32
   ass_line_gap : Double
   ass_side_margin : Double
   ass_drop_overflow : Bool
+  lossy_marker : Bool
 }
 
+///|
 pub fn LiteExportOptions::default() -> LiteExportOptions {
   {
     bili_xml_legacy_p8: false,
     ddplay_emit_color_v2: false,
     ass_play_res_x: 1920,
     ass_play_res_y: 1080,
+    ass_reference_height: 0,
     ass_font_name: "SimHei",
     ass_base_font_size: 25,
     ass_bold: false,
@@ -101,32 +152,33 @@ pub fn LiteExportOptions::default() -> LiteExportOptions {
     ass_line_gap: 0.0,
     ass_side_margin: 0.0,
     ass_drop_overflow: false,
+    lossy_marker: true,
   }
 }
 
-pub fn placement_to_mode(placement : Int) -> Int {
+///|
+/// Standard placement → target Bilibili wire mode.
+pub fn placement_to_mode(placement : Int32) -> Int32 {
   match placement {
-    4 => MODE_BOTTOM
-    3 => MODE_TOP
-    2 => MODE_REVERSE
+    PLACEMENT_BOTTOM => MODE_BOTTOM
+    PLACEMENT_TOP => MODE_TOP
+    PLACEMENT_SCROLL_LTR => MODE_REVERSE
     _ => MODE_SCROLL
   }
 }
 
-pub fn bili_mode_to_lite_mode(mode : Int) -> Int {
+///|
+/// Bilibili wire mode → standard placement.
+pub fn bili_mode_to_lite_mode(mode : Int32) -> Int32 {
   match mode {
-    4 => MODE_BOTTOM
-    5 => MODE_TOP
-    6 => MODE_REVERSE
-    _ => MODE_SCROLL
+    MODE_BOTTOM => PLACEMENT_BOTTOM
+    MODE_TOP => PLACEMENT_TOP
+    MODE_REVERSE => PLACEMENT_SCROLL_LTR
+    _ => PLACEMENT_SCROLL_RTL
   }
 }
 
-pub fn lite_mode_to_placement_enum(mode : Int) -> Int {
-  match mode {
-    4 => PLACEMENT_BOTTOM
-    5 => PLACEMENT_TOP
-    6 => PLACEMENT_SCROLL_REVERSE
-    _ => PLACEMENT_SCROLL
-  }
+///|
+pub fn lite_mode_to_placement_enum(mode : Int32) -> Int32 {
+  bili_mode_to_lite_mode(mode)
 }

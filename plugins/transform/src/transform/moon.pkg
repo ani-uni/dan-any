@@ -2,7 +2,12 @@ import {
   "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
   "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
   "ani-uni/dan-any/v3/plugins/transform/src/transform/internal/rules" @rules,
+  "ani-uni/dan-any/v3/utils/dan-ops/src/format" @danformat,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/core/json" @json,
+  "moonbitlang/core/math" @math,
+  "moonbitlang/core/string" @string,
 }
 warnings = "-test_unqualified_package-unused_package-result_error_return"

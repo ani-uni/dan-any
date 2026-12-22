@@ -114,6 +114,11 @@ pub fn export_bytes(
   let total = bundle.records.length()
   @progress.begin_export(transformer.info().id, total, false)
   @progress.begin_batch(total)
+  let bundle = @dan_any.attach_lossy_marker_if_needed(
+    bundle,
+    transformer.info(),
+    config,
+  )
   let out = @adapter_api.DanmakuTransformer::export_bytes_with_config(
     transformer,
     bundle,

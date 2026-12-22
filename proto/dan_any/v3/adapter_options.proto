@@ -16,6 +16,8 @@ message AdapterImportOptions {
   optional string default_domain = 5;
   optional bool validate = 6;
   optional string instance_id = 7;
+  // 显式准许重新导入由 dan-any 有损转换/无元数据模式产出的文件（默认 false：检测到有损标记时拒绝导入以防污染弹幕库）。
+  optional bool allow_lossy_reimport = 8;
 }
 
 message AdapterExportOptions {
@@ -25,4 +27,6 @@ message AdapterExportOptions {
   optional string title = 4;
   optional bool bili_xml_legacy_p8 = 5;
   optional bool ddplay_emit_color_v2 = 6;
+  // 在关闭显式 dan_any 版本字段（如 EXPORT_EMBED_MODE_NONE）且发生有损转换时，是否以零宽隐写弹幕条目注入来源与有损标记（默认 true）。
+  optional bool lossy_marker = 7;
 }

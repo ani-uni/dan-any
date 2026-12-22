@@ -25,7 +25,8 @@ const enc = new TextEncoder();
 
 function makeSeedRecords(n) {
   const colors = [0xffffff, 0xff2244, 0x00ccff, 0xffe600, 0x66ff66];
-  const modes = [1, 1, 1, 1, 1, 1, 1, 5, 4, 1];
+  // Unified Placement enum: 1=SCROLL_RTL, 3=TOP, 4=BOTTOM
+  const modes = [1, 1, 1, 1, 1, 1, 1, 3, 4, 1];
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     out[i] = {
@@ -39,6 +40,8 @@ function makeSeedRecords(n) {
       opacity: -1,
       sendTime: 1700000000 + i,
       author: `u${10000 + (i % 5000)}`,
+      sourceTag: i % 2 === 0 ? "bili" : "tencent",
+      flags: i % 5 === 0 ? 1 : 0,
       text: i % 7 === 0 ? "前方高能预警哈哈哈" : `弹幕性能测试文本_${i}_2333`,
     };
   }
@@ -196,6 +199,52 @@ const rows = [
     measureSync(() => jsLite.transcodeLiteSync(tencent10k, "tencent-json", "bili-xml")),
     await measureAsync(() => wasmLite.transcodeLite(tencent10k, "tencent-json", "bili-xml", { target: "wasm-gc" })),
     await measureAsync(() => wasmLite.transcodeLite(tencent10k, "tencent-json", "bili-xml", { target: "wasm" })),
+  ],
+  [
+    "processLite (regex+bucket+transform)",
+    null,
+    null,
+    measureSync(() =>
+      jsLite.processLiteSync(liteRecs10k, {
+        offsetMs: 500,
+        blockedWords: "垃圾,/测试.*999$/",
+        groupBucketMs: 60000,
+        appendCountSuffix: true,
+        foldTopBottom: true,
+        colorMode: "palette",
+        gradientSkin: "bilibili",
+        gradientChance: 0.25,
+        randomSeed: 42,
+      }),
+    ),
+    await measureAsync(() =>
+      wasmLite.processLiteColumns(liteColsGc10k, {
+        offsetMs: 500,
+        blockedWords: "垃圾,/测试.*999$/",
+        groupBucketMs: 60000,
+        appendCountSuffix: true,
+        foldTopBottom: true,
+        colorMode: "palette",
+        gradientSkin: "bilibili",
+        gradientChance: 0.25,
+        randomSeed: 42,
+        target: "wasm-gc",
+      }),
+    ),
+    await measureAsync(() =>
+      wasmLite.processLiteColumns(liteColsLin10k, {
+        offsetMs: 500,
+        blockedWords: "垃圾,/测试.*999$/",
+        groupBucketMs: 60000,
+        appendCountSuffix: true,
+        foldTopBottom: true,
+        colorMode: "palette",
+        gradientSkin: "bilibili",
+        gradientChance: 0.25,
+        randomSeed: 42,
+        target: "wasm",
+      }),
+    ),
   ],
 ];
 

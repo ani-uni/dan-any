@@ -7,6 +7,12 @@ const ALGO_ID_NON_STRICT : String = "dan_any.plugin.detaolu.non_strict"
 
 const ALGO_VERSION : String = "1"
 
+const LIKE_COUNT_ALGO_ID : String = "dan_any.signal.like_count"
+
+const LIKE_COUNT_RAW_ALGO_ID : String = "dan_any.signal.like_count.raw"
+
+const LIKE_COUNT_ALGO_VERSION : String = "1"
+
 const BOT_DOMAIN : String = "dan_any"
 
 const BOT_ID : String = "detaolu[bot]"
@@ -122,19 +128,115 @@ fn normalize(s : String, config : @v3.DetaoluConfig) -> String {
   out
 }
 
-///| 强制替换规则（正则按字面前缀/包含简单处理，避免引入正则引擎）
-fn apply_force(s : String, config : @v3.DetaoluConfig) -> String {
+///| 规则集：预编译 force/whitelist/blacklist，并保留无效正则集合。
+pub(all) struct RuleSet {
+  force : Array[@danregex.CompiledRule]
+  whitelist : Array[@danregex.CompiledRule]
+  blacklist : Array[@danregex.CompiledRule]
+  blacklist_rules : Array[@v3.DetaoluRegexRule]
+  invalid : Array[String]
+}
+
+///|
+fn push_invalid_pattern(invalid : Array[String], pattern : String) -> Unit {
+  if pattern.length() > 0 && !invalid.contains(pattern) {
+    invalid.push(pattern)
+  }
+}
+
+///|
+fn compile_rule_list(
+  rules : Array[@v3.DetaoluRegexRule],
+  invalid : Array[String],
+) -> Array[@danregex.CompiledRule] {
+  let out : Array[@danregex.CompiledRule] = []
+  for rule in rules {
+    let compiled = @danregex.compile_rule(
+      rule.pattern,
+      rule.is_regex,
+      flags=rule.flags,
+    )
+    if compiled.invalid_regex {
+      push_invalid_pattern(invalid, rule.pattern)
+    }
+    out.push(compiled)
+  }
+  out
+}
+
+///| 有效黑名单：配置规则 + blocked_words_raw 解析出的规则。
+fn effective_blacklist_rules(
+  config : @v3.DetaoluConfig,
+) -> Array[@v3.DetaoluRegexRule] {
+  let out = config.blacklist.copy()
+  match config.blocked_words_raw {
+    Some(raw) =>
+      if raw.length() > 0 {
+        for segment in @danregex.split_blocked_words(raw) {
+          let parsed = @danregex.parse_blocked_word(segment)
+          out.push(@v3.DetaoluRegexRule::{
+            pattern: parsed.pattern,
+            is_regex: parsed.is_regex,
+            flags: parsed.flags,
+          })
+        }
+      }
+    None => ()
+  }
+  out
+}
+
+///|
+fn build_rule_set(config : @v3.DetaoluConfig) -> RuleSet {
+  let invalid : Array[String] = []
+  let force = compile_rule_list(config.force_rules, invalid)
+  let whitelist = compile_rule_list(config.whitelist, invalid)
+  let blacklist_rules = effective_blacklist_rules(config)
+  let blacklist = compile_rule_list(blacklist_rules, invalid)
+  { force, whitelist, blacklist, blacklist_rules, invalid }
+}
+
+///|
+fn compiled_rule_hits(rule : @danregex.CompiledRule, text : String) -> Bool {
+  rule.pattern.length() > 0 && rule.matches(text)
+}
+
+///| 规则是否命中（正则走编译引擎；无效正则按大小写不敏感字面回退）
+fn rule_matches(text : String, rules : Array[@danregex.CompiledRule]) -> Bool {
+  for rule in rules {
+    if compiled_rule_hits(rule, text) { return true }
+  }
+  false
+}
+
+///| 返回首个命中的黑名单规则下标；未命中返回 -1。
+fn match_blacklist_rule(
+  text : String,
+  rules : Array[@danregex.CompiledRule],
+) -> Int {
+  for i in 0..<rules.length() {
+    if compiled_rule_hits(rules[i], text) { return i }
+  }
+  -1
+}
+
+///| 强制规则：正则用 replace_all，字面按大小写不敏感包含并归一为规则文本。
+fn apply_force_rules(
+  s : String,
+  rules : Array[@danregex.CompiledRule],
+) -> String {
   let mut out = s
-  for rule in config.force_rules {
+  for rule in rules {
     let pat = rule.pattern
     if pat == "" { continue }
-    if rule.is_regex {
-      // 只支持 ^X{n,m}$ 形式的简单重复串，其它按字面处理
-      if out.has_prefix("^") && out.has_suffix("$") {
-        continue
+    if rule.is_regex && !rule.invalid_regex {
+      match rule.regex {
+        Some(re) =>
+          if re.is_match(out) { out = re.replace_all(out, pat) }
+        None => ()
       }
-    }
-    if out.contains(pat) || (pat.to_lower() == "233" && out.length() >= 3 && all_same(out, '3')) {
+    } else if rule.matches(out) ||
+      (pat.to_lower() == "233" && out.length() >= 3 && all_same(out, '3')) {
       out = pat
     }
   }
@@ -147,29 +249,6 @@ fn all_same(s : String, c : Char) -> Bool {
     if ch != c { return false }
   }
   true
-}
-
-///| 规则是否命中（regex=true 时退化为字面包含；WHITELIST/BLACKLIST 语义仍成立）
-fn rule_matches(text : String, rules : Array[@v3.DetaoluRegexRule]) -> Bool {
-  for rule in rules {
-    let p = rule.pattern
-    if p != "" && text.to_lower().contains(p.to_lower()) {
-      return true
-    }
-  }
-  false
-}
-
-///| 返回首个命中的黑名单规则下标；未命中返回 -1。
-fn match_blacklist_rule(text : String, rules : Array[@v3.DetaoluRegexRule]) -> Int {
-  let lower = text.to_lower()
-  for i in 0..<rules.length() {
-    let p = rules[i].pattern
-    if p != "" && lower.contains(p.to_lower()) {
-      return i
-    }
-  }
-  -1
 }
 
 ///| 记录 ID → 去重后的来源平台列表
@@ -289,7 +368,7 @@ fn edit_distance(a : String, b : String, limit : UInt) -> UInt {
 }
 
 ///| 预计算单条记录的聚类特征（避免在内层 O(N*C*M) 循环重复归一化、建字符数组和 2-gram Map）。
-priv struct ClusterFeat {
+pub(all) struct ClusterFeat {
   norm : String
   pos : UInt
   mode : Int
@@ -351,13 +430,6 @@ fn cosine_2gram_precomputed(
   lo
 }
 
-///| 2-gram 向量余弦相似度（0..100，越大越相似）
-fn cosine_2gram(a : String, b : String) -> UInt {
-  let (va, na) = build_2gram_vec(a)
-  let (vb, nb) = build_2gram_vec(b)
-  cosine_2gram_precomputed(va, na, vb, nb)
-}
-
 ///| 使用预计算特征判断两条记录是否相似。
 fn similarity_reason_feat(
   fa : ClusterFeat,
@@ -365,32 +437,477 @@ fn similarity_reason_feat(
   config : @v3.DetaoluConfig,
 ) -> String? {
   if fa.norm == fb.norm { return Some("identical") }
-  if config.max_edit_distance > 0U && edit_distance(fa.norm, fb.norm, config.max_edit_distance) <= config.max_edit_distance {
+  if config.max_edit_distance > 0U &&
+    edit_distance(fa.norm, fb.norm, config.max_edit_distance) <=
+    config.max_edit_distance {
     return Some("edit_distance")
   }
   if config.max_cosine < 100U &&
-    cosine_2gram_precomputed(fa.grams, fa.gram_norm_sq, fb.grams, fb.gram_norm_sq) >= config.max_cosine {
+    cosine_2gram_precomputed(
+      fa.grams,
+      fa.gram_norm_sq,
+      fb.grams,
+      fb.gram_norm_sq,
+    ) >= config.max_cosine {
     return Some("cosine_2gram")
   }
   None
 }
 
-///| 判断两条记录是否相似（返回原因）
-fn similarity_reason(
-  a : @v3.DanmakuRecord,
-  b : @v3.DanmakuRecord,
+///| 相似比较前的文本：剥离已有计数后缀（可选）→ 归一化 → 强制规则。
+fn prepare_compare_text(
+  raw : String,
   config : @v3.DetaoluConfig,
-) -> String? {
-  let ta = apply_force(normalize(text_of(a), config), config)
-  let tb = apply_force(normalize(text_of(b), config), config)
-  if ta == tb { return Some("identical") }
-  if config.max_edit_distance > 0U && edit_distance(ta, tb, config.max_edit_distance) <= config.max_edit_distance {
-    return Some("edit_distance")
+  rule_set : RuleSet,
+) -> String {
+  let stripped = if config.strip_count_suffix == Some(true) {
+    @danformat.strip_count_suffix(raw)
+  } else {
+    raw
   }
-  if config.max_cosine < 100U && cosine_2gram(ta, tb) >= config.max_cosine {
-    return Some("cosine_2gram")
+  apply_force_rules(normalize(stripped, config), rule_set.force)
+}
+
+///| 预计算单条记录的聚类特征。
+fn make_cluster_feat(
+  r : @v3.DanmakuRecord,
+  config : @v3.DetaoluConfig,
+  rule_set : RuleSet,
+) -> ClusterFeat {
+  let norm = prepare_compare_text(text_of(r), config, rule_set)
+  let (grams, gram_norm_sq) : (Map[UInt64, UInt], UInt) = if config.max_cosine < 100U {
+    build_2gram_vec(norm)
+  } else {
+    (Map([]), 0U)
   }
-  None
+  { norm, pos: position_of(r), mode: mode_of(r), grams, gram_norm_sq }
+}
+
+///| 时间点容差模式：时间窗为 0、固定分桶未启用、容差 > 0。
+fn tolerance_mode_active(config : @v3.DetaoluConfig) -> Bool {
+  if config.time_window_ms != 0U { return false }
+  match config.bucket_duration_ms {
+    Some(b) => if b != 0U { return false }
+    None => ()
+  }
+  match config.time_point_tolerance_ms {
+    Some(tol) => tol > 0U
+    None => false
+  }
+}
+
+///| 固定分桶大小：未配置或 0 表示不启用。
+fn effective_bucket_ms(config : @v3.DetaoluConfig) -> UInt {
+  match config.bucket_duration_ms {
+    Some(b) => if b > 0U { b } else { 0U }
+    None => 0U
+  }
+}
+
+///| 按位置排序并将相邻差 <= tol 的记录归入同一时间点组。
+fn tolerance_plan(
+  positions : Array[UInt],
+  tol : UInt,
+) -> (Array[Int], Array[Int]) {
+  let n = positions.length()
+  let order : Array[Int] = Array::makei(n, fn(i) { i })
+  order.sort_by(fn(a, b) {
+    let pa = positions[a]
+    let pb = positions[b]
+    if pa < pb {
+      -1
+    } else if pa > pb {
+      1
+    } else if a < b {
+      -1
+    } else if a > b {
+      1
+    } else {
+      0
+    }
+  })
+  let groups : Array[Int] = Array::make(n, 0)
+  let mut gid = 0
+  let mut has_prev = false
+  let mut prev = 0U
+  for k in 0..<n {
+    let p = positions[order[k]]
+    if has_prev && p - prev > tol { gid += 1 }
+    groups[k] = gid
+    prev = p
+    has_prev = true
+  }
+  (order, groups)
+}
+
+///| 将一条记录插入聚类（普通/分桶模式与时间点组模式共用）。
+fn cluster_insert(
+  clusters : Array[Array[@v3.DanmakuRecord]],
+  cluster_feats : Array[Array[ClusterFeat]],
+  cluster_groups : Array[Int],
+  reasons : Array[Array[String]],
+  r : @v3.DanmakuRecord,
+  fr : ClusterFeat,
+  whitelist_hit : Bool,
+  config : @v3.DetaoluConfig,
+  bucket_ms : UInt,
+  restrict_group : Bool,
+  group_id : Int,
+) -> Unit {
+  if whitelist_hit {
+    clusters.push([r])
+    cluster_feats.push([fr])
+    cluster_groups.push(group_id)
+    reasons.push([])
+    return
+  }
+  let mut target = -1
+  let mut hit_reason = ""
+  let pos_i64 = fr.pos.to_int64()
+  let window_i64 = config.time_window_ms.to_int64()
+  for i in 0..<clusters.length() {
+    if restrict_group && cluster_groups[i] != group_id { continue }
+    let c_feats = cluster_feats[i]
+    if !restrict_group {
+      let last_pos = c_feats[c_feats.length() - 1].pos
+      if bucket_ms > 0U {
+        if fr.pos / bucket_ms != last_pos / bucket_ms { continue }
+        if config.time_window_ms > 0U &&
+          pos_i64 - last_pos.to_int64() > window_i64 {
+          continue
+        }
+      } else if pos_i64 - last_pos.to_int64() > window_i64 {
+        continue
+      }
+    }
+    for fm in c_feats {
+      if !config.cross_mode && fm.mode != fr.mode { continue }
+      match similarity_reason_feat(fm, fr, config) {
+        Some(reason) => {
+          target = i
+          hit_reason = reason
+          break
+        }
+        None => ()
+      }
+    }
+    if target >= 0 { break }
+  }
+  if target >= 0 {
+    clusters[target].push(r)
+    cluster_feats[target].push(fr)
+    reasons[target].push(hit_reason)
+  } else {
+    clusters.push([r])
+    cluster_feats.push([fr])
+    cluster_groups.push(if restrict_group { group_id } else { 0 })
+    reasons.push([])
+  }
+}
+
+///| 合并簇代表文本：出现次数最多；并列取首个。
+fn most_common_text(group : Array[@v3.DanmakuRecord]) -> String {
+  let counts : Map[String, Int] = Map([])
+  for candidate in group {
+    let t = text_of(candidate)
+    let c = match counts.get(t) {
+      Some(v) => v + 1
+      None => 1
+    }
+    counts[t] = c
+  }
+  let mut chosen = text_of(group[0])
+  let mut best_count = 0
+  for candidate in group {
+    let t = text_of(candidate)
+    let c = match counts.get(t) {
+      Some(v) => v
+      None => 0
+    }
+    if c > best_count {
+      best_count = c
+      chosen = t
+    }
+  }
+  chosen
+}
+
+///|
+fn gradient_of(r : @v3.DanmakuRecord) -> @v3.TextGradient? {
+  match r.data {
+    Some(d) =>
+      match d.appearance {
+        Some(a) =>
+          match a.font {
+            Some(f) => f.gradient
+            None => None
+          }
+        None => None
+      }
+    None => None
+  }
+}
+
+///| 代表记录外观：可选继承簇内后续成员的首个可用渐变。
+fn representative_appearance(
+  group : Array[@v3.DanmakuRecord],
+  config : @v3.DetaoluConfig,
+) -> @v3.Appearance? {
+  let base : @v3.Appearance? = match group[0].data {
+    Some(d) => d.appearance
+    None => None
+  }
+  if config.inherit_gradient != Some(true) { return base }
+  let mut base_has_gradient = false
+  match base {
+    Some(a) =>
+      match a.font {
+        Some(f) =>
+          match f.gradient {
+            Some(_) => base_has_gradient = true
+            None => ()
+          }
+        None => ()
+      }
+    None => ()
+  }
+  if base_has_gradient { return base }
+  let mut inherited : @v3.TextGradient? = None
+  for i in 1..<group.length() {
+    match gradient_of(group[i]) {
+      Some(g) => {
+        inherited = Some(g)
+        break
+      }
+      None => ()
+    }
+  }
+  match inherited {
+    None => base
+    Some(g) =>
+      match base {
+        Some(a) => {
+          let font : @v3.FontStyle = match a.font {
+            Some(f) =>
+              @v3.FontStyle::{
+                size_px: f.size_px,
+                color_argb: f.color_argb,
+                opacity: f.opacity,
+                bold: f.bold,
+                gradient: Some(g),
+              }
+            None =>
+              @v3.FontStyle::{
+                size_px: None,
+                color_argb: None,
+                opacity: None,
+                bold: None,
+                gradient: Some(g),
+              }
+          }
+          Some(@v3.Appearance::{ placement: a.placement, font: Some(font) })
+        }
+        None => {
+          let font : @v3.FontStyle = @v3.FontStyle::{
+            size_px: None,
+            color_argb: None,
+            opacity: None,
+            bold: None,
+            gradient: Some(g),
+          }
+          Some(@v3.Appearance::{
+            placement: @v3.Placement::PLACEMENT_UNSPECIFIED,
+            font: Some(font),
+          })
+        }
+      }
+  }
+}
+
+///| 记录 ID → 其关联的 OriginRecord 列表。
+fn origins_by_record(
+  batch : @v3.DanmakuBundle,
+) -> Map[String, Array[@v3.OriginRecord]] {
+  let by_id : Map[String, @v3.OriginRecord] = Map([])
+  for o in batch.origins { by_id[o.id] = o }
+  let out : Map[String, Array[@v3.OriginRecord]] = Map([])
+  for link in batch.origin_links {
+    let list : Array[@v3.OriginRecord] = match out.get(link.record_id) {
+      Some(v) => v
+      None => {
+        let fresh : Array[@v3.OriginRecord] = []
+        out[link.record_id] = fresh
+        fresh
+      }
+    }
+    for att in link.origins {
+      match by_id.get(att.origin_id) {
+        Some(o) => list.push(o)
+        None => ()
+      }
+    }
+  }
+  out
+}
+
+///| 常见点赞计数字段名（优先级从高到低）。
+fn like_extension_keys() -> Array[String] {
+  [
+    "like_count", "likeCount", "up_count", "v2_up_count", "voteUp",
+    "digg_count", "lc", "up", "like",
+  ]
+}
+
+///| 解析扩展 JSON 对象；非法 UTF-8/JSON 或非对象返回 None。
+fn parse_extension_json(
+  e : @v3.ExtensionPayload,
+) -> Map[String, @jsonlib.Json]? {
+  let text : String? = try Some(@utf8.decode(e.data.clamped_view())) catch {
+    _ => None
+  }
+  match text {
+    None => None
+    Some(s) => {
+      let parsed : @jsonlib.Json? = try Some(@jsonlib.parse(s)) catch {
+        _ => None
+      }
+      match parsed {
+        Some(@jsonlib.Json::Object(m)) => Some(m)
+        _ => None
+      }
+    }
+  }
+}
+
+///| 从 JSON 对象读取非负点赞数（数字或整数字符串）。
+fn json_like_value(
+  m : Map[String, @jsonlib.Json],
+  key : String,
+) -> Double? {
+  match m.get(key) {
+    Some(@jsonlib.Json::Number(n, ..)) =>
+      if !n.is_nan() && !n.is_inf() && n >= 0.0 {
+        Some(n)
+      } else {
+        None
+      }
+    Some(@jsonlib.Json::String(s)) =>
+      match @json_ext.parse_int64_str(s) {
+        Some(v) => if v >= 0L { Some(v.to_double()) } else { None }
+        None => None
+      }
+    _ => None
+  }
+}
+
+///| 单条记录的点赞数：raw 权重信号 → 原始扩展字段 → 反演归一化权重信号。
+fn record_like_count(
+  record_id : String,
+  weight_signals : Array[@v3.WeightSignal],
+  origin_metas : Array[@v3.OriginMeta],
+  origins : Map[String, Array[@v3.OriginRecord]],
+) -> Double {
+  let mut raw_direct : Double? = None
+  let mut normalized_signal : Double? = None
+  for sig in weight_signals {
+    if sig.target_record_id == record_id {
+      let valid = !sig.value.is_nan() && !sig.value.is_inf() && sig.value >= 0.0
+      if sig.algorithm_id == LIKE_COUNT_RAW_ALGO_ID {
+        if valid {
+          match raw_direct {
+            Some(prev) => if sig.value > prev { raw_direct = Some(sig.value) }
+            None => raw_direct = Some(sig.value)
+          }
+        }
+      } else if sig.algorithm_id == LIKE_COUNT_ALGO_ID {
+        if valid && sig.value < 1.0 {
+          match normalized_signal {
+            Some(prev) =>
+              if sig.value > prev { normalized_signal = Some(sig.value) }
+            None => normalized_signal = Some(sig.value)
+          }
+        }
+      }
+    }
+  }
+  match raw_direct {
+    Some(v) => return v
+    None => ()
+  }
+  match origins.get(record_id) {
+    Some(list) =>
+      for key in like_extension_keys() {
+        for o in list {
+          let exts = @json_ext.origin_all_extensions(origin_metas, o)
+          for e in exts {
+            match parse_extension_json(e) {
+              Some(m) =>
+                match json_like_value(m, key) {
+                  Some(v) => return v
+                  None => ()
+                }
+              None => ()
+            }
+          }
+        }
+      }
+    None => ()
+  }
+  match normalized_signal {
+    Some(v) => {
+      let x = @math.pow(2.0, v * 10.0) - 1.0
+      if x.is_nan() || x.is_inf() || x <= 0.0 { 0.0 } else { (x + 0.5).floor() }
+    }
+    None => 0.0
+  }
+}
+
+///|
+fn cluster_like_sum(
+  group : Array[@v3.DanmakuRecord],
+  weight_signals : Array[@v3.WeightSignal],
+  origin_metas : Array[@v3.OriginMeta],
+  origins : Map[String, Array[@v3.OriginRecord]],
+) -> Double {
+  let mut sum = 0.0
+  for m in group {
+    sum += record_like_count(m.id, weight_signals, origin_metas, origins)
+  }
+  sum
+}
+
+///|
+fn clamp01_double(v : Double) -> Double {
+  if v < 0.0 {
+    0.0
+  } else if v > 1.0 {
+    1.0
+  } else {
+    v
+  }
+}
+
+///| 给代表记录追加 raw 与归一化两条点赞权重信号。
+fn append_like_signals(
+  out_signals : Array[@v3.WeightSignal],
+  target_id : String,
+  sum : Double,
+  created_at_ms : UInt64?,
+) -> Unit {
+  out_signals.push({
+    target_record_id: target_id,
+    value: sum,
+    algorithm_id: LIKE_COUNT_RAW_ALGO_ID,
+    algorithm_version: LIKE_COUNT_ALGO_VERSION,
+    computed_at_ms: created_at_ms,
+  })
+  out_signals.push({
+    target_record_id: target_id,
+    value: clamp01_double(@math.log2(sum + 1.0) * 0.1),
+    algorithm_id: LIKE_COUNT_ALGO_ID,
+    algorithm_version: LIKE_COUNT_ALGO_VERSION,
+    computed_at_ms: created_at_ms,
+  })
 }
 
 ///| 过滤 + 去重主入口。输入不修改；返回展示视图与报告。
@@ -401,6 +918,9 @@ pub fn detaolu(
   created_at_ms : UInt64?,
 ) -> DetaoluOutcome {
   let decisions : Array[@v3.FilterDecision] = []
+  let include_decisions = config.include_decisions == Some(true)
+  let rule_set = build_rule_set(config)
+  let blacklist_rules = rule_set.blacklist_rules
   let kept : Array[@v3.DanmakuRecord] = []
   let mut dropped_count : UInt = 0U
   let ctx = @processing.FilterContext::from_batch(
@@ -409,9 +929,14 @@ pub fn detaolu(
     origin_metas=batch.origin_metas,
   )
   let origin_platforms = origin_platforms_by_record(batch)
-  let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)
+  let like_origins : Map[String, Array[@v3.OriginRecord]] = if config.aggregate_likes == Some(true) {
+    origins_by_record(batch)
+  } else {
+    Map([])
+  }
+  let blacklist_hits : Array[UInt] = Array::make(blacklist_rules.length(), 0U)
   let blacklist_samples : Array[Array[String]] = Array::makei(
-    config.blacklist.length(),
+    blacklist_rules.length(),
     fn(_) { ([] : Array[String]) },
   )
   let sample_limit = config.blacklist_sample_limit.unwrap_or(5U).reinterpret_as_int()
@@ -425,85 +950,82 @@ pub fn detaolu(
       None => 0.0
     }
     let low_weight = config.min_weight > 0.0 && weight_value < config.min_weight
-    let blacklist_idx = match_blacklist_rule(text, config.blacklist)
+    let blacklist_idx = match_blacklist_rule(text, rule_set.blacklist)
     if blacklist_idx >= 0 {
       blacklist_hits[blacklist_idx] = blacklist_hits[blacklist_idx] + 1U
       if blacklist_samples[blacklist_idx].length() < sample_limit {
         blacklist_samples[blacklist_idx].push(text)
       }
       dropped_count += 1U
-      decisions.push(@v3.FilterDecision::{
-        record_id: r.id,
-        kept: false,
-        rule_id: Some("blacklist"),
-        reason: Some("hit blacklist"),
-      })
+      if include_decisions {
+        decisions.push(@v3.FilterDecision::{
+          record_id: r.id,
+          kept: false,
+          rule_id: Some("blacklist"),
+          reason: Some("hit blacklist"),
+        })
+      }
     } else if low_weight {
       dropped_count += 1U
-      decisions.push(@v3.FilterDecision::{
-        record_id: r.id,
-        kept: false,
-        rule_id: Some("min_weight"),
-        reason: Some("weight below threshold"),
-      })
+      if include_decisions {
+        decisions.push(@v3.FilterDecision::{
+          record_id: r.id,
+          kept: false,
+          rule_id: Some("min_weight"),
+          reason: Some("weight below threshold"),
+        })
+      }
     } else {
       kept.push(r)
-      decisions.push(@v3.FilterDecision::{
-        record_id: r.id,
-        kept: true,
-        rule_id: None,
-        reason: None,
-      })
+      if include_decisions {
+        decisions.push(@v3.FilterDecision::{
+          record_id: r.id,
+          kept: true,
+          rule_id: None,
+          reason: None,
+        })
+      }
     }
   }
   // 预计算全部保留记录的聚类特征一次，消除内层循环重复归一化与 2-gram 分配
-  let need_grams = config.max_cosine < 100U
   let feats : Array[ClusterFeat] = Array(capacity=kept.length())
   for r in kept {
-    let norm = apply_force(normalize(text_of(r), config), config)
-    let (grams, gram_norm_sq) = if need_grams {
-      build_2gram_vec(norm)
-    } else {
-      (Map([]), 0U)
-    }
-    feats.push({ norm, pos: position_of(r), mode: mode_of(r), grams, gram_norm_sq })
+    feats.push(make_cluster_feat(r, config, rule_set))
   }
-  // 时间窗聚类（按输入顺序，只与窗口内同一簇比较）
+  // 时间窗 / 固定分桶 / 时间点组聚类
   let clusters : Array[Array[@v3.DanmakuRecord]] = []
   let cluster_feats : Array[Array[ClusterFeat]] = []
+  let cluster_groups : Array[Int] = []
   let reasons : Array[Array[String]] = []
-  let window_i64 = config.time_window_ms.to_int64()
-  for idx in 0..<kept.length() {
-    let r = kept[idx]
-    let fr = feats[idx]
-    if config.keep_whitelist_untouched && rule_matches(text_of(r), config.whitelist) {
-      clusters.push([r]); cluster_feats.push([fr]); reasons.push([]); continue
+  if tolerance_mode_active(config) {
+    let positions : Array[UInt] = Array(capacity=kept.length())
+    for fr in feats { positions.push(fr.pos) }
+    let (order, group_keys) = tolerance_plan(
+      positions,
+      config.time_point_tolerance_ms.unwrap_or(0U),
+    )
+    for k in 0..<order.length() {
+      let idx = order[k]
+      let r = kept[idx]
+      let fr = feats[idx]
+      let whitelist_hit = config.keep_whitelist_untouched &&
+        rule_matches(text_of(r), rule_set.whitelist)
+      cluster_insert(
+        clusters, cluster_feats, cluster_groups, reasons, r, fr, whitelist_hit,
+        config, 0U, true, group_keys[k],
+      )
     }
-    let pos_i64 = fr.pos.to_int64()
-    let mut target : Int = -1
-    for i in 0..<clusters.length() {
-      let c_feats = cluster_feats[i]
-      let last_pos = c_feats[c_feats.length() - 1].pos.to_int64()
-      if pos_i64 - last_pos <= window_i64 {
-        for fm in c_feats {
-          if !config.cross_mode && fm.mode != fr.mode { continue }
-          match similarity_reason_feat(fm, fr, config) {
-            Some(reason) => {
-              target = i
-              reasons[i].push(reason)
-              break
-            }
-            None => ()
-          }
-        }
-      }
-      if target >= 0 { break }
-    }
-    if target >= 0 {
-      clusters[target].push(r)
-      cluster_feats[target].push(fr)
-    } else {
-      clusters.push([r]); cluster_feats.push([fr]); reasons.push([])
+  } else {
+    let bucket_ms = effective_bucket_ms(config)
+    for idx in 0..<kept.length() {
+      let r = kept[idx]
+      let fr = feats[idx]
+      let whitelist_hit = config.keep_whitelist_untouched &&
+        rule_matches(text_of(r), rule_set.whitelist)
+      cluster_insert(
+        clusters, cluster_feats, cluster_groups, reasons, r, fr, whitelist_hit,
+        config, bucket_ms, false, 0,
+      )
     }
   }
   // 生成代表记录与视图
@@ -513,6 +1035,7 @@ pub fn detaolu(
   let merge_groups : Array[@v3.MergeGroup] = []
   let relations : Array[@v3.DanmakuRelation] = []
   let cluster_stats : Array[@v3.DetaoluClusterStats] = []
+  let out_signals : Array[@v3.WeightSignal] = batch.weight_signals.copy()
   let mut merged_count : UInt = 0U
   for ci in 0..<clusters.length() {
     let group = clusters[ci]
@@ -520,29 +1043,7 @@ pub fn detaolu(
       out_records.push(group[0])
       continue
     }
-    // 代表文本：出现次数最多；并列取首个（O(M) Map 计数）
-    let counts : Map[String, Int] = Map([])
-    let mut chosen = text_of(group[0])
-    let mut best_count = 0
-    for candidate in group {
-      let t = text_of(candidate)
-      let c = match counts.get(t) {
-        Some(v) => v + 1
-        None => 1
-      }
-      counts[t] = c
-    }
-    for candidate in group {
-      let t = text_of(candidate)
-      let c = match counts.get(t) {
-        Some(v) => v
-        None => 0
-      }
-      if c > best_count {
-        best_count = c
-        chosen = t
-      }
-    }
+    let chosen = most_common_text(group)
     let display_text = merged_display_text(group, chosen, config, origin_platforms)
     let base_data = group[0].data.unwrap()
     let mut tags : Array[@v3.Tag] = []
@@ -552,11 +1053,12 @@ pub fn detaolu(
     }
     if !tags.contains(@v3.Tag::TAG_PROTECTED) { tags.push(@v3.Tag::TAG_PROTECTED) }
     let content : @v3.DanmakuContent = @v3.DanmakuContent::{ body: @v3.DanmakuContent_Body::Text(display_text) }
+    let appearance = representative_appearance(group, config)
     let data : @v3.Danmaku = {
       time: base_data.time,
       author: Some({ id: Some({ domain: BOT_DOMAIN, id: BOT_ID, }) }),
       classification: Some({ tags, }),
-      appearance: base_data.appearance,
+      appearance,
       content: Some(content),
       send_time: base_data.send_time,
     }
@@ -566,6 +1068,12 @@ pub fn detaolu(
     out_records.push(record)
     merged_records.push(record)
     merged_count += 1U
+    if config.aggregate_likes == Some(true) {
+      let sum = cluster_like_sum(
+        group, batch.weight_signals, batch.origin_metas, like_origins,
+      )
+      append_like_signals(out_signals, merged_id, sum, created_at_ms)
+    }
     let member_ids : Array[String] = []
     let senders : Array[String] = []
     for m in group {
@@ -607,6 +1115,7 @@ pub fn detaolu(
     records: out_records,
     merge_groups,
     relations,
+    weight_signals: out_signals,
   }
   let report : @v3.DetaoluReport = @v3.DetaoluReport::{
     algorithm_id: algo_id,
@@ -617,7 +1126,8 @@ pub fn detaolu(
     merged_count,
     clusters: cluster_stats,
     filter_decisions: decisions,
-    blacklist_stats: build_blacklist_stats(config.blacklist, blacklist_hits, blacklist_samples),
+    blacklist_stats: build_blacklist_stats(blacklist_rules, blacklist_hits, blacklist_samples),
+    invalid_patterns: rule_set.invalid,
   }
   { batch: out_batch, report }
 }
@@ -713,25 +1223,6 @@ fn primary_origin(
   }
 }
 
-///| 把 dup_id 的来源关联并入 keep_id；同 origin_id 只保留一条。
-fn merge_links(
-  keep_id : String,
-  dup_id : String,
-  links : Map[String, Array[@v3.OriginAttachment]],
-) -> Unit {
-  match (links.get(keep_id), links.get(dup_id)) {
-    (Some(dst), Some(src)) =>
-      for a in src {
-        let mut exists = false
-        for x in dst {
-          if x.origin_id == a.origin_id { exists = true }
-        }
-        if !exists { dst.push(a) }
-      }
-    _ => ()
-  }
-}
-
 ///| 合法 digest（sha256 + 32 字节）→ hex 字符串；否则 None。
 fn digest_hex(r : @v3.DanmakuRecord) -> String? {
   match r.content_digest {
@@ -745,73 +1236,124 @@ fn digest_hex(r : @v3.DanmakuRecord) -> String? {
   }
 }
 
-///| 严格去重：(platform, platform_id) 跨 format 同键保留首条，删除后到并归并来源。
+///| 严格去重：(platform, platform_id) 跨 format 同键合并为最完整的一条（并列取首条），
+///| 删除被折叠记录并归并来源关联与权重信号。
 fn strict_deduplicate(batch : @v3.DanmakuBundle) -> (@v3.DanmakuBundle, @v3.DetaoluReport) {
   let by_id = origins_by_id(batch.origins)
   let links = links_by_record(batch.origin_links)
-  let record_of : Map[String, @v3.DanmakuRecord] = Map([])
-  for r in batch.records { record_of[r.id] = r }
-  let groups : Map[String, Array[String]] = Map([])
-  let order : Array[String] = []
-  let keyed : Map[String, Bool] = Map([])
+  let keys : Array[String?] = []
   for r in batch.records {
+    let mut key : String? = None
     match primary_origin(r.id, links, by_id) {
       Some(o) =>
         match @json_ext.read_platform_id(o) {
           Some(pid) =>
             if !pid.is_empty() {
-              let key = key_part(@json_ext.origin_platform(batch.origin_metas, o)) + key_part(pid)
-              keyed[r.id] = true
-              match groups.get(key) {
-                Some(arr) => arr.push(r.id)
-                None => {
-                  groups[key] = [r.id]
-                  order.push(key)
-                }
-              }
+              key = Some(
+                key_part(@json_ext.origin_platform(batch.origin_metas, o)) +
+                key_part(pid),
+              )
             }
           None => ()
         }
       None => ()
     }
+    keys.push(key)
   }
-  let keep : Array[String] = []
-  let mut dropped_count = 0U
-  for key in order {
-    let ids = groups[key]
-    keep.push(ids[0])
-    let mut i = 1
-    while i < ids.length() {
-      merge_links(ids[0], ids[i], links)
-      dropped_count += 1U
-      i += 1
+  let origins_by_rec : Map[String, Array[@v3.OriginRecord]] = Map([])
+  for rid, atts in links {
+    let list : Array[@v3.OriginRecord] = []
+    for att in atts {
+      match by_id.get(att.origin_id) {
+        Some(o) => list.push(o)
+        None => ()
+      }
     }
+    origins_by_rec[rid] = list
   }
-  for r in batch.records {
-    if !keyed.contains(r.id) { keep.push(r.id) }
-  }
-  let records : Array[@v3.DanmakuRecord] = []
-  for id in keep { records.push(record_of[id]) }
-  let origin_links : Array[@v3.OriginLink] = []
-  for id in keep {
-    match links.get(id) {
-      Some(arr) =>
-        if arr.length() > 0 { origin_links.push({ record_id: id, origins: arr.copy() }) }
+  let groups : Map[String, Array[Int]] = Map([])
+  for i in 0..<batch.records.length() {
+    match keys[i] {
+      Some(k) =>
+        match groups.get(k) {
+          Some(arr) => arr.push(i)
+          None => groups[k] = [i]
+        }
       None => ()
     }
   }
+  let records : Array[@v3.DanmakuRecord] = []
+  let survivors : Array[String] = []
+  let id_remap : Map[String, String] = Map([])
+  let mut removed = 0
+  for i in 0..<batch.records.length() {
+    match keys[i] {
+      None => {
+        records.push(batch.records[i])
+        survivors.push(batch.records[i].id)
+      }
+      Some(k) =>
+        if groups[k][0] == i {
+          let members = groups[k]
+          let group_records = members.map(j => batch.records[j])
+          let merged = @processing.merge_same_origin_records(
+            group_records,
+            origins_by_rec,
+            batch.origin_metas,
+            prefer_later_on_tie=false,
+          )
+          records.push(merged)
+          survivors.push(merged.id)
+          let merged_links : Array[@v3.OriginAttachment] = []
+          for j in members {
+            let member_id = batch.records[j].id
+            if member_id != merged.id {
+              id_remap[member_id] = merged.id
+            }
+            match links.get(member_id) {
+              Some(arr) =>
+                for att in arr {
+                  if !merged_links.any(x => x.origin_id == att.origin_id) {
+                    merged_links.push(att)
+                  }
+                }
+              None => ()
+            }
+          }
+          if merged_links.length() > 0 {
+            links[merged.id] = merged_links
+          }
+          removed += members.length() - 1
+        }
+    }
+  }
+  let origin_links : Array[@v3.OriginLink] = []
+  for id in survivors {
+    match links.get(id) {
+      Some(arr) =>
+        if arr.length() > 0 {
+          origin_links.push({ record_id: id, origins: arr.copy() })
+        }
+      None => ()
+    }
+  }
+  let weight_signals = @processing.rebind_weight_signals(
+    batch.weight_signals,
+    id_remap,
+  )
   let report : @v3.DetaoluReport = @v3.DetaoluReport::{
     algorithm_id: STRICT_ALGO_ID,
     algorithm_version: ALGO_VERSION,
     input_count: batch.records.length().reinterpret_as_uint(),
     kept_count: records.length().reinterpret_as_uint(),
-    dropped_count,
+    dropped_count: removed.reinterpret_as_uint(),
     merged_count: 0U,
     clusters: [],
     filter_decisions: [],
     blacklist_stats: [],
+    invalid_patterns: [],
   }
-  ({ ..batch, records, origin_links }, report)
+  ({ ..batch, records, origin_links, weight_signals }, report)
 }
 
 ///| digest 重复标注 + 同 origin_id 来源合并视图；记录不删除。
@@ -957,6 +1499,7 @@ fn build_merge_slot(
   group : Array[@v3.DanmakuRecord],
   idp : &@identity.RecordIdProvider,
   created_at : UInt64?,
+  config : @v3.DetaoluConfig,
 ) -> (@v3.DanmakuRecord, @v3.MergeGroup, Array[@v3.DanmakuRelation]) {
   let base_data = group[0].data.unwrap()
   let tags = match base_data.classification {
@@ -964,11 +1507,12 @@ fn build_merge_slot(
     None => []
   }
   if !tags.contains(@v3.Tag::TAG_PROTECTED) { tags.push(@v3.Tag::TAG_PROTECTED) }
+  let appearance = representative_appearance(group, config)
   let data : @v3.Danmaku = {
     time: base_data.time,
     author: Some({ id: Some({ domain: BOT_DOMAIN, id: MERGE_BOT_ID, }) }),
     classification: Some({ tags, }),
-    appearance: base_data.appearance,
+    appearance,
     content: base_data.content,
     send_time: base_data.send_time,
   }
@@ -1058,6 +1602,12 @@ fn merge_plugin(
     }
   }
   let out_records : Array[@v3.DanmakuRecord] = []
+  let out_signals : Array[@v3.WeightSignal] = batch.weight_signals.copy()
+  let like_origins : Map[String, Array[@v3.OriginRecord]] = if config.aggregate_likes == Some(true) {
+    origins_by_record(batch)
+  } else {
+    Map([])
+  }
   let merge_groups = batch.merge_groups.copy()
   let relations = batch.relations.copy()
   for slot in slots {
@@ -1067,14 +1617,20 @@ fn merge_plugin(
         if g.length() == 1 {
           out_records.push(g[0])
         } else {
-          let (record, merge_group, rels) = build_merge_slot(g, idp, created_at)
+          let (record, merge_group, rels) = build_merge_slot(g, idp, created_at, config)
           out_records.push(record)
+          if config.aggregate_likes == Some(true) {
+            let sum = cluster_like_sum(
+              g, batch.weight_signals, batch.origin_metas, like_origins,
+            )
+            append_like_signals(out_signals, record.id, sum, created_at)
+          }
           merge_groups.push(merge_group)
           for rel in rels { relations.push(rel) }
         }
     }
   }
-  { ..batch, records: out_records, merge_groups, relations }
+  { ..batch, records: out_records, merge_groups, relations, weight_signals: out_signals }
 }
 
 ///| 文本精确 + 时间衰减 + 作者加权，评分 ≥ 0.75 建立 RELATION_SIMILAR。

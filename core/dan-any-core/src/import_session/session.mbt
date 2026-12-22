@@ -171,13 +171,29 @@ pub fn ImportSession::finish_parse(
     norm
   }
   @progress.enter_phase(@v3.PROGRESS_PHASE_PARSE, "")
-  let bundle = adapter.import_bytes_with_config(
-    normalized,
-    self.idp,
-    self.options.adapter_config,
+  let allow = @adapter_api.decode_allow_lossy_reimport(self.options.adapter_config)
+  let (raw_bundle, bare_hits) = @dan_any.run_with_lossy_reimport_scope(
+    allow,
+    fn() raise {
+      adapter.import_bytes_with_config(
+        normalized,
+        self.idp,
+        self.options.adapter_config,
+      )
+    },
   ) catch {
     e => {
       ImportSession::fail(self, "解析失败: \{e}")
+      return
+    }
+  }
+  let bundle = @dan_any.guard_lossy_reimport(
+    raw_bundle,
+    allow,
+    bare_lossy_hits=bare_hits,
+  ) catch {
+    e => {
+      ImportSession::fail(self, "解析失败: \{e.message()}")
       return
     }
   }

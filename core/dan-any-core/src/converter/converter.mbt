@@ -194,6 +194,11 @@ pub fn convert(
     e => raise ConvertError::InputDecodeFailed(e.to_string())
   }
   let transformer = resolve_transformer(output_adapter_id, registry)
+  let batch = @dan_any.attach_lossy_marker_if_needed(
+    batch,
+    @adapter_api.DanmakuTransformer::info(transformer),
+    export_config,
+  )
   let output = try @adapter_api.DanmakuTransformer::export_bytes_with_config(
     transformer,
     batch,

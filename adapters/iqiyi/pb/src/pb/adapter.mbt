@@ -269,55 +269,59 @@ pub impl @adapter_api.DanmakuAdapter for IqiyiPbAdapter with fn import_bytes(
         // 载体可能是"lossy"哨兵（UTF-8 字面串）或 hex(DanmakuRecord)/原始 protobuf 字节。
         // decode_embedded_bytes 只把空字节视为 Empty，不会识别 "lossy" → 必须先显式判定，
         // 否则有损产物会被误报成 MalformedInput（审查发现）。
-        if is_lossy_carrier(carrier) {
+        let bare_lossy = is_lossy_carrier(carrier)
+        if @dan_any.check_pb_lossy_flag(Some(bare_lossy)) {
           raise @adapter_api.AdapterError::LossyReimportRejected(
             "iqiyi-pb \{tag} 有损转换产物不允许反向还原（contentId=\{content_id}）",
           )
         }
-        match @sem.decode_dan_any_bytes(carrier) {
-          @sem.DanAnyDecodeResult::Lossy =>
-            raise @adapter_api.AdapterError::LossyReimportRejected(
-              "iqiyi-pb \{tag} 有损转换产物不允许反向还原（contentId=\{content_id}）",
-            )
-          @sem.DanAnyDecodeResult::Invalid(reason) =>
-            raise @adapter_api.AdapterError::MalformedInput(
-              "iqiyi-pb \{tag} \{reason}",
-            )
-          @sem.DanAnyDecodeResult::Restored(restored) => {
-            records.push(restored)
-            let origin_extensions = build_origin_extensions(b, [])
-            let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
-              platform: @sem.IQIYI_PLATFORM,
-              format: "iqiyi.pb",
-              source_media: if self.tvid != "" { Some({ platform: @sem.IQIYI_PLATFORM, media_id: self.tvid }) } else { None },
-              adapter_id: IQIYI_PB_ID,
-              adapter_version: IQIYI_PB_ADAPTER_VERSION,
-              default_fidelity: None,
-              extensions: base_extensions,
-            })
-            let (origin, link) = @dan_any.build_restored_origin(
-              platform=@sem.IQIYI_PLATFORM,
-              format="iqiyi.pb",
-              adapter_id=IQIYI_PB_ID,
-              adapter_version=IQIYI_PB_ADAPTER_VERSION,
-              restored~,
-              media_id=self.tvid,
-              ordinal=index,
-              locator=Some({
-                locator: @v3.RecordLocator_Locator::ByteRange({
-                  offset: b.byte_offset.to_uint64(),
-                  length: b.byte_length.to_uint64(),
+        // 显式准许范围内按原生行放行：跳过载体解码，避免 "lossy" 被误报 MalformedInput。
+        if !bare_lossy {
+          match @sem.decode_dan_any_bytes(carrier) {
+            @sem.DanAnyDecodeResult::Lossy =>
+              raise @adapter_api.AdapterError::LossyReimportRejected(
+                "iqiyi-pb \{tag} 有损转换产物不允许反向还原（contentId=\{content_id}）",
+              )
+            @sem.DanAnyDecodeResult::Invalid(reason) =>
+              raise @adapter_api.AdapterError::MalformedInput(
+                "iqiyi-pb \{tag} \{reason}",
+              )
+            @sem.DanAnyDecodeResult::Restored(restored) => {
+              records.push(restored)
+              let origin_extensions = build_origin_extensions(b, [])
+              let _restored_meta_idx = @json_ext.intern_origin_meta(origin_metas, {
+                platform: @sem.IQIYI_PLATFORM,
+                format: "iqiyi.pb",
+                source_media: if self.tvid != "" { Some({ platform: @sem.IQIYI_PLATFORM, media_id: self.tvid }) } else { None },
+                adapter_id: IQIYI_PB_ID,
+                adapter_version: IQIYI_PB_ADAPTER_VERSION,
+                default_fidelity: None,
+                extensions: base_extensions,
+              })
+              let (origin, link) = @dan_any.build_restored_origin(
+                platform=@sem.IQIYI_PLATFORM,
+                format="iqiyi.pb",
+                adapter_id=IQIYI_PB_ID,
+                adapter_version=IQIYI_PB_ADAPTER_VERSION,
+                restored~,
+                media_id=self.tvid,
+                ordinal=index,
+                locator=Some({
+                  locator: @v3.RecordLocator_Locator::ByteRange({
+                    offset: b.byte_offset.to_uint64(),
+                    length: b.byte_length.to_uint64(),
+                  }),
                 }),
-              }),
-              extra_extensions=origin_extensions,
-              meta_index=_restored_meta_idx,
-            )
-            origins.push(origin)
-            links.push(link)
-            index += 1
-            continue
+                extra_extensions=origin_extensions,
+                meta_index=_restored_meta_idx,
+              )
+              origins.push(origin)
+              links.push(link)
+              index += 1
+              continue
+            }
+            @sem.DanAnyDecodeResult::Empty => ()
           }
-          @sem.DanAnyDecodeResult::Empty => ()
         }
       }
       None => ()

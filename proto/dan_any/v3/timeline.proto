@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+enum TimelineNegativePolicy {
+  TIMELINE_NEGATIVE_DROP = 0;
+  TIMELINE_NEGATIVE_CLAMP_ZERO = 1;
+}
+
+message TimelineSegment {
+  uint32 clip_start_ms = 1;
+  optional uint32 clip_end_ms = 2;
+  sint64 offset_ms = 3;
+  optional double scale_ratio = 4;
+}
+
+message TimelineDecision {
+  string record_id = 1;
+  uint32 original_position_ms = 2;
+  enum Decision {
+    DECISION_UNSPECIFIED = 0;
+    KEPT = 1;
+    DROPPED = 2;
+    CLAMPED = 3;
+  }
+  Decision decision = 3;
+  optional uint32 adjusted_position_ms = 4;
+}
+
+message TimelineReport {
+  uint32 input_count = 1;
+  uint32 kept_count = 2;
+  uint32 dropped_count = 3;
+  uint32 clamped_count = 4;
+  repeated TimelineDecision decisions = 5;
+  string algorithm_id = 6;
+  string algorithm_version = 7;
+}
+
+// 通用时间轴变换配置：偏移、缩放、区间裁剪、分段拼接与负值策略。
+message TimelineConfig {
+  repeated string apply_platforms = 1;
+  optional sint64 offset_ms = 2;
+  optional double scale_ratio = 3;
+  optional uint64 source_duration_ms = 4;
+  optional uint64 target_duration_ms = 5;
+  optional uint32 clip_start_ms = 6;
+  optional uint32 clip_end_ms = 7;
+  TimelineNegativePolicy negative_policy = 8;
+  repeated TimelineSegment segments = 9;
+  optional bool include_decisions = 10;
+}

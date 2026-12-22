@@ -8,11 +8,19 @@
 // 相同，仅注释不同），会漂移；现收敛到这里，各适配器统一引用。
 
 ///|
+/// 当前是否处于显式准许有损重导入的范围（由 run_with_lossy_reimport_scope 设置）。
+let allow_lossy_reimport_scope : Ref[Bool] = Ref(false)
+
+///|
+/// 当前范围内按原生行放行的裸 lossy 标记数。
+let bare_lossy_hits : Ref[Int] = Ref(0)
+
+///|
 /// 内嵌解析结果（反向转换器共享，三处适配器同构）
 pub(all) enum DanAnyDecodeResult {
   /// 无字段/空串：原生弹幕（无内嵌）
   Empty
-  /// "lossy"：有损转换标记——重导入必须被拒绝（LossyReimportRejected）
+  /// "lossy"：有损转换标记——重导入必须被拒绝（LossyReimportRejected）；仅显式准许范围内按 Empty 放行
   Lossy
   /// 校验通过的内嵌标准弹幕（content_digest 已复核）
   Restored(@v3.DanmakuRecord)
@@ -28,6 +36,10 @@ pub fn decode_embedded(input : String) -> DanAnyDecodeResult {
     return Empty
   }
   if input == LOSSY {
+    if allow_lossy_reimport_scope.val {
+      bare_lossy_hits.val += 1
+      return Empty
+    }
     return Lossy
   }
   let bytes = match hex_decode(input) {

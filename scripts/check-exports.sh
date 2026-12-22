@@ -37,15 +37,16 @@ for target in ("js", "wasm"):
         exports["./init"] = "./dist/index.js"
     exports["./plugins/all"] = "./dist/exports/plugins/all/index.js"
     exports["./adapters/catalog"] = "./dist/exports/adapters/catalog/index.js"
+    exports["./lazy"] = "./dist/exports/lazy/index.js"
     for p in paths:
         exports["./" + p] = "./dist/exports/" + p + "/index.js"
     check(pkg["exports"] == exports, f"bindings/{target}/package.json exports 与 manifest 不一致")
 
-for npm_path in paths + ["plugins/all", "adapters/catalog"]:
+for npm_path in paths + ["plugins/all", "adapters/catalog", "lazy"]:
     for target in ("js", "wasm"):
         check(
             (root / "bindings" / "exports" / npm_path / "src" / "api" / "api.mbt").exists()
-            if npm_path not in ("plugins/all", "adapters/catalog") else True,
+            if npm_path not in ("plugins/all", "adapters/catalog", "lazy") else True,
             f"{npm_path}: 缺 MoonBit wrapper",
         )
         check(

@@ -36,6 +36,9 @@ import {
   JobStepRequestSchema,
   JobAbortRequestSchema,
   NormalizeInputRequestSchema,
+  PipelineDigestMode,
+  PluginPipelineStepSchema,
+  RunPipelineRequestSchema,
 } from "./gen/dan_any/abi/v1/abi_pb.js";
 import {
   DetectOptionsSchema,
@@ -1205,6 +1208,43 @@ export function createDanAnyClient(
         emit();
       }
       return result;
+    },
+    runPipeline(bundle, steps, options) {
+      const digestMode =
+        options?.digestMode === "skip_for_view"
+          ? PipelineDigestMode.PIPELINE_DIGEST_SKIP_FOR_VIEW
+          : options?.digestMode === "every_step"
+            ? PipelineDigestMode.PIPELINE_DIGEST_EVERY_STEP
+            : PipelineDigestMode.PIPELINE_DIGEST_ONCE_AT_END;
+      const resp = send(
+        {
+          case: "runPipeline",
+          value: create(RunPipelineRequestSchema, {
+            bundle: bundleBytes(bundle),
+            steps: steps.map((step) =>
+              create(PluginPipelineStepSchema, {
+                pluginId: step.pluginId,
+                method: step.method,
+                config: step.config ?? new Uint8Array(0),
+              }),
+            ),
+            digestMode,
+            ...(options?.createdAtMs !== undefined ? { createdAtMs: options.createdAtMs } : {}),
+          }),
+        },
+        "plugin",
+      );
+      if (resp.payload.case !== "runPipeline") {
+        throw new DanAnyError("dan-any: runPipeline 未返回管线结果", "INVALID_INPUT", { phase: "plugin" });
+      }
+      return {
+        bundle: resp.payload.value.bundle,
+        stepReports: resp.payload.value.stepReports.map((r) => ({
+          pluginId: r.pluginId,
+          method: r.method,
+          report: r.report,
+        })),
+      };
     },
     createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream {
       const adapter = canonicalAdapterId(adapterId);

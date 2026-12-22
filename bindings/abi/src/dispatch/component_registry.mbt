@@ -91,10 +91,22 @@ pub impl @adapter_api.DanmakuAdapter for ComponentAdapter with fn import_bytes_w
   }
   match (self.caller)(id, self.seed, bytes, config) {
     None => raise @adapter_api.AdapterError::MalformedInput("组件未注册: \{id}")
-    Some(result) =>
+    Some(result) => {
+      if result.length() >= 4 &&
+        result[0] == b'\xFF' &&
+        result[1] == b'\x00' &&
+        result[2] == b'\xFF' &&
+        result[3] == b'\x00' {
+        let msg = @utf8.decode_lossy(result[4:])
+        if msg.contains("LossyReimportRejected") || msg.contains("lossy") || msg.contains("有损") {
+          raise @adapter_api.AdapterError::LossyReimportRejected(msg)
+        }
+        raise @adapter_api.AdapterError::MalformedInput(msg)
+      }
       try @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(result)) catch {
         _ => raise @adapter_api.AdapterError::MalformedInput("组件返回非法 DanmakuBundle: \{id}")
       }
+    }
   }
 }
 

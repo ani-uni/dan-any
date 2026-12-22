@@ -37,7 +37,7 @@ Transformer：`dan_any.transformer.renren-json`（同为 `renren.json`）。
 | `a`（头像 URL） | Author 无头像位，进 `renren.author` |
 | `e`（语义未知） | 不猜，进 `renren.raw` |
 
-整段 `p` 原串无条件进 `renren.raw`，原生导出逐字回放（207 条真实样本逐字节一致）。VIP 金色是 `p[3]=14463824`（#DCB350）的颜色派生效果，不是独立弹幕类型，不建 Tag。官方 APK 10.40.2 为爱加密壳、真实 DEX 不可恢复，APK 的“可能能力”不写成已知语义。前置广告时长偏移由独立插件 `plugins/ad-offset` 处理，不属于 adapter。
+整段 `p` 原串无条件进 `renren.raw`，原生导出逐字回放（207 条真实样本逐字节一致）。VIP 金色是 `p[3]=14463824`（#DCB350）的颜色派生效果，不是独立弹幕类型，不建 Tag。官方 APK 10.40.2 为爱加密壳、真实 DEX 不可恢复，APK 的“可能能力”不写成已知语义。前置广告时长偏移由独立插件 `plugins/timeline` 处理，不属于 adapter。
 
 ## 扩展载荷字段
 

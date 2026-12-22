@@ -1,7 +1,13 @@
 // Zero-DOM UTF-8 JSON Lite parsers (Group B: remaining 12 JSON platforms).
 // Platforms: xigua, baha, dplayer, artplayer, animeko, vod, 5dm, lanerc, jiongciyuan, dongmanguo, bili-json-up, danuni-v2-json.
 
-fn unwrap_data_obj_pos(b : Bytes, start : Int, n : Int, max_depth : Int) -> Int {
+///|
+fn unwrap_data_obj_pos(
+  b : Bytes,
+  start : Int32,
+  n : Int32,
+  max_depth : Int32,
+) -> Int32 {
   let mut cur = @scan.skip_ws(b, start, n)
   for _ in 0..<max_depth {
     if cur < 0 || cur >= n || b[cur] != b'{' {
@@ -16,9 +22,13 @@ fn unwrap_data_obj_pos(b : Bytes, start : Int, n : Int, max_depth : Int) -> Int 
   cur
 }
 
+///|
 pub fn parse_xigua_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
-  let arr = @scan.locate_array_path(b, ["data"])
+  let mut arr = @scan.locate_array_path(b, ["data"])
+  if arr < 0 {
+    arr = @scan.locate_array_path(b, [])
+  }
   if arr < 0 {
     return out
   }
@@ -100,7 +110,11 @@ pub fn parse_xigua_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else {
         @model.COLOR_WHITE
       }
-      let grad_end_rgb = if g0 >= 0 && g_last >= 0 && g0 != g_last { g_last } else { -1 }
+      let grad_end_rgb = if g0 >= 0 && g_last >= 0 && g0 != g_last {
+        g_last
+      } else {
+        -1
+      }
       out.push(
         @model.LiteRecord::new(
           id~,
@@ -118,6 +132,7 @@ pub fn parse_xigua_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_baha_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.locate_array_path(b, ["data", "danmu"])
@@ -131,7 +146,7 @@ pub fn parse_baha_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   @scan.for_each_array_elem(b, arr, fn(pos) {
     let mut id = ""
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut font_size = 24
     let mut author = ""
@@ -155,9 +170,9 @@ pub fn parse_baha_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "position") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         placement = match v.to_int() {
-          1 => @model.MODE_TOP
-          2 => @model.MODE_BOTTOM
-          _ => @model.MODE_SCROLL
+          1 => @model.PLACEMENT_TOP
+          2 => @model.PLACEMENT_BOTTOM
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         nx
       } else if klen == 5 && @scan.key_eq(b, ks, ke, "color") {
@@ -197,6 +212,7 @@ pub fn parse_baha_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_dplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.locate_array_path(b, ["data"])
@@ -211,7 +227,7 @@ pub fn parse_dplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     }
     let mut idx = 0
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut author = ""
     let mut text = ""
@@ -223,15 +239,15 @@ pub fn parse_dplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if idx == 1 {
         let (v, r) = @scan.read_json_i64(b, ep, n)
         placement = match v.to_int() {
-          1 => @model.MODE_TOP
-          2 => @model.MODE_BOTTOM
-          _ => @model.MODE_SCROLL
+          1 => @model.PLACEMENT_TOP
+          2 => @model.PLACEMENT_BOTTOM
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         r
       } else if idx == 2 {
         let (v, r) = @scan.read_json_i64(b, ep, n)
         if v > 0L {
-          color_rgb = (v.to_int().reinterpret_as_uint()) & 0xFFFFFFU
+          color_rgb = v.to_int().reinterpret_as_uint() & 0xFFFFFFU
         }
         r
       } else if idx == 3 {
@@ -264,6 +280,7 @@ pub fn parse_dplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_artplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.locate_array_path(b, ["danmuku"])
@@ -311,9 +328,9 @@ pub fn parse_artplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     })
     if text.trim().length() > 0 && mode_raw >= 0 && mode_raw <= 2 {
       let placement = match mode_raw {
-        1 => @model.MODE_TOP
-        2 => @model.MODE_BOTTOM
-        _ => @model.MODE_SCROLL
+        1 => @model.PLACEMENT_TOP
+        2 => @model.PLACEMENT_BOTTOM
+        _ => @model.PLACEMENT_SCROLL_RTL
       }
       out.push(
         @model.LiteRecord::new(
@@ -330,6 +347,7 @@ pub fn parse_artplayer_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_animeko_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.locate_array_path(b, ["danmakuList"])
@@ -391,9 +409,9 @@ pub fn parse_animeko_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     let valid_loc = loc == "TOP" || loc == "BOTTOM" || loc == "NORMAL"
     if text.trim().length() > 0 && valid_loc {
       let placement = match loc {
-        "TOP" => @model.MODE_TOP
-        "BOTTOM" => @model.MODE_BOTTOM
-        _ => @model.MODE_SCROLL
+        "TOP" => @model.PLACEMENT_TOP
+        "BOTTOM" => @model.PLACEMENT_BOTTOM
+        _ => @model.PLACEMENT_SCROLL_RTL
       }
       out.push(
         @model.LiteRecord::new(
@@ -411,6 +429,7 @@ pub fn parse_animeko_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_vod_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -435,7 +454,7 @@ pub fn parse_vod_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     }
     let mut idx = 0
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut id = ""
     let mut text = ""
@@ -448,9 +467,9 @@ pub fn parse_vod_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if idx == 1 {
         let (v, r) = @scan.read_json_str_or_num(b, ep, n)
         placement = match v.trim().to_lower() {
-          "top" => @model.MODE_TOP
-          "bottom" => @model.MODE_BOTTOM
-          _ => @model.MODE_SCROLL
+          "top" => @model.PLACEMENT_TOP
+          "bottom" => @model.PLACEMENT_BOTTOM
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         r
       } else if idx == 2 {
@@ -490,7 +509,13 @@ pub fn parse_vod_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     @scan.skip_json_val(b, i0, n)
   })
   let total = raw_rows.length()
-  let start = if danum > 0 && total > danum { total - danum } else if danum < 0 { 0 } else { 0 }
+  let start = if danum > 0 && total > danum {
+    total - danum
+  } else if danum < 0 {
+    0
+  } else {
+    0
+  }
   for i in start..<total {
     let r = raw_rows[i]
     if r.text.trim().length() > 0 {
@@ -500,6 +525,7 @@ pub fn parse_vod_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_5dm_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -529,7 +555,7 @@ pub fn parse_5dm_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       let i0 = @scan.skip_ws(b, pos, n)
       let mut id = if row_i < rec_ids.length() { rec_ids[row_i] } else { "" }
       let mut pos_ms = 0U
-      let mut placement = @model.MODE_SCROLL
+      let mut placement = @model.PLACEMENT_SCROLL_RTL
       let mut color_rgb = @model.COLOR_WHITE
       let mut opacity = -1
       let mut author = ""
@@ -570,21 +596,25 @@ pub fn parse_5dm_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         @scan.skip_json_val(b, i0, n)
       } else {
         @scan.for_each_obj_field(b, i0, fn(ks, ke, vp) {
-          if @scan.key_eq(b, ks, ke, "text") || @scan.key_eq(b, ks, ke, "content") {
+          if @scan.key_eq(b, ks, ke, "text") ||
+            @scan.key_eq(b, ks, ke, "content") {
             let (v, r) = @scan.read_json_str_or_num(b, vp, n)
             text = v
             r
-          } else if @scan.key_eq(b, ks, ke, "id") || @scan.key_eq(b, ks, ke, "cid") {
+          } else if @scan.key_eq(b, ks, ke, "id") ||
+            @scan.key_eq(b, ks, ke, "cid") {
             let (v, r) = @scan.read_json_str_or_num(b, vp, n)
             if v.length() > 0 {
               id = v
             }
             r
-          } else if @scan.key_eq(b, ks, ke, "time") || @scan.key_eq(b, ks, ke, "progress") {
+          } else if @scan.key_eq(b, ks, ke, "time") ||
+            @scan.key_eq(b, ks, ke, "progress") {
             let (v, r) = @scan.read_json_sec_ms(b, vp, n)
             pos_ms = v
             r
-          } else if @scan.key_eq(b, ks, ke, "type") || @scan.key_eq(b, ks, ke, "position") {
+          } else if @scan.key_eq(b, ks, ke, "type") ||
+            @scan.key_eq(b, ks, ke, "position") {
             let (v, r) = @scan.read_json_str_or_num(b, vp, n)
             placement = parse_5dm_placement_str(v)
             r
@@ -594,7 +624,8 @@ pub fn parse_5dm_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
             color_rgb = c
             opacity = op
             r
-          } else if @scan.key_eq(b, ks, ke, "user") || @scan.key_eq(b, ks, ke, "author") {
+          } else if @scan.key_eq(b, ks, ke, "user") ||
+            @scan.key_eq(b, ks, ke, "author") {
             let (v, r) = @scan.read_json_str_or_num(b, vp, n)
             if v != "0" {
               author = v
@@ -655,14 +686,20 @@ pub fn parse_5dm_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
-fn parse_lanerc_bucket_bytes(b : Bytes, arr_pos : Int, n : Int, out : Array[@model.LiteRecord]) -> Unit {
+///|
+fn parse_lanerc_bucket_bytes(
+  b : Bytes,
+  arr_pos : Int32,
+  n : Int32,
+  out : Array[@model.LiteRecord],
+) -> Unit {
   if arr_pos < 0 || arr_pos >= n || b[arr_pos] != b'[' {
     return
   }
   @scan.for_each_array_elem(b, arr_pos + 1, fn(pos) {
     let mut id = ""
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut opacity = -1
     let mut text = ""
@@ -683,9 +720,9 @@ fn parse_lanerc_bucket_bytes(b : Bytes, arr_pos : Int, n : Int, out : Array[@mod
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "position") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         placement = match v.to_int() {
-          1 => @model.MODE_TOP
-          2 => @model.MODE_BOTTOM
-          _ => @model.MODE_SCROLL
+          1 => @model.PLACEMENT_TOP
+          2 => @model.PLACEMENT_BOTTOM
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         nx
       } else if klen == 6 && @scan.key_eq(b, ks, ke, "bcolor") {
@@ -714,6 +751,7 @@ fn parse_lanerc_bucket_bytes(b : Bytes, arr_pos : Int, n : Int, out : Array[@mod
   })
 }
 
+///|
 pub fn parse_lanerc_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -729,6 +767,7 @@ pub fn parse_lanerc_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_jiongciyuan_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -835,7 +874,9 @@ pub fn parse_jiongciyuan_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         @scan.skip_json_val(b, vp, n)
       }
     })
-    let (text, color_rgb, placement, opacity) = parse_jiongciyuan_inner_full(content_raw)
+    let (text, color_rgb, placement, opacity) = parse_jiongciyuan_inner_full(
+      content_raw,
+    )
     if text.trim().length() > 0 {
       out.push(
         @model.LiteRecord::new(
@@ -854,6 +895,7 @@ pub fn parse_jiongciyuan_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_dongmanguo_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -871,7 +913,7 @@ pub fn parse_dongmanguo_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   @scan.for_each_array_elem(b, arr, fn(pos) {
     let mut id = ""
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut opacity = -1
     let mut font_size = @model.DEFAULT_FONT_SIZE
@@ -896,9 +938,9 @@ pub fn parse_dongmanguo_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if klen == 4 && @scan.key_eq(b, ks, ke, "type") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         placement = match v.to_int() {
-          1 => @model.MODE_TOP
-          2 => @model.MODE_BOTTOM
-          _ => @model.MODE_SCROLL
+          1 => @model.PLACEMENT_TOP
+          2 => @model.PLACEMENT_BOTTOM
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         nx
       } else if klen == 5 && @scan.key_eq(b, ks, ke, "color") {
@@ -910,7 +952,11 @@ pub fn parse_dongmanguo_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "fontSize") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         let fv = v.to_int()
-        font_size = if fv == 18 || fv == 25 || fv == 36 { fv } else { @model.DEFAULT_FONT_SIZE }
+        font_size = if fv == 18 || fv == 25 || fv == 36 {
+          fv
+        } else {
+          @model.DEFAULT_FONT_SIZE
+        }
         nx
       } else if klen == 6 && @scan.key_eq(b, ks, ke, "author") {
         let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
@@ -941,6 +987,7 @@ pub fn parse_dongmanguo_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.locate_array_path(b, ["data", "result"])
@@ -952,7 +999,7 @@ pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     let mut id_str = ""
     let mut id_num = ""
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut font_size = @model.DEFAULT_FONT_SIZE
     let mut send_time = 0L
@@ -1041,6 +1088,7 @@ pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_danuni_v2_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.locate_array_path(b, [])
@@ -1053,7 +1101,7 @@ pub fn parse_danuni_v2_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     let mut pos_ms = 0U
     let mut prog_str = ""
     let mut has_extra_str = false
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let mut font_size = @model.DEFAULT_FONT_SIZE
     let mut send_time = 0L
@@ -1079,10 +1127,10 @@ pub fn parse_danuni_v2_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if klen == 4 && @scan.key_eq(b, ks, ke, "mode") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         placement = match v.to_int() {
-          1 => @model.MODE_BOTTOM
-          2 => @model.MODE_TOP
-          3 => @model.MODE_REVERSE
-          _ => @model.MODE_SCROLL
+          1 => @model.PLACEMENT_BOTTOM
+          2 => @model.PLACEMENT_TOP
+          3 => @model.PLACEMENT_SCROLL_LTR
+          _ => @model.PLACEMENT_SCROLL_RTL
         }
         nx
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "fontsize") {
@@ -1093,7 +1141,7 @@ pub fn parse_danuni_v2_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         nx
       } else if klen == 5 && @scan.key_eq(b, ks, ke, "color") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
-        color_rgb = (v.to_int().reinterpret_as_uint()) & 0xFFFFFFU
+        color_rgb = v.to_int().reinterpret_as_uint() & 0xFFFFFFU
         nx
       } else if klen == 8 && @scan.key_eq(b, ks, ke, "senderID") {
         let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
@@ -1105,7 +1153,13 @@ pub fn parse_danuni_v2_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
           send_time = parse_iso8601_utc(v)
         } else if v.length() > 0 {
           let raw = @model.parse_i64_str(v)
-          send_time = if raw > 100000000000L { raw / 1000L } else if raw > 0L { raw } else { 0L }
+          send_time = if raw > 100000000000L {
+            raw / 1000L
+          } else if raw > 0L {
+            raw
+          } else {
+            0L
+          }
         }
         nx
       } else {

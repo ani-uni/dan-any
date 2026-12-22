@@ -6,7 +6,8 @@
 
 - **格式解析与互转**：内置 38 个适配器覆盖主流弹幕平台、播放器、字幕与分隔文本格式；统一解析器自动处理 gzip / zlib / deflate / brotli 解压与 UTF-8 BOM / UTF-16LE/BE 文本编码归一化，支持导入为标准 `DanmakuBundle`、导出为目标格式或一步直接转换。
 - **高保真与来源追踪**：保留样式（滚动/顶/底/高级/渐变/透明度等）、权重信号、原始字节附件与来源链接，同时记录有损映射信息。
-- **导入期去重与跨批合并**：导入后在同一适配器命名空间内按 `(adapter_id, platform_id)` 与 `(adapter_id, content_digest)` 自动去重；`merge` 支持合并多个 `DanmakuBundle`（保留全部来源，可选再次去重，同 ID 不同摘要直接报错）。
+- **导入期去重与跨批合并**：导入后在同一适配器命名空间内按 `(adapter_id, platform, platform_id)` 与 `(adapter_id, content_digest)` 去重；`merge` 支持合并多个 `DanmakuBundle`（`dedupe=true` 时同步合并跨格式同 `(platform, platform_id)` 弹幕）。同平台溯源重复弹幕**优先保留信息更全的条目**（原生高保真 > 内嵌还原 > 有损重导入），并在合并时**互补缺失字段**、合并来源与重绑权重信号。
+- **兼容性有损标记与重导入防护**：当以 `ExportEmbedMode.NONE`（关闭显式 `dan_any` 版本字样）发生有损转换或经 Lite 导出时，默认注入一条无 JSON、`|` 分隔纯文本独立标记弹幕（`DANANY|1|<ver>|<mode>|<slug>|<sources>|<check8>`）；重导入遇到合法 `DANANY|1|` 标记直接放行、自动剥离该条目并诚实标注 `FIDELITY_PARTIAL` 与 `dan_any.lossy_reimport`；遇到损坏标记或裸 `dan_any="lossy"` 则默认拒收，需显式传入 `allow_lossy_reimport=true` 才准许导入。
 - **字节级批处理（零解码）**：`batchSummary` / `projectBatch` / `splitBatch` 直接在 Protobuf wire 层扫描与切片，无需在宿主堆中物化海量弹幕对象。
 - **可插拔插件体系**：所有插件共用 `PluginRequest` / `PluginResponse` 协议，支持函数式子路径直调与 `client.plugin(...)` 双通道；耗时操作支持分片让出与统一进度回报。
 - **多形态同源一致**：CLI、JS 包、WASM-GC 与 WASM 线性内存共用同一核心实现，同等输入产物逐字节一致。
@@ -38,13 +39,15 @@
 
 | 插件（`plugins/<name>`） | 作用 |
 |---|---|
-| `detaolu` | 弹幕过滤、去重、合并与相似度聚合（支持合并计数后缀、独立来源归一与黑名单命中统计） |
+| `timeline` | 前置广告裁剪、区间切片、分段拼接、有符号偏移、线性/百分比缩放与负值策略 |
+| `detaolu` | 真正则/字面量规则解析、过滤、滑动窗/固定桶/微容差去重、计数后缀、点赞求和、渐变继承 |
 | `analytics` | 时间轴热力图、每日热力分布、高频内容计数与字段分布统计 |
-| `curation` | 跨来源 ID 匹配与时间轴对齐建议 |
-| `ad-offset` | 前置广告时长补偿、有符号时间轴偏移与线性缩放 |
+| `curation` | 跨来源 ID 匹配与时间轴对齐建议；支持直接输入多批 `DanmakuBundle` 自动文本投票发现跨源时间轴偏移与匹配建议 |
+| `transform` | 均匀采样、位置折叠、去色/色板/预设渐变皮肤、按平台强染与点赞热度角标 |
+| `watermark` | 可见混淆水印 + 零宽字符 HMAC-SHA256 溯源注入、校验与剥离，并与 `Provenance`（`OriginMeta`/`OriginRecord`/`OriginLink`/`PreservationReport`）联动记录与反查上游来源 |
+| `script-convert` | 独立可选简繁字形转换，支持宿主自定义短语覆盖，不增大默认包体 |
 | `federation-dedupe` | DanUni 联邦实例间按内容摘要避免重复缓存外部弹幕 |
 | `native-downgrade` | 按平台依赖注入各适配器降级函数，将 `content.native` 高级弹幕投影为纯文本或有限富文本（支持按需 tree-shake 或 `adapters/all` 总打包表） |
-| `transform` | 均匀等间隔采样限流、位置折叠（顶/底/逆向转滚动）与外观去色/色板/周期渐变染色 |
 | `weight-formula` | 按配置从权重信号扩展计算 `0..1` 归一化权重，并提供 `extract_like_counts` 统一提取各平台点赞数 |
 
 `plugins/all` 一次汇总全部内置插件组件；校验、基础过滤与跨批去重键提取位于 `core/dan-any-core/processing`。
@@ -55,7 +58,7 @@
 |---|---|---|
 | **WebAssembly**（`@ani-uni/dan-any`） | 浏览器 / Node 开箱即用、需要无损归档与插件 | `full` 组合包，内置全部适配器与插件，零注册样板；自动选择 `wasm-gc` 或回退线性内存 `wasm` |
 | **JavaScript**（`@dan-uni/dan-any`） | 按需加载单适配器、需要注册自定义组件或 `byteStore` | 体积可按子路径裁剪；通过 `client.use(...)` 注册所需组件 |
-| **实时轻量引擎**（`@dan-uni/dan-any/lite` / `@ani-uni/dan-any/lite`） | 实时 API、边缘运行时（Workers）、低性能/低内存设备 | 零 `@bufbuild/protobuf`、零 SHA-256、零 DOM 树；覆盖全部 38 适配器与 35 导出格式，支持对象直通、`DLT1` 零拷贝列式视图、一步直出与分块回调 |
+| **实时轻量引擎**（`@dan-uni/dan-any/lite` / `@ani-uni/dan-any/lite`） | 实时 API、边缘运行时（Workers）、低性能/低内存设备 | 零 `@bufbuild/protobuf`、零 DOM 树；覆盖全部 38 适配器与 35 导出格式，支持对象直通、`DLT2` 零拷贝列式视图、一步直出、后处理与分块回调 |
 | **CLI**（`ani-uni/dan-any/v3`） | 本地批处理、脚本管道、最高吞吐 | 静态链接全部内置适配器与插件，默认 stdout 输出原始字节以便管道串联 |
 
 ```sh
@@ -109,7 +112,7 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 - `client.use(...)` 对适配器组件自动推导 ID 并一次性注册 detect / import / export 能力；插件组件传入 `{ id: plugin.PLUGIN_ID, component: plugin.component }`。
 - `BinaryInput` 接受 `string` / `File` / `Blob` / `ArrayBuffer` / `ArrayBufferView` / `Uint8Array`（`File` 的文件名参与格式识别收窄；拒绝普通对象以避免静默序列化）。
 - `detect` / `import` / `importBytes` / `convert` 返回 Promise；`createClient()` 在 JS 包同步返回，同时根入口与所有子路径均导出 `ready`（已完成的 Promise），方便与 WASM 包共用 `await ready` / `await createClient()` 写法。
-- `./adapters/catalog` 导出所有内置适配器的元信息与配置能力清单（ID / 子路径 / 中文名 / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`）；`./adapters/all` 为全量包可用性标记。详细接口说明见 [bindings/js/README.md](bindings/js/README.md)。
+- `./adapters/catalog` 导出完整格式元数据（ID / 子路径 / `shortFormat` / `payloadKind` / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`）与 `resolveAdapterEntry` / `pluginCatalog`；`./lazy` 提供按需动态加载器；根入口导出运行时探测 `detectRuntimeProfile` / `selectRecommendedBackend` 等辅助函数；`./adapters/all` 为全量包可用性标记。详细接口说明见 [bindings/js/README.md](bindings/js/README.md)。
 
 ### 2.5 实时轻量引擎（`./lite`，零 Protobuf / 低延迟）
 
@@ -136,14 +139,15 @@ await importLiteChunked(parsedTencentJson, "tencent-json", {
   },
 });
 
-// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，支持零拷贝 DLT1 列式视图与一步直出）
+// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，支持零拷贝 DLT2 列式视图与一步直出）
 import { importLiteColumns, transcodeLiteText } from "@ani-uni/dan-any/lite";
 
 const cols = await importLiteColumns(rawBytes, "bili-pb"); // Uint32Array / Int32Array 零拷贝视图
 const outXml = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml");
 ```
 
-- 统一 11 字段 `LiteRecord`：`id`、`positionMs`、`placement`（1 滚动 / 4 底 / 5 顶 / 6 逆向）、`colorRgb`、`gradEndRgb`、`likeCount`（内置 13 平台点赞直出，免 `weight-formula` 二次解码）、`fontSize`、`opacity`、`sendTime`、`author`、`text`。
+- 统一 13 字段 `LiteRecord`：`id`、`positionMs`、`placement`（与 Full 对齐的 `Placement` 枚举：`1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`）、`colorRgb`、`gradEndRgb`、`likeCount`（内置 13 平台点赞直出，免 `weight-formula` 二次解码）、`fontSize`、`opacity`、`sendTime`、`author`、`text`、`sourceTag`、`flags`。
+- 列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），新增 `sourceTag` 与 `flags`；新增 `processLite`（时间轴/真正则过滤/去重聚合/点赞角标/采样折叠染色/水印）、`alignAndMergeLite`（跨源自动对齐合并）、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
 - 覆盖全部 38 个适配器与 35 个可导出格式，并与 Full 管道保持语义同步门禁（`./scripts/check-lite-sync.sh` + `interop/lite-parity.test.ts`）。
 - 严格隔离 Full 依赖：打包产物不含 `@bufbuild/protobuf`、`DanmakuBundleSchema` 与 `dan-any-full`。
 
@@ -151,10 +155,10 @@ const outXml = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml");
 
 导入与导出均支持按次传入 Protobuf 配置字节（并发安全，无共享状态串扰），JS 包与 WASM 包签名完全一致、产物逐字节一致：
 
-- **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、`scroll_area`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw` 等，完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
+- **ASS 导出配置**（`dan_any.v3.AssOptions`，位于主包 `ass` 命名空间及 `./adapters/generic/ass` 子路径）：支持分辨率、字体、字号与 `AssFontSizeMode`（`FALLBACK` / `OVERRIDE` / `SCALE`）、粗体、不透明度（含 `0` 全透明）、浮点 `outline`/`shadow`、`line_gap`、`side_margin`、`bottom_reserve_px`、`scroll_area`、滚动/固定时长、`max_delay_ms`、`drop_overflow`、`include_raw`，以及 `referenceHeight` 基准画布高度自适应缩放（按 `play_res_y / reference_height` 缩放字号、描边、阴影、行距、侧边距与底部预留），完整字段见 [adapters/generic/ass/README.md](adapters/generic/ass/README.md)。
 - **通用适配器 / 转换器配置**（`dan_any.v3.AdapterImportOptions` / `AdapterExportOptions`，位于主包 `adapterOptions` 命名空间及各适配器子路径）：
-  - 导入侧：`mediaId`（为无内嵌媒体 ID 的 24 个平台适配器注入 `OriginRecord.source_media` 与 `origin_id`，如 `ddplay-json` 的 `episodeId`、`artplayer-json`/`dplayer-json` 的 `playerId`、`iqiyi` 的 `tvid`）、`animeko-sqlite` 的 `wal`/`rowOffset`/`rowLimit`、`danuni-v2-*` 的 `defaultDomain`、`danuni-v3-bundle` 的 `validate`/`instanceId`。
-  - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY` / `NONE` 纯净原生导出，26 个平台转换器）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`biliXmlLegacyP8`（`bili-xml` 8 字段 `p` 兼容）、`ddplayEmitColorV2`（`ddplay-json` 写出 `color_v2` 渐变）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。
+  - 导入侧：`mediaId`（为无内嵌媒体 ID 的 24 个平台适配器注入 `OriginRecord.source_media` 与 `origin_id`，如 `ddplay-json` 的 `episodeId`、`artplayer-json`/`dplayer-json` 的 `playerId`、`iqiyi` 的 `tvid`）、`allowLossyReimport`（显式准许导入损坏标记或裸 `dan_any="lossy"` 有损产物）、`animeko-sqlite` 的 `wal`/`rowOffset`/`rowLimit`、`danuni-v2-*` 的 `defaultDomain`、`danuni-v3-bundle` 的 `validate`/`instanceId`。
+  - 导出侧：`embedMode`（`ExportEmbedMode.EMBED` / `LOSSY` / `NONE` 纯净原生导出，26 个平台转换器）、`lossyMarker`（控制是否在 `NONE` 有损导出时注入 `DANANY|1|` 独立标记条目，默认自动开启）、`skipCommand`（`bili-xml`/`bili-pb`/`bili-pb-bstar`）、`biliXmlLegacyP8`（`bili-xml` 8 字段 `p` 兼容）、`ddplayEmitColorV2`（`ddplay-json` 写出 `color_v2` 渐变）、`defaultDomain`（`danuni-v2-*`）、`title`（`danuni-v3-bundle`）。
 
 ```js
 import { createClient, create, toBinary, ass, adapterOptions } from "@ani-uni/dan-any";
@@ -248,6 +252,7 @@ const { bundle, report } = callPlugin(
 
 - 无报告的 method 返回 `report: undefined`；`PLUGIN_METHODS` 描述每个 method 的配置与报告消息名。
 - 也可通过已注册的 `client.plugin(pluginId, method, configBytes, bundleBytes, options)` 调用，返回完整 `PluginResponse`。
+- 多插件管线可用 `client.runPipeline(...)` 在单次 ABI 穿越内按序执行：`steps` 为 `{ pluginId, method, config? }`，`digestMode` 支持 `once_at_end`（末尾统一重算）、`skip_for_view`（跳过展示视图 Digest）与 `every_step`，返回 `{ bundle, stepReports }`。
 
 #### 流式会话（FRAMES）
 
@@ -311,44 +316,45 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 ### 1. Full 无损归档引擎 vs Lite 实时轻量引擎（10,000 条弹幕）
 
 样本规模：**10,000 条弹幕**（混合滚动/顶/底、多色、渐变与点赞信号）：
-- Bili XML：`1,058.5 KiB`｜Bili PB：`943.3 KiB`｜DDPlay JSON：`960.7 KiB`｜Tencent JSON：`2,648.9 KiB`｜DanmakuBundle：`7,146.4 KiB`
+- Bili XML：`1,058.6 KiB`｜Bili PB：`943.4 KiB`｜DDPlay JSON：`960.8 KiB`｜Tencent JSON：`2,649.1 KiB`｜DanmakuBundle：`4,676.2 KiB`
 
 各操作耗时取预热后多次运行的中位数（单位：`ms`，越低越好）：
 
 | 操作（10,000 条弹幕） | Full JS | Full WASM-GC | Lite JS (`./lite`) | Lite WASM-GC (`./lite`) | Lite WASM 线性 (`./lite`) |
 |---|---:|---:|---:|---:|---:|
-| `import` (bili-xml) | 1,297.2 | 356.7 | **10.3** | 12.1 | 10.6 |
-| `import` (bili-pb) | 1,076.7 | 294.9 | 20.5 | **11.0** | 11.9 |
-| `import` (ddplay-json) | 1,076.8 | 290.1 | **8.1** | 12.9 | 11.6 |
-| `import` (tencent-json bytes) | 1,348.4 | 374.0 | **12.4** | 22.6 | 25.1 |
-| `importLiteObject` (tencent-json 对象直通) | — | — | **10.0** | — | — |
-| `export` (bili-xml) | 394.1 | 132.9 | **3.3** | 11.0 | 9.0 |
-| `export` (ddplay-json) | 632.6 | 176.8 | **4.9** | 12.2 | 11.2 |
-| `export` (generic-ass) | 2,548.3 | 1,090.7 | 1,083.2 | **498.8** | 808.2 |
-| `transcode` (tencent → bili-xml) | 2,410.4 | 662.3 | 29.5 | **21.7** | 26.0 |
+| `import` (bili-xml) | 916.9 | 287.7 | 13.2 | 12.6 | **11.5** |
+| `import` (bili-pb) | 828.9 | 242.9 | 24.0 | **10.6** | 12.7 |
+| `import` (ddplay-json) | 820.6 | 245.9 | **13.5** | 14.9 | **13.5** |
+| `import` (tencent-json bytes) | 1,169.8 | 334.6 | **16.6** | 21.8 | 27.0 |
+| `importLiteObject` (tencent-json 对象直通) | — | — | **9.0** | — | — |
+| `export` (bili-xml) | 303.1 | 109.4 | **4.2** | 10.0 | 9.3 |
+| `export` (ddplay-json) | 509.7 | 140.5 | **5.4** | 9.7 | 8.1 |
+| `export` (generic-ass) | 999.1 | 331.2 | 33.1 | **20.6** | 24.9 |
+| `transcode` (tencent → bili-xml) | 2,005.2 | 565.3 | 29.0 | **21.0** | 26.1 |
+| `processLite` (regex + 分桶 + 变换) | — | — | 40.3 | **26.1** | 44.3 |
 
 ### 2. 真实大包实时场景（23,290 条腾讯 JSON）
 
-| 场景（23,290 条腾讯 JSON） | Node 26.15.1 | Node 22.24.0 | Node 20.20.2（无 WasmGC） |
-|---|---:|---:|---:|
-| Lite JS `importLiteObject` | 25.7 ms | 20.2 ms | 21.1 ms |
-| Lite JS `importLiteChunked`（每块 1,000 条） | 37.0 ms（TTFB `0.67 ms`） | 18.2 ms（TTFB `0.67 ms`） | 16.1 ms（TTFB `0.59 ms`） |
-| Lite JS `exportLite`（→ `bili-xml`） | 12.2 ms | 26.8 ms | 33.1 ms |
-| Lite WASM-GC `transcodeLite`（→ `bili-xml`） | 52.2 ms | 102.9 ms | — |
-| Lite WASM 线性 `transcodeLite`（→ `bili-xml`） | 61.4 ms | 213.5 ms | 207.5 ms |
+| 场景（23,290 条腾讯 JSON） | Node 26.15.1 |
+|---|---:|
+| Lite JS `importLiteObject` | 31.8 ms |
+| Lite JS `importLiteChunked`（每块 1,000 条） | 28.4 ms（TTFB `0.72 ms`） |
+| Lite JS `exportLite`（→ `bili-xml`） | 12.4 ms |
+| Lite WASM-GC `transcodeLite`（→ `bili-xml`） | 51.3 ms |
+| Lite WASM 线性 `transcodeLite`（→ `bili-xml`） | 62.6 ms |
 
 ### 3. 产物大小与冷启动
 
 | 产物 | 原始大小 | Gzip（level 9） | 说明 |
 |---|---:|---:|---|
-| JS Lite 全量（`@dan-uni/dan-any/lite`） | 236.5 KiB | **57.9 KiB** | 单文件零外部依赖，内置全 38 适配器 + 35 导出器 |
-| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 205.8 KiB | **72.4 KiB** | 内置全 38 适配器 + 35 导出器；冷初始化约 `2.1 ms` |
-| WASM 线性 Lite（`dan-any-lite.wasm`） | 280.1 KiB | **110.2 KiB** | 兼容无 WasmGC 环境；冷初始化约 `2.0 ms` |
-| JS Full 核心（`@dan-uni/dan-any` 根入口） | 948.3 KiB | 182.2 KiB | 完整 `DanmakuBundle` 与插件框架，按需叠加单适配器 |
-| WASM-GC Full（`dan-any-full.gc.wasm`） | 1,932.9 KiB | 677.2 KiB | 内置全 38 适配器 + 8 插件；冷初始化约 `26.3 ms` |
-| WASM 线性 Full（`dan-any-full.wasm`） | 2,484.8 KiB | 967.5 KiB | 内置全 38 适配器 + 8 插件；冷初始化约 `12.8 ms` |
+| JS Lite 全量（`@dan-uni/dan-any/lite`） | 326.1 KiB | **80.0 KiB** | 单文件零外部依赖，内置全 38 适配器 + 35 导出器 + 完整轻量处理管线 |
+| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 280.2 KiB | **98.3 KiB** | 内置全 38 适配器 + 35 导出器 + 完整轻量处理管线；冷初始化约 `2.9 ms` |
+| WASM 线性 Lite（`dan-any-lite.wasm`） | 367.5 KiB | **144.3 KiB** | 兼容无 WasmGC 环境；冷初始化约 `2.5 ms` |
+| JS Full 核心（`@dan-uni/dan-any` 根入口） | 993.3 KiB | 195.3 KiB | 完整 `DanmakuBundle` 与插件框架，按需叠加单适配器 |
+| WASM-GC Full（`dan-any-full.gc.wasm`） | 2,140.9 KiB | 753.5 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `37.3 ms` |
+| WASM 线性 Full（`dan-any-full.wasm`） | 2,740.0 KiB | 1,075.4 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `25.9 ms` |
 
-> 小结：相比 Full 无损归档引擎，Lite 实时轻量引擎在解析与互转热路径上提速 **30–125×**、产物压缩 **9–15×**、冷启动降至 `~2 ms`；Full 引擎继续服务需要无损还原、`OriginRecord` 溯源、跨批去重合并与插件链的归档/分析场景。
+> 小结：相比 Full 无损归档引擎，Lite 实时轻量引擎在解析、导出与互转热路径上提速 **30–95×**、产物压缩 **7–10×**、冷启动降至 `~2.5–2.9 ms`，同时内置正则过滤、去重、对齐与水印管线；Full 引擎继续服务需要无损还原、`OriginRecord` 溯源、跨批互补合并与全量插件链的归档/分析场景。
 
 ## Awesome Projects
 

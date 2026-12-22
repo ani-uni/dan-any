@@ -296,40 +296,44 @@ pub impl @adapter_api.DanmakuAdapter for TencentPbAdapter with fn import_bytes(
     @progress.report_advance()
     let tag = "[\{index}]"
     // ---- 反向转换器载体 ----
-    if c.dan_any_ext == @sem.TENCENT_LOSSY_FLAG {
+    let bare_lossy = c.dan_any_ext == @sem.TENCENT_LOSSY_FLAG
+    if @dan_any.check_pb_lossy_flag(Some(bare_lossy)) {
       raise @adapter_api.AdapterError::LossyReimportRejected(
         "tencent PB \{tag} 有损转换产物不允许反向还原（id=\{c.ddw_comment_id}）",
       )
     }
-    let restored = @sem.decode_dan_any(c.dan_any_ext)
-    match restored {
-      @sem.DanAnyDecodeResult::Lossy =>
-        raise @adapter_api.AdapterError::LossyReimportRejected(
-          "tencent PB \{tag} 有损转换产物不允许反向还原",
-        )
-      @sem.DanAnyDecodeResult::Invalid(reason) =>
-        raise @adapter_api.AdapterError::MalformedInput("tencent PB \{tag} \{reason}")
-      @sem.DanAnyDecodeResult::Restored(r) => {
-        let id_str = c.ddw_comment_id.to_string()
-        let author_id = pb_author_id(c)
-        let extensions = pb_build_extensions(c, id_str != "", author_id != "anonymous")
-        let (origin, link) = @dan_any.build_restored_origin(
-          platform=@sem.TENCENT_PLATFORM,
-          format="tencent.pb",
-          adapter_id=TENCENT_PB_ID,
-          adapter_version=TENCENT_PB_ADAPTER_VERSION,
-          restored=r,
-          media_id=self.media_id,
-          ordinal=index,
-          extra_extensions=extensions,
-        )
-        origins.push(origin)
-        links.push(link)
-        records.push(r)
-        index += 1
-        continue
+    // 显式准许范围内按原生行放行：跳过载体解码，避免二次计数。
+    if !bare_lossy {
+      let restored = @sem.decode_dan_any(c.dan_any_ext)
+      match restored {
+        @sem.DanAnyDecodeResult::Lossy =>
+          raise @adapter_api.AdapterError::LossyReimportRejected(
+            "tencent PB \{tag} 有损转换产物不允许反向还原",
+          )
+        @sem.DanAnyDecodeResult::Invalid(reason) =>
+          raise @adapter_api.AdapterError::MalformedInput("tencent PB \{tag} \{reason}")
+        @sem.DanAnyDecodeResult::Restored(r) => {
+          let id_str = c.ddw_comment_id.to_string()
+          let author_id = pb_author_id(c)
+          let extensions = pb_build_extensions(c, id_str != "", author_id != "anonymous")
+          let (origin, link) = @dan_any.build_restored_origin(
+            platform=@sem.TENCENT_PLATFORM,
+            format="tencent.pb",
+            adapter_id=TENCENT_PB_ID,
+            adapter_version=TENCENT_PB_ADAPTER_VERSION,
+            restored=r,
+            media_id=self.media_id,
+            ordinal=index,
+            extra_extensions=extensions,
+          )
+          origins.push(origin)
+          links.push(link)
+          records.push(r)
+          index += 1
+          continue
+        }
+        @sem.DanAnyDecodeResult::Empty => ()
       }
-      @sem.DanAnyDecodeResult::Empty => ()
     }
     // ---- 原生路径 ----
     match pb_import_native(

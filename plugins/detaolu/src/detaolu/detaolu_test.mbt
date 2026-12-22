@@ -34,6 +34,13 @@ fn config() -> @v3.DetaoluConfig {
     count_suffix_format: None,
     normalize_by_distinct_origins: None,
     blacklist_sample_limit: None,
+    include_decisions: None,
+    bucket_duration_ms: None,
+    time_point_tolerance_ms: None,
+    strip_count_suffix: None,
+    aggregate_likes: None,
+    inherit_gradient: None,
+    blocked_words_raw: None,
   }
 }
 
@@ -81,7 +88,8 @@ test "edit distance 合并相近错别字" {
 ///|
 test "blacklist 删除并出报告；whitelist 可跳过合并" {
   let c = config()
-  c.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false }]
+  c.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false, flags: "" }]
+  c.include_decisions = Some(true)
   let recs = [mk("a", 1000U, "广告", @v3.PLACEMENT_SCROLL_RTL), mk("b", 2000U, "正常", @v3.PLACEMENT_SCROLL_RTL)]
   let out = detaolu(batch(recs), c, idp(), None)
   assert_eq(out.batch.records.length(), 1)
@@ -91,7 +99,7 @@ test "blacklist 删除并出报告；whitelist 可跳过合并" {
     None => fail("rule expected")
   }
   let c2 = config()
-  c2.whitelist = [@v3.DetaoluRegexRule::{ pattern: "OK", is_regex: false }]
+  c2.whitelist = [@v3.DetaoluRegexRule::{ pattern: "OK", is_regex: false, flags: "" }]
   c2.keep_whitelist_untouched = true
   let recs2 = [mk("a", 1000U, "OK", @v3.PLACEMENT_SCROLL_RTL), mk("b", 2000U, "OK", @v3.PLACEMENT_SCROLL_RTL)]
   let out2 = detaolu(batch(recs2), c2, idp(), None)
@@ -342,9 +350,9 @@ test "normalize_by_distinct_origins：按不同来源数归一化计数" {
 test "blacklist_stats：按规则统计命中与样本上限" {
   let c = config()
   c.blacklist = [
-    @v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false },
-    @v3.DetaoluRegexRule::{ pattern: "刷屏", is_regex: false },
-    @v3.DetaoluRegexRule::{ pattern: "未命中", is_regex: false },
+    @v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false, flags: "" },
+    @v3.DetaoluRegexRule::{ pattern: "刷屏", is_regex: false, flags: "" },
+    @v3.DetaoluRegexRule::{ pattern: "未命中", is_regex: false, flags: "" },
   ]
   c.blacklist_sample_limit = Some(2U)
   let recs = [
@@ -370,13 +378,13 @@ test "blacklist_stats：按规则统计命中与样本上限" {
   assert_eq(out.report.blacklist_stats[2].samples.length(), 0)
   // 样本上限为 0 时不收集样本；默认上限为 5。
   let c0 = config()
-  c0.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false }]
+  c0.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false, flags: "" }]
   c0.blacklist_sample_limit = Some(0U)
   let out0 = detaolu(batch(recs), c0, idp(), None)
   assert_eq(out0.report.blacklist_stats[0].hit_count, 3U)
   assert_eq(out0.report.blacklist_stats[0].samples.length(), 0)
   let c5 = config()
-  c5.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false }]
+  c5.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false, flags: "" }]
   let many : Array[@v3.DanmakuRecord] = []
   for i in 0..<7 {
     many.push(mk("x\{i}", (i * 1000).reinterpret_as_uint(), "广告\{i}", @v3.PLACEMENT_SCROLL_RTL))
@@ -407,6 +415,7 @@ test "detaolu：不篡改输入、不误删、计数守恒、cosine_2gram 与 mi
   c.max_edit_distance = 0U
   c.max_cosine = 80U
   c.min_weight = 0.5
+  c.include_decisions = Some(true)
   let out = detaolu(b, c, idp(), Some(10UL))
   assert_eq(b |> to_bytes, snapshot)
   assert_eq(out.report.input_count, 3U)
@@ -538,4 +547,463 @@ test "run_plugin：strict_deduplicate / dedupe / merge / similar 保序不误删
     run_plugin({ ..Default::default(), plugin_id: "dan_any.plugin.detaolu", method_: "run", payload: batch([]) |> to_bytes, config: Bytes::from_array([0x0F]) }).status,
     @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT,
   )
+}
+
+///|
+fn mk_gradient_record(
+  id : String,
+  pos : UInt,
+  text : String,
+  gradient : @v3.TextGradient?,
+) -> @v3.DanmakuRecord {
+  let d : @v3.Danmaku = {
+    time: Some({ position_ms: pos, duration_ms: None }),
+    author: Some({ id: Some({ domain: "bili", id }) }),
+    classification: None,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: Some(25U),
+        color_argb: Some(16777215U),
+        opacity: Some(100U),
+        bold: Some(false),
+        gradient,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: None,
+  }
+  { id, data: Some(d), content_digest: None }
+}
+
+///|
+test "real regex：黑名单 /foo.*bar/i、^\\d+$、无效正则回退与 invalid_patterns" {
+  let c = config()
+  c.blacklist = [
+    @v3.DetaoluRegexRule::{ pattern: "foo.*bar", is_regex: true, flags: "i" },
+    @v3.DetaoluRegexRule::{ pattern: "^\\d+$", is_regex: true, flags: "" },
+    @v3.DetaoluRegexRule::{ pattern: "(", is_regex: true, flags: "" },
+  ]
+  let recs = [
+    mk("a", 1000U, "xxFOO123BARyy", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "98765", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "x(y", @v3.PLACEMENT_SCROLL_RTL),
+    mk("d", 4000U, "foo\nbar", @v3.PLACEMENT_SCROLL_RTL),
+    mk("e", 5000U, "abc123", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.dropped_count, 3U)
+  assert_eq(out.report.kept_count, 2U)
+  assert_eq(out.report.blacklist_stats.length(), 3)
+  assert_eq(out.report.blacklist_stats[0].hit_count, 1U)
+  assert_eq(out.report.blacklist_stats[1].hit_count, 1U)
+  assert_eq(out.report.blacklist_stats[2].hit_count, 1U)
+  assert_eq(out.report.invalid_patterns, ["("])
+  assert_eq(record_text(out.batch.records[0]), "foo\nbar")
+  assert_eq(record_text(out.batch.records[1]), "abc123")
+
+  // whitelist 同样走正则引擎。
+  let cw = config()
+  cw.whitelist = [
+    @v3.DetaoluRegexRule::{ pattern: "^ok\\d+$", is_regex: true, flags: "i" },
+  ]
+  cw.keep_whitelist_untouched = true
+  let wrecs = [
+    mk("a", 1000U, "OK123", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "OK123", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let wout = detaolu(batch(wrecs), cw, idp(), None)
+  assert_eq(wout.report.merged_count, 0U)
+  assert_eq(wout.batch.records.length(), 2)
+}
+
+///|
+test "force_rules：正则替换与字面归一" {
+  let c = config()
+  c.force_rules = [
+    @v3.DetaoluRegexRule::{ pattern: "^23{2,}$", is_regex: true, flags: "" },
+  ]
+  let recs = [
+    mk("a", 1000U, "233", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "23333", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.batch.records.length(), 1)
+
+  let c2 = config()
+  c2.force_rules = [
+    @v3.DetaoluRegexRule::{ pattern: "666", is_regex: false, flags: "" },
+  ]
+  let recs2 = [
+    mk("a", 1000U, "6666", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "666", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out2 = detaolu(batch(recs2), c2, idp(), None)
+  assert_eq(out2.report.merged_count, 1U)
+  assert_eq(out2.batch.records.length(), 1)
+}
+
+///|
+test "blocked_words_raw：解析多词条与正则并追加黑名单" {
+  let c = config()
+  c.blocked_words_raw = Some("广告，/foo.*bar/i, /^\\d+$/, /[/")
+  let recs = [
+    mk("a", 1000U, "含广告文本", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "xxFOOxxBAR", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "123456", @v3.PLACEMENT_SCROLL_RTL),
+    mk("d", 4000U, "a[b", @v3.PLACEMENT_SCROLL_RTL),
+    mk("e", 5000U, "正常文本", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.dropped_count, 4U)
+  assert_eq(out.report.kept_count, 1U)
+  assert_eq(out.report.blacklist_stats.length(), 4)
+  for i in 0..<4 {
+    assert_eq(out.report.blacklist_stats[i].hit_count, 1U)
+  }
+  assert_eq(out.report.blacklist_stats[0].pattern, "广告")
+  assert_eq(out.report.invalid_patterns, ["["])
+  assert_eq(record_text(out.batch.records[0]), "正常文本")
+}
+
+///|
+test "include_decisions：默认与 false 为空，true 才逐条产出" {
+  let recs = [
+    mk("a", 1000U, "广告", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "正常", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let c = config()
+  c.blacklist = [@v3.DetaoluRegexRule::{ pattern: "广告", is_regex: false, flags: "" }]
+  let out_default = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out_default.report.filter_decisions.length(), 0)
+  assert_eq(out_default.report.dropped_count, 1U)
+  assert_eq(out_default.report.kept_count, 1U)
+
+  c.include_decisions = Some(false)
+  let out_false = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out_false.report.filter_decisions.length(), 0)
+
+  c.include_decisions = Some(true)
+  let out_true = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out_true.report.filter_decisions.length(), 2)
+  assert_eq(out_true.report.filter_decisions[0].kept, false)
+  assert_true(out_true.report.filter_decisions[0].rule_id is Some("blacklist"))
+  assert_eq(out_true.report.filter_decisions[1].kept, true)
+}
+
+///|
+test "bucket_duration_ms：固定桶内聚类、跨桶不合并" {
+  let c = config()
+  c.bucket_duration_ms = Some(1000U)
+  let recs = [
+    mk("a", 1500U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1900U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 900U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.batch.records.length(), 2)
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.report.clusters.length(), 1)
+  assert_eq(out.report.clusters[0].member_count, 2U)
+
+  let c2 = config()
+  c2.bucket_duration_ms = Some(1000U)
+  let recs2 = [
+    mk("a", 999U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out2 = detaolu(batch(recs2), c2, idp(), None)
+  assert_eq(out2.report.merged_count, 0U)
+  assert_eq(out2.batch.records.length(), 2)
+
+  // time_window_ms=0 时固定桶仍独立生效；bucket=0 等同于未启用。
+  let c3 = config()
+  c3.time_window_ms = 0U
+  c3.bucket_duration_ms = Some(1000U)
+  let recs3 = [
+    mk("a", 1500U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1900U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out3 = detaolu(batch(recs3), c3, idp(), None)
+  assert_eq(out3.report.merged_count, 1U)
+  let c4 = config()
+  c4.time_window_ms = 0U
+  c4.bucket_duration_ms = Some(0U)
+  let out4 = detaolu(batch(recs3), c4, idp(), None)
+  assert_eq(out4.report.merged_count, 0U)
+}
+
+///|
+test "time_point_tolerance_ms：相邻 10ms 时间点组内聚类" {
+  let c = config()
+  c.time_window_ms = 0U
+  c.time_point_tolerance_ms = Some(10U)
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1009U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 1025U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.batch.records.length(), 2)
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.report.clusters[0].member_count, 2U)
+
+  let chain = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1008U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 1015U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out_chain = detaolu(batch(chain), c, idp(), None)
+  assert_eq(out_chain.batch.records.length(), 1)
+  assert_eq(out_chain.report.clusters[0].member_count, 3U)
+
+  // bucket_duration_ms 非 0 时容差模式不启用，跨桶不合并（即使间隔 2ms）。
+  let c2 = config()
+  c2.time_window_ms = 0U
+  c2.bucket_duration_ms = Some(1000U)
+  c2.time_point_tolerance_ms = Some(10U)
+  let boundary = [
+    mk("a", 999U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 1001U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let out_boundary = detaolu(batch(boundary), c2, idp(), None)
+  assert_eq(out_boundary.report.merged_count, 0U)
+}
+
+///|
+test "strip_count_suffix：剥离末尾计数后缀后聚类" {
+  let recs = [
+    mk("a", 1000U, "同文\u{200A}x\u{200A}2", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "hello x 3", @v3.PLACEMENT_SCROLL_RTL),
+    mk("d", 4000U, "hello", @v3.PLACEMENT_SCROLL_RTL),
+    mk("e", 5000U, "plain", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let c = config()
+  c.strip_count_suffix = Some(true)
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.merged_count, 2U)
+  assert_eq(out.batch.records.length(), 3)
+
+  let c2 = config()
+  let out2 = detaolu(batch(recs), c2, idp(), None)
+  assert_eq(out2.report.merged_count, 0U)
+  assert_eq(out2.batch.records.length(), 5)
+}
+
+///|
+test "inherit_gradient：代表记录继承簇内首个可用渐变" {
+  let g : @v3.TextGradient = {
+    stops: [
+      { color_argb: 16711680U, position_permille: Some(0U) },
+      { color_argb: 255U, position_permille: Some(1000U) },
+    ],
+    angle_deg: Some(0U),
+  }
+  let recs = [
+    mk_gradient_record("a", 1000U, "同文", None),
+    mk_gradient_record("b", 2000U, "同文", Some(g)),
+  ]
+  let c = config()
+  c.inherit_gradient = Some(true)
+  let out = detaolu(batch(recs), c, idp(), None)
+  assert_eq(out.report.merged_count, 1U)
+  let appearance = out.batch.records[0].data.unwrap().appearance.unwrap()
+  let font = appearance.font.unwrap()
+  assert_eq(font.gradient, Some(g))
+  assert_eq(font.size_px, Some(25U))
+  assert_eq(font.color_argb, Some(16777215U))
+
+  let c_off = config()
+  let out_off = detaolu(batch(recs), c_off, idp(), None)
+  let font_off = out_off.batch.records[0].data.unwrap().appearance.unwrap().font.unwrap()
+  assert_eq(font_off.gradient, None)
+}
+
+///|
+test "aggregate_likes：汇总 raw 信号/扩展字段/归一化反演并写入权重信号" {
+  let recs = [
+    mk("a", 1000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("b", 2000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+    mk("c", 3000U, "同文", @v3.PLACEMENT_SCROLL_RTL),
+  ]
+  let o_b : @v3.OriginRecord = {
+    ..mk_origin("o_b", 0U),
+    extensions: [
+      { payload_type: "bili.elem", data: @utf8.encode("{\"like_count\":7}") },
+    ],
+  }
+  let base_signals : Array[@v3.WeightSignal] = [
+    {
+      target_record_id: "a",
+      value: 5.0,
+      algorithm_id: "dan_any.signal.like_count.raw",
+      algorithm_version: "1",
+      computed_at_ms: None,
+    },
+    {
+      target_record_id: "c",
+      value: 0.2,
+      algorithm_id: "dan_any.signal.like_count",
+      algorithm_version: "1",
+      computed_at_ms: None,
+    },
+  ]
+  let b : @v3.DanmakuBundle = {
+    ..batch(recs),
+    origins: [o_b],
+    origin_metas: [mk_origin_meta("bili")],
+    origin_links: [
+      { record_id: "b", origins: [{ origin_id: "o_b", locator: None, raw: None }] },
+    ],
+    weight_signals: base_signals,
+  }
+  let c = config()
+  c.aggregate_likes = Some(true)
+  let out = detaolu(b, c, idp(), Some(123UL))
+  assert_eq(out.report.merged_count, 1U)
+  assert_eq(out.batch.records.length(), 1)
+  let merged_id = out.batch.records[0].id
+  assert_eq(out.batch.weight_signals.length(), 4)
+  let raw_sig = out.batch.weight_signals[2]
+  assert_eq(raw_sig.target_record_id, merged_id)
+  assert_eq(raw_sig.algorithm_id, "dan_any.signal.like_count.raw")
+  assert_eq(raw_sig.computed_at_ms, Some(123UL))
+  assert_true(raw_sig.value > 14.999 && raw_sig.value < 15.001)
+  let norm_sig = out.batch.weight_signals[3]
+  assert_eq(norm_sig.target_record_id, merged_id)
+  assert_eq(norm_sig.algorithm_id, "dan_any.signal.like_count")
+  assert_true(norm_sig.value > 0.399 && norm_sig.value < 0.401)
+
+  let c_off = config()
+  let out_off = detaolu(b, c_off, idp(), Some(123UL))
+  assert_eq(out_off.batch.weight_signals.length(), 2)
+}
+
+///|
+fn mk_strict_record(
+  id : String,
+  pos : UInt,
+  text : String,
+  send_time~ : Bool = false,
+  gradient~ : Bool = false,
+) -> @v3.DanmakuRecord {
+  let d : @v3.Danmaku = {
+    time: Some({ position_ms: pos, duration_ms: None }),
+    author: Some({ id: Some({ domain: "bili", id: id }) }),
+    classification: None,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: None,
+        color_argb: None,
+        opacity: if gradient { Some(80U) } else { None },
+        bold: None,
+        gradient: if gradient {
+          Some({
+            stops: [
+              { color_argb: 16711680U, position_permille: Some(0U) },
+              { color_argb: 255U, position_permille: Some(1000U) },
+            ],
+            angle_deg: None,
+          })
+        } else {
+          None
+        },
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: if send_time { Some({ seconds: 1700000000L, nanos: 0 }) } else { None },
+  }
+  { id, data: Some(d), content_digest: Some(@digest.semantic_digest(d)) }
+}
+
+///|
+test "strict_deduplicate：保留更完整记录、互补缺失字段并把权重信号并到保留记录" {
+  let r1 = mk_strict_record("r1", 1000U, "same", send_time=true)
+  let r2 = mk_strict_record("r2", 1000U, "same", gradient=true)
+  let b : @v3.DanmakuBundle = {
+    ..batch([r1, r2]),
+    origin_metas: [mk_origin_meta("bili")],
+    origins: [
+      { ..mk_origin("o1", 0U), platform_id: "pid-1" },
+      { ..mk_origin("o2", 0U), platform_id: "pid-1" },
+    ],
+    origin_links: [
+      { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "r2", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+    ],
+    weight_signals: [
+      { target_record_id: "r1", value: 0.5, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+      { target_record_id: "r2", value: 0.9, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+    ],
+  }
+  let snapshot = b |> to_bytes
+  let resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "strict_deduplicate",
+    payload: snapshot,
+  })
+  assert_eq(resp.status, @v3.PluginStatus::PLUGIN_STATUS_OK)
+  let out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp.output_bundle))
+  let report = @v3.DetaoluReport::read(@lib.BytesReader::from_bytes(resp.report))
+  assert_eq(out.records.length(), 1)
+  assert_eq(report.kept_count, 1U)
+  assert_eq(report.dropped_count, 1U)
+  let kept = out.records[0]
+  assert_eq(kept.id, "r2")
+  let data = kept.data.unwrap()
+  assert_true(data.send_time is Some(_))
+  assert_eq(data.author.unwrap().id.unwrap().id, "r2")
+  let font = data.appearance.unwrap().font.unwrap()
+  assert_eq(font.opacity, Some(80U))
+  assert_eq(font.gradient.unwrap().stops.length(), 2)
+  assert_eq(record_text(kept), "same")
+  assert_eq(kept.content_digest, Some(@digest.semantic_digest(data)))
+  assert_eq(out.origin_links.length(), 1)
+  assert_eq(out.origin_links[0].record_id, "r2")
+  assert_eq(out.origin_links[0].origins.map(fn(a) { a.origin_id }), ["o1", "o2"])
+  assert_eq(out.origins.length(), 2)
+  assert_eq(
+    out.weight_signals.map(fn(s) { "\{s.target_record_id}:\{s.value}" }),
+    ["r2:0.5", "r2:0.9"],
+  )
+  assert_eq(b |> to_bytes, snapshot)
+}
+
+///|
+test "strict_deduplicate：同 (platform, platform_id) 仅最后到者更完整时才由其胜出，未关联记录不参与" {
+  let bare = mk_strict_record("r1", 1000U, "same")
+  let rich = mk_strict_record("r2", 1000U, "same", send_time=true, gradient=true)
+  let loose = mk_strict_record("r3", 3000U, "loose", send_time=true)
+  let b : @v3.DanmakuBundle = {
+    ..batch([bare, rich, loose]),
+    origin_metas: [mk_origin_meta("bili")],
+    origins: [
+      { ..mk_origin("o1", 0U), platform_id: "pid-1" },
+      { ..mk_origin("o2", 0U), platform_id: "pid-1" },
+    ],
+    origin_links: [
+      { record_id: "r1", origins: [{ origin_id: "o1", locator: None, raw: None }] },
+      { record_id: "r2", origins: [{ origin_id: "o2", locator: None, raw: None }] },
+    ],
+    weight_signals: [
+      { target_record_id: "r1", value: 0.5, algorithm_id: "w", algorithm_version: "1", computed_at_ms: None },
+    ],
+  }
+  let resp = run_plugin({
+    ..Default::default(),
+    plugin_id: "dan_any.plugin.detaolu",
+    method_: "strict_deduplicate",
+    payload: b |> to_bytes,
+  })
+  let out = @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(resp.output_bundle))
+  assert_eq(out.records.map(fn(r) { r.id }), ["r2", "r3"])
+  assert_eq(out.origin_links.length(), 1)
+  assert_eq(out.origin_links[0].record_id, "r2")
+  assert_eq(out.origin_links[0].origins.length(), 2)
+  assert_eq(out.records[1], loose)
+  assert_eq(out.weight_signals.map(fn(s) { s.target_record_id }), ["r2"])
 }

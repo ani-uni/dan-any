@@ -1,16 +1,16 @@
 ///|
-predicate ad_offset_shift_ok(
+predicate timeline_shift_ok(
   original : UInt,
-  ad_duration_ms : UInt,
+  shift_ms : UInt,
   res : Option[UInt],
 ) {
   match res {
-    None => original < ad_duration_ms
+    None => original < shift_ms
     Some(r) =>
-      original >= ad_duration_ms &&
+      original >= shift_ms &&
       0U <= r &&
       r <= original &&
-      r + ad_duration_ms == original
+      r + shift_ms == original
   }
 }
 
@@ -43,4 +43,19 @@ predicate combine_high_offset_ok(
     r == 4294967295L) &&
   (excess + offset_ms + 9223372036854775807L + 1L > 4294967295L ||
     r == excess + offset_ms + 9223372036854775807L + 1L)
+}
+
+///|
+predicate apply_negative_policy_ok(
+  adjusted : Int64,
+  policy : Int,
+  res : Option[Int64],
+) {
+  match res {
+    None => adjusted < 0L && policy == 0
+    Some(r) =>
+      0L <= r &&
+      ((adjusted >= 0L && r == adjusted) ||
+        (adjusted < 0L && policy == 1 && r == 0L))
+  }
 }

@@ -724,3 +724,407 @@ test "apply_transform：渐变边界（0 周期/单停靠点/重合停靠点/空
   })
   assert_eq(bad_config.status, @v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT)
 }
+
+///|
+fn mk_text_record(id : String, pos : UInt, text : String) -> @v3.DanmakuRecord {
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: pos, duration_ms: None }),
+    author: None,
+    classification: None,
+    appearance: None,
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: None,
+  }
+  { id, data: Some(data), content_digest: None }
+}
+
+///|
+fn text_of_record(r : @v3.DanmakuRecord) -> String? {
+  match r.data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Text(t) => Some(t)
+            _ => None
+          }
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn mk_test_ext(payload_type : String, json : String) -> @v3.ExtensionPayload {
+  { payload_type, data: @utf8.encode(json) }
+}
+
+///|
+fn mk_test_origin(
+  id : String,
+  meta_index : UInt,
+  exts : Array[@v3.ExtensionPayload],
+) -> @v3.OriginRecord {
+  {
+    id,
+    meta_index,
+    source_danmaku: None,
+    source_author: None,
+    fidelity: None,
+    imported_at_ms: None,
+    extensions: exts,
+    platform_id: "",
+  }
+}
+
+///|
+fn mk_test_meta(platform : String) -> @v3.OriginMeta {
+  {
+    platform,
+    format: "",
+    source_media: None,
+    adapter_id: "",
+    adapter_version: "",
+    default_fidelity: None,
+    extensions: [],
+  }
+}
+
+///|
+fn mk_test_link(record_id : String, origin_ids : Array[String]) -> @v3.OriginLink {
+  let origins : Array[@v3.OriginAttachment] = []
+  for origin_id in origin_ids {
+    origins.push({ origin_id, locator: None, raw: None })
+  }
+  { record_id, origins }
+}
+
+///|
+fn mk_signal(
+  record_id : String,
+  value : Double,
+  algorithm_id : String,
+) -> @v3.WeightSignal {
+  {
+    target_record_id: record_id,
+    value,
+    algorithm_id,
+    algorithm_version: "1",
+    computed_at_ms: None,
+  }
+}
+
+///|
+test "apply_transform：gradient_skin 预设展开、cycle_gradient 优先与未知皮肤回退" {
+  let rec = mk_record(
+    "p500",
+    500U,
+    @v3.PLACEMENT_SCROLL_RTL,
+    Some(0xFFFF0000U),
+    None,
+  )
+  let base_cfg : @v3.TransformConfig = {
+    ..Default::default(),
+    color_mode: Some(@v3.ColorTransformMode::COLOR_TRANSFORM_PALETTE),
+    gradient_chance: Some(1.0),
+    gradient_cycle_ms: Some(1000U),
+    only_recolor_white: Some(false),
+    random_seed: Some(1UL),
+  }
+  let bili = apply_transform(
+    { ..empty_batch(), records: [rec] },
+    { ..base_cfg, gradient_skin: Some(" BiliBili ") },
+  )
+  assert_eq(bili.report.color_changed, 1U)
+  assert_eq(color_of(bili.batch.records[0]), Some(0xFF9795CCU))
+  let rainbow = apply_transform(
+    { ..empty_batch(), records: [rec] },
+    { ..base_cfg, gradient_skin: Some("rainbow") },
+  )
+  assert_eq(color_of(rainbow.batch.records[0]), Some(0xFF00FF00U))
+  let sweet = apply_transform(
+    {
+      ..empty_batch(),
+      records: [
+        mk_record(
+          "p250",
+          250U,
+          @v3.PLACEMENT_SCROLL_RTL,
+          Some(0xFFFF0000U),
+          None,
+        ),
+      ],
+    },
+    { ..base_cfg, gradient_skin: Some("sweet") },
+  )
+  assert_eq(color_of(sweet.batch.records[0]), Some(0xFFE867A8U))
+  let explicit = apply_transform(
+    { ..empty_batch(), records: [rec] },
+    {
+      ..base_cfg,
+      cycle_gradient: Some(sample_gradient()),
+      gradient_skin: Some("rainbow"),
+    },
+  )
+  assert_eq(color_of(explicit.batch.records[0]), Some(0xFF800080U))
+  let fallback = apply_transform(
+    { ..empty_batch(), records: [rec] },
+    {
+      ..base_cfg,
+      gradient_skin: Some("no-such-skin"),
+      color_pool: [0xFF123456U],
+    },
+  )
+  assert_eq(color_of(fallback.batch.records[0]), Some(0xFF123456U))
+  let blank = apply_transform(
+    { ..empty_batch(), records: [rec] },
+    {
+      ..base_cfg,
+      gradient_skin: Some("   "),
+      color_pool: [0xFF654321U],
+    },
+  )
+  assert_eq(color_of(blank.batch.records[0]), Some(0xFF654321U))
+}
+
+///|
+test "apply_transform：force_recolor_platforms 大小写不敏感放行非白记录" {
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [
+      mk_record("bili", 100U, @v3.PLACEMENT_SCROLL_RTL, Some(0xFFFF0000U), None),
+      mk_record("youku", 200U, @v3.PLACEMENT_SCROLL_RTL, Some(0xFF0000FFU), None),
+      mk_record("plain", 300U, @v3.PLACEMENT_SCROLL_RTL, Some(0xFF00FF00U), None),
+      mk_record("white", 400U, @v3.PLACEMENT_SCROLL_RTL, Some(0xFFFFFFFFU), None),
+    ],
+    origins: [
+      mk_test_origin("o_bili", 0U, []),
+      mk_test_origin("o_youku", 1U, []),
+    ],
+    origin_metas: [mk_test_meta("BiliBili"), mk_test_meta("youku")],
+    origin_links: [mk_test_link("bili", ["o_bili"]), mk_test_link("youku", ["o_youku"])],
+  }
+  let config : @v3.TransformConfig = {
+    ..Default::default(),
+    color_mode: Some(@v3.ColorTransformMode::COLOR_TRANSFORM_PALETTE),
+    color_pool: [0x00112233U],
+    force_recolor_platforms: ["bilibili"],
+    random_seed: Some(7UL),
+  }
+  let out = apply_transform(batch, config)
+  assert_eq(out.report.color_changed, 2U)
+  assert_eq(color_of(out.batch.records[0]), Some(0xFF112233U))
+  assert_eq(color_of(out.batch.records[1]), Some(0xFF0000FFU))
+  assert_eq(color_of(out.batch.records[2]), Some(0xFF00FF00U))
+  assert_eq(color_of(out.batch.records[3]), Some(0xFF112233U))
+  let all = apply_transform(
+    batch,
+    {
+      ..config,
+      force_recolor_platforms: [],
+      only_recolor_white: Some(false),
+    },
+  )
+  assert_eq(all.report.color_changed, 4U)
+}
+
+///|
+test "apply_transform：like_badge 默认阈值/图标/分隔符、min_display 与紧凑计数" {
+  let lb : @v3.LikeBadgeConfig = { ..Default::default(), enabled: true }
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [
+      mk_text_record("below", 100U, "a"),
+      mk_text_record("min", 200U, "b"),
+      mk_text_record("normal", 300U, "c"),
+      mk_text_record("hot", 400U, "d"),
+      mk_text_record("big", 500U, "e"),
+    ],
+    weight_signals: [
+      mk_signal("below", 4.0, "dan_any.signal.like_count.raw"),
+      mk_signal("min", 5.0, "dan_any.signal.like_count.raw"),
+      mk_signal("normal", 999.0, "dan_any.signal.like_count.raw"),
+      mk_signal("hot", 1000.0, "dan_any.signal.like_count.raw"),
+      mk_signal("big", 12345.0, "dan_any.signal.like_count.raw"),
+    ],
+  }
+  let out = apply_transform(batch, { ..Default::default(), like_badge: Some(lb) })
+  assert_eq(out.report.like_badges_applied, 4U)
+  assert_eq(text_of_record(out.batch.records[0]), Some("a"))
+  assert_true(out.batch.records[0].content_digest is None)
+  assert_eq(text_of_record(out.batch.records[1]), Some("b\u{200A}♡5"))
+  assert_eq(text_of_record(out.batch.records[2]), Some("c\u{200A}♡999"))
+  assert_eq(text_of_record(out.batch.records[3]), Some("d\u{200A}🔥1.0k"))
+  assert_eq(text_of_record(out.batch.records[4]), Some("e\u{200A}🔥1.2w"))
+  for i in 1..<5 {
+    let r = out.batch.records[i]
+    match r.data {
+      Some(d) => assert_eq(r.content_digest, Some(@digest.semantic_digest(d)))
+      None => fail("missing data")
+    }
+  }
+  let disabled = apply_transform(
+    batch,
+    {
+      ..Default::default(),
+      like_badge: Some({ ..lb, enabled: false }),
+    },
+  )
+  assert_eq(disabled.report.like_badges_applied, 0U)
+  assert_eq(text_of_record(disabled.batch.records[4]), Some("e"))
+}
+
+///|
+test "apply_transform：like_badge 平台阈值覆盖、自定义样式与 compact 开关" {
+  let lb : @v3.LikeBadgeConfig = {
+    enabled: true,
+    min_display: 10U,
+    hot_threshold: 100U,
+    platform_hot_thresholds: [
+      @v3.PlatformHotThreshold::{ platform: "BiLi", hot_threshold: 50U },
+    ],
+    normal_icon: "N",
+    hot_icon: "H",
+    separator: " ",
+    compact_numbers: Some(false),
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [
+      mk_text_record("b49", 100U, "a"),
+      mk_text_record("b50", 200U, "b"),
+      mk_text_record("b_big", 300U, "c"),
+      mk_text_record("y50", 400U, "d"),
+      mk_text_record("y100", 500U, "e"),
+      mk_text_record("small", 600U, "f"),
+    ],
+    origins: [mk_test_origin("o1", 0U, []), mk_test_origin("o2", 1U, [])],
+    origin_metas: [mk_test_meta("BILI"), mk_test_meta("youku")],
+    origin_links: [
+      mk_test_link("b49", ["o1"]),
+      mk_test_link("b50", ["o1"]),
+      mk_test_link("b_big", ["o1"]),
+      mk_test_link("y50", ["o2"]),
+      mk_test_link("y100", ["o2"]),
+      mk_test_link("small", ["o1"]),
+    ],
+    weight_signals: [
+      mk_signal("b49", 49.0, "dan_any.signal.like_count.raw"),
+      mk_signal("b50", 50.0, "dan_any.signal.like_count.raw"),
+      mk_signal("b_big", 12345.0, "dan_any.signal.like_count.raw"),
+      mk_signal("y50", 50.0, "dan_any.signal.like_count.raw"),
+      mk_signal("y100", 100.0, "dan_any.signal.like_count.raw"),
+      mk_signal("small", 9.0, "dan_any.signal.like_count.raw"),
+    ],
+  }
+  let out = apply_transform(batch, { ..Default::default(), like_badge: Some(lb) })
+  assert_eq(out.report.like_badges_applied, 5U)
+  assert_eq(text_of_record(out.batch.records[0]), Some("a N49"))
+  assert_eq(text_of_record(out.batch.records[1]), Some("b H50"))
+  assert_eq(text_of_record(out.batch.records[2]), Some("c H12345"))
+  assert_eq(text_of_record(out.batch.records[3]), Some("d N50"))
+  assert_eq(text_of_record(out.batch.records[4]), Some("e H100"))
+  assert_eq(text_of_record(out.batch.records[5]), Some("f"))
+}
+
+///|
+test "apply_transform：like_badge 点赞数优先级、多来源取最大、原生正文跳过与不改输入" {
+  let lb : @v3.LikeBadgeConfig = {
+    ..Default::default(),
+    enabled: true,
+    min_display: 1U,
+    hot_threshold: 1000U,
+    normal_icon: "L",
+    hot_icon: "H",
+    separator: "|",
+    compact_numbers: Some(false),
+  }
+  let native_body = Bytes::from_array([0x01, 0x02, 0x03])
+  let native_rec : @v3.DanmakuRecord = {
+    id: "native",
+    data: Some({
+      time: Some({ position_ms: 600U, duration_ms: None }),
+      author: None,
+      classification: None,
+      appearance: None,
+      content: Some({ body: @v3.DanmakuContent_Body::Native(native_body) }),
+      send_time: None,
+    }),
+    content_digest: None,
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..empty_batch(),
+    records: [
+      mk_text_record("raw", 100U, "r"),
+      mk_text_record("ext", 200U, "e"),
+      mk_text_record("fb", 300U, "f"),
+      mk_text_record("zero", 400U, "z"),
+      native_rec,
+    ],
+    origins: [
+      mk_test_origin(
+        "o_raw_1",
+        0U,
+        [mk_test_ext("bili.elem", "{\"like_count\":777}")],
+      ),
+      mk_test_origin(
+        "o_ext_1",
+        1U,
+        [mk_test_ext("platform.signals", "{\"like_count\":100,\"like\":150}")],
+      ),
+      mk_test_origin(
+        "o_ext_2",
+        2U,
+        [mk_test_ext("other.signals", "{\"voteUp\":\"200\"}")],
+      ),
+    ],
+    origin_metas: [
+      mk_test_meta("bili"),
+      mk_test_meta("bili"),
+      mk_test_meta("youku"),
+    ],
+    origin_links: [
+      mk_test_link("raw", ["o_raw_1"]),
+      mk_test_link("ext", ["o_ext_1", "o_ext_2"]),
+    ],
+    weight_signals: [
+      mk_signal("raw", 30.0, "dan_any.signal.like_count.raw"),
+      mk_signal("raw", 0.4, "dan_any.signal.like_count"),
+      mk_signal("ext", 0.5, "dan_any.signal.like_count"),
+      mk_signal("fb", 0.5, "dan_any.signal.like_count"),
+      mk_signal("zero", 0.0, "dan_any.signal.like_count"),
+      mk_signal("native", 100.0, "dan_any.signal.like_count.raw"),
+    ],
+  }
+  let snapshot = batch |> to_bytes
+  let out = apply_transform(batch, { ..Default::default(), like_badge: Some(lb) })
+  assert_eq(out.report.like_badges_applied, 3U)
+  assert_eq(text_of_record(out.batch.records[0]), Some("r|L30"))
+  assert_eq(text_of_record(out.batch.records[1]), Some("e|L200"))
+  assert_eq(text_of_record(out.batch.records[2]), Some("f|L31"))
+  assert_eq(text_of_record(out.batch.records[3]), Some("z"))
+  assert_true(out.batch.records[3].content_digest is None)
+  match out.batch.records[4].data {
+    Some(d) =>
+      match d.content {
+        Some(c) =>
+          match c.body {
+            @v3.DanmakuContent_Body::Native(b) => assert_eq(b, native_body)
+            _ => fail("native body expected")
+          }
+        None => fail("content expected")
+      }
+    None => fail("data expected")
+  }
+  assert_true(out.batch.records[4].content_digest is None)
+  assert_eq(batch |> to_bytes, snapshot)
+  assert_true(batch.records[0].content_digest is None)
+  assert_eq(text_of_record(batch.records[0]), Some("r"))
+  for i in 0..<3 {
+    let r = out.batch.records[i]
+    match r.data {
+      Some(d) => assert_eq(r.content_digest, Some(@digest.semantic_digest(d)))
+      None => fail("missing data")
+    }
+  }
+}

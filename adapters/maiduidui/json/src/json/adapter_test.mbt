@@ -233,6 +233,31 @@ test "导入：colorList[0] → color_argb（9 种官方配色全覆盖）" {
 }
 
 ///|
+test "导入：colorList 缺失/空时回退 color（FF00AA / #FF00AA / 十进制）" {
+  let text = "[{\"uuid\":100,\"content\":\"hex无井号\",\"times\":1,\"color\":\"FF00AA\",\"barrageUuid\":1},{\"uuid\":101,\"content\":\"hex带井号\",\"times\":2,\"color\":\"#FF00AA\",\"barrageUuid\":1},{\"uuid\":102,\"content\":\"十进制数字\",\"times\":3,\"color\":16711850,\"barrageUuid\":1},{\"uuid\":103,\"content\":\"空数组回退\",\"times\":4,\"colorList\":[],\"color\":\"#00FF00\",\"barrageUuid\":1}]"
+  let batch = import_text(text)
+  assert_eq(4, batch.records.length())
+  assert_eq(Some(4294901930U), color_of(by_id(batch, "100")))
+  assert_eq(Some(4294901930U), color_of(by_id(batch, "101")))
+  assert_eq(Some(4294901930U), color_of(by_id(batch, "102")))
+  assert_eq(Some(4278255360U), color_of(by_id(batch, "103")))
+  match batch.preservation {
+    Some(p) => assert_false(p.field_losses.any(l => l.field_path.contains("color")))
+    None => fail("preservation 应当存在")
+  }
+}
+
+///|
+test "导入：裸数组与 barrageList 包装形态显式接受" {
+  let bare = import_text(real_bare_array)
+  assert_eq(1, bare.records.length())
+  assert_eq("1", text_of(by_id(bare, "74265743")))
+  let wrapped = import_text(real_wrapped)
+  assert_eq(1, wrapped.records.length())
+  assert_eq("終於有啦😄", text_of(by_id(wrapped, "74231050")))
+}
+
+///|
 test "导入：渐变方案 colorList 全数组进 style（不只首色）" {
   let batch = import_text(real_envelope)
   let o9 = origin_of(batch, "74231050")

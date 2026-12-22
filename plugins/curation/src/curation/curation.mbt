@@ -255,6 +255,375 @@ pub fn curate(input : @v3.CurationInput) -> @v3.CurationReport {
   )
 }
 
+///| 单条记录的文本（非文本/富文本返回空串）
+fn batch_text_of(record : @v3.DanmakuRecord) -> String {
+  match record.data {
+    Some(data) =>
+      match data.content {
+        Some(content) =>
+          match content.body {
+            @v3.DanmakuContent_Body::Text(text) => text
+            _ => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///| 记录位置毫秒（缺失视为 0）
+fn batch_position_of(record : @v3.DanmakuRecord) -> UInt {
+  match record.data {
+    Some(data) =>
+      match data.time {
+        Some(time) => time.position_ms
+        None => 0U
+      }
+    None => 0U
+  }
+}
+
+///| 记录时长（缺失为 None）
+fn batch_duration_of(record : @v3.DanmakuRecord) -> UInt? {
+  match record.data {
+    Some(data) =>
+      match data.time {
+        Some(time) => time.duration_ms
+        None => None
+      }
+    None => None
+  }
+}
+
+///| 记录内容摘要字节（缺失为空）
+fn batch_digest_bytes_of(record : @v3.DanmakuRecord) -> Bytes {
+  match record.content_digest {
+    Some(digest) => digest.value
+    None => Bytes::from_array([])
+  }
+}
+
+///| 从批次记录与来源关联提取 CurationSourceRef 列表
+fn source_refs_of_bundle(
+  bundle : @v3.DanmakuBundle,
+  batch_id : String,
+) -> Array[@v3.CurationSourceRef] {
+  let origin_by_id : Map[String, @v3.OriginRecord] = Map([])
+  for origin in bundle.origins {
+    origin_by_id[origin.id] = origin
+  }
+  let first_attachment : Map[String, @v3.OriginAttachment] = Map([])
+  for link in bundle.origin_links {
+    if link.origins.length() > 0 && !first_attachment.contains(link.record_id) {
+      first_attachment[link.record_id] = link.origins[0]
+    }
+  }
+  let refs : Array[@v3.CurationSourceRef] = []
+  for record in bundle.records {
+    let mut origin_id = ""
+    let mut platform = ""
+    let mut format = ""
+    let mut source_danmaku_id = ""
+    let mut source_author_id = ""
+    let mut media_id = ""
+    match first_attachment.get(record.id) {
+      Some(attachment) => {
+        origin_id = attachment.origin_id
+        match origin_by_id.get(origin_id) {
+          Some(origin) => {
+            match origin.source_danmaku {
+              Some(identifier) => source_danmaku_id = identifier.id
+              None => ()
+            }
+            match origin.source_author {
+              Some(identifier) => source_author_id = identifier.id
+              None => ()
+            }
+            let meta_index = origin.meta_index.reinterpret_as_int()
+            if meta_index >= 0 && meta_index < bundle.origin_metas.length() {
+              let meta = bundle.origin_metas[meta_index]
+              platform = meta.platform
+              format = meta.format
+              match meta.source_media {
+                Some(media) => media_id = media.media_id
+                None => ()
+              }
+            }
+          }
+          None => ()
+        }
+      }
+      None => ()
+    }
+    refs.push(@v3.CurationSourceRef::{
+      batch_id: batch_id,
+      record_id: record.id,
+      origin_id: origin_id,
+      platform: platform,
+      format: format,
+      source_danmaku_id: source_danmaku_id,
+      source_author_id: source_author_id,
+      media_id: media_id,
+      position_ms: batch_position_of(record),
+      duration_ms: batch_duration_of(record),
+      content_digest: batch_digest_bytes_of(record),
+      content_text: batch_text_of(record),
+    })
+  }
+  refs
+}
+
+///| 批次文本记录 → 自动对齐输入项
+fn align_items_of_bundle(bundle : @v3.DanmakuBundle) -> Array[@danalign.AlignItem] {
+  let items : Array[@danalign.AlignItem] = []
+  for record in bundle.records {
+    items.push(@danalign.AlignItem::{
+      position_ms: batch_position_of(record),
+      text: batch_text_of(record),
+    })
+  }
+  items
+}
+
+///| 自动对齐配置 → 对齐参数（缺省取 AlignParams::default）
+fn align_params_of(config : @v3.AutoAlignConfig) -> @danalign.AlignParams {
+  let defaults = @danalign.AlignParams::default()
+  let offset_threshold_ms = match config.offset_threshold_ms {
+    Some(value) => value.reinterpret_as_int()
+    None => defaults.offset_threshold_ms
+  }
+  let bucket_ms = match config.bucket_ms {
+    Some(value) => value.reinterpret_as_int()
+    None => defaults.bucket_ms
+  }
+  @danalign.AlignParams::{
+    min_match_ratio: config.min_match_ratio.unwrap_or(defaults.min_match_ratio),
+    min_effective_ratio: config.min_effective_ratio.unwrap_or(defaults.min_effective_ratio),
+    min_consensus_ratio: config.min_consensus_ratio.unwrap_or(defaults.min_consensus_ratio),
+    offset_threshold_ms: offset_threshold_ms,
+    bucket_ms: bucket_ms,
+  }
+}
+
+///| 平移整个批次并重算记录摘要（不修改原记录）
+fn shifted_bundle(
+  bundle : @v3.DanmakuBundle,
+  estimated_offset_ms : Int,
+) -> @v3.DanmakuBundle {
+  let raw_offset = -estimated_offset_ms.to_int64()
+  let records : Array[@v3.DanmakuRecord] = []
+  for record in bundle.records {
+    match record.data {
+      Some(data) => {
+        let position = match data.time {
+          Some(time) => time.position_ms
+          None => 0U
+        }
+        let shifted = if raw_offset < -2147483648L {
+          align_shift_ms(position.to_int64(), -2147483648L)
+        } else if raw_offset > 2147483647L {
+          align_shift_ms(position.to_int64(), 2147483647L)
+        } else {
+          align_shift_ms(position.to_int64(), raw_offset)
+        }
+        let new_time : @v3.DanmakuTime? = match data.time {
+          Some(time) => Some({ ..time, position_ms: shifted.to_uint() })
+          None =>
+            Some(@v3.DanmakuTime::{
+              position_ms: shifted.to_uint(),
+              duration_ms: None,
+            })
+        }
+        let new_data : @v3.Danmaku = { ..data, time: new_time }
+        let digest = @digest.semantic_digest(new_data)
+        let new_record : @v3.DanmakuRecord = {
+          ..record,
+          data: Some(new_data),
+          content_digest: Some(digest),
+        }
+        records.push(new_record)
+      }
+      None => records.push(record)
+    }
+  }
+  { ..bundle, records: records }
+}
+
+///| 批次标识：batch_ids[i] 或回退 batch-{i}
+fn batch_id_of(input : @v3.CurationBatchesInput, index : Int) -> String {
+  if index >= 0 && index < input.batch_ids.length() && input.batch_ids[index] != "" {
+    input.batch_ids[index]
+  } else {
+    "batch-\{index}"
+  }
+}
+
+///| 空批次报告
+fn empty_batches_report() -> @v3.CurationBatchesReport {
+  @v3.CurationBatchesReport::{
+    estimates: [],
+    aligned_bundles: [],
+    curation_report: None,
+    algorithm_id: CURATION_ALGO_ID,
+    algorithm_version: CURATION_ALGO_VERSION,
+  }
+}
+
+///| 解码批次并按配置执行自动对齐（返回报告、有效批次与批次标识）
+fn build_aligned(
+  input : @v3.CurationBatchesInput,
+) -> Result[
+  (@v3.CurationBatchesReport, Array[@v3.DanmakuBundle], Array[String]),
+  String,
+] {
+  if input.bundles.length() == 0 {
+    return Ok((empty_batches_report(), [], []))
+  }
+  let originals : Array[@v3.DanmakuBundle] = []
+  for i in 0..<input.bundles.length() {
+    let decoded : Result[@v3.DanmakuBundle, Error] = decode_message(input.bundles[i])
+    match decoded {
+      Ok(bundle) => originals.push(bundle)
+      Err(_) => return Err("bundle decode failed at index \{i}")
+    }
+  }
+  let batch_ids : Array[String] = []
+  for i in 0..<input.bundles.length() {
+    batch_ids.push(batch_id_of(input, i))
+  }
+  match input.auto_align {
+    None => {
+      let aligned : Array[Bytes] = []
+      for bytes in input.bundles {
+        aligned.push(bytes)
+      }
+      let report = @v3.CurationBatchesReport::{
+        estimates: [],
+        aligned_bundles: aligned,
+        curation_report: None,
+        algorithm_id: CURATION_ALGO_ID,
+        algorithm_version: CURATION_ALGO_VERSION,
+      }
+      Ok((report, originals, batch_ids))
+    }
+    Some(config) => {
+      let ref_index = config.reference_batch_index.reinterpret_as_int()
+      if ref_index < 0 || ref_index >= originals.length() {
+        return Err("reference_batch_index out of range")
+      }
+      let params = align_params_of(config)
+      let ref_items = align_items_of_bundle(originals[ref_index])
+      let estimates : Array[@v3.AutoAlignEstimate] = []
+      let aligned_bundles : Array[Bytes] = []
+      let effective_bundles : Array[@v3.DanmakuBundle] = []
+      for i in 0..<originals.length() {
+        let batch_index = i.reinterpret_as_uint()
+        let batch_id = batch_ids[i]
+        if i == ref_index {
+          estimates.push(@v3.AutoAlignEstimate::{
+            batch_index: batch_index,
+            batch_id: batch_id,
+            estimated_offset_ms: 0,
+            votes: 0U,
+            match_count: 0U,
+            match_ratio: 0.0,
+            effective_ratio: 0.0,
+            consensus_ratio: 0.0,
+            applied: false,
+          })
+          aligned_bundles.push(input.bundles[i])
+          effective_bundles.push(originals[i])
+        } else {
+          let target_items = align_items_of_bundle(originals[i])
+          let estimate = @danalign.estimate_offset(ref_items, target_items, params)
+          let applied = estimate.should_apply && config.apply_alignment
+          estimates.push(@v3.AutoAlignEstimate::{
+            batch_index: batch_index,
+            batch_id: batch_id,
+            estimated_offset_ms: estimate.estimated_offset_ms,
+            votes: estimate.votes.reinterpret_as_uint(),
+            match_count: estimate.match_count.reinterpret_as_uint(),
+            match_ratio: estimate.match_ratio,
+            effective_ratio: estimate.effective_ratio,
+            consensus_ratio: estimate.consensus_ratio,
+            applied: applied,
+          })
+          if applied {
+            let shifted = shifted_bundle(originals[i], estimate.estimated_offset_ms)
+            match encode_message(shifted) {
+              Some(bytes) => {
+                aligned_bundles.push(bytes)
+                effective_bundles.push(shifted)
+              }
+              None => return Err("aligned bundle encode failed at index \{i}")
+            }
+          } else {
+            aligned_bundles.push(input.bundles[i])
+            effective_bundles.push(originals[i])
+          }
+        }
+      }
+      let report = @v3.CurationBatchesReport::{
+        estimates: estimates,
+        aligned_bundles: aligned_bundles,
+        curation_report: None,
+        algorithm_id: CURATION_ALGO_ID,
+        algorithm_version: CURATION_ALGO_VERSION,
+      }
+      Ok((report, effective_bundles, batch_ids))
+    }
+  }
+}
+
+///| 自动对齐多个批次，产出偏移估计与对齐后的批次字节
+pub fn auto_align(
+  input : @v3.CurationBatchesInput,
+) -> Result[@v3.CurationBatchesReport, String] {
+  match build_aligned(input) {
+    Ok(outcome) => Ok(outcome.0)
+    Err(message) => Err(message)
+  }
+}
+
+///| 自动对齐（可选）后按需执行跨来源 curation
+pub fn curate_batches(
+  input : @v3.CurationBatchesInput,
+) -> Result[@v3.CurationBatchesReport, String] {
+  if input.bundles.length() == 0 {
+    return Ok(empty_batches_report())
+  }
+  let (report, effective_bundles, batch_ids) = match build_aligned(input) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  match input.match_config {
+    Some(config) => {
+      if config.enabled {
+        let records : Array[@v3.CurationSourceRef] = []
+        for i in 0..<effective_bundles.length() {
+          let refs = source_refs_of_bundle(
+            effective_bundles[i],
+            batch_ids[i],
+          )
+          for record in refs {
+            records.push(record)
+          }
+        }
+        let curation_input : @v3.CurationInput = {
+          records: records,
+          match_config: Some(config),
+          alignments: [],
+        }
+        let curation_report = curate(curation_input)
+        Ok({ ..report, curation_report: Some(curation_report) })
+      } else {
+        Ok(report)
+      }
+    }
+    None => Ok(report)
+  }
+}
+
 ///| 构造错误响应（其余字段用默认值）。
 fn error_response(status : @v3.PluginStatus, message : String) -> @v3.PluginResponse {
   @v3.PluginResponse::{ ..Default::default(), status, error: message }
@@ -275,6 +644,148 @@ fn[T : @lib.Write] encode_message(msg : T) -> Bytes? {
   }
 }
 
+///| 追加 length-delimited 字段
+fn append_delimited_field(
+  buf : @buffer.Buffer,
+  tag : UInt64,
+  payload : Bytes,
+) -> Result[Unit, Error] {
+  try {
+    buf |> @lib.write_varint(tag)
+    buf |> @lib.write_bytes(payload)
+    Ok(())
+  } catch {
+    e => Err(e)
+  }
+}
+
+///| 追加字符串字段
+fn append_string_field(
+  buf : @buffer.Buffer,
+  tag : UInt64,
+  value : String,
+) -> Result[Unit, Error] {
+  try {
+    buf |> @lib.write_varint(tag)
+    buf |> @lib.write_string(value)
+    Ok(())
+  } catch {
+    e => Err(e)
+  }
+}
+
+///| 单个 AutoAlignEstimate 的字段编码（sint32 的嵌入长度按 zigzag 实际长度写入）
+fn encode_align_estimate(
+  estimate : @v3.AutoAlignEstimate,
+) -> Result[Bytes, Error] {
+  let buf : @buffer.Buffer = Buffer()
+  try {
+    if estimate.batch_index != 0U {
+      buf |> @lib.write_varint(8UL)
+      buf |> @lib.write_uint32(estimate.batch_index)
+    }
+    if estimate.batch_id != "" {
+      buf |> @lib.write_varint(18UL)
+      buf |> @lib.write_string(estimate.batch_id)
+    }
+    if estimate.estimated_offset_ms != 0 {
+      buf |> @lib.write_varint(24UL)
+      buf |> @lib.write_sint32(estimate.estimated_offset_ms)
+    }
+    if estimate.votes != 0U {
+      buf |> @lib.write_varint(32UL)
+      buf |> @lib.write_uint32(estimate.votes)
+    }
+    if estimate.match_count != 0U {
+      buf |> @lib.write_varint(40UL)
+      buf |> @lib.write_uint32(estimate.match_count)
+    }
+    if estimate.match_ratio != 0.0 {
+      buf |> @lib.write_varint(49UL)
+      buf |> @lib.write_double(estimate.match_ratio)
+    }
+    if estimate.effective_ratio != 0.0 {
+      buf |> @lib.write_varint(57UL)
+      buf |> @lib.write_double(estimate.effective_ratio)
+    }
+    if estimate.consensus_ratio != 0.0 {
+      buf |> @lib.write_varint(65UL)
+      buf |> @lib.write_double(estimate.consensus_ratio)
+    }
+    if estimate.applied {
+      buf |> @lib.write_varint(72UL)
+      buf |> @lib.write_bool(estimate.applied)
+    }
+    Ok(buf.to_bytes())
+  } catch {
+    e => Err(e)
+  }
+}
+
+///| 编码 CurationBatchesReport（嵌套 estimate 手工控长以匹配生成读取器）
+fn encode_batches_report_result(
+  report : @v3.CurationBatchesReport,
+) -> Result[Bytes, Error] {
+  let buf : @buffer.Buffer = Buffer()
+  for estimate in report.estimates {
+    let payload = match encode_align_estimate(estimate) {
+      Ok(value) => value
+      Err(e) => return Err(e)
+    }
+    match append_delimited_field(buf, 10UL, payload) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  for bundle in report.aligned_bundles {
+    match append_delimited_field(buf, 18UL, bundle) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  match report.curation_report {
+    Some(curation_report) => {
+      let inner_buf : @buffer.Buffer = Buffer()
+      let written : Result[Unit, Error] = try {
+        curation_report.write(inner_buf)
+        Ok(())
+      } catch {
+        e => Err(e)
+      }
+      match written {
+        Ok(_) => ()
+        Err(e) => return Err(e)
+      }
+      match append_delimited_field(buf, 26UL, inner_buf.to_bytes()) {
+        Ok(_) => ()
+        Err(e) => return Err(e)
+      }
+    }
+    None => ()
+  }
+  if report.algorithm_id != "" {
+    match append_string_field(buf, 34UL, report.algorithm_id) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  if report.algorithm_version != "" {
+    match append_string_field(buf, 42UL, report.algorithm_version) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+  }
+  Ok(buf.to_bytes())
+}
+
+///| 编码 CurationBatchesReport（编码失败返回 None）
+fn encode_batches_report(report : @v3.CurationBatchesReport) -> Bytes? {
+  match encode_batches_report_result(report) {
+    Ok(bytes) => Some(bytes)
+    Err(_) => None
+  }
+}
+
 ///| 插件能力声明。
 pub fn plugin_manifest() -> @v3.PluginManifest {
   @v3.PluginManifest::PluginManifest(CURATION_PLUGIN_ID, "0.1.0", [
@@ -286,10 +797,26 @@ pub fn plugin_manifest() -> @v3.PluginManifest {
       false,
       false,
     ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "auto_align",
+      "dan_any.v3.CurationBatchesInput",
+      "",
+      "dan_any.v3.CurationBatchesReport",
+      false,
+      false,
+    ),
+    @v3.PluginMethodSpec::PluginMethodSpec(
+      "curate_batches",
+      "dan_any.v3.CurationBatchesInput",
+      "",
+      "dan_any.v3.CurationBatchesReport",
+      false,
+      false,
+    ),
   ])
 }
 
-///| 统一插件入口：method="curate"，req.payload 是 CurationInput 的 proto 编码。
+///| 统一插件入口：method="curate" / "auto_align" / "curate_batches"。
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   if req.plugin_id != CURATION_PLUGIN_ID {
     return error_response(
@@ -297,19 +824,45 @@ pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
       "unknown plugin_id: \{req.plugin_id}",
     )
   }
-  if req.method_ != "curate" {
+  if req.method_ == "curate" {
+    let input_res : Result[@v3.CurationInput, Error] = decode_message(req.payload)
+    let input = match input_res {
+      Ok(v) => v
+      Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "input decode failed")
+    }
+    let report = curate(input)
+    let bytes = match encode_message(report) {
+      Some(v) => v
+      None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
+    }
+    return @v3.PluginResponse::{
+      ..Default::default(),
+      status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+      report: bytes,
+    }
+  }
+  if req.method_ != "auto_align" && req.method_ != "curate_batches" {
     return error_response(
       @v3.PluginStatus::PLUGIN_STATUS_UNKNOWN_METHOD,
       "unknown method: \{req.method_}",
     )
   }
-  let input_res : Result[@v3.CurationInput, Error] = decode_message(req.payload)
+  let input_res : Result[@v3.CurationBatchesInput, Error] = decode_message(req.payload)
   let input = match input_res {
     Ok(v) => v
     Err(_) => return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, "input decode failed")
   }
-  let report = curate(input)
-  let bytes = match encode_message(report) {
+  let result = if req.method_ == "auto_align" {
+    auto_align(input)
+  } else {
+    curate_batches(input)
+  }
+  let report = match result {
+    Ok(v) => v
+    Err(message) =>
+      return error_response(@v3.PluginStatus::PLUGIN_STATUS_BAD_INPUT, message)
+  }
+  let bytes = match encode_batches_report(report) {
     Some(v) => v
     None => return error_response(@v3.PluginStatus::PLUGIN_STATUS_INTERNAL, "report encode failed")
   }

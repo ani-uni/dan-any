@@ -9,13 +9,15 @@
 // - 根 `code` 数字 200（或串 "200"）+ `data` 对象 + `data.list` 数组；
 //   数组中首条 item 含核心 5 键（start/txt/color/font/position）。
 // - 空 `list` 时必须带 `data.user` 数组键（官方匿名响应恒有），兜底空窗口。
-// - 裸数组 / 其它平台 JSON 一律拒绝（避免误判 dplayer 等）。
+// - 裸数组 / 其它平台 JSON 一律拒绝（避免误判 dplayer 等）；显式 import 另走
+//   detect_import_envelope 接受同构条目的裸数组。
 
 ///|
-/// 唯一线上形态
+/// 输入形态
 #derive(Eq, Debug)
 pub(all) enum LeshiEnvelope {
   Response(@jsonlib.Json)
+  Bare(@jsonlib.Json)
 }
 
 ///|
@@ -89,17 +91,38 @@ fn number_like(v : @jsonlib.Json?) -> Bool {
 }
 
 ///|
+/// start 是否为数字或合法十进制数字串（允许小数，如 "12.5"）
+fn start_like(v : @jsonlib.Json?) -> Bool {
+  match v {
+    Some(@jsonlib.Json::Number(_, ..)) => true
+    Some(@jsonlib.Json::String(s)) => @sem.parse_seconds_decimal(s) is Some(_)
+    _ => false
+  }
+}
+
+///|
 /// item 强签名：核心 5 键齐备（扩展键允许缺失，跨格式产物可能省略）
 fn is_leshi_item(v : @jsonlib.Json?) -> Bool {
   match v {
     Some(@jsonlib.Json::Object(m)) =>
-      number_like(m.get("start")) &&
+      start_like(m.get("start")) &&
       jstr_opt(m, "txt") is Some(_) &&
       jstr_opt(m, "color") is Some(_) &&
       jstr_opt(m, "font") is Some(_) &&
       number_like(m.get("position"))
     _ => false
   }
+}
+
+///|
+/// 裸数组内是否存在乐视 item（扫描而非只看首元素）
+fn has_leshi_item(arr : Array[@jsonlib.Json]) -> Bool {
+  for item in arr {
+    if is_leshi_item(Some(item)) {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -119,6 +142,28 @@ pub fn detect_envelope(bytes : Bytes) -> LeshiEnvelope? {
   match parsed {
     Some(j) => detect_envelope_inner(j)
     None => None
+  }
+}
+
+///|
+/// 显式 import 入口：在 detect_envelope 之外额外接受同构条目的裸数组
+pub fn detect_import_envelope(bytes : Bytes) -> LeshiEnvelope? {
+  match detect_envelope(bytes) {
+    Some(e) => Some(e)
+    None =>
+      match parse_json_opt(bytes) {
+        Some(j) =>
+          match j {
+            @jsonlib.Json::Array(arr) =>
+              if arr.length() > 0 && has_leshi_item(arr) {
+                Some(LeshiEnvelope::Bare(j))
+              } else {
+                None
+              }
+            _ => None
+          }
+        None => None
+      }
   }
 }
 
@@ -174,9 +219,17 @@ pub fn data_object(env : LeshiEnvelope) -> Map[String, @jsonlib.Json] {
 ///|
 /// 取条目数组
 pub fn items_of(env : LeshiEnvelope) -> Array[@jsonlib.Json]? {
-  match data_object(env).get("list") {
-    Some(@jsonlib.Json::Array(items)) => Some(items)
-    _ => None
+  match env {
+    LeshiEnvelope::Bare(j) =>
+      match j {
+        @jsonlib.Json::Array(items) => Some(items)
+        _ => None
+      }
+    _ =>
+      match data_object(env).get("list") {
+        Some(@jsonlib.Json::Array(items)) => Some(items)
+        _ => None
+      }
   }
 }
 
@@ -184,10 +237,15 @@ pub fn items_of(env : LeshiEnvelope) -> Array[@jsonlib.Json]? {
 /// envelope 级元数据：根/data 键序 + 非条目字段，供导出按原键序重建。
 pub fn doc_of(env : LeshiEnvelope) -> Map[String, @jsonlib.Json] {
   let out : Map[String, @jsonlib.Json] = Map([])
-  out["envelope"] = @jsonlib.Json::string("response")
-  let root = match env {
-    LeshiEnvelope::Response(@jsonlib.Json::Object(m)) => m
-    _ => Map([])
+  let root : Map[String, @jsonlib.Json] = match env {
+    LeshiEnvelope::Response(@jsonlib.Json::Object(m)) => {
+      out["envelope"] = @jsonlib.Json::string("response")
+      m
+    }
+    _ => {
+      out["envelope"] = @jsonlib.Json::string("bare")
+      Map([])
+    }
   }
   let root_pairs : Array[(String, @jsonlib.Json)] = []
   let root_order : Array[@jsonlib.Json] = []

@@ -94,23 +94,96 @@ fn src_danmaku_id(map : Map[String, @jsonlib.Json]) -> String {
 }
 
 ///|
-/// colorList → 首色 RGB（官方渲染实际取用的值）
+/// 6 位 hex（无前缀）→ RGB
+fn hex6_to_rgb(s : String) -> Int64? {
+  if s.length() != 6 {
+    return None
+  }
+  let mut v : Int64 = 0L
+  for ch in s {
+    let code = ch.to_int()
+    let d = if code >= 0x30 && code <= 0x39 {
+      code - 0x30
+    } else if code >= 0x41 && code <= 0x46 {
+      code - 0x41 + 10
+    } else if code >= 0x61 && code <= 0x66 {
+      code - 0x61 + 10
+    } else {
+      return None
+    }
+    v = v * 16L + d.to_int64()
+  }
+  Some(v)
+}
+
+///|
+/// 是否含 hex 字母（用于区分 6 位 hex 与十进制数字串）
+fn has_hex_letter(s : String) -> Bool {
+  for ch in s {
+    let code = ch.to_int()
+    if (code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// 旧 `color` 字段 → RGB：支持 `#FF00AA` / `FF00AA` / `0xRRGGBB` / 十进制（数字或数字串）
+fn color_field_to_rgb(v : @jsonlib.Json) -> Int64? {
+  match v {
+    @jsonlib.Json::Number(n, ..) =>
+      if n >= 0.0 && n <= 16777215.0 {
+        let i = n.to_int64()
+        if i.to_double() == n {
+          Some(i)
+        } else {
+          None
+        }
+      } else {
+        None
+      }
+    @jsonlib.Json::String(raw) => {
+      let s = raw.trim().to_owned()
+      if s == "" {
+        return None
+      }
+      if s.has_prefix("#") {
+        return hex6_to_rgb(s[1:].to_owned())
+      }
+      if s.has_prefix("0x") || s.has_prefix("0X") {
+        return hex6_to_rgb(s[2:].to_owned())
+      }
+      if s.length() == 6 && has_hex_letter(s) {
+        return hex6_to_rgb(s)
+      }
+      match @json_ext.parse_int64_str(s) {
+        Some(d) => if d >= 0L && d <= 16777215L { Some(d) } else { None }
+        None => None
+      }
+    }
+    _ => None
+  }
+}
+
+///|
+/// colorList → 首色 RGB（官方渲染实际取用的值）；缺失/空时回退 `color` 字段。
 ///
-/// 必须用 colorList[0] 而非 `color` 字段：`color` 是 `@Deprecated` 冗余字段，
+/// 必须优先用 colorList[0] 而非 `color` 字段：`color` 是 `@Deprecated` 冗余字段，
 /// barrageUuid=8/9（渐变）时恒为 "#FFFFFF" 占位、与真实首色不同
-/// （2 949 条受影响）。
+/// （2 949 条受影响）。仅在缺失/空时以 color 兜底，不丢颜色。
 fn first_color_rgb(map : Map[String, @jsonlib.Json]) -> Int64? {
   match map.get("colorList") {
-    Some(@jsonlib.Json::Array(a)) =>
-      if a.length() == 0 {
-        None
-      } else {
-        match a[0] {
-          @jsonlib.Json::String(s) => @sem.parse_hex_rgb(s)
-          _ => None
-        }
+    Some(@jsonlib.Json::Array(a)) if a.length() > 0 =>
+      match a[0] {
+        @jsonlib.Json::String(s) => @sem.parse_hex_rgb(s)
+        _ => None
       }
-    _ => None
+    _ =>
+      match map.get("color") {
+        Some(v) => color_field_to_rgb(v)
+        None => None
+      }
   }
 }
 
@@ -148,7 +221,7 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.DanmakuBundle raise {
-  let env = match detect_envelope(bytes) {
+  let env = match detect_import_envelope(bytes) {
     Some(e) => e
     None => raise @adapter_api.AdapterError::UnsupportedFormat
   }
@@ -334,17 +407,47 @@ pub impl @adapter_api.DanmakuAdapter for MaiduiduiJsonAdapter with fn import_byt
         None
       }
     }
-    // ---- 颜色（colorList[0]）----
+    // ---- 颜色（colorList[0]；缺失/空时回退 color）----
     let color_argb : UInt32? = match first_color_rgb(map) {
       Some(rgb) => Some(@sem.rgb_to_argb(@sem.rgb_to_uint(rgb)))
       None => {
         match map.get("colorList") {
-          Some(_) =>
+          Some(@jsonlib.Json::Array(a)) if a.length() > 0 =>
             losses.push({
               field_path: "\{tag}.colorList",
               reason: "colorList 首色不是合法 #RRGGBB，颜色不置，原始值保留于 maiduidui.style",
             })
-          None => ()
+          Some(@jsonlib.Json::Array(_)) =>
+            match map.get("color") {
+              Some(_) =>
+                losses.push({
+                  field_path: "\{tag}.color",
+                  reason: "color 不是合法颜色，颜色不置，原始值保留于 maiduidui.raw",
+                })
+              None => ()
+            }
+          Some(_) =>
+            match map.get("color") {
+              Some(_) =>
+                losses.push({
+                  field_path: "\{tag}.color",
+                  reason: "color 不是合法颜色，颜色不置，原始值保留于 maiduidui.raw",
+                })
+              None =>
+                losses.push({
+                  field_path: "\{tag}.colorList",
+                  reason: "colorList 非数组且无 color 兜底，颜色不置，原始值保留于 maiduidui.raw",
+                })
+            }
+          None =>
+            match map.get("color") {
+              Some(_) =>
+                losses.push({
+                  field_path: "\{tag}.color",
+                  reason: "color 不是合法颜色，颜色不置，原始值保留于 maiduidui.raw",
+                })
+              None => ()
+            }
         }
         None
       }

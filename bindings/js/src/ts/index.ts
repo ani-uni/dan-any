@@ -55,7 +55,24 @@ export type {
   ConvertResult,
   EnvEntryInit,
   EnvOptionsInit,
+  RunPipelineStepInit,
+  RunPipelineDigestMode,
+  RunPipelineOptions,
+  PipelineStepReportResult,
+  RunPipelineResult,
 } from "../../../npm-shared/src/types.js";
+export {
+  supportsWasmGc,
+  detectWasmCapability,
+  detectRuntimeProfile,
+  isMemoryUnderPressure,
+  selectRecommendedBackend,
+  type WasmCapability,
+  type HostTier,
+  type RuntimeKind,
+  type RuntimeProfile,
+  type BackendSelectionInput,
+} from "../../../npm-shared/src/runtime.js";
 export { normalizeInput, normalizeInputSync } from "../../../npm-shared/src/io.js";
 export { create, toBinary, fromBinary, createRegistry, type Message } from "@bufbuild/protobuf";
 // protobuf 消息 schema（供高级用法）
@@ -71,7 +88,12 @@ export * as progress from "../../../npm-shared/src/gen/dan_any/v3/progress_pb.js
 export * as v3 from "../../../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
 export * as ass from "../../../npm-shared/src/gen/dan_any/v3/ass_pb.js";
 export * as adapterOptions from "../../../npm-shared/src/gen/dan_any/v3/adapter_options_pb.js";
+export * as curation from "../../../npm-shared/src/gen/dan_any/v3/curation_pb.js";
+export * as detaolu from "../../../npm-shared/src/gen/dan_any/v3/detaolu_pb.js";
+export * as scriptConvert from "../../../npm-shared/src/gen/dan_any/v3/script_convert_pb.js";
+export * as timeline from "../../../npm-shared/src/gen/dan_any/v3/timeline_pb.js";
 export * as transform from "../../../npm-shared/src/gen/dan_any/v3/transform_pb.js";
+export * as watermark from "../../../npm-shared/src/gen/dan_any/v3/watermark_pb.js";
 export * as nativeDowngrade from "../../../npm-shared/src/gen/dan_any/v3/native_downgrade_pb.js";
 export * as plugin from "../../../npm-shared/src/gen/dan_any/v3/plugin_pb.js";
 export * as parser from "../../../npm-shared/src/gen/dan_any/parser/v1/parser_pb.js";

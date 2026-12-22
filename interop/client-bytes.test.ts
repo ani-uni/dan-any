@@ -232,10 +232,14 @@ test("client.batchSummary：include advanced/authors 只在请求时填充", asy
 });
 
 test("client.import：onProgress 走导入 job 框架，结果与无进度一致", async () => {
-  const rows = Array.from({ length: 400 }, (_, i) => [1 + i / 10, 0, 16777215, "a", `m${i}`]);
-  const input = new TextEncoder().encode(JSON.stringify({ code: 0, data: rows }));
+  const rows = Array.from(
+    { length: 400 },
+    (_, i) => `<d p="${(1 + i / 10).toFixed(1)},1,25,16777215,1700000000,0,a,${10000 + i}">m${i}</d>`,
+  ).join("");
+  const input = new TextEncoder().encode(`<i><chatid>42</chatid>${rows}</i>`);
   for (const client of clients) {
     const plain = await client.import(input, A, { codecHint: "none" });
+    expect(plain.records.length).toBe(400);
     const bytes = await client.importBytes(input, A, {
       codecHint: "none",
       onProgress: () => {},

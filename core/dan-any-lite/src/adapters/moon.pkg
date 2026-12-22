@@ -1,8 +1,9 @@
 import {
   "moonbitlang/core/encoding/utf8",
   "prowk/moonsqlitefile" @sqlite,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",
+  "ani-uni/dan-any/v3/utils/dan-ops/src/watermark" @wm,
 }
 
 options(

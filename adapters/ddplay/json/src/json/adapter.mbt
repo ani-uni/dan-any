@@ -186,6 +186,52 @@ fn parse_color_v2_gradient(s : String) -> @v3.TextGradient? {
 }
 
 ///|
+/// 旧版 `p[2]` 颜色修复：取末尾 6 位 hex，前缀必须是空或纯 ASCII 字母
+/// （如 `biliFF0000` / `FF0000` → 0xFF0000）。
+fn repair_legacy_color_token(tok : String) -> UInt32? {
+  let t = tok.trim().to_owned()
+  let len = t.length()
+  if len < 6 {
+    return None
+  }
+  let start = len - 6
+  let mut rgb : UInt32 = 0U
+  for i in start..<len {
+    let code = t.get_char(i).unwrap_or('x').to_int()
+    let d : UInt32 = if code >= 0x30 && code <= 0x39 {
+      (code - 0x30).reinterpret_as_uint()
+    } else if code >= 0x41 && code <= 0x46 {
+      (code - 0x37).reinterpret_as_uint()
+    } else if code >= 0x61 && code <= 0x66 {
+      (code - 0x57).reinterpret_as_uint()
+    } else {
+      return None
+    }
+    rgb = rgb * 16U + d
+  }
+  let mut i = 0
+  while i < start {
+    let code = t.get_char(i).unwrap_or('x').to_int()
+    let is_ascii_letter = (code >= 0x41 && code <= 0x5A) ||
+      (code >= 0x61 && code <= 0x7A)
+    if !is_ascii_letter {
+      return None
+    }
+    i += 1
+  }
+  Some(rgb)
+}
+
+///|
+/// p[2] 颜色：先按十进制（快路径不变），失败再修复旧版 hex token。
+fn parse_p_color(tok : String) -> UInt32? {
+  match @common.parse_int64_str(tok) {
+    Some(v) => @common.to_uint32(v)
+    None => repair_legacy_color_token(tok)
+  }
+}
+
+///|
 pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
   self,
   bytes : Bytes,
@@ -476,22 +522,12 @@ pub impl @adapter_api.DanmakuAdapter for DdplayJsonAdapter with fn import_bytes(
       )
     }
     // ---- 颜色 ----
-    let color : UInt32 = match @common.parse_int64_str(seg_at(2)) {
-      Some(v) =>
-        match @common.to_uint32(v) {
-          Some(c) => c
-          None => {
-            losses.push({
-              field_path: "\{tag}.p[2]",
-              reason: "颜色非法（\{seg_at(2)}），回退 0xffffff",
-            })
-            @common.DDPLAY_DEF_COLOR
-          }
-        }
+    let color : UInt32 = match parse_p_color(seg_at(2)) {
+      Some(c) => c
       None => {
         losses.push({
           field_path: "\{tag}.p[2]",
-          reason: "颜色缺失或非法，回退 0xffffff",
+          reason: "颜色非法（\{seg_at(2)}），回退 0xffffff",
         })
         @common.DDPLAY_DEF_COLOR
       }

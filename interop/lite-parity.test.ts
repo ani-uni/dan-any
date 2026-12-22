@@ -11,6 +11,7 @@ import {
   type DanmakuBundle,
 } from "./gen/dan_any/v3/bundle_pb.js";
 import { PluginStatus } from "./gen/dan_any/v3/plugin_pb.js";
+import { AssOptionsSchema } from "./gen/dan_any/v3/ass_pb.js";
 import { LikeCountReportSchema } from "./gen/dan_any/v3/weight_formula_pb.js";
 import {
   DmSegMobileReplySchema,
@@ -18,9 +19,21 @@ import {
 } from "./gen/compat/bilibili/dm/v1/dm_pb.js";
 import * as jsLite from "../bindings/js/dist/lite.js";
 import * as wasmLite from "../bindings/wasm/dist/lite.js";
+import {
+  decodeLiteSoa,
+  encodeLiteSoa,
+  LITE_FLAG_FROM_LIVE,
+  LITE_FLAG_HAS_GRADIENT,
+  LITE_PLACEMENT_BOTTOM,
+  LITE_PLACEMENT_SCROLL_LTR,
+  LITE_PLACEMENT_SCROLL_RTL,
+  LITE_PLACEMENT_TOP,
+  type LiteRecord,
+} from "../bindings/npm-shared/src/lite.js";
 import * as wasmFull from "../bindings/wasm/dist/index.js";
 
 const enc = new TextEncoder();
+const HAIR = "\u200A";
 
 interface ManifestAdapter {
   npmPath: string;
@@ -41,16 +54,8 @@ beforeAll(async () => {
 });
 
 function placementEnumToLiteMode(p: number | undefined): number {
-  switch (p) {
-    case 4: // PLACEMENT_BOTTOM
-      return 4;
-    case 3: // PLACEMENT_TOP
-      return 5;
-    case 2: // PLACEMENT_SCROLL_LTR
-      return 6;
-    default:
-      return 1;
-  }
+  // 统一 Placement 与 Lite placement 同值：0(UNSPECIFIED) 在 Lite 侧归一为滚动 1。
+  return p && p !== 0 ? p : 1;
 }
 
 function extractFullProjection(bundleBytes: Uint8Array): {
@@ -191,11 +196,13 @@ function buildSeedRecords(): jsLite.LiteRecord[] {
       sendTime: 1700000000,
       author: "user42",
       text: "hello danmaku",
+      sourceTag: "bili",
+      flags: 8, // LITE_FLAG_FROM_LIVE
     },
     {
       id: "1002",
       positionMs: 4200,
-      placement: 5,
+      placement: 3,
       colorRgb: 0x00ff00,
       gradEndRgb: -1,
       likeCount: 3,
@@ -204,6 +211,8 @@ function buildSeedRecords(): jsLite.LiteRecord[] {
       sendTime: 1700000100,
       author: "user99",
       text: "top comment",
+      sourceTag: "bili",
+      flags: 0,
     },
   ];
 }
@@ -390,7 +399,7 @@ test("ASS：全部百分比透明度与非对称 RGB 跨后端往返", async () 
   const row = buildSeedRecords()[1]!;
   const records = Array.from({ length: 101 }, (_, i) => ({
     ...row, id: String(i + 1), text: `opacity ${i}`, positionMs: i * 10000,
-    opacity: i, colorRgb: 0x1122aa + i, placement: [1, 5, 4][i % 3]!,
+    opacity: i, colorRgb: 0x1122aa + i, placement: [1, 3, 4][i % 3]!,
   }));
   const id = "dan_any.adapter.generic-ass";
   const fields = (r: Pick<jsLite.LiteRecord, "text" | "colorRgb" | "opacity" | "placement">) =>
@@ -419,7 +428,7 @@ function projectedPlacement(id: string, mode: number): number {
     case "dan_any.adapter.hanjutv-json":
     case "dan_any.adapter.tencent-json":
     case "dan_any.adapter.tencent-pb":
-      return mode === 5 ? 5 : 1;
+      return mode === 3 ? 3 : 1;
     default:
       return mode;
   }
@@ -482,9 +491,12 @@ for (const [id, unit] of [["sohu-json", 1000], ["baha-json", 100]] as const) {
     const expected = units.map((v) => v * unit > 0xffffffff ? 0 : v * unit);
     const bytes = jsLite.exportLiteSync(records, id);
     const json = JSON.parse(new TextDecoder().decode(bytes));
+    const rawItems = id === "sohu-json" ? json.info.comments : json.data.danmu;
+    const lastText = id === "sohu-json" ? rawItems[rawItems.length - 1].c : rawItems[rawItems.length - 1].text;
+    expect(String(lastText)).toMatch(/^DANANY\|1\|/);
     const encoded = id === "sohu-json"
-      ? json.info.comments.map((r: { v: number }) => r.v)
-      : json.data.danmu.map((r: { time: number }) => r.time);
+      ? rawItems.slice(0, -1).map((r: { v: number }) => r.v)
+      : rawItems.slice(0, -1).map((r: { time: number }) => r.time);
     expect(encoded).toEqual(units);
     const full = fromBinary(DanmakuBundleSchema, await fullClient.importBytes(bytes, `dan_any.adapter.${id}`, { seed: 1n }));
     expect(full.records.map((r) => r.data?.time?.positionMs)).toEqual(
@@ -612,4 +624,420 @@ test("审查回归：畸形 JSON/DLT1、detectLite 防误判、VOD 分块 danum�
     expect(() => JSON.parse(outJs)).not.toThrow();
     expect(() => JSON.parse(outWasm)).not.toThrow();
   }
+});
+
+function mkLite(init: Partial<LiteRecord> & { id: string; positionMs: number; text: string }): LiteRecord {
+  return {
+    placement: LITE_PLACEMENT_SCROLL_RTL,
+    colorRgb: 0xffffff,
+    gradEndRgb: -1,
+    likeCount: -1,
+    fontSize: 25,
+    opacity: -1,
+    sendTime: 0,
+    author: "u",
+    ...init,
+  };
+}
+
+test("DLT2 SoA：encodeLiteSoa/decodeLiteSoa 保留 sourceTag 与 flags（JS/WASM 三后端一致）", async () => {
+  const records: LiteRecord[] = [
+    {
+      id: "d1",
+      positionMs: 1500,
+      placement: LITE_PLACEMENT_TOP,
+      colorRgb: 0x112233,
+      gradEndRgb: 0x445566,
+      likeCount: 9,
+      fontSize: 28,
+      opacity: 80,
+      sendTime: 1700000000,
+      author: "u1",
+      text: "top <text> & \"quote\"",
+      sourceTag: "bili",
+      flags: LITE_FLAG_FROM_LIVE,
+    },
+    {
+      id: "d2",
+      positionMs: 4200,
+      placement: LITE_PLACEMENT_SCROLL_LTR,
+      colorRgb: 0xffffff,
+      gradEndRgb: -1,
+      likeCount: -1,
+      fontSize: 25,
+      opacity: -1,
+      sendTime: 0,
+      author: "u2",
+      text: "reverse",
+      sourceTag: "baha",
+      flags: 0,
+    },
+  ];
+  const bytes = encodeLiteSoa(records);
+  expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe("DLT2");
+  const jsCols = decodeLiteSoa(bytes);
+  expect(jsCols.count).toBe(2);
+  expect(jsCols.posMs).toBe(jsCols.positionMs);
+  expect(jsCols.flags.length).toBe(2);
+  expect(jsCols.sourceAt(0)).toBe("bili");
+  expect(jsCols.sourceAt(1)).toBe("baha");
+  expect(jsCols.flags[0]).toBe(LITE_FLAG_FROM_LIVE | LITE_FLAG_HAS_GRADIENT);
+  expect(jsCols.flags[1]).toBe(0);
+  expect(jsCols.toRecords()).toEqual(records.map((r) => ({
+    ...r,
+    flags: r.gradEndRgb! >= 0 ? LITE_FLAG_FROM_LIVE | LITE_FLAG_HAS_GRADIENT : 0,
+  })));
+
+  // DLT1 magic 必须被拒绝。
+  const bad = new Uint8Array(bytes.slice());
+  bad.set(new TextEncoder().encode("DLT1"));
+  expect(decodeLiteSoa(bad).count).toBe(0);
+
+  // 同一份 DLT2 字节在 wasm/wasm-gc processLiteColumns 零拷贝往返保持 sourceTag 与 flags 一致。
+  for (const target of ["wasm", "wasm-gc"] as const) {
+    const wasmCols = await wasmLite.processLiteColumns(jsCols, { target });
+    expect(wasmCols.sourceAt(0)).toBe("bili");
+    expect(wasmCols.sourceAt(1)).toBe("baha");
+    expect(wasmCols.flags[0]).toBe(LITE_FLAG_FROM_LIVE | LITE_FLAG_HAS_GRADIENT);
+  }
+});
+
+test("Lite 宽松适配器：leshi/xigua/maiduidui/ddplay 与 Full 一致（JS/WASM 三后端）", async () => {
+  const cases = [
+    {
+      id: "leshi-json",
+      input: JSON.stringify([
+        {
+          _id: "1234567890123456789",
+          txt: "leshi bare",
+          start: "12.5",
+          position: 1,
+          color: "FF0000",
+          font: "l",
+          uid: 12345,
+          addtime: 1700000009,
+        },
+      ]),
+    },
+    {
+      id: "xigua-json",
+      input: JSON.stringify([
+        {
+          danmaku_id: "xg1",
+          text: "xigua bare",
+          offset_time: 2500,
+          digg_count: "7",
+          user_info: { user_id: "u9" },
+          text_color: "0xFF0000",
+          gradient_colors: ["0xFF0000", "0x0000FF"],
+        },
+      ]),
+    },
+    {
+      id: "maiduidui-json",
+      input: JSON.stringify([
+        {
+          uuid: "m1",
+          content: "mdd fallback",
+          times: 3,
+          color: "#FF00AA",
+          memberUuid: "u",
+          likeNum: 5,
+        },
+      ]),
+    },
+    {
+      id: "ddplay-json",
+      input: JSON.stringify({
+        count: 2,
+        comments: [
+          { cid: 1, p: "1.50,1,biliFF0000,u1", m: "legacy prefix" },
+          { cid: 2, p: "2.50,6,FF0000,u2", m: "legacy reverse" },
+        ],
+      }),
+    },
+  ] as const;
+  for (const { id, input } of cases) {
+    const jsRows = await jsLite.importLite(input, id);
+    const gcRows = await wasmLite.importLite(input, id, { target: "wasm-gc" });
+    const linRows = await wasmLite.importLite(input, id, { target: "wasm" });
+    expect(gcRows, id).toEqual(jsRows);
+    expect(linRows, id).toEqual(jsRows);
+    const full = await fullClient.importBytes(input, `dan_any.adapter.${id}`, { seed: 1n });
+    expect(extractFullProjection(full).count, id).toBe(jsRows.length);
+  }
+  const leshi = await jsLite.importLite(cases[0].input, "leshi-json");
+  expect(leshi[0]!.positionMs).toBe(12500);
+  expect(leshi[0]!.placement).toBe(LITE_PLACEMENT_TOP);
+  const dd = await jsLite.importLite(cases[3].input, "ddplay-json");
+  expect(dd[0]!.colorRgb).toBe(0xff0000);
+  expect(dd[1]!.placement).toBe(LITE_PLACEMENT_SCROLL_LTR);
+});
+
+test("Lite generic-ass：assReferenceHeight=1080 在 1280x720 自动缩放 + 控制字符/字体名清理（三后端与 Full 一致）", async () => {
+  const records: LiteRecord[] = [
+    {
+      id: "a",
+      positionMs: 1000,
+      placement: LITE_PLACEMENT_SCROLL_RTL,
+      colorRgb: 0xff0000,
+      gradEndRgb: -1,
+      likeCount: -1,
+      fontSize: 25,
+      opacity: -1,
+      sendTime: 0,
+      author: "u",
+      text: "a\u0001b\u0007c\u001Bd\u007Fe\nnext",
+    },
+    {
+      id: "b",
+      positionMs: 2000,
+      placement: LITE_PLACEMENT_SCROLL_RTL,
+      colorRgb: 0xffffff,
+      gradEndRgb: -1,
+      likeCount: -1,
+      fontSize: 25,
+      opacity: -1,
+      sendTime: 0,
+      author: "u",
+      text: "clean",
+    },
+  ];
+  const options = {
+    assPlayResX: 1280,
+    assPlayResY: 720,
+    assReferenceHeight: 1080,
+    assBaseFontSize: 25,
+    assOutline: 2,
+    assShadow: 1.5,
+    assLineGap: 2,
+    assSideMargin: 4,
+    assBottomReservePx: 60,
+    assFontName: " Bad,Font\nName\rX ",
+  };
+  const js = jsLite.exportLiteTextSync(records, "generic-ass", options);
+  const gc = await wasmLite.exportLiteText(records, "generic-ass", { ...options, target: "wasm-gc" });
+  const lin = await wasmLite.exportLiteText(records, "generic-ass", { ...options, target: "wasm" });
+  expect(gc).toBe(js);
+  expect(lin).toBe(js);
+  expect(js).toContain("Style: Default,Bad Font Name X,17,");
+  expect(js).toContain(",1.333,0,7");
+  expect(js).toContain("a b c d e\\Nnext");
+  for (const ch of ["\u0000", "\u0001", "\u0007", "\u001B", "\u007F"]) {
+    expect(js.includes(ch)).toBe(false);
+  }
+
+  // Full generic-ass 同配置产生一致的缩放与清理结果。
+  const fullBundle = await fullClient.importBytes(
+    JSON.stringify({
+      count: 2,
+      comments: [
+        { cid: 1, p: "1.00,1,16777215,u", m: "a\u0001b\u0007c\u001Bd\u007Fe\nnext" },
+        { cid: 2, p: "2.00,1,16777215,u", m: "clean" },
+      ],
+    }),
+    "ddplay-json",
+    { seed: 1n },
+  );
+  const fullAss = new TextDecoder().decode(
+    await fullClient.export(
+      fullBundle,
+      "generic-ass",
+      undefined,
+      {
+        config: toBinary(
+          AssOptionsSchema,
+          create(AssOptionsSchema, {
+            playResX: 1280,
+            playResY: 720,
+            referenceHeight: 1080,
+            baseFontSize: 25,
+            outline: 2,
+            shadow: 1.5,
+            lineGap: 2,
+            sideMargin: 4,
+            bottomReservePx: 60,
+            fontName: " Bad,Font\nName\rX ",
+          }),
+        ),
+      },
+    ),
+  );
+  expect(fullAss).toContain("Style: Default,Bad Font Name X,17,");
+  expect(fullAss).toContain(",1.333,1,7");
+});
+
+test("Lite processLite：timeline/正则黑名单/聚合折叠/徽章/水印（JS/WASM 三后端一致）", async () => {
+  const records: LiteRecord[] = [
+    mkLite({ id: "r1", positionMs: 500, placement: LITE_PLACEMENT_TOP, text: "spam", sourceTag: "bili", likeCount: 10 }),
+    mkLite({ id: "r2", positionMs: 1000, placement: LITE_PLACEMENT_TOP, text: "hello", sourceTag: "bili", likeCount: 10, gradEndRgb: 0x00ff00 }),
+    mkLite({ id: "r3", positionMs: 1008, placement: LITE_PLACEMENT_TOP, text: "hello", sourceTag: "baha", likeCount: 5 }),
+    mkLite({ id: "r4", positionMs: 5000, placement: LITE_PLACEMENT_SCROLL_RTL, text: "BAAAD", sourceTag: "bili", likeCount: 20 }),
+    mkLite({ id: "r5", positionMs: 8000, placement: LITE_PLACEMENT_SCROLL_RTL, text: "keep", sourceTag: "bili", likeCount: 1500 }),
+  ];
+  const options = {
+    clipStartMs: 1000,
+    clipEndMs: 8000,
+    offsetMs: 500,
+    blockedWords: "spam,/ba+d/i",
+    groupBucketMs: 60000,
+    appendCountSuffix: true,
+    normalizeByDistinctSources: true,
+    aggregateLikes: true,
+    inheritGradient: true,
+    likeBadgeEnabled: true,
+    likeMinDisplay: 5,
+    likeHotThreshold: 1000,
+    likePlatformHotThresholds: { bili: 500 },
+    maxRecords: 4,
+    foldTopBottom: true,
+    gradientSkin: "bilibili",
+    colorMode: "palette",
+    randomSeed: 1,
+  };
+  const js = await jsLite.processLite(records, options);
+  const gc = await wasmLite.processLite(records, { ...options, target: "wasm-gc" });
+  const lin = await wasmLite.processLite(records, { ...options, target: "wasm" });
+  expect(gc).toEqual(js);
+  expect(lin).toEqual(js);
+  expect(js.map((r) => r.id)).toEqual(["r2", "r5"]);
+  const r2 = js.find((r) => r.id === "r2")!;
+  expect(r2.positionMs).toBe(1500);
+  expect(r2.placement).toBe(LITE_PLACEMENT_SCROLL_RTL);
+  expect(r2.text).toBe(`hello${HAIR}♡15`);
+  expect(r2.gradEndRgb).toBe(0x00ff00);
+  const r5 = js.find((r) => r.id === "r5")!;
+  expect(r5.positionMs).toBe(8500);
+  expect(r5.text).toContain("🔥");
+
+  const wmOptions = {
+    watermarkText: "水印",
+    watermarkSecret: "secret-1234567890",
+    watermarkResourceKey: "episode:1",
+    watermarkIntervalSec: 30,
+    watermarkFirstSec: 1,
+    watermarkMax: 1,
+    watermarkTimestampMs: 1700000000000n,
+    watermarkSeed: 123n,
+  };
+  const injected = await jsLite.processLite(records, wmOptions);
+  const injectedGc = await wasmLite.processLite(records, { ...wmOptions, target: "wasm-gc" });
+  expect(injectedGc).toEqual(injected);
+  const verify = jsLite.verifyWatermarkLiteSync(injected, "secret-1234567890", "episode:1");
+  expect(verify.validCount).toBe(1);
+  expect(verify.matches[0]!.resourceMatched).toBe(true);
+  expect(verify.algorithmId).toBe("dan_any.plugin.watermark");
+  const wrong = jsLite.verifyWatermarkLiteSync(injected, "wrong-secret", "episode:1");
+  expect(wrong.validCount).toBe(0);
+  expect(wrong.invalidSignatureCount).toBe(1);
+  const stripped = jsLite.stripWatermarkLiteSync(injected);
+  expect(stripped.length).toBe(records.length);
+  for (const r of stripped) expect(r.text.includes("\u200B")).toBe(false);
+  const strippedGc = await wasmLite.stripWatermarkLite(injected, { target: "wasm-gc" });
+  const verifyGc = await wasmLite.verifyWatermarkLite(injected, "secret-1234567890", "episode:1", {
+    target: "wasm-gc",
+  });
+  expect(strippedGc).toEqual(stripped);
+  expect(verifyGc).toEqual(verify);
+});
+
+test("Lite alignAndMergeLite：自动发现 +15s 偏移并合并排序（JS/WASM 三后端一致）", async () => {
+  const ref: LiteRecord[] = [
+    mkLite({ id: "a1", positionMs: 1000, text: "hello" }),
+    mkLite({ id: "a2", positionMs: 5000, text: "world" }),
+    mkLite({ id: "a3", positionMs: 10000, text: "again" }),
+  ];
+  const shifted: LiteRecord[] = [
+    mkLite({ id: "b1", positionMs: 16000, text: "hello" }),
+    mkLite({ id: "b2", positionMs: 20000, text: "world" }),
+    mkLite({ id: "b3", positionMs: 25000, text: "again" }),
+  ];
+  const js = await jsLite.alignAndMergeLite([ref, shifted]);
+  const gc = await wasmLite.alignAndMergeLite([ref, shifted], { target: "wasm-gc" });
+  const lin = await wasmLite.alignAndMergeLite([ref, shifted], { target: "wasm" });
+  expect(gc).toEqual(js);
+  expect(lin).toEqual(js);
+  expect(js.map((r) => [r.id, r.positionMs])).toEqual([
+    ["a1", 1000],
+    ["b1", 1000],
+    ["a2", 5000],
+    ["b2", 5000],
+    ["a3", 10000],
+    ["b3", 10000],
+  ]);
+});
+
+test("Lite transcodeLiteText：process 选项在单次转码内完成（三后端一致）", async () => {
+  const input = JSON.stringify({
+    barrage_list: [
+      { id: "1", content: "同文", time_offset: "1000" },
+      { id: "2", content: "同文", time_offset: "1005" },
+      { id: "3", content: "spam", time_offset: "2000" },
+    ],
+  });
+  const options = {
+    process: {
+      offsetMs: 500,
+      blockedWords: "spam",
+      timePointToleranceMs: 10,
+      appendCountSuffix: true,
+    },
+  };
+  const js = jsLite.transcodeLiteTextSync(input, "tencent-json", "tencent-json", options);
+  const gc = await wasmLite.transcodeLiteText(input, "tencent-json", "tencent-json", {
+    ...options,
+    target: "wasm-gc",
+  });
+  const lin = await wasmLite.transcodeLiteText(input, "tencent-json", "tencent-json", {
+    ...options,
+    target: "wasm",
+  });
+  expect(gc).toBe(js);
+  expect(lin).toBe(js);
+  const rows = await jsLite.importLite(js, "tencent-json");
+  expect(rows.length).toBe(1);
+  expect(rows[0]!.positionMs).toBe(1500);
+  expect(rows[0]!.text).toBe(`同文${HAIR}x${HAIR}2`);
+});
+
+test("Lite 有损标记：默认注入 DANANY|1|...|lite|...、重导入自动剥离并打标、损坏标记拒收与显式放行（三后端一致）", async () => {
+  const src: LiteRecord[] = [
+    mkLite({ id: "1", positionMs: 1200, text: "hello lite", sourceTag: "bili" }),
+  ];
+  const markedJs = jsLite.exportLiteTextSync(src, "ddplay-json");
+  const markedGc = await wasmLite.exportLiteText(src, "ddplay-json", { target: "wasm-gc" });
+  const markedLin = await wasmLite.exportLiteText(src, "ddplay-json", { target: "wasm" });
+  expect(markedGc).toBe(markedJs);
+  expect(markedLin).toBe(markedJs);
+  expect(markedJs).toMatch(/DANANY\|1\|[^|]+\|lite\|ddplay-json\|bili\|[0-9a-f]{8}/);
+  expect(markedJs).not.toContain('"dan_any"');
+
+  // 合法标记允许直接重导入并自动剥离，同时剩余记录打 LITE_FLAG_LOSSY_REIMPORT 位。
+  const reJs = jsLite.importLiteSync(markedJs, "ddplay-json");
+  const reGc = await wasmLite.importLite(markedGc, "ddplay-json", { target: "wasm-gc" });
+  const reLin = await wasmLite.importLite(markedLin, "ddplay-json", { target: "wasm" });
+  expect(reGc).toEqual(reJs);
+  expect(reLin).toEqual(reJs);
+  expect(reJs.length).toBe(1);
+  expect(reJs[0]!.text).toBe("hello lite");
+  expect(((reJs[0]!.flags ?? 0) & jsLite.LITE_FLAG_LOSSY_REIMPORT) !== 0).toBe(true);
+
+  // 关闭 lossyMarker 不注入。
+  const noMarker = jsLite.exportLiteTextSync(src, "ddplay-json", { lossyMarker: false });
+  expect(noMarker).not.toContain("DANANY|1|");
+
+  // 损坏标记默认拒收，显式 allowLossyReimport 才放行并剥离。
+  const corrupted = markedJs.replace(/\|[0-9a-f]{8}"/, '|deadbeef"');
+  expect(() => jsLite.importLiteSync(corrupted, "ddplay-json")).toThrow(/lossy reimport rejected/i);
+  await expect(wasmLite.importLite(corrupted, "ddplay-json", { target: "wasm-gc" })).rejects.toThrow(
+    /lossy reimport rejected/i,
+  );
+  const allowedJs = jsLite.importLiteSync(corrupted, "ddplay-json", { allowLossyReimport: true });
+  const allowedGc = await wasmLite.importLite(corrupted, "ddplay-json", {
+    target: "wasm-gc",
+    allowLossyReimport: true,
+  });
+  expect(allowedGc).toEqual(allowedJs);
+  expect(allowedJs.length).toBe(1);
+  expect(allowedJs[0]!.text).toBe("hello lite");
 });

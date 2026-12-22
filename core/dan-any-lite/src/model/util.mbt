@@ -1,6 +1,7 @@
 // Low-overhead ASCII/UTF-8 parsing, color conversion, and escaping utilities.
 
-pub fn hex_nibble(c : Int) -> Int {
+///|
+pub fn hex_nibble(c : Int32) -> Int32 {
   if c >= 48 && c <= 57 {
     c - 48
   } else if c >= 65 && c <= 70 {
@@ -12,7 +13,8 @@ pub fn hex_nibble(c : Int) -> Int {
   }
 }
 
-pub fn parse_hex_rgb_bytes(b : Bytes, start : Int, end : Int) -> Int {
+///|
+pub fn parse_hex_rgb_bytes(b : Bytes, start : Int32, end : Int32) -> Int32 {
   let mut s = start
   let mut e = end
   while s < e && (b[s] == b' ' || b[s] == b'\t') {
@@ -61,7 +63,8 @@ pub fn parse_hex_rgb_bytes(b : Bytes, start : Int, end : Int) -> Int {
   }
 }
 
-pub fn parse_hex_rgb_str(s : String) -> Int {
+///|
+pub fn parse_hex_rgb_str(s : String) -> Int32 {
   if s.length() == 0 {
     return -1
   }
@@ -69,7 +72,8 @@ pub fn parse_hex_rgb_str(s : String) -> Int {
   parse_hex_rgb_bytes(b, 0, b.length())
 }
 
-pub fn parse_color_str(s : String) -> UInt {
+///|
+pub fn parse_color_str(s : String) -> UInt32 {
   let trimmed = s.trim()
   let len = trimmed.length()
   if len == 0 {
@@ -83,14 +87,17 @@ pub fn parse_color_str(s : String) -> UInt {
     return if h >= 0 { h.reinterpret_as_uint() } else { COLOR_WHITE }
   }
   // rgb(r,g,b) or rgba(r,g,b,a)
-  if bn >= 4 && (b[0] == b'r' || b[0] == b'R') && (b[1] == b'g' || b[1] == b'G') && (b[2] == b'b' || b[2] == b'B') {
+  if bn >= 4 &&
+    (b[0] == b'r' || b[0] == b'R') &&
+    (b[1] == b'g' || b[1] == b'G') &&
+    (b[2] == b'b' || b[2] == b'B') {
     let mut i = 3
     while i < bn && b[i] != b'(' {
       i += 1
     }
     if i < bn {
       i += 1
-      let comps : FixedArray[Int] = FixedArray::make(3, 255)
+      let comps : FixedArray[Int32] = FixedArray::make(3, 255)
       let mut ci = 0
       while i < bn && ci < 3 {
         while i < bn && (b[i] < b'0' || b[i] > b'9') {
@@ -130,13 +137,14 @@ pub fn parse_color_str(s : String) -> UInt {
     // 6-digit string with leading 0 (e.g. "00ff00" already handled, "001234" could be hex or decimal; decimal if > 0xFFFFFF clamp)
     let v = parse_i64_bytes(b, 0, bn)
     if v >= 0L {
-      return (v.to_int().reinterpret_as_uint()) & 0xFFFFFFU
+      return v.to_int().reinterpret_as_uint() & 0xFFFFFFU
     }
   }
   COLOR_WHITE
 }
 
-pub fn parse_i64_bytes(b : Bytes, start : Int, end : Int) -> Int64 {
+///|
+pub fn parse_i64_bytes(b : Bytes, start : Int32, end : Int32) -> Int64 {
   let mut i = start
   while i < end && (b[i] == b' ' || b[i] == b'\t') {
     i += 1
@@ -161,9 +169,14 @@ pub fn parse_i64_bytes(b : Bytes, start : Int, end : Int) -> Int64 {
       break
     }
   }
-  if neg { -acc } else { acc }
+  if neg {
+    -acc
+  } else {
+    acc
+  }
 }
 
+///|
 pub fn parse_i64_str(s : String) -> Int64 {
   let len = s.length()
   if len == 0 {
@@ -193,10 +206,15 @@ pub fn parse_i64_str(s : String) -> Int64 {
       break
     }
   }
-  if neg { -acc } else { acc }
+  if neg {
+    -acc
+  } else {
+    acc
+  }
 }
 
-pub fn parse_sec_bytes_to_ms(b : Bytes, start : Int, end : Int) -> UInt {
+///|
+pub fn parse_sec_bytes_to_ms(b : Bytes, start : Int32, end : Int32) -> UInt32 {
   let mut i = start
   while i < end && (b[i] == b' ' || b[i] == b'\t') {
     i += 1
@@ -241,10 +259,15 @@ pub fn parse_sec_bytes_to_ms(b : Bytes, start : Int, end : Int) -> UInt {
     }
   }
   let total = whole * 1000L + frac
-  if total > 4294967295L { 0U } else { total.to_uint() }
+  if total > 4294967295L {
+    0U
+  } else {
+    total.to_uint()
+  }
 }
 
-pub fn parse_sec_str_to_ms(s : String) -> UInt {
+///|
+pub fn parse_sec_str_to_ms(s : String) -> UInt32 {
   if s.length() == 0 {
     return 0U
   }
@@ -252,7 +275,8 @@ pub fn parse_sec_str_to_ms(s : String) -> UInt {
   parse_sec_bytes_to_ms(b, 0, b.length())
 }
 
-pub fn parse_f64_bytes(b : Bytes, start : Int, end : Int) -> Double {
+///|
+pub fn parse_f64_bytes(b : Bytes, start : Int32, end : Int32) -> Double {
   let mut i = start
   while i < end && (b[i] == b' ' || b[i] == b'\t') {
     i += 1
@@ -281,10 +305,15 @@ pub fn parse_f64_bytes(b : Bytes, start : Int, end : Int) -> Double {
       i += 1
     }
   }
-  if neg { -acc } else { acc }
+  if neg {
+    -acc
+  } else {
+    acc
+  }
 }
 
-pub fn parse_hms_to_ms(s : String) -> UInt {
+///|
+pub fn parse_hms_to_ms(s : String) -> UInt32 {
   // Parses H:MM:SS.cc or MM:SS.sss
   let b = @utf8.encode(s)
   let n = b.length()
@@ -325,7 +354,8 @@ pub fn parse_hms_to_ms(s : String) -> UInt {
   (base_secs * 1000L + sec_ms.to_int64()).to_int().reinterpret_as_uint()
 }
 
-pub fn format_hex6(rgb : UInt) -> String {
+///|
+pub fn format_hex6(rgb : UInt32) -> String {
   let digits = "0123456789abcdef"
   let sb = StringBuilder()
   for shift in [20, 16, 12, 8, 4, 0] {
@@ -335,6 +365,7 @@ pub fn format_hex6(rgb : UInt) -> String {
   sb.to_string()
 }
 
+///|
 pub fn write_xml_escaped(buf : Buffer, s : String) -> Unit {
   let bytes = @utf8.encode(s)
   let n = bytes.length()
@@ -360,6 +391,7 @@ pub fn write_xml_escaped(buf : Buffer, s : String) -> Unit {
   }
 }
 
+///|
 pub fn write_xml_attr_escaped(buf : Buffer, s : String) -> Unit {
   let bytes = @utf8.encode(s)
   let n = bytes.length()
@@ -387,6 +419,7 @@ pub fn write_xml_attr_escaped(buf : Buffer, s : String) -> Unit {
   }
 }
 
+///|
 pub fn write_json_escaped(buf : Buffer, s : String) -> Unit {
   buf.write_byte(b'"')
   let bytes = @utf8.encode(s)
@@ -424,7 +457,8 @@ pub fn write_json_escaped(buf : Buffer, s : String) -> Unit {
   buf.write_byte(b'"')
 }
 
-pub fn write_utf8_codepoint(buf : Buffer, cp : Int) -> Unit {
+///|
+pub fn write_utf8_codepoint(buf : Buffer, cp : Int32) -> Unit {
   if cp < 0 || cp > 0x10FFFF {
     return
   }
@@ -445,7 +479,8 @@ pub fn write_utf8_codepoint(buf : Buffer, cp : Int) -> Unit {
   }
 }
 
-pub fn unescape_xml_bytes(b : Bytes, s : Int, e : Int) -> String {
+///|
+pub fn unescape_xml_bytes(b : Bytes, s : Int32, e : Int32) -> String {
   let mut has_amp = false
   for k in s..<e {
     if b[k] == b'&' {
@@ -479,11 +514,19 @@ pub fn unescape_xml_bytes(b : Bytes, s : Int, e : Int) -> String {
           buf.write_byte(b'>')
           i = semi + 1
           continue
-        } else if elen == 4 && b[i + 1] == b'q' && b[i + 2] == b'u' && b[i + 3] == b'o' && b[i + 4] == b't' {
+        } else if elen == 4 &&
+          b[i + 1] == b'q' &&
+          b[i + 2] == b'u' &&
+          b[i + 3] == b'o' &&
+          b[i + 4] == b't' {
           buf.write_byte(b'"')
           i = semi + 1
           continue
-        } else if elen == 4 && b[i + 1] == b'a' && b[i + 2] == b'p' && b[i + 3] == b'o' && b[i + 4] == b's' {
+        } else if elen == 4 &&
+          b[i + 1] == b'a' &&
+          b[i + 2] == b'p' &&
+          b[i + 3] == b'o' &&
+          b[i + 4] == b's' {
           buf.write_byte(b'\'')
           i = semi + 1
           continue
@@ -524,10 +567,13 @@ pub fn unescape_xml_bytes(b : Bytes, s : Int, e : Int) -> String {
     buf.write_byte(b[i])
     i += 1
   }
-  @utf8.decode(buf.to_bytes()[:]) catch { _ => "" }
+  @utf8.decode(buf.to_bytes()[:]) catch {
+    _ => ""
+  }
 }
 
-pub fn decode_utf8_lossy(b : Bytes, s : Int, e : Int) -> String {
+///|
+pub fn decode_utf8_lossy(b : Bytes, s : Int32, e : Int32) -> String {
   if s < 0 || e <= s || e > b.length() {
     return ""
   }
@@ -536,6 +582,7 @@ pub fn decode_utf8_lossy(b : Bytes, s : Int, e : Int) -> String {
   }
 }
 
+///|
 pub fn bytes_contains_ascii(b : Bytes, needle : String) -> Bool {
   let n = needle.length()
   let blen = b.length()
@@ -561,6 +608,7 @@ pub fn bytes_contains_ascii(b : Bytes, needle : String) -> Bool {
   false
 }
 
+///|
 pub fn write_u64_ascii(buf : Buffer, val : UInt64) -> Unit {
   if val < 10UL {
     buf.write_byte((48UL + val).to_byte())
@@ -570,7 +618,7 @@ pub fn write_u64_ascii(buf : Buffer, val : UInt64) -> Unit {
   let mut v = val
   let mut k = 0
   while v > 0UL {
-    tmp[k] = (48UL + (v % 10UL)).to_byte()
+    tmp[k] = (48UL + v % 10UL).to_byte()
     v = v / 10UL
     k += 1
   }
@@ -580,17 +628,19 @@ pub fn write_u64_ascii(buf : Buffer, val : UInt64) -> Unit {
   }
 }
 
-pub fn write_pos_sec_3(buf : Buffer, position_ms : UInt) -> Unit {
+///|
+pub fn write_pos_sec_3(buf : Buffer, position_ms : UInt32) -> Unit {
   let sec = position_ms / 1000U
   let ms = position_ms % 1000U
   write_u64_ascii(buf, sec.to_uint64())
   buf.write_byte(b'.')
   buf.write_byte((48U + ms / 100U).to_byte())
-  buf.write_byte((48U + (ms / 10U) % 10U).to_byte())
+  buf.write_byte((48U + ms / 10U % 10U).to_byte())
   buf.write_byte((48U + ms % 10U).to_byte())
 }
 
-pub fn write_pos_sec_2(buf : Buffer, position_ms : UInt) -> Unit {
+///|
+pub fn write_pos_sec_2(buf : Buffer, position_ms : UInt32) -> Unit {
   let centis = (position_ms + 5U) / 10U
   let sec = centis / 100U
   let rem = centis % 100U

@@ -99,6 +99,7 @@ pub fn AssExportSession::new_with_state(
   options : AssOptions,
   measure : WidthMeasure?,
 ) -> AssExportSession raise {
+  let options = resolve_ass_options(options)
   let items : Array[AssItem] = []
   let mut order = 0
   let total = batch.records.length()
@@ -133,7 +134,7 @@ pub fn AssExportSession::new_with_state(
         Some(c) => c
         None => continue
       }
-      let text = content_text(content)
+      let text = sanitize_ass_text(content_text(content))
       if text.trim().length() == 0 {
         continue
       }

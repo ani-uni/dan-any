@@ -380,3 +380,465 @@ test "NormalizeInput decompress failure returns CONVERT_ERROR" {
   })))
   assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_CONVERT_ERROR)
 }
+
+fn pipeline_test_danmaku(text : String) -> @v3.Danmaku {
+  {
+    time: Some({ position_ms: 1000U, duration_ms: None }),
+    author: None,
+    classification: None,
+    appearance: None,
+    content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+    send_time: None,
+  }
+}
+
+fn pipeline_test_bundle(text : String) -> @v3.DanmakuBundle {
+  {
+    ..@v3.DanmakuBundle::default(),
+    records: [{
+      id: "r1",
+      data: Some(pipeline_test_danmaku(text)),
+      content_digest: None,
+    }],
+  }
+}
+
+fn pipeline_test_bundle_with_stale_digest(text : String) -> @v3.DanmakuBundle {
+  {
+    ..@v3.DanmakuBundle::default(),
+    records: [{
+      id: "r1",
+      data: Some(pipeline_test_danmaku(text)),
+      content_digest: Some({ algorithm: "stale", value: b"old" }),
+    }],
+  }
+}
+
+fn pipeline_test_encode(bundle : @v3.DanmakuBundle) -> Bytes {
+  let buf : Buffer = Buffer()
+  bundle.write(buf) catch { _ => abort("bundle 编码失败") }
+  buf.to_bytes()
+}
+
+fn pipeline_test_decode(bytes : Bytes) -> @v3.DanmakuBundle {
+  @v3.DanmakuBundle::read(@lib.BytesReader::from_bytes(bytes)) catch {
+    _ => abort("bundle 解码失败")
+  }
+}
+
+fn pipeline_test_request(
+  bundle_bytes : Bytes,
+  steps : Array[@abiv1.PluginPipelineStep],
+  mode : @abiv1.PipelineDigestMode,
+) -> @abiv1.Request {
+  req(@abiv1.Request_Payload::RunPipeline({
+    bundle: bundle_bytes,
+    steps,
+    digest_mode: mode,
+    created_at_ms: Some(12345UL),
+  }))
+}
+
+fn pipeline_test_set_first_text(
+  bundle : @v3.DanmakuBundle,
+  text : String,
+) -> @v3.DanmakuBundle {
+  let records : Array[@v3.DanmakuRecord] = []
+  let mut first = true
+  for rec in bundle.records {
+    if first {
+      first = false
+      match rec.data {
+        Some(d) =>
+          records.push({
+            ..rec,
+            data: Some({
+              ..d,
+              content: Some({ body: @v3.DanmakuContent_Body::Text(text) }),
+            }),
+          })
+        None => records.push(rec)
+      }
+    } else {
+      records.push(rec)
+    }
+  }
+  { ..bundle, records }
+}
+
+fn pipeline_test_append(
+  bundle : @v3.DanmakuBundle,
+  id : String,
+  text : String,
+) -> @v3.DanmakuBundle {
+  let records : Array[@v3.DanmakuRecord] = []
+  for rec in bundle.records {
+    records.push(rec)
+  }
+  records.push({
+    id,
+    data: Some(pipeline_test_danmaku(text)),
+    content_digest: None,
+  })
+  { ..bundle, records }
+}
+
+fn pipeline_test_encode_response(resp : @v3.PluginResponse) -> Bytes {
+  let buf : Buffer = Buffer()
+  resp.write(buf) catch { _ => abort("PluginResponse 编码失败") }
+  buf.to_bytes()
+}
+
+test "RunPipeline in-memory multi-step order and reports" {
+  @dispatch.clear_pipeline_plugins()
+  let order : Ref[Array[String]] = Ref([])
+  let seen_config : Ref[Bytes] = Ref(b"")
+  let seen_created : Ref[UInt64] = Ref(0UL)
+  @dispatch.register_pipeline_plugin("pipe.mem.one", fn(bundle, mname, config, created) {
+    order.val.push("one:\{mname}")
+    seen_config.val = config
+    seen_created.val = created
+    Ok((pipeline_test_append(bundle, "r2", "b"), b"rep-one"))
+  })
+  @dispatch.register_pipeline_plugin("pipe.mem.two", fn(bundle, mname, _config, _created) {
+    order.val.push("two:\{mname}")
+    Ok((pipeline_test_append(bundle, "r3", "c"), b"rep-two"))
+  })
+  let steps : Array[@abiv1.PluginPipelineStep] = [
+    { plugin_id: "pipe.mem.one", method_: "m1", config: b"cfg1" },
+    { plugin_id: "pipe.mem.two", method_: "m2", config: b"cfg2" },
+  ]
+  let resp = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      steps,
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  assert_eq(order.val.length(), 2)
+  assert_eq(order.val[0], "one:m1")
+  assert_eq(order.val[1], "two:m2")
+  assert_eq(seen_config.val, b"cfg1")
+  assert_eq(seen_created.val, 12345UL)
+  match resp.payload {
+    @abiv1.Response_Payload::RunPipeline(p) => {
+      assert_eq(p.step_reports.length(), 2)
+      assert_eq(p.step_reports[0].plugin_id, "pipe.mem.one")
+      assert_eq(p.step_reports[0].method_, "m1")
+      assert_eq(p.step_reports[0].report, b"rep-one")
+      assert_eq(p.step_reports[1].plugin_id, "pipe.mem.two")
+      assert_eq(p.step_reports[1].method_, "m2")
+      assert_eq(p.step_reports[1].report, b"rep-two")
+      let final_bundle = pipeline_test_decode(p.bundle)
+      assert_eq(final_bundle.records.length(), 3)
+      assert_eq(final_bundle.records[0].id, "r1")
+      assert_eq(final_bundle.records[1].id, "r2")
+      assert_eq(final_bundle.records[2].id, "r3")
+    }
+    _ => abort("RunPipeline 应返回 RunPipeline payload")
+  }
+}
+
+test "RunPipeline digest mode ONCE_AT_END, SKIP_FOR_VIEW, EVERY_STEP" {
+  @dispatch.clear_pipeline_plugins()
+  let stale : @v3.Digest = { algorithm: "stale", value: b"old" }
+  let observed : Ref[@v3.Digest] = Ref(stale)
+  @dispatch.register_pipeline_plugin("pipe.digest.step1", fn(bundle, _method, _config, _created) {
+    Ok((pipeline_test_set_first_text(bundle, "b"), b"step1"))
+  })
+  @dispatch.register_pipeline_plugin("pipe.digest.step2", fn(bundle, _method, _config, _created) {
+    observed.val = match bundle.records[0].content_digest {
+      Some(d) => d
+      None => stale
+    }
+    Ok((pipeline_test_set_first_text(bundle, "c"), b"step2"))
+  })
+  let steps : Array[@abiv1.PluginPipelineStep] = [
+    { plugin_id: "pipe.digest.step1", method_: "run", config: b"" },
+    { plugin_id: "pipe.digest.step2", method_: "run", config: b"" },
+  ]
+  let expected_b = @digest.semantic_digest(pipeline_test_danmaku("b"))
+  let expected_c = @digest.semantic_digest(pipeline_test_danmaku("c"))
+  let run_case = fn(mode : @abiv1.PipelineDigestMode) -> (@v3.Digest, @v3.Digest) {
+    observed.val = stale
+    let resp = call(
+      pipeline_test_request(
+        pipeline_test_encode(pipeline_test_bundle_with_stale_digest("a")),
+        steps,
+        mode,
+      ),
+    )
+    if resp.status != @abiv1.AbiStatus::ABI_STATUS_OK {
+      abort("RunPipeline 应返回 OK")
+    }
+    match resp.payload {
+      @abiv1.Response_Payload::RunPipeline(p) => {
+        let final_bundle = pipeline_test_decode(p.bundle)
+        let final_digest = match final_bundle.records[0].content_digest {
+          Some(d) => d
+          None => @v3.Digest::default()
+        }
+        (observed.val, final_digest)
+      }
+      _ => abort("RunPipeline 应返回 RunPipeline payload")
+    }
+  }
+  let (obs_once, final_once) = run_case(
+    @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+  )
+  assert_eq(obs_once, stale)
+  assert_eq(final_once, expected_c)
+  let (obs_skip, final_skip) = run_case(
+    @abiv1.PipelineDigestMode::PIPELINE_DIGEST_SKIP_FOR_VIEW,
+  )
+  assert_eq(obs_skip, stale)
+  assert_eq(final_skip, stale)
+  let (obs_every, final_every) = run_case(
+    @abiv1.PipelineDigestMode::PIPELINE_DIGEST_EVERY_STEP,
+  )
+  assert_eq(obs_every, expected_b)
+  assert_eq(final_every, expected_c)
+}
+
+test "RunPipeline empty steps returns original bundle bytes" {
+  @dispatch.clear_pipeline_plugins()
+  let input = pipeline_test_encode(pipeline_test_bundle("a"))
+  let resp = call(
+    pipeline_test_request(
+      input,
+      [],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::RunPipeline(p) => {
+      assert_eq(p.bundle, input)
+      assert_eq(p.step_reports.length(), 0)
+    }
+    _ => abort("RunPipeline 应返回 RunPipeline payload")
+  }
+}
+
+test "RunPipeline component fallback path" {
+  @dispatch.clear_pipeline_plugins()
+  let seen : Ref[@v3.PluginRequest] = Ref(@v3.PluginRequest::default())
+  @dispatch.register_component("pipe.comp.basic", fn(payload, seed, _config) {
+    if seed != 0UL {
+      abort("组件 seed 应为 0")
+    }
+    let plugin_req = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(payload)) catch {
+      _ => abort("组件应收到 PluginRequest")
+    }
+    seen.val = plugin_req
+    let input = pipeline_test_decode(plugin_req.payload)
+    let output = pipeline_test_append(input, "r2", "comp")
+    let resp : @v3.PluginResponse = {
+      status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+      output_bundle: pipeline_test_encode(output),
+      report: b"comp-report",
+      error: "",
+    }
+    Some(pipeline_test_encode_response(resp))
+  })
+  let resp = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.comp.basic", method_: "run", config: b"comp-cfg" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  assert_eq(seen.val.plugin_id, "pipe.comp.basic")
+  assert_eq(seen.val.method_, "run")
+  assert_eq(seen.val.config, b"comp-cfg")
+  assert_eq(seen.val.created_at_ms, 12345UL)
+  assert_eq(seen.val.env_entries.length(), 0)
+  assert_eq(pipeline_test_decode(seen.val.payload).records.length(), 1)
+  match resp.payload {
+    @abiv1.Response_Payload::RunPipeline(p) => {
+      assert_eq(p.step_reports.length(), 1)
+      assert_eq(p.step_reports[0].plugin_id, "pipe.comp.basic")
+      assert_eq(p.step_reports[0].method_, "run")
+      assert_eq(p.step_reports[0].report, b"comp-report")
+      let final_bundle = pipeline_test_decode(p.bundle)
+      assert_eq(final_bundle.records.length(), 2)
+      assert_eq(final_bundle.records[1].id, "r2")
+    }
+    _ => abort("RunPipeline 应返回 RunPipeline payload")
+  }
+}
+
+test "RunPipeline component empty output keeps bundle" {
+  @dispatch.clear_pipeline_plugins()
+  @dispatch.register_component("pipe.comp.noop", fn(_payload, _seed, _config) {
+    let resp : @v3.PluginResponse = {
+      status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+      output_bundle: b"",
+      report: b"noop",
+      error: "",
+    }
+    Some(pipeline_test_encode_response(resp))
+  })
+  let input = pipeline_test_encode(pipeline_test_bundle("a"))
+  let resp = call(
+    pipeline_test_request(
+      input,
+      [{ plugin_id: "pipe.comp.noop", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  match resp.payload {
+    @abiv1.Response_Payload::RunPipeline(p) => {
+      assert_eq(p.bundle, input)
+      assert_eq(p.step_reports.length(), 1)
+      assert_eq(p.step_reports[0].report, b"noop")
+    }
+    _ => abort("RunPipeline 应返回 RunPipeline payload")
+  }
+}
+
+test "RunPipeline mixed in-memory and component steps" {
+  @dispatch.clear_pipeline_plugins()
+  let seen_in_comp : Ref[Int] = Ref(-1)
+  let seen_in_mem_after : Ref[Int] = Ref(-1)
+  @dispatch.register_pipeline_plugin("pipe.mixed.mem1", fn(bundle, _method, _config, _created) {
+    Ok((pipeline_test_append(bundle, "r2", "mem1"), b"mem1"))
+  })
+  @dispatch.register_component("pipe.mixed.comp", fn(payload, _seed, _config) {
+    let plugin_req = @v3.PluginRequest::read(@lib.BytesReader::from_bytes(payload)) catch {
+      _ => abort("组件应收到 PluginRequest")
+    }
+    let input = pipeline_test_decode(plugin_req.payload)
+    seen_in_comp.val = input.records.length()
+    let output = pipeline_test_append(input, "r3", "comp")
+    let resp : @v3.PluginResponse = {
+      status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+      output_bundle: pipeline_test_encode(output),
+      report: b"comp",
+      error: "",
+    }
+    Some(pipeline_test_encode_response(resp))
+  })
+  @dispatch.register_pipeline_plugin("pipe.mixed.mem2", fn(bundle, _method, _config, _created) {
+    seen_in_mem_after.val = bundle.records.length()
+    Ok((pipeline_test_append(bundle, "r4", "mem2"), b"mem2"))
+  })
+  let steps : Array[@abiv1.PluginPipelineStep] = [
+    { plugin_id: "pipe.mixed.mem1", method_: "m", config: b"" },
+    { plugin_id: "pipe.mixed.comp", method_: "c", config: b"" },
+    { plugin_id: "pipe.mixed.mem2", method_: "m", config: b"" },
+  ]
+  let resp = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      steps,
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(resp.status, @abiv1.AbiStatus::ABI_STATUS_OK)
+  assert_eq(seen_in_comp.val, 2)
+  assert_eq(seen_in_mem_after.val, 3)
+  match resp.payload {
+    @abiv1.Response_Payload::RunPipeline(p) => {
+      assert_eq(p.step_reports.length(), 3)
+      assert_eq(p.step_reports[0].plugin_id, "pipe.mixed.mem1")
+      assert_eq(p.step_reports[0].report, b"mem1")
+      assert_eq(p.step_reports[1].plugin_id, "pipe.mixed.comp")
+      assert_eq(p.step_reports[1].report, b"comp")
+      assert_eq(p.step_reports[2].plugin_id, "pipe.mixed.mem2")
+      assert_eq(p.step_reports[2].report, b"mem2")
+      let final_bundle = pipeline_test_decode(p.bundle)
+      assert_eq(final_bundle.records.length(), 4)
+      assert_eq(final_bundle.records[0].content_digest, Some(@digest.semantic_digest(pipeline_test_danmaku("a"))))
+      assert_eq(final_bundle.records[2].content_digest, Some(@digest.semantic_digest(pipeline_test_danmaku("comp"))))
+    }
+    _ => abort("RunPipeline 应返回 RunPipeline payload")
+  }
+}
+
+test "RunPipeline error propagation" {
+  @dispatch.clear_pipeline_plugins()
+  let bad_bundle = call(
+    pipeline_test_request(
+      b"\x0a\x05ab",
+      [{ plugin_id: "pipe.err.unknown", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(bad_bundle.status, @abiv1.AbiStatus::ABI_STATUS_BUNDLE_DECODE_ERROR)
+
+  let unknown = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.err.unknown", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(unknown.status, @abiv1.AbiStatus::ABI_STATUS_UNSUPPORTED_OP)
+  assert_eq(unknown.error.unwrap(), "unknown plugin: pipe.err.unknown")
+
+  @dispatch.register_pipeline_plugin("pipe.err.mem", fn(_bundle, _method, _config, _created) {
+    Err("mem-boom")
+  })
+  let mem_failed = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.err.mem", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(mem_failed.status, @abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR)
+  assert_eq(mem_failed.error.unwrap(), "mem-boom")
+
+  @dispatch.register_component("pipe.err.comp", fn(_payload, _seed, _config) {
+    let resp : @v3.PluginResponse = {
+      status: @v3.PluginStatus::PLUGIN_STATUS_INTERNAL,
+      output_bundle: b"",
+      report: b"",
+      error: "comp-boom",
+    }
+    Some(pipeline_test_encode_response(resp))
+  })
+  let comp_failed = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.err.comp", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(comp_failed.status, @abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR)
+  assert_eq(comp_failed.error.unwrap(), "comp-boom")
+
+  @dispatch.register_component("pipe.err.badresp", fn(_payload, _seed, _config) {
+    Some(b"\x0a\x05ab")
+  })
+  let bad_response = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.err.badresp", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(bad_response.status, @abiv1.AbiStatus::ABI_STATUS_INTERNAL_ERROR)
+
+  @dispatch.register_component("pipe.err.badout", fn(_payload, _seed, _config) {
+    let resp : @v3.PluginResponse = {
+      status: @v3.PluginStatus::PLUGIN_STATUS_OK,
+      output_bundle: b"\x0a\x05ab",
+      report: b"",
+      error: "",
+    }
+    Some(pipeline_test_encode_response(resp))
+  })
+  let bad_output = call(
+    pipeline_test_request(
+      pipeline_test_encode(pipeline_test_bundle("a")),
+      [{ plugin_id: "pipe.err.badout", method_: "run", config: b"" }],
+      @abiv1.PipelineDigestMode::PIPELINE_DIGEST_ONCE_AT_END,
+    ),
+  )
+  assert_eq(bad_output.status, @abiv1.AbiStatus::ABI_STATUS_BUNDLE_DECODE_ERROR)
+}

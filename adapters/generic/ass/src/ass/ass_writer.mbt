@@ -84,7 +84,7 @@ fn ass_escape_line(line : String) -> String {
 
 ///| ASS 文本转义：多行用 `\N`，大括号与反斜杠避让覆盖标签。
 pub fn ass_escape_text(text : String) -> String {
-  let lines = text_lines(text)
+  let lines = text_lines(sanitize_ass_text(text))
   let escaped : Array[String] = []
   for i in 0..<lines.length() {
     let line = lines[i]
@@ -209,6 +209,7 @@ pub fn write_ass(
   options : AssOptions,
   raw_lines : Array[String],
 ) -> String {
+  let options = resolve_ass_options(options)
   let sb = StringBuilder()
   sb.write_string("[Script Info]\n")
   sb.write_string("Title: dan-any ass\n")
@@ -226,8 +227,9 @@ pub fn write_ass(
   let style_alpha = hex2(opacity_to_ass_alpha(options.opacity))
   let outline_text = format_ass_number(options.outline)
   let shadow_text = format_ass_number(options.shadow)
+  let font_name = sanitize_ass_font_name(options.font_name)
   sb.write_string(
-    "Style: Default,\{options.font_name},\{options.base_font_size},&H\{style_alpha}FFFFFF,&H\{style_alpha}FFFFFF,&H\{style_alpha}000000,&H\{style_alpha}000000,\{bold_value},0,0,0,100,100,0,0,1,\{outline_text},\{shadow_text},7,0,0,0,0\n\n",
+    "Style: Default,\{font_name},\{options.base_font_size},&H\{style_alpha}FFFFFF,&H\{style_alpha}FFFFFF,&H\{style_alpha}000000,&H\{style_alpha}000000,\{bold_value},0,0,0,100,100,0,0,1,\{outline_text},\{shadow_text},7,0,0,0,0\n\n",
   )
   sb.write_string("[Events]\n")
   sb.write_string(

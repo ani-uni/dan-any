@@ -264,6 +264,12 @@ export interface DanAnyClient {
     bundle: PluginBytes,
     options?: PluginOptions,
   ): PluginResponse;
+  /** 单次 ABI 穿越执行多插件管线，支持在末尾统一重算或跳过展示视图 Digest。 */
+  runPipeline(
+    bundle: DanmakuBundle | Uint8Array,
+    steps: RunPipelineStepInit[],
+    options?: RunPipelineOptions,
+  ): RunPipelineResult;
   /** 一键注册：适配器模块 / 插件模块 / 数组 / { id, component }。链式和 metadata 兼顾。 */
   use(modules: UseModule): this;
   registerAdapter(idOrModule: string | ComponentModule, component?: ComponentModule): AdapterRegistrationInit;
@@ -273,6 +279,30 @@ export interface DanAnyClient {
   registerPluginModule(id: string, module: ComponentModule): void;
   createStream(adapterId: string, options?: StreamOptionsInit): DanAnyStream;
   setEnv(entries: EnvEntryInit[]): void;
+}
+
+export interface RunPipelineStepInit {
+  pluginId: string;
+  method: string;
+  config?: PluginBytes;
+}
+
+export type RunPipelineDigestMode = "once_at_end" | "skip_for_view" | "every_step";
+
+export interface RunPipelineOptions {
+  digestMode?: RunPipelineDigestMode;
+  createdAtMs?: bigint;
+}
+
+export interface PipelineStepReportResult {
+  pluginId: string;
+  method: string;
+  report: Uint8Array;
+}
+
+export interface RunPipelineResult {
+  bundle: Uint8Array;
+  stepReports: PipelineStepReportResult[];
 }
 
 export interface MergeOptions {

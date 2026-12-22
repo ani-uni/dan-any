@@ -83,6 +83,7 @@ pub fn layout_items(
   options : AssOptions,
   measure : WidthMeasure?,
 ) -> Array[AssLayoutItem] {
+  let options = resolve_ass_options(options)
   let sorted = items.copy()
   sorted.sort_by(fn(a, b) {
     if a.position_ms < b.position_ms {

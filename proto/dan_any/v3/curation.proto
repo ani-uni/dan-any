@@ -71,3 +71,40 @@ message CurationInput {
   CrossSourceMatchConfig match_config = 2;
   repeated TimelineAlignment alignments = 3;
 }
+
+message AutoAlignConfig {
+  uint32 reference_batch_index = 1;
+  optional double min_match_ratio = 2;
+  optional double min_effective_ratio = 3;
+  optional double min_consensus_ratio = 4;
+  optional uint32 offset_threshold_ms = 5;
+  optional uint32 bucket_ms = 6;
+  bool apply_alignment = 7;
+}
+
+message AutoAlignEstimate {
+  uint32 batch_index = 1;
+  string batch_id = 2;
+  sint32 estimated_offset_ms = 3;
+  uint32 votes = 4;
+  uint32 match_count = 5;
+  double match_ratio = 6;
+  double effective_ratio = 7;
+  double consensus_ratio = 8;
+  bool applied = 9;
+}
+
+message CurationBatchesInput {
+  repeated bytes bundles = 1;
+  repeated string batch_ids = 2;
+  optional AutoAlignConfig auto_align = 3;
+  optional CrossSourceMatchConfig match_config = 4;
+}
+
+message CurationBatchesReport {
+  repeated AutoAlignEstimate estimates = 1;
+  repeated bytes aligned_bundles = 2;
+  optional CurationReport curation_report = 3;
+  string algorithm_id = 4;
+  string algorithm_version = 5;
+}

@@ -1,7 +1,7 @@
 import {
   "ani-uni/dan-any/v3/generated/dan-any-proto/src/dan_any/v3" @v3,
   "ani-uni/dan-any/v3/core/dan-any-core/src/digest" @digest,
-  "ani-uni/dan-any/v3/plugins/ad-offset/src/ad_offset/internal/bounds" @bounds,
+  "ani-uni/dan-any/v3/plugins/timeline/src/timeline/internal/bounds" @bounds,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/core/buffer" @buffer,
 }

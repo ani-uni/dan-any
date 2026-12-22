@@ -131,6 +131,75 @@ fn decode_embed_policy(
 }
 
 ///|
+/// 是否为准许重导入有损产物（仅 allow_lossy_reimport == Some(true)）。
+pub fn decode_allow_lossy_reimport(config : Bytes) -> Bool {
+  if config.length() == 0 {
+    return false
+  }
+  let opts : @v3.AdapterImportOptions = try {
+    @v3.AdapterImportOptions::read(@lib.BytesReader::from_bytes(config))
+  } catch {
+    _ => return false
+  }
+  opts.allow_lossy_reimport == Some(true)
+}
+
+///|
+/// 字节是否与 AdapterExportOptions 的字段号/线型完全一致（排除 AssOptions 等其它配置消息）。
+fn is_export_options_wire(config : Bytes) -> Bool {
+  let reader = @lib.LimitedReader::LimitedReader(
+    @lib.BytesReader::from_bytes(config),
+  )
+  let mut compatible = true
+  try {
+    while (reader |> @lib.read_next_message_field())
+    is Some((field, wire)) {
+      let accepted = match (field, wire) {
+        (1, @lib.WIRE_TYPE_VARINT) => (reader |> @lib.read_uint64()) <= 2UL
+        (2, @lib.WIRE_TYPE_VARINT) |
+        (5, @lib.WIRE_TYPE_VARINT) |
+        (6, @lib.WIRE_TYPE_VARINT) |
+        (7, @lib.WIRE_TYPE_VARINT) => (reader |> @lib.read_uint64()) <= 1UL
+        (3, @lib.WIRE_TYPE_LENGTH_DELIMITED) |
+        (4, @lib.WIRE_TYPE_LENGTH_DELIMITED) => {
+          reader |> @lib.skip_message_field_by_number(field, wire)
+          true
+        }
+        _ => false
+      }
+      if !accepted {
+        compatible = false
+        break
+      }
+    }
+  } catch {
+    _ => compatible = false
+  }
+  compatible
+}
+
+///|
+/// 解码 AdapterExportOptions 的 (embed_mode, lossy_marker)；空配置或其它配置消息返回 (None, None)。
+pub fn decode_lossy_marker_option(
+  config : Bytes,
+) -> (ExportEmbedPolicy?, Bool?) {
+  if config.length() == 0 || !is_export_options_wire(config) {
+    return (None, None)
+  }
+  let opts : @v3.AdapterExportOptions = try {
+    decode_export_options(config)
+  } catch {
+    _ => return (None, None)
+  }
+  let policy : ExportEmbedPolicy? = try {
+    decode_embed_policy("", opts.embed_mode)
+  } catch {
+    _ => return (None, None)
+  }
+  (policy, opts.lossy_marker)
+}
+
+///|
 /// 校验仅允许 embed_mode 的平台转换器。
 pub fn decode_embed_policy_export_option(
   transformer_id : String,

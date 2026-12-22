@@ -13,15 +13,23 @@ pub struct DetaoluRun {
   decisions : Array[@v3.FilterDecision]
   kept : Array[@v3.DanmakuRecord]
   mut dropped_count : UInt
+  rule_set : RuleSet
   clusters : Array[Array[@v3.DanmakuRecord]]
+  cluster_feats : Array[Array[ClusterFeat]]
+  cluster_groups : Array[Int]
   reasons : Array[Array[String]]
+  mut tolerance_ready : Bool
+  mut order : Array[Int]
+  mut order_groups : Array[Int]
   origin_platforms : Map[String, Array[String]]
+  like_origins : Map[String, Array[@v3.OriginRecord]]
   blacklist_hits : Array[UInt]
   blacklist_samples : Array[Array[String]]
   out_records : Array[@v3.DanmakuRecord]
   merged_records : Array[@v3.DanmakuRecord]
   merge_groups : Array[@v3.MergeGroup]
   relations : Array[@v3.DanmakuRelation]
+  weight_signals : Array[@v3.WeightSignal]
   cluster_stats : Array[@v3.DetaoluClusterStats]
   mut merged_count : UInt
   mut done : DetaoluOutcome?
@@ -46,11 +54,18 @@ pub fn DetaoluRun::new(
     origin_metas=batch.origin_metas,
   )
   let origin_platforms = origin_platforms_by_record(batch)
-  let blacklist_hits : Array[UInt] = Array::make(config.blacklist.length(), 0U)
+  let rule_set = build_rule_set(config)
+  let blacklist_count = rule_set.blacklist_rules.length()
+  let blacklist_hits : Array[UInt] = Array::make(blacklist_count, 0U)
   let blacklist_samples : Array[Array[String]] = Array::makei(
-    config.blacklist.length(),
+    blacklist_count,
     fn(_) { ([] : Array[String]) },
   )
+  let like_origins : Map[String, Array[@v3.OriginRecord]] = if config.aggregate_likes == Some(true) {
+    origins_by_record(batch)
+  } else {
+    Map([])
+  }
   {
     batch,
     config,
@@ -62,15 +77,23 @@ pub fn DetaoluRun::new(
     decisions: [],
     kept: [],
     dropped_count: 0U,
+    rule_set,
     clusters: [],
+    cluster_feats: [],
+    cluster_groups: [],
     reasons: [],
+    tolerance_ready: false,
+    order: [],
+    order_groups: [],
     origin_platforms,
+    like_origins,
     blacklist_hits,
     blacklist_samples,
     out_records: [],
     merged_records: [],
     merge_groups: [],
     relations: [],
+    weight_signals: batch.weight_signals.copy(),
     cluster_stats: [],
     merged_count: 0U,
     done: None,
@@ -85,6 +108,7 @@ pub fn DetaoluRun::step(
   if self.stage == 0 {
     let total = self.batch.records.length()
     let stop = @rules.step_stop(self.cursor, budget, total)
+    let include_decisions = self.config.include_decisions == Some(true)
     while self.cursor < stop {
       let r = self.batch.records[self.cursor]
       self.cursor = self.cursor + 1
@@ -95,7 +119,7 @@ pub fn DetaoluRun::step(
         None => 0.0
       }
       let low_weight = self.config.min_weight > 0.0 && weight_value < self.config.min_weight
-      let blacklist_idx = match_blacklist_rule(text, self.config.blacklist)
+      let blacklist_idx = match_blacklist_rule(text, self.rule_set.blacklist)
       if blacklist_idx >= 0 {
         self.blacklist_hits[blacklist_idx] = self.blacklist_hits[blacklist_idx] + 1U
         let sample_limit = self.config.blacklist_sample_limit.unwrap_or(5U).reinterpret_as_int()
@@ -103,28 +127,34 @@ pub fn DetaoluRun::step(
           self.blacklist_samples[blacklist_idx].push(text)
         }
         self.dropped_count += 1U
-        self.decisions.push(@v3.FilterDecision::{
-          record_id: r.id,
-          kept: false,
-          rule_id: Some("blacklist"),
-          reason: Some("hit blacklist"),
-        })
+        if include_decisions {
+          self.decisions.push(@v3.FilterDecision::{
+            record_id: r.id,
+            kept: false,
+            rule_id: Some("blacklist"),
+            reason: Some("hit blacklist"),
+          })
+        }
       } else if low_weight {
         self.dropped_count += 1U
-        self.decisions.push(@v3.FilterDecision::{
-          record_id: r.id,
-          kept: false,
-          rule_id: Some("min_weight"),
-          reason: Some("weight below threshold"),
-        })
+        if include_decisions {
+          self.decisions.push(@v3.FilterDecision::{
+            record_id: r.id,
+            kept: false,
+            rule_id: Some("min_weight"),
+            reason: Some("weight below threshold"),
+          })
+        }
       } else {
         self.kept.push(r)
-        self.decisions.push(@v3.FilterDecision::{
-          record_id: r.id,
-          kept: true,
-          rule_id: None,
-          reason: None,
-        })
+        if include_decisions {
+          self.decisions.push(@v3.FilterDecision::{
+            record_id: r.id,
+            kept: true,
+            rule_id: None,
+            reason: None,
+          })
+        }
       }
     }
     if self.cursor < total {
@@ -134,47 +164,47 @@ pub fn DetaoluRun::step(
     self.cursor = 0
   }
   if self.stage == 1 {
-    let total = self.kept.length()
+    if !self.tolerance_ready {
+      self.tolerance_ready = true
+      let n = self.kept.length()
+      if tolerance_mode_active(self.config) {
+        let positions : Array[UInt] = Array(capacity=n)
+        for r in self.kept { positions.push(position_of(r)) }
+        let (order, groups) = tolerance_plan(
+          positions,
+          self.config.time_point_tolerance_ms.unwrap_or(0U),
+        )
+        self.order = order
+        self.order_groups = groups
+      } else {
+        self.order = Array::makei(n, fn(i) { i })
+        self.order_groups = Array::make(n, 0)
+      }
+    }
+    let total = self.order.length()
     let stop = @rules.step_stop(self.cursor, budget, total)
+    let tolerance_mode = tolerance_mode_active(self.config)
+    let bucket_ms = effective_bucket_ms(self.config)
     while self.cursor < stop {
-      let r = self.kept[self.cursor]
+      let k = self.cursor
+      let idx = self.order[k]
       self.cursor = self.cursor + 1
       @progress.report_advance()
-      if self.config.keep_whitelist_untouched &&
-        rule_matches(text_of(r), self.config.whitelist) {
-        self.clusters.push([r])
-        self.reasons.push([])
-        continue
-      }
-      let pos = position_of(r)
-      let mut target : Int = -1
-      for i in 0..<self.clusters.length() {
-        let group = self.clusters[i]
-        let last_pos = position_of(group[group.length() - 1])
-        if pos.to_int64() - last_pos.to_int64() <= self.config.time_window_ms.to_int64() {
-          for m2 in group {
-            if !self.config.cross_mode && mode_of(m2) != mode_of(r) {
-              continue
-            }
-            match similarity_reason(m2, r, self.config) {
-              Some(reason) => {
-                target = i
-                self.reasons[i].push(reason)
-                break
-              }
-              None => ()
-            }
-          }
-        }
-        if target >= 0 {
-          break
-        }
-      }
-      if target >= 0 {
-        self.clusters[target].push(r)
+      let r = self.kept[idx]
+      let fr = make_cluster_feat(r, self.config, self.rule_set)
+      let whitelist_hit = self.config.keep_whitelist_untouched &&
+        rule_matches(text_of(r), self.rule_set.whitelist)
+      if tolerance_mode {
+        cluster_insert(
+          self.clusters, self.cluster_feats, self.cluster_groups,
+          self.reasons, r, fr, whitelist_hit, self.config, 0U, true,
+          self.order_groups[k],
+        )
       } else {
-        self.clusters.push([r])
-        self.reasons.push([])
+        cluster_insert(
+          self.clusters, self.cluster_feats, self.cluster_groups,
+          self.reasons, r, fr, whitelist_hit, self.config, bucket_ms, false, 0,
+        )
       }
     }
     if self.cursor < total {
@@ -196,21 +226,7 @@ pub fn DetaoluRun::step(
         self.out_records.push(group[0])
         continue
       }
-      let mut chosen = text_of(group[0])
-      let mut best_count = 0
-      for candidate in group {
-        let t = text_of(candidate)
-        let mut count = 0
-        for m in group {
-          if text_of(m) == t {
-            count += 1
-          }
-        }
-        if count > best_count {
-          best_count = count
-          chosen = t
-        }
-      }
+      let chosen = most_common_text(group)
       let base_data = group[0].data.unwrap()
       let display_text = merged_display_text(
         group,
@@ -229,11 +245,12 @@ pub fn DetaoluRun::step(
       let content : @v3.DanmakuContent = @v3.DanmakuContent::{
         body: @v3.DanmakuContent_Body::Text(display_text),
       }
+      let appearance = representative_appearance(group, self.config)
       let data : @v3.Danmaku = {
         time: base_data.time,
         author: Some({ id: Some({ domain: BOT_DOMAIN, id: BOT_ID }) }),
         classification: Some({ tags, }),
-        appearance: base_data.appearance,
+        appearance,
         content: Some(content),
         send_time: base_data.send_time,
       }
@@ -247,6 +264,20 @@ pub fn DetaoluRun::step(
       self.out_records.push(record)
       self.merged_records.push(record)
       self.merged_count += 1U
+      if self.config.aggregate_likes == Some(true) {
+        let sum = cluster_like_sum(
+          group,
+          self.batch.weight_signals,
+          self.batch.origin_metas,
+          self.like_origins,
+        )
+        append_like_signals(
+          self.weight_signals,
+          merged_id,
+          sum,
+          self.created_at_ms,
+        )
+      }
       let member_ids : Array[String] = []
       let senders : Array[String] = []
       for m in group {
@@ -303,6 +334,7 @@ pub fn DetaoluRun::step(
     records: self.out_records,
     merge_groups: self.merge_groups,
     relations: self.relations,
+    weight_signals: self.weight_signals,
   }
   let report : @v3.DetaoluReport = @v3.DetaoluReport::{
     algorithm_id: algo_id,
@@ -314,10 +346,11 @@ pub fn DetaoluRun::step(
     clusters: self.cluster_stats,
     filter_decisions: self.decisions,
     blacklist_stats: build_blacklist_stats(
-      self.config.blacklist,
+      self.rule_set.blacklist_rules,
       self.blacklist_hits,
       self.blacklist_samples,
     ),
+    invalid_patterns: self.rule_set.invalid,
   }
   let outcome : DetaoluOutcome = { batch: out_batch, report }
   self.done = Some(outcome)

@@ -10,6 +10,7 @@ import "dan_any/v3/processing.proto";
 message DetaoluRegexRule {
   string pattern = 1;
   bool is_regex = 2;
+  string flags = 3;
 }
 
 message DetaoluConfig {
@@ -32,6 +33,13 @@ message DetaoluConfig {
   optional string count_suffix_format = 16;
   optional bool normalize_by_distinct_origins = 17;
   optional uint32 blacklist_sample_limit = 18;
+  optional bool include_decisions = 19;
+  optional uint32 bucket_duration_ms = 20;
+  optional uint32 time_point_tolerance_ms = 21;
+  optional bool strip_count_suffix = 22;
+  optional bool aggregate_likes = 23;
+  optional bool inherit_gradient = 24;
+  optional string blocked_words_raw = 25;
 }
 
 message DetaoluRuleHitStats {
@@ -60,4 +68,5 @@ message DetaoluReport {
   repeated DetaoluClusterStats clusters = 7;
   repeated FilterDecision filter_decisions = 8;
   repeated DetaoluRuleHitStats blacklist_stats = 9;
+  repeated string invalid_patterns = 10;
 }

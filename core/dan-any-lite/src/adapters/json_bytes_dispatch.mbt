@@ -1,5 +1,6 @@
 // Native/WASM JSON bytes dispatcher (excluded from JS target where host V8 JSON.parse is used).
 
+///|
 pub fn parse_json_bytes_native(
   cid : String,
   bytes : Bytes,
@@ -25,8 +26,10 @@ pub fn parse_json_bytes_native(
     "dan_any.adapter.vod-json" => Some(parse_vod_json_bytes(bytes))
     "dan_any.adapter.5dm-json" => Some(parse_5dm_json_bytes(bytes))
     "dan_any.adapter.lanerc-json" => Some(parse_lanerc_json_bytes(bytes))
-    "dan_any.adapter.jiongciyuan-json" => Some(parse_jiongciyuan_json_bytes(bytes))
-    "dan_any.adapter.dongmanguo-json" => Some(parse_dongmanguo_json_bytes(bytes))
+    "dan_any.adapter.jiongciyuan-json" =>
+      Some(parse_jiongciyuan_json_bytes(bytes))
+    "dan_any.adapter.dongmanguo-json" =>
+      Some(parse_dongmanguo_json_bytes(bytes))
     "dan_any.adapter.bili-json-up" => Some(parse_bili_json_up_bytes(bytes))
     "dan_any.adapter.danuni-v2-json" => Some(parse_danuni_v2_json_bytes(bytes))
     _ => None

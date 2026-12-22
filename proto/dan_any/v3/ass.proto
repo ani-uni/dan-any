@@ -30,4 +30,5 @@ message AssOptions {
   optional bool override_opacity = 19;
   optional bool override_bold = 20;
   optional double scroll_area = 21;
+  optional uint32 reference_height = 22;
 }

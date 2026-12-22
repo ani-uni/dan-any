@@ -90,6 +90,8 @@ pub fn js_arr_set_record(
   _send_time : Double,
   _author : String,
   _text : String,
+  _source_tag : String,
+  _flags : Int,
 ) -> Unit {
   ()
 }

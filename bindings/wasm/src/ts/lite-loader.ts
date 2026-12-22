@@ -15,8 +15,12 @@ export const LITE_OP_IMPORT_SOA = 1;
 export const LITE_OP_EXPORT_FROM_SOA = 2;
 export const LITE_OP_TRANSCODE = 3;
 export const LITE_OP_DETECT = 4;
+export const LITE_OP_PROCESS_SOA = 5;
+export const LITE_OP_ALIGN_MERGE_SOA = 6;
+export const LITE_OP_VERIFY_WATERMARK = 7;
+export const LITE_OP_STRIP_WATERMARK = 8;
 
-const LITE_ABI_VERSION = 1;
+export const LITE_ABI_VERSION = 2;
 const REQUIRED_EXPORTS = [
   "lite_abi_version",
   "lite_alloc",

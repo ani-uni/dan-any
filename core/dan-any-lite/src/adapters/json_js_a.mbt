@@ -1,7 +1,8 @@
 // JS-target host-FFI Lite JSON parsers (Group A: 12 major streaming platforms).
 // Directly reads V8 JS objects without re-serialization or MoonBit @json DOM trees.
 
-fn js_sec_to_ms(v : @scan.JsVal) -> UInt {
+///|
+fn js_sec_to_ms(v : @scan.JsVal) -> UInt32 {
   let d = @scan.js_f64(v, -1.0)
   if d < 0.0 || d >= 4294968.0 {
     return 0U
@@ -15,18 +16,29 @@ fn js_sec_to_ms(v : @scan.JsVal) -> UInt {
       return @model.parse_sec_str_to_ms(raw)
     }
   }
-  if ms > 4294967295.0 { 0U } else { ms.to_int64().to_uint() }
+  if ms > 4294967295.0 {
+    0U
+  } else {
+    ms.to_int64().to_uint()
+  }
 }
 
-fn js_sec_prop_to_ms(obj : @scan.JsVal, key : String) -> UInt {
+///|
+fn js_sec_prop_to_ms(obj : @scan.JsVal, key : String) -> UInt32 {
   js_sec_to_ms(@scan.js_get(obj, key))
 }
 
+///|
 fn js_i64_prop(obj : @scan.JsVal, key : String) -> Int64 {
   let s = @scan.js_i64_str_prop(obj, key)
-  if s.length() == 0 { 0L } else { @model.parse_i64_str(s) }
+  if s.length() == 0 {
+    0L
+  } else {
+    @model.parse_i64_str(s)
+  }
 }
 
+///|
 pub fn parse_tencent_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.js_get(root, "barrage_list")
@@ -42,9 +54,17 @@ pub fn parse_tencent_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let id = @scan.js_str_prop(it, "id")
     let raw_pos = js_i64_prop(it, "time_offset")
-    let pos_ms = if raw_pos >= 0L { raw_pos.to_int().reinterpret_as_uint() } else { 0U }
+    let pos_ms = if raw_pos >= 0L {
+      raw_pos.to_int().reinterpret_as_uint()
+    } else {
+      0U
+    }
     let track = @scan.js_int_prop(it, "track_type", 0)
-    let placement = if track == 1 { @model.MODE_TOP } else { @model.MODE_SCROLL }
+    let placement = if track == 1 {
+      @model.PLACEMENT_TOP
+    } else {
+      @model.PLACEMENT_SCROLL_RTL
+    }
     let cs = @scan.js_str_prop(it, "content_style")
     let (color_rgb, grad_end_rgb) = if cs.length() > 0 {
       parse_tencent_content_style(cs)
@@ -63,7 +83,11 @@ pub fn parse_tencent_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
       vuid
     } else {
       let uin = @scan.js_str_prop(it, "uin")
-      if uin != "0" { uin } else { "" }
+      if uin != "0" {
+        uin
+      } else {
+        ""
+      }
     }
     out.push(
       @model.LiteRecord::new(
@@ -82,13 +106,16 @@ pub fn parse_tencent_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_youku_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut target = root
   let data = @scan.js_get(root, "data")
   if @scan.js_is_object(data) {
     let res = @scan.js_get(data, "result")
-    if !@scan.js_is_nullish(res) && !@scan.js_is_array(res) && !@scan.js_is_object(res) {
+    if !@scan.js_is_nullish(res) &&
+      !@scan.js_is_array(res) &&
+      !@scan.js_is_object(res) {
       let parsed = @scan.js_parse_json_str(@scan.js_str(res))
       if !@scan.js_is_nullish(parsed) {
         target = parsed
@@ -114,18 +141,22 @@ pub fn parse_youku_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let id = @scan.js_str_prop(it, "id")
     let raw_pos = js_i64_prop(it, "playat")
-    let pos_ms = if raw_pos >= 0L { raw_pos.to_int().reinterpret_as_uint() } else { 0U }
+    let pos_ms = if raw_pos >= 0L {
+      raw_pos.to_int().reinterpret_as_uint()
+    } else {
+      0U
+    }
     let author = @scan.js_str_prop(it, "uid")
     let send_time = parse_beijing_datetime(@scan.js_str_prop(it, "createtime"))
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     let mut color_rgb = @model.COLOR_WHITE
     let prop_val = @scan.js_get(it, "propertis")
     if @scan.js_is_object(prop_val) {
       let pv = @scan.js_int_prop(prop_val, "pos", 0)
       placement = match pv {
-        4 => @model.MODE_TOP
-        6 => @model.MODE_BOTTOM
-        _ => @model.MODE_SCROLL
+        4 => @model.PLACEMENT_TOP
+        6 => @model.PLACEMENT_BOTTOM
+        _ => @model.PLACEMENT_SCROLL_RTL
       }
       let cstr = @scan.js_str_prop(prop_val, "color")
       if cstr.length() > 0 {
@@ -133,7 +164,9 @@ pub fn parse_youku_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
       } else {
         let gc = @scan.js_get(prop_val, "gradientColors")
         if @scan.js_is_array(gc) && @scan.js_arr_len(gc) > 0 {
-          let h = @model.parse_hex_rgb_str(@scan.js_str(@scan.js_arr_get(gc, 0)))
+          let h = @model.parse_hex_rgb_str(
+            @scan.js_str(@scan.js_arr_get(gc, 0)),
+          )
           if h >= 0 {
             color_rgb = h.reinterpret_as_uint()
           }
@@ -169,7 +202,8 @@ pub fn parse_youku_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
-fn js_mgtv_rgb_obj(v : @scan.JsVal) -> Int {
+///|
+fn js_mgtv_rgb_obj(v : @scan.JsVal) -> Int32 {
   if !@scan.js_is_object(v) {
     return -1
   }
@@ -183,6 +217,7 @@ fn js_mgtv_rgb_obj(v : @scan.JsVal) -> Int {
   }
 }
 
+///|
 pub fn parse_mgtv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.js_get(@scan.js_get(root, "data"), "items")
@@ -198,11 +233,15 @@ pub fn parse_mgtv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let id = @scan.js_str_prop(it, "ids")
     let raw_pos = js_i64_prop(it, "time")
-    let pos_ms = if raw_pos >= 0L { raw_pos.to_int().reinterpret_as_uint() } else { 0U }
+    let pos_ms = if raw_pos >= 0L {
+      raw_pos.to_int().reinterpret_as_uint()
+    } else {
+      0U
+    }
     let placement = match @scan.js_int_prop(it, "v2_position", 0) {
-      1 => @model.MODE_TOP
-      2 => @model.MODE_BOTTOM
-      _ => @model.MODE_SCROLL
+      1 => @model.PLACEMENT_TOP
+      2 => @model.PLACEMENT_BOTTOM
+      _ => @model.PLACEMENT_SCROLL_RTL
     }
     let mut color_rgb = @model.COLOR_WHITE
     let mut grad_end_rgb = -1
@@ -242,6 +281,7 @@ pub fn parse_mgtv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_ddplay_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let arr = @scan.js_get(root, "comments")
@@ -258,7 +298,9 @@ pub fn parse_ddplay_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let id = @scan.js_str_prop(it, "cid")
     let (pos_ms, placement, color_rgb, author) = parse_ddplay_p(p_str)
-    let (_, grad_end_rgb) = parse_ddplay_color_v2(@scan.js_str_prop(it, "color_v2"))
+    let (_, grad_end_rgb) = parse_ddplay_color_v2(
+      @scan.js_str_prop(it, "color_v2"),
+    )
     out.push(
       @model.LiteRecord::new(
         id~,
@@ -274,6 +316,7 @@ pub fn parse_ddplay_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_hanjutv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.js_get(root, "danmus")
@@ -295,12 +338,32 @@ pub fn parse_hanjutv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     }
     let id = @scan.js_str_prop(it, "did")
     let raw_pos = js_i64_prop(it, "t")
-    let pos_ms = if raw_pos >= 0L { raw_pos.to_int().reinterpret_as_uint() } else { 0U }
-    let placement = if @scan.js_int_prop(it, "tp", 1) == 2 { @model.MODE_TOP } else { @model.MODE_SCROLL }
-    let sc = if @scan.js_has_prop(it, "sc") { @scan.js_int_prop(it, "sc", 0xFFFFFF) & 0xFFFFFF } else { 0xFFFFFF }
-    let ec = if @scan.js_has_prop(it, "ec") { @scan.js_int_prop(it, "ec", -1) & 0xFFFFFF } else { -1 }
+    let pos_ms = if raw_pos >= 0L {
+      raw_pos.to_int().reinterpret_as_uint()
+    } else {
+      0U
+    }
+    let placement = if @scan.js_int_prop(it, "tp", 1) == 2 {
+      @model.PLACEMENT_TOP
+    } else {
+      @model.PLACEMENT_SCROLL_RTL
+    }
+    let sc = if @scan.js_has_prop(it, "sc") {
+      @scan.js_int_prop(it, "sc", 0xFFFFFF) & 0xFFFFFF
+    } else {
+      0xFFFFFF
+    }
+    let ec = if @scan.js_has_prop(it, "ec") {
+      @scan.js_int_prop(it, "ec", -1) & 0xFFFFFF
+    } else {
+      -1
+    }
     let grad_end_rgb = if ec >= 0 && ec != sc { ec } else { -1 }
-    let like_count = if @scan.js_has_prop(it, "lc") { @scan.js_int_prop(it, "lc", -1) } else { -1 }
+    let like_count = if @scan.js_has_prop(it, "lc") {
+      @scan.js_int_prop(it, "lc", -1)
+    } else {
+      -1
+    }
     out.push(
       @model.LiteRecord::new(
         id~,
@@ -316,6 +379,7 @@ pub fn parse_hanjutv_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_hongguo_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let data = @scan.js_get(root, "data")
@@ -331,7 +395,11 @@ pub fn parse_hongguo_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
       let id = @scan.js_str_prop(it, "id")
       let pos_ms = if @scan.js_has_prop(it, "offset_time_ms") {
         let v = js_i64_prop(it, "offset_time_ms")
-        if v >= 0L { v.to_int().reinterpret_as_uint() } else { 0U }
+        if v >= 0L {
+          v.to_int().reinterpret_as_uint()
+        } else {
+          0U
+        }
       } else {
         js_sec_prop_to_ms(it, "offset_time")
       }
@@ -345,7 +413,9 @@ pub fn parse_hongguo_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
           -1
         }
       }
-      out.push(@model.LiteRecord::new(id~, position_ms=pos_ms, like_count~, text~))
+      out.push(
+        @model.LiteRecord::new(id~, position_ms=pos_ms, like_count~, text~),
+      )
     }
     return out
   }
@@ -381,20 +451,21 @@ pub fn parse_hongguo_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     let send_time = if ctime > 0L { ctime } else { 0L }
     let expand = @scan.js_get(c, "expand")
     let mut pos_ms = 0U
-    let mut placement = @model.MODE_SCROLL
+    let mut placement = @model.PLACEMENT_SCROLL_RTL
     if @scan.js_is_object(expand) {
       let ot = js_i64_prop(expand, "offset_time")
       if ot >= 0L {
         pos_ms = ot.to_int().reinterpret_as_uint()
       }
       placement = match @scan.js_int_prop(expand, "danmaku_position_type", 0) {
-        1 => @model.MODE_BOTTOM
-        2 => @model.MODE_TOP
-        _ => @model.MODE_SCROLL
+        1 => @model.PLACEMENT_BOTTOM
+        2 => @model.PLACEMENT_TOP
+        _ => @model.PLACEMENT_SCROLL_RTL
       }
     }
     let st = @scan.js_get(c, "stat")
-    let like_count = if @scan.js_is_object(st) && @scan.js_has_prop(st, "digg_count") {
+    let like_count = if @scan.js_is_object(st) &&
+      @scan.js_has_prop(st, "digg_count") {
       @scan.js_int_prop(st, "digg_count", -1)
     } else {
       -1
@@ -413,6 +484,7 @@ pub fn parse_hongguo_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_migu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.js_get(@scan.js_get(root, "body"), "result")
@@ -438,9 +510,9 @@ pub fn parse_migu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     let id = @scan.js_str_prop(it, "commentId")
     let pos_ms = js_sec_prop_to_ms(it, "playtime")
     let placement = match @scan.js_str_prop(it, "type") {
-      "4" => @model.MODE_BOTTOM
-      "5" => @model.MODE_TOP
-      _ => @model.MODE_SCROLL
+      "4" => @model.PLACEMENT_BOTTOM
+      "5" => @model.PLACEMENT_TOP
+      _ => @model.PLACEMENT_SCROLL_RTL
     }
     let (cl0, cl1) = parse_migu_color_list(@scan.js_str_prop(it, "colorList"))
     let tc = @scan.js_str_prop(it, "textcolor")
@@ -457,7 +529,11 @@ pub fn parse_migu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
       -1
     }
     let raw_tsl = js_i64_prop(it, "tsl")
-    let send_time = if raw_tsl > 100000000000L { raw_tsl / 1000L } else { raw_tsl }
+    let send_time = if raw_tsl > 100000000000L {
+      raw_tsl / 1000L
+    } else {
+      raw_tsl
+    }
     let author = @scan.js_str_prop(it, "uid")
     out.push(
       @model.LiteRecord::new(
@@ -476,6 +552,7 @@ pub fn parse_migu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_sohu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let info = @scan.js_get(root, "info")
@@ -532,6 +609,7 @@ pub fn parse_sohu_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_renren_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let mut arr = @scan.js_get(@scan.js_get(root, "data"), "danmuList")
@@ -549,7 +627,9 @@ pub fn parse_renren_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     if text.length() == 0 || p_str.length() == 0 {
       continue
     }
-    let (pos_ms, color_rgb, send_time, author, id, like_count) = parse_renren_p(p_str)
+    let (pos_ms, color_rgb, send_time, author, id, like_count) = parse_renren_p(
+      p_str,
+    )
     out.push(
       @model.LiteRecord::new(
         id~,
@@ -565,9 +645,13 @@ pub fn parse_renren_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_leshi_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
-  let arr = @scan.js_get(@scan.js_get(root, "data"), "list")
+  let mut arr = @scan.js_get(@scan.js_get(root, "data"), "list")
+  if !@scan.js_is_array(arr) && @scan.js_is_array(root) {
+    arr = root
+  }
   if !@scan.js_is_array(arr) {
     return out
   }
@@ -581,12 +665,16 @@ pub fn parse_leshi_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     let id = @scan.js_str_prop(it, "_id")
     let pos_ms = js_sec_prop_to_ms(it, "start")
     let placement = match @scan.js_int_prop(it, "position", 2) {
-      1 => @model.MODE_TOP
-      3 => @model.MODE_BOTTOM
-      _ => @model.MODE_SCROLL
+      1 => @model.PLACEMENT_TOP
+      3 => @model.PLACEMENT_BOTTOM
+      _ => @model.PLACEMENT_SCROLL_RTL
     }
     let cs = @scan.js_str_prop(it, "color")
-    let color_rgb = if cs.length() > 0 { @model.parse_color_str(cs) } else { @model.COLOR_WHITE }
+    let color_rgb = if cs.length() > 0 {
+      @model.parse_color_str(cs)
+    } else {
+      @model.COLOR_WHITE
+    }
     let font_size = parse_leshi_font(@scan.js_str_prop(it, "font"))
     let ctime = js_i64_prop(it, "addtime")
     let send_time = if ctime > 0L { ctime } else { 0L }
@@ -608,7 +696,12 @@ pub fn parse_leshi_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
-fn push_maiduidui_js_item(it : @scan.JsVal, bucket_ms : UInt, out : Array[@model.LiteRecord]) -> Unit {
+///|
+fn push_maiduidui_js_item(
+  it : @scan.JsVal,
+  bucket_ms : UInt32,
+  out : Array[@model.LiteRecord],
+) -> Unit {
   let text = @scan.js_str_prop(it, "content")
   if text.length() == 0 {
     return
@@ -635,8 +728,27 @@ fn push_maiduidui_js_item(it : @scan.JsVal, bucket_ms : UInt, out : Array[@model
       }
     }
   }
-  let color_rgb = if color0 >= 0 { color0.reinterpret_as_uint() } else { @model.COLOR_WHITE }
-  let grad_end_rgb = if color0 >= 0 && color1 >= 0 && color0 != color1 { color1 } else { -1 }
+  let (fallback_color, fallback_opacity) = if color0 < 0 {
+    let cs = @scan.js_str_prop(it, "color")
+    if cs.length() > 0 {
+      parse_color_with_alpha_flex(cs)
+    } else {
+      (@model.COLOR_WHITE, -1)
+    }
+  } else {
+    (@model.COLOR_WHITE, -1)
+  }
+  let color_rgb = if color0 >= 0 {
+    color0.reinterpret_as_uint()
+  } else {
+    fallback_color
+  }
+  let opacity = if color0 >= 0 { -1 } else { fallback_opacity }
+  let grad_end_rgb = if color0 >= 0 && color1 >= 0 && color0 != color1 {
+    color1
+  } else {
+    -1
+  }
   let like_count = if @scan.js_has_prop(it, "likeNum") {
     @scan.js_int_prop(it, "likeNum", -1)
   } else {
@@ -649,6 +761,7 @@ fn push_maiduidui_js_item(it : @scan.JsVal, bucket_ms : UInt, out : Array[@model
       position_ms=pos_ms,
       color_rgb~,
       grad_end_rgb~,
+      opacity~,
       like_count~,
       author~,
       text~,
@@ -656,6 +769,7 @@ fn push_maiduidui_js_item(it : @scan.JsVal, bucket_ms : UInt, out : Array[@model
   )
 }
 
+///|
 pub fn parse_maiduidui_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let data = @scan.js_get(root, "data")
@@ -687,6 +801,7 @@ pub fn parse_maiduidui_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 pub fn parse_aiyifan_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let data = @scan.js_get(root, "data")
@@ -710,11 +825,13 @@ pub fn parse_aiyifan_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     let id = @scan.js_str_prop(it, "guid")
     let pos_ms = js_sec_prop_to_ms(it, "second")
     let placement = match @scan.js_int_prop(it, "position", 0) {
-      1 => @model.MODE_TOP
-      2 => @model.MODE_BOTTOM
-      _ => @model.MODE_SCROLL
+      1 => @model.PLACEMENT_TOP
+      2 => @model.PLACEMENT_BOTTOM
+      _ => @model.PLACEMENT_SCROLL_RTL
     }
-    let (color_rgb, opacity) = parse_hex_color_with_alpha(@scan.js_str_prop(it, "color"))
+    let (color_rgb, opacity) = parse_hex_color_with_alpha(
+      @scan.js_str_prop(it, "color"),
+    )
     let like_count = if @scan.js_has_prop(it, "good") {
       @scan.js_int_prop(it, "good", -1)
     } else {

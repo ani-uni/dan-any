@@ -87,7 +87,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
   bytes : Bytes,
   idp : &@identity.RecordIdProvider,
 ) -> @v3.DanmakuBundle raise {
-  let env = match detect_envelope(bytes) {
+  let env = match detect_import_envelope(bytes) {
     Some(e) => e
     None => raise @adapter_api.AdapterError::UnsupportedFormat
   }
@@ -193,6 +193,22 @@ pub impl @adapter_api.DanmakuAdapter for XiguaJsonAdapter with fn import_bytes(
     }
     // 时间（毫秒）
     let position_ms = match map.get("offset_time") {
+      Some(@jsonlib.Json::Number(n, ..)) => {
+        let i = n.to_int64()
+        match @sem.offset_i64_to_position_ms(i) {
+          Some(ms) =>
+            if i.to_double() == n {
+              Some(ms)
+            } else {
+              losses.push({ field_path: "\{tag}.offset_time", reason: "offset_time 不是整数毫秒，时间置空" })
+              None
+            }
+          None => {
+            losses.push({ field_path: "\{tag}.offset_time", reason: "offset_time 不是 0..4294967295 的毫秒，时间置空" })
+            None
+          }
+        }
+      }
       Some(v) => {
         let text = value_text(v)
         match @sem.offset_ms_to_position_ms(text) {

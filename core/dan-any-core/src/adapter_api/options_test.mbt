@@ -231,3 +231,211 @@ test "decode_import_options / decode_export_options：非法 protobuf 报 Malfor
   assert_true(r1 is Err(@adapter_api.AdapterError::MalformedInput(_)))
   assert_true(r2 is Err(@adapter_api.AdapterError::MalformedInput(_)))
 }
+
+///|
+fn[T : @lib.Write] encode_msg(m : T) -> Bytes {
+  let buf : @buffer.Buffer = Buffer()
+  ignore(try { m.write(buf); Ok(()) } catch { e => Err(e) })
+  buf.to_bytes()
+}
+
+///|
+test "decode_allow_lossy_reimport：仅显式 true 为准许" {
+  assert_false(@adapter_api.decode_allow_lossy_reimport(Bytes::make(0, b'\x00')))
+  assert_false(
+    @adapter_api.decode_allow_lossy_reimport(
+      encode_imp({ ..@v3.AdapterImportOptions::default(), media_id: Some("1") }),
+    ),
+  )
+  assert_false(
+    @adapter_api.decode_allow_lossy_reimport(
+      encode_imp({
+        ..@v3.AdapterImportOptions::default(),
+        allow_lossy_reimport: Some(false),
+      }),
+    ),
+  )
+  assert_true(
+    @adapter_api.decode_allow_lossy_reimport(
+      encode_imp({
+        ..@v3.AdapterImportOptions::default(),
+        allow_lossy_reimport: Some(true),
+      }),
+    ),
+  )
+  assert_true(
+    @adapter_api.decode_allow_lossy_reimport(
+      encode_imp({
+        ..@v3.AdapterImportOptions::default(),
+        media_id: Some("1"),
+        allow_lossy_reimport: Some(true),
+      }),
+    ),
+  )
+  assert_false(
+    @adapter_api.decode_allow_lossy_reimport(
+      Bytes::from_array([b'\xFF', b'\xFF', b'\xFF', b'\xFF', b'\xFF']),
+    ),
+  )
+}
+
+///|
+test "导入选项校验器不拒绝 allow_lossy_reimport" {
+  let allow = encode_imp({
+    ..@v3.AdapterImportOptions::default(),
+    allow_lossy_reimport: Some(true),
+  })
+  let with_media = encode_imp({
+    ..@v3.AdapterImportOptions::default(),
+    media_id: Some("av1"),
+    allow_lossy_reimport: Some(true),
+  })
+  assert_eq(@adapter_api.decode_media_id_import_option("ddplay", allow), None)
+  assert_eq(@adapter_api.decode_media_id_import_option("ddplay", with_media), Some("av1"))
+  assert_eq(@adapter_api.decode_sqlite_import_options("sqlite", allow), (None, None, None))
+  assert_eq(@adapter_api.decode_default_domain_import_option("x", allow), None)
+  assert_eq(@adapter_api.decode_v3_bundle_import_options("v3", allow), (None, None))
+}
+
+///|
+test "导出选项校验器不拒绝 lossy_marker" {
+  let marker = encode_exp({
+    ..@v3.AdapterExportOptions::default(),
+    lossy_marker: Some(false),
+  })
+  let pure_marked = encode_exp({
+    ..@v3.AdapterExportOptions::default(),
+    embed_mode: Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_NONE),
+    lossy_marker: Some(true),
+  })
+  assert_eq(
+    @adapter_api.decode_embed_policy_export_option("ddplay", marker),
+    None,
+  )
+  assert_eq(
+    @adapter_api.decode_embed_policy_export_option("ddplay", pure_marked),
+    Some(@adapter_api.ExportEmbedPolicy::Pure),
+  )
+  assert_eq(
+    @adapter_api.decode_bili_export_options("bili", pure_marked),
+    (Some(@adapter_api.ExportEmbedPolicy::Pure), None),
+  )
+  assert_eq(
+    @adapter_api.decode_bili_xml_export_options("bili-xml", pure_marked),
+    (Some(@adapter_api.ExportEmbedPolicy::Pure), None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_ddplay_export_options("ddplay", pure_marked),
+    (Some(@adapter_api.ExportEmbedPolicy::Pure), None),
+  )
+  assert_eq(@adapter_api.decode_default_domain_export_option("v2", marker), None)
+  assert_eq(@adapter_api.decode_title_export_option("v3", marker), None)
+}
+
+///|
+test "decode_lossy_marker_option：embed_mode 与 lossy_marker 组合" {
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(Bytes::make(0, b'\x00')),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_exp({ ..@v3.AdapterExportOptions::default(), lossy_marker: Some(false) }),
+    ),
+    (None, Some(false)),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_exp({ ..@v3.AdapterExportOptions::default(), lossy_marker: Some(true) }),
+    ),
+    (None, Some(true)),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_exp({
+        ..@v3.AdapterExportOptions::default(),
+        embed_mode: Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_NONE),
+      }),
+    ),
+    (Some(@adapter_api.ExportEmbedPolicy::Pure), None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_exp({
+        ..@v3.AdapterExportOptions::default(),
+        embed_mode: Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_EMBED),
+        lossy_marker: Some(true),
+        skip_command: Some(true),
+      }),
+    ),
+    (Some(@adapter_api.ExportEmbedPolicy::Embed), Some(true)),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_exp({
+        ..@v3.AdapterExportOptions::default(),
+        embed_mode: Some(@v3.ExportEmbedMode::EXPORT_EMBED_MODE_LOSSY),
+        lossy_marker: Some(false),
+      }),
+    ),
+    (Some(@adapter_api.ExportEmbedPolicy::Lossy), Some(false)),
+  )
+}
+
+///|
+test "decode_lossy_marker_option：非 AdapterExportOptions 配置返回 (None, None)" {
+  let ass = encode_msg({
+    ..@v3.AssOptions::default(),
+    play_res_x: Some(1920),
+    play_res_y: Some(1080),
+    font_name: Some("Sans"),
+    base_font_size: Some(25U),
+    scroll_time_ms: Some(5000U),
+    fix_time_ms: Some(200U),
+    bottom_reserve_px: Some(0),
+    width_scale: Some(1.2),
+  })
+  assert_eq(@adapter_api.decode_lossy_marker_option(ass), (None, None))
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_msg({ ..@v3.AssOptions::default(), fix_time_ms: Some(200U) }),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_msg({ ..@v3.AssOptions::default(), play_res_x: Some(1920) }),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_msg({ ..@v3.AssOptions::default(), base_font_size: Some(25U) }),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      encode_msg({ ..@v3.AssOptions::default(), width_scale: Some(1.2) }),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      Bytes::from_array([0x08U.to_byte(), 0x09]),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      Bytes::from_array([0x40U.to_byte(), 0x02]),
+    ),
+    (None, None),
+  )
+  assert_eq(
+    @adapter_api.decode_lossy_marker_option(
+      Bytes::from_array([b'\xFF', b'\xFF', b'\xFF', b'\xFF', b'\xFF']),
+    ),
+    (None, None),
+  )
+}

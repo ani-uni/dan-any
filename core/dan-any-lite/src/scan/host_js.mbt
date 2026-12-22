@@ -80,9 +80,11 @@ pub extern "js" fn js_arr_set_record(
   send_time : Double,
   author : String,
   text : String,
+  source_tag : String,
+  flags : Int,
 ) -> Unit =
-  #| (arr, i, id, positionMs, placement, colorRgb, gradEndRgb, likeCount, fontSize, opacity, sendTime, author, text) => {
-  #|   arr[i] = { id, positionMs: positionMs >>> 0, placement, colorRgb: colorRgb >>> 0, gradEndRgb, likeCount, fontSize, opacity, sendTime, author, text };
+  #| (arr, i, id, positionMs, placement, colorRgb, gradEndRgb, likeCount, fontSize, opacity, sendTime, author, text, sourceTag, flags) => {
+  #|   arr[i] = { id, positionMs: positionMs >>> 0, placement, colorRgb: colorRgb >>> 0, gradEndRgb, likeCount, fontSize, opacity, sendTime, author, text, sourceTag, flags: flags >>> 0 };
   #| }
 
 pub extern "js" fn js_empty_array() -> JsVal =

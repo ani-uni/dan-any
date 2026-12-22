@@ -329,3 +329,125 @@ test "merge: 同 id 来源与 links/field_losses 集合去重并保留首现顺�
   assert_eq(report.field_losses, 3)
   assert_true(report.dedupe_applied)
 }
+
+///| 单记录 + 指定 adapter / platform_id 来源 + 权重信号的批。
+fn mb_batch_with_pid(
+  r : @v3.DanmakuRecord,
+  oid : String,
+  adapter : String,
+  pid : String,
+  signal_value : Double,
+) -> @v3.DanmakuBundle {
+  let meta = mk_origin_meta("bili", adapter)
+  let origin = mk_origin(oid, "bili", adapter, @v3.FIDELITY_EXACT_SEMANTIC, [], platform_id=pid)
+  let link = mk_link(r.id, oid, 0U)
+  let weight_signals = [
+    mk_signal(r.id, signal_value, "dan_any.signal.test", "1", None),
+  ]
+  {
+    ..mb_batch([r], [origin], [link], [], origin_metas=[meta]),
+    weight_signals,
+  }
+}
+
+///|
+test "merge dedupe=true：bili-xml 与 bili-pb 同 (bili, dmid) 互补字段合并为一条" {
+  let a = rm_rec(
+    "ra",
+    "hello",
+    send_time=true,
+    author="ua",
+    tags=[@v3.Tag::TAG_SUBTITLE],
+  )
+  let b = rm_rec(
+    "rb",
+    "hello",
+    duration_ms=Some(4000U),
+    opacity=Some(80U),
+    gradient=true,
+    tags=[@v3.Tag::TAG_ADVANCED],
+  )
+  let xml = mb_batch_with_pid(a, "o-xml", "dan_any.adapter.bili-xml", "dmid", 0.5)
+  let pb = mb_batch_with_pid(b, "o-pb", "dan_any.adapter.bili-pb", "dmid", 0.7)
+  let (out, report) = merge_ok_dedupe([xml, pb])
+  assert_eq(out.records.length(), 1)
+  assert_eq(report.output_records, 1)
+  assert_true(report.dedupe_applied)
+  let merged = out.records[0]
+  assert_eq(merged.id, "ra")
+  let data = merged.data.unwrap()
+  assert_true(data.send_time is Some(_))
+  assert_eq(data.author.unwrap().id.unwrap().id, "ua")
+  assert_eq(data.time.unwrap().duration_ms, Some(4000U))
+  assert_eq(data.appearance.unwrap().font.unwrap().opacity, Some(80U))
+  assert_true(data.appearance.unwrap().font.unwrap().gradient is Some(_))
+  assert_eq(
+    data.classification.unwrap().tags,
+    [@v3.Tag::TAG_SUBTITLE, @v3.Tag::TAG_ADVANCED],
+  )
+  assert_eq(merged.content_digest, Some(@digest.semantic_digest(data)))
+  assert_eq(out.origin_links.length(), 1)
+  assert_eq(out.origin_links[0].record_id, "ra")
+  assert_eq(
+    out.origin_links[0].origins.map(fn(att) { att.origin_id }),
+    ["o-xml", "o-pb"],
+  )
+  assert_eq(out.origins.length(), 2)
+  assert_eq(
+    out.weight_signals.map(fn(s) { "\{s.target_record_id}:\{s.value}" }),
+    ["ra:0.5", "ra:0.7"],
+  )
+  let dedupe = out.dedupe_report.unwrap()
+  assert_eq(dedupe.input_count, 2U)
+  assert_eq(dedupe.output_count, 1U)
+  assert_eq(dedupe.platform_id_removed, 1U)
+  assert_eq(dedupe.content_key_removed, 0U)
+  assert_eq(dedupe.algorithm_id, "dan_any.processing.import_dedupe")
+}
+
+///|
+test "merge dedupe=false：跨 adapter 同 (bili, dmid) 保持两条独立记录" {
+  let a = rm_rec("ra", "hello", send_time=true, author="ua")
+  let b = rm_rec("rb", "hello", gradient=true)
+  let xml = mb_batch_with_pid(a, "o-xml", "dan_any.adapter.bili-xml", "dmid", 0.5)
+  let pb = mb_batch_with_pid(b, "o-pb", "dan_any.adapter.bili-pb", "dmid", 0.7)
+  let (out, report) = merge_ok([xml, pb])
+  assert_eq(out.records.map(fn(r) { r.id }), ["ra", "rb"])
+  assert_false(report.dedupe_applied)
+  assert_true(out.dedupe_report is None)
+  assert_eq(out.records[0], a)
+  assert_eq(out.records[1], b)
+  assert_eq(
+    out.origin_links.map(fn(l) { l.record_id + ":" + l.origins[0].origin_id }),
+    ["ra:o-xml", "rb:o-pb"],
+  )
+  assert_eq(
+    out.weight_signals.map(fn(s) { s.target_record_id }),
+    ["ra", "rb"],
+  )
+}
+
+///|
+test "merge dedupe=true：先 adapter 内去重，再跨 adapter 合并，统计合并进报告" {
+  let xml = mb_batch_with_pid(rm_rec("rx", "t"), "o-xml", "dan_any.adapter.bili-xml", "dmid", 1.0)
+  let pb_old = mb_batch_with_pid(rm_rec("rp1", "t"), "o-pb1", "dan_any.adapter.bili-pb", "dmid", 2.0)
+  let pb_new = mb_batch_with_pid(
+    rm_rec("rp2", "t", send_time=true),
+    "o-pb2",
+    "dan_any.adapter.bili-pb",
+    "dmid",
+    3.0,
+  )
+  let (out, _) = merge_ok_dedupe([xml, pb_old, pb_new])
+  assert_eq(out.records.length(), 1)
+  let dedupe = out.dedupe_report.unwrap()
+  assert_eq(dedupe.input_count, 3U)
+  assert_eq(dedupe.output_count, 1U)
+  assert_eq(dedupe.platform_id_removed, 2U)
+  assert_eq(dedupe.origin_merged, 0U)
+  assert_eq(out.origin_links.length(), 1)
+  assert_eq(out.origin_links[0].record_id, out.records[0].id)
+  assert_eq(out.origin_links[0].origins.length(), 3)
+  assert_eq(out.weight_signals.length(), 3)
+  assert_true(out.weight_signals.all(s => s.target_record_id == out.records[0].id))
+}

@@ -1,7 +1,12 @@
 import {
   "moonbitlang/core/encoding/utf8",
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan" @scan,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/adapters" @adapters,
-  "ani-uni/dan-any/v3/core/dan-any-lite/src/exporters" @exporters,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/adapters",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/exporters",
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/process",
 }
+
+options(
+  targets: { "abi_js_wbtest.mbt": [ "js" ] },
+)

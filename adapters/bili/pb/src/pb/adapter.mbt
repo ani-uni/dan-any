@@ -156,7 +156,7 @@ pub impl @adapter_api.DanmakuAdapter for BiliPbAdapter with fn import_bytes(
     let tag = "[\{index}]"
     let losses_before = losses.length()
     // ---- 反向转换器：dan-any 私有扩展处理 ----
-    if e.dan_any_lossy == Some(true) {
+    if @dan_any.check_pb_lossy_flag(e.dan_any_lossy) {
       raise @adapter_api.AdapterError::LossyReimportRejected(
         "PB \{tag} 有损转换产物不允许反向还原（dmid=\{e.id_str}）",
       )

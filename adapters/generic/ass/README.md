@@ -21,6 +21,7 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 - 布局：按时间排序后在独立层（`SCROLL_RTL` / `SCROLL_LTR` / 固定 `TOP`+`BOTTOM`）分别寻找垂直位置；滚动弹幕受 `scroll_area`（从顶部起的画布占比）与 `bottom_reserve_px` 共同约束，顶/底固定弹幕受 `bottom_reserve_px` 约束（底部弹幕贴屏幕底部向上堆叠）；滚动按“尾巴进屏/头离屏”两个条件判断碰撞，并计入描边宽度、`line_gap`（顶/底留白与行距）与 `side_margin`（滚动同轨水平防贴合间隔）；冲突时最多延迟 `max_delay_ms` 起播；仍无位置时默认输出 `Comment:`（`drop_overflow=true` 时跳过）。
 - 样式与覆盖标签：`[V4+ Styles]` 的 `PrimaryColour` / `SecondaryColour` / `OutlineColour` / `BackColour` 同步写入 `opacity` 对应的 alpha，`Outline` / `Shadow` 支持最多 3 位小数并去尾零；事件行仅在记录透明度或粗体与样式不同时输出 `\alpha` / `\b`。
 - 文本转义：`{`/`}` → `\{`/`\}`, 换行 → `\N`, 反斜杠与首尾空格用 U+200B 保护。时间格式 `H:MM:SS.CS`。
+- 输入清理：字体名中的 `,` / `\r` / `\n` 替换为空格并去除首尾空白，清理后为空时回退 `SimHei`；对话文本中的 ASCII 控制字符（`0x00..=0x1F`、`0x7F`，换行仍按 `\N` 处理）替换为空格，清理后为空白则跳过该条记录。
 - 宽度：默认按 Unicode 宽度估算（ASCII 半 em、CJK/emoji 一 em）；宿主可用 `AssTransformer::with_measure` / `with_options_and_measure` 注入字体测量回调。
 
 ## 导入
@@ -71,3 +72,4 @@ ASS 字幕与 v3 `DanmakuBundle` 双向转换。导入优先读取内嵌 raw（v
 | `max_delay_ms` | `uint32` | `2000` | 轨道满时最大起播延迟（`0` 表示不延迟） |
 | `drop_overflow` | `bool` | `false` | 溢出时跳过弹幕（`false` 时写 `Comment:`） |
 | `include_raw` | `bool` | `true` | 是否在 Events 后附加 `;DanAnyV3:` 与 `;RawPb:` 注释 |
+| `reference_height` | `uint32` | 未设置 | 基准画布高度；设置且大于 0 时按 `play_res_y / reference_height` 缩放 `base_font_size`（四舍五入，最小 1）、`outline` / `shadow` / `line_gap` / `side_margin`（保留 3 位小数，最小 0）与 `bottom_reserve_px`（四舍五入，最小 0）；`0` 等同未设置 |

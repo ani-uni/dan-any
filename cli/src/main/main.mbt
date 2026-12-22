@@ -388,11 +388,13 @@ pub fn plugin_id_of(name : String) -> String? {
   match name {
     "analytics" => Some("dan_any.plugin.analytics")
     "detaolu" => Some("dan_any.plugin.detaolu")
-    "ad-offset" | "ad_offset" => Some("dan_any.plugin.ad-offset")
+    "timeline" => Some("dan_any.plugin.timeline")
     "curation" => Some("dan_any.plugin.curation")
     "federation-dedupe" | "federation_dedupe" => Some("dan_any.plugin.federation-dedupe")
     "native-downgrade" | "native_downgrade" => Some("dan_any.plugin.native-downgrade")
+    "script-convert" | "script_convert" => Some("dan_any.plugin.script-convert")
     "transform" => Some("dan_any.plugin.transform")
+    "watermark" => Some("dan_any.plugin.watermark")
     "weight-formula" | "weight_formula" => Some("dan_any.plugin.weight-formula")
     _ => None
   }
@@ -401,13 +403,15 @@ pub fn plugin_id_of(name : String) -> String? {
 ///| 全部内置插件清单（供 --list 与测试共用）
 pub fn plugin_manifests() -> Array[@v3.PluginManifest] {
   [
-    @ad_offset.plugin_manifest(),
+    @timeline.plugin_manifest(),
     @analytics.plugin_manifest(),
     @curation.plugin_manifest(),
     @detaolu.plugin_manifest(),
     @federation_dedupe.plugin_manifest(),
     @native_downgrade.plugin_manifest(),
+    @script_convert.plugin_manifest(),
     @transform.plugin_manifest(),
+    @watermark.plugin_manifest(),
     @weight_formula.plugin_manifest(),
   ]
 }
@@ -439,14 +443,16 @@ pub fn plugin_manifests_json() -> String {
 ///| 插件调用分发
 pub fn run_plugin(req : @v3.PluginRequest) -> @v3.PluginResponse {
   match req.plugin_id {
-    "dan_any.plugin.ad-offset" => @ad_offset.run_plugin(req)
+    "dan_any.plugin.timeline" => @timeline.run_plugin(req)
     "dan_any.plugin.analytics" => @analytics.run_plugin(req)
     "dan_any.plugin.curation" => @curation.run_plugin(req)
     "dan_any.plugin.detaolu" => @detaolu.run_plugin(req)
     "dan_any.plugin.federation-dedupe" => @federation_dedupe.run_plugin(req)
     "dan_any.plugin.native-downgrade" =>
       @native_downgrade.run_plugin_with_registry(req, make_registry())
+    "dan_any.plugin.script-convert" => @script_convert.run_plugin(req)
     "dan_any.plugin.transform" => @transform.run_plugin(req)
+    "dan_any.plugin.watermark" => @watermark.run_plugin(req)
     "dan_any.plugin.weight-formula" =>
       @weight_formula.run_plugin_with_registry(req, make_registry())
     _ => @v3.PluginResponse::PluginResponse(

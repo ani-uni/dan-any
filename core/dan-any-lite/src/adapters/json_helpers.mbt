@@ -1,6 +1,7 @@
 // Shared platform semantic helpers used by both WASM/Native zero-DOM scanners and JS host-FFI adapters.
 
-pub fn parse_tencent_content_style(s : String) -> (UInt, Int) {
+///|
+pub fn parse_tencent_content_style(s : String) -> (UInt32, Int32) {
   if s.length() == 0 {
     return (@model.COLOR_WHITE, -1)
   }
@@ -12,7 +13,11 @@ pub fn parse_tencent_content_style(s : String) -> (UInt, Int) {
   let mut i = 0
   while i + 7 < n {
     if b[i] == b'"' {
-      if i + 17 < n && b[i + 1] == b'g' && b[i + 2] == b'r' && b[i + 9] == b'_' && b[i + 10] == b'c' {
+      if i + 17 < n &&
+        b[i + 1] == b'g' &&
+        b[i + 2] == b'r' &&
+        b[i + 9] == b'_' &&
+        b[i + 10] == b'c' {
         i += 17
         while i < n && b[i] != b'[' {
           i += 1
@@ -42,7 +47,13 @@ pub fn parse_tencent_content_style(s : String) -> (UInt, Int) {
         }
         continue
       }
-      if i + 7 < n && b[i + 1] == b'c' && b[i + 2] == b'o' && b[i + 3] == b'l' && b[i + 4] == b'o' && b[i + 5] == b'r' && b[i + 6] == b'"' {
+      if i + 7 < n &&
+        b[i + 1] == b'c' &&
+        b[i + 2] == b'o' &&
+        b[i + 3] == b'l' &&
+        b[i + 4] == b'o' &&
+        b[i + 5] == b'r' &&
+        b[i + 6] == b'"' {
         i += 7
         while i < n && b[i] != b'"' && b[i] != b',' && b[i] != b'}' {
           i += 1
@@ -67,14 +78,19 @@ pub fn parse_tencent_content_style(s : String) -> (UInt, Int) {
   } else {
     @model.COLOR_WHITE
   }
-  let grad_end = if grad0 >= 0 && grad1 >= 0 && grad0 != grad1 { grad1 } else { -1 }
+  let grad_end = if grad0 >= 0 && grad1 >= 0 && grad0 != grad1 {
+    grad1
+  } else {
+    -1
+  }
   (primary, grad_end)
 }
 
+///|
 /// Parse Youku `propertis` JSON string/object: returns `(placement, color_rgb)`
-pub fn parse_youku_propertis_str(s : String) -> (Int, UInt) {
+pub fn parse_youku_propertis_str(s : String) -> (Int32, UInt32) {
   if s.length() == 0 {
-    return (@model.MODE_SCROLL, @model.COLOR_WHITE)
+    return (@model.PLACEMENT_SCROLL_RTL, @model.COLOR_WHITE)
   }
   let b = @utf8.encode(s)
   let n = b.length()
@@ -115,9 +131,9 @@ pub fn parse_youku_propertis_str(s : String) -> (Int, UInt) {
     }
   })
   let placement = match pos_val {
-    4 => @model.MODE_TOP
-    6 => @model.MODE_BOTTOM
-    _ => @model.MODE_SCROLL
+    4 => @model.PLACEMENT_TOP
+    6 => @model.PLACEMENT_BOTTOM
+    _ => @model.PLACEMENT_SCROLL_RTL
   }
   let final_color = if color_set {
     color_rgb
@@ -129,8 +145,9 @@ pub fn parse_youku_propertis_str(s : String) -> (Int, UInt) {
   (placement, final_color)
 }
 
+///|
 /// Parse Youku `extFields` JSON string/object for `voteUp`.
-pub fn parse_youku_ext_fields_str(s : String) -> Int {
+pub fn parse_youku_ext_fields_str(s : String) -> Int32 {
   if s.length() == 0 {
     return -1
   }
@@ -149,6 +166,7 @@ pub fn parse_youku_ext_fields_str(s : String) -> Int {
   vote_up
 }
 
+///|
 /// Parse Beijing time "YYYY-MM-DD HH:mm:ss" (UTC+8) to Unix seconds.
 pub fn parse_beijing_datetime(s : String) -> Int64 {
   let b = @utf8.encode(s)
@@ -175,6 +193,7 @@ pub fn parse_beijing_datetime(s : String) -> Int64 {
   days * 86400L + h * 3600L + mi * 60L + se - 28800L
 }
 
+///|
 /// Parse ISO8601 UTC timestamp "YYYY-MM-DDTHH:mm:ss..." to Unix seconds.
 pub fn parse_iso8601_utc(s : String) -> Int64 {
   let b = @utf8.encode(s)
@@ -200,17 +219,23 @@ pub fn parse_iso8601_utc(s : String) -> Int64 {
   days * 86400L + h * 3600L + mi * 60L + se
 }
 
-pub fn parse_px_font_size(s : String) -> Int {
+///|
+pub fn parse_px_font_size(s : String) -> Int32 {
   let t = s.trim().to_owned()
   if t.length() == 0 {
     return @model.DEFAULT_FONT_SIZE
   }
   let b = @utf8.encode(t)
   let v = @model.parse_f64_bytes(b, 0, b.length()).round().to_int()
-  if v > 0 { v } else { @model.DEFAULT_FONT_SIZE }
+  if v > 0 {
+    v
+  } else {
+    @model.DEFAULT_FONT_SIZE
+  }
 }
 
-pub fn parse_color_with_alpha_flex(s : String) -> (UInt, Int) {
+///|
+pub fn parse_color_with_alpha_flex(s : String) -> (UInt32, Int32) {
   let t = s.trim().to_owned()
   if t.length() == 0 {
     return (@model.COLOR_WHITE, -1)
@@ -246,6 +271,7 @@ pub fn parse_color_with_alpha_flex(s : String) -> (UInt, Int) {
   (@model.parse_color_str(t), -1)
 }
 
+///|
 pub fn is_nonzero_digits(s : String) -> Bool {
   if s.length() == 0 || s == "0" {
     return false
@@ -259,7 +285,8 @@ pub fn is_nonzero_digits(s : String) -> Bool {
   true
 }
 
-pub fn parse_argb_i64(v : Int64) -> (UInt, Int) {
+///|
+pub fn parse_argb_i64(v : Int64) -> (UInt32, Int32) {
   let u = v.reinterpret_as_uint64()
   let rgb = (u & 0xFFFFFFUL).to_uint()
   let a = ((u >> 24) & 0xFFUL).to_int()
@@ -267,6 +294,7 @@ pub fn parse_argb_i64(v : Int64) -> (UInt, Int) {
   (rgb, op)
 }
 
+///|
 pub fn parse_danuni_id_part(s : String) -> String {
   let b = @utf8.encode(s)
   for i in 0..<b.length() {
@@ -277,20 +305,24 @@ pub fn parse_danuni_id_part(s : String) -> String {
   s
 }
 
-pub fn parse_5dm_placement_str(s : String) -> Int {
+///|
+pub fn parse_5dm_placement_str(s : String) -> Int32 {
   match s.trim().to_lower() {
-    "1" | "top" => @model.MODE_TOP
-    "2" | "bottom" => @model.MODE_BOTTOM
-    _ => @model.MODE_SCROLL
+    "1" | "top" => @model.PLACEMENT_TOP
+    "2" | "bottom" => @model.PLACEMENT_BOTTOM
+    _ => @model.PLACEMENT_SCROLL_RTL
   }
 }
 
-pub fn parse_jiongciyuan_inner_full(s : String) -> (String, UInt, Int, Int) {
+///|
+pub fn parse_jiongciyuan_inner_full(
+  s : String,
+) -> (String, UInt32, Int32, Int32) {
   let b = @utf8.encode(s)
   let n = b.length()
   let i0 = @scan.skip_ws(b, 0, n)
   if i0 >= n || b[i0] != b'{' {
-    return (s, @model.COLOR_WHITE, @model.MODE_SCROLL, -1)
+    return (s, @model.COLOR_WHITE, @model.PLACEMENT_SCROLL_RTL, -1)
   }
   let mut text = ""
   let mut color = @model.COLOR_WHITE
@@ -316,15 +348,16 @@ pub fn parse_jiongciyuan_inner_full(s : String) -> (String, UInt, Int, Int) {
     }
   })
   let mode = match tp {
-    2 => @model.MODE_TOP
-    4 => @model.MODE_BOTTOM
-    _ => @model.MODE_SCROLL
+    2 => @model.PLACEMENT_TOP
+    4 => @model.PLACEMENT_BOTTOM
+    _ => @model.PLACEMENT_SCROLL_RTL
   }
   (text, color, mode, opacity)
 }
 
+///|
 /// Parse comma-separated Migu `colorList` (e.g. "#FF0000,#00FF00") -> `(first_rgb, end_rgb)`
-pub fn parse_migu_color_list(s : String) -> (Int, Int) {
+pub fn parse_migu_color_list(s : String) -> (Int32, Int32) {
   if s.length() == 0 {
     return (-1, -1)
   }
@@ -350,12 +383,67 @@ pub fn parse_migu_color_list(s : String) -> (Int, Int) {
   (c0, end)
 }
 
+///|
+/// Parse ddplay `p[2]` color: decimal or legacy `[A-Za-z]*RRGGBB` hex suffix.
+fn parse_ddplay_color_token(b : Bytes, start : Int32, end : Int32) -> UInt32 {
+  let mut s = start
+  let mut e = end
+  while s < e && (b[s] == b' ' || b[s] == b'\t') {
+    s += 1
+  }
+  while e > s && (b[e - 1] == b' ' || b[e - 1] == b'\t') {
+    e -= 1
+  }
+  if s >= e {
+    return @model.COLOR_WHITE
+  }
+  let mut all_digits = true
+  for k in s..<e {
+    let c = b[k].to_int()
+    if c < 48 || c > 57 {
+      all_digits = false
+      break
+    }
+  }
+  if all_digits {
+    return @model.parse_i64_bytes(b, s, e).to_int().reinterpret_as_uint() &
+      0xFFFFFFU
+  }
+  if e - s >= 6 {
+    let hs = e - 6
+    let mut rgb = 0
+    let mut ok = true
+    for k in hs..<e {
+      let v = @model.hex_nibble(b[k].to_int())
+      if v < 0 {
+        ok = false
+        break
+      }
+      rgb = (rgb << 4) | v
+    }
+    if ok {
+      for k in s..<hs {
+        let c = b[k].to_int()
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+          ok = false
+          break
+        }
+      }
+    }
+    if ok {
+      return rgb.reinterpret_as_uint()
+    }
+  }
+  @model.COLOR_WHITE
+}
+
+///|
 /// Parse ddplay `p` string: `"time_s,mode,color_dec,uid"`
-pub fn parse_ddplay_p(p : String) -> (UInt, Int, UInt, String) {
+pub fn parse_ddplay_p(p : String) -> (UInt32, Int32, UInt32, String) {
   let b = @utf8.encode(p)
   let n = b.length()
   let mut pos_ms = 0U
-  let mut mode = @model.MODE_SCROLL
+  let mut mode = @model.PLACEMENT_SCROLL_RTL
   let mut color = @model.COLOR_WHITE
   let mut author = ""
   let mut idx = 0
@@ -365,9 +453,11 @@ pub fn parse_ddplay_p(p : String) -> (UInt, Int, UInt, String) {
       if idx == 0 {
         pos_ms = @model.parse_sec_bytes_to_ms(b, fs, i)
       } else if idx == 1 {
-        mode = @model.bili_mode_to_lite_mode(@model.parse_i64_bytes(b, fs, i).to_int())
+        mode = @model.bili_mode_to_lite_mode(
+          @model.parse_i64_bytes(b, fs, i).to_int(),
+        )
       } else if idx == 2 {
-        color = (@model.parse_i64_bytes(b, fs, i).to_int().reinterpret_as_uint()) & 0xFFFFFFU
+        color = parse_ddplay_color_token(b, fs, i)
       } else if idx == 3 {
         author = @model.decode_utf8_lossy(b, fs, i)
       }
@@ -378,8 +468,9 @@ pub fn parse_ddplay_p(p : String) -> (UInt, Int, UInt, String) {
   (pos_ms, mode, color, author)
 }
 
+///|
 /// Parse ddplay optional `color_v2` string `"c1,c2"` -> `(first, second)`
-pub fn parse_ddplay_color_v2(s : String) -> (Int, Int) {
+pub fn parse_ddplay_color_v2(s : String) -> (Int32, Int32) {
   if s.length() == 0 {
     return (-1, -1)
   }
@@ -397,11 +488,18 @@ pub fn parse_ddplay_color_v2(s : String) -> (Int, Int) {
   }
   let c0 = @model.parse_i64_bytes(b, 0, comma).to_int() & 0xFFFFFF
   let c1 = @model.parse_i64_bytes(b, comma + 1, n).to_int() & 0xFFFFFF
-  if c0 != c1 { (c0, c1) } else { (c0, -1) }
+  if c0 != c1 {
+    (c0, c1)
+  } else {
+    (c0, -1)
+  }
 }
 
+///|
 /// Parse Renren 11-segment `p`: `t,mode,size,color,ctime_ms,pool,uid,dmid,?,?,like`
-pub fn parse_renren_p(p : String) -> (UInt, UInt, Int64, String, String, Int) {
+pub fn parse_renren_p(
+  p : String,
+) -> (UInt32, UInt32, Int64, String, String, Int32) {
   let b = @utf8.encode(p)
   let n = b.length()
   let mut pos_ms = 0U
@@ -417,7 +515,8 @@ pub fn parse_renren_p(p : String) -> (UInt, UInt, Int64, String, String, Int) {
       if idx == 0 {
         pos_ms = @model.parse_sec_bytes_to_ms(b, fs, i)
       } else if idx == 3 {
-        color = (@model.parse_i64_bytes(b, fs, i).to_int().reinterpret_as_uint()) & 0xFFFFFFU
+        color = @model.parse_i64_bytes(b, fs, i).to_int().reinterpret_as_uint() &
+          0xFFFFFFU
       } else if idx == 4 {
         let raw = @model.parse_i64_bytes(b, fs, i)
         ctime_sec = if raw > 100000000000L { raw / 1000L } else { raw }
@@ -437,13 +536,14 @@ pub fn parse_renren_p(p : String) -> (UInt, UInt, Int64, String, String, Int) {
   (pos_ms, color, ctime_sec, author, id, like)
 }
 
+///|
 /// Parse Jiongciyuan legacy inner JSON `content`: `{"content":"...","color":...,"type":...}`
-pub fn parse_jiongciyuan_inner(s : String) -> (String, UInt, Int) {
+pub fn parse_jiongciyuan_inner(s : String) -> (String, UInt32, Int32) {
   let b = @utf8.encode(s)
   let n = b.length()
   let i0 = @scan.skip_ws(b, 0, n)
   if i0 >= n || b[i0] != b'{' {
-    return (s, @model.COLOR_WHITE, @model.MODE_SCROLL)
+    return (s, @model.COLOR_WHITE, @model.PLACEMENT_SCROLL_RTL)
   }
   let mut text = ""
   let mut color = @model.COLOR_WHITE
@@ -455,7 +555,7 @@ pub fn parse_jiongciyuan_inner(s : String) -> (String, UInt, Int) {
       next
     } else if @scan.key_eq(b, ks, ke, "color") {
       let (v, next) = @scan.read_json_i64(b, vp, n)
-      color = (v.to_int().reinterpret_as_uint()) & 0xFFFFFFU
+      color = v.to_int().reinterpret_as_uint() & 0xFFFFFFU
       next
     } else if @scan.key_eq(b, ks, ke, "type") {
       let (v, next) = @scan.read_json_i64(b, vp, n)
@@ -466,23 +566,25 @@ pub fn parse_jiongciyuan_inner(s : String) -> (String, UInt, Int) {
     }
   })
   let mode = match tp {
-    2 => @model.MODE_TOP
-    4 => @model.MODE_BOTTOM
-    _ => @model.MODE_SCROLL
+    2 => @model.PLACEMENT_TOP
+    4 => @model.PLACEMENT_BOTTOM
+    _ => @model.PLACEMENT_SCROLL_RTL
   }
   (text, color, mode)
 }
 
-pub fn parse_placement_012(s : String) -> Int {
+///|
+pub fn parse_placement_012(s : String) -> Int32 {
   let t = s.trim().to_lower()
   match t {
-    "1" | "top" => @model.MODE_TOP
-    "2" | "bottom" => @model.MODE_BOTTOM
-    _ => @model.MODE_SCROLL
+    "1" | "top" => @model.PLACEMENT_TOP
+    "2" | "bottom" => @model.PLACEMENT_BOTTOM
+    _ => @model.PLACEMENT_SCROLL_RTL
   }
 }
 
-pub fn parse_leshi_font(s : String) -> Int {
+///|
+pub fn parse_leshi_font(s : String) -> Int32 {
   match s.trim().to_lower() {
     "l" => 24
     "s" => 18
@@ -491,11 +593,17 @@ pub fn parse_leshi_font(s : String) -> Int {
   }
 }
 
-fn baha_position_ms(units : Int64) -> UInt {
-  if units < 0L || units > 42949672L { 0U } else { (units * 100L).to_uint() }
+///|
+fn baha_position_ms(units : Int64) -> UInt32 {
+  if units < 0L || units > 42949672L {
+    0U
+  } else {
+    (units * 100L).to_uint()
+  }
 }
 
-pub fn parse_baha_size(sz : Int) -> Int {
+///|
+pub fn parse_baha_size(sz : Int32) -> Int32 {
   match sz {
     0 => 16
     2 => 28
@@ -503,7 +611,8 @@ pub fn parse_baha_size(sz : Int) -> Int {
   }
 }
 
-pub fn parse_hex_color_with_alpha(s : String) -> (UInt, Int) {
+///|
+pub fn parse_hex_color_with_alpha(s : String) -> (UInt32, Int32) {
   let trimmed = s.trim().to_owned()
   if trimmed.length() == 0 {
     return (@model.COLOR_WHITE, -1)
@@ -535,6 +644,7 @@ pub fn parse_hex_color_with_alpha(s : String) -> (UInt, Int) {
   }
 }
 
+///|
 pub fn strip_jsonp_wrapper(b : Bytes) -> Bytes {
   let n = b.length()
   let i = @scan.skip_ws(b, 0, n)

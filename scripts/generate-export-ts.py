@@ -288,7 +288,11 @@ export async function importBytes(
   {import_sig},
 ): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return mb.component_import_with_config(bytes, seed as never, {import_cfg_expr}) as Uint8Array;
+  const out = mb.component_import_with_config(bytes, seed as never, {import_cfg_expr}) as Uint8Array;
+  if (out.length >= 4 && out[0] === 0xff && out[1] === 0x00 && out[2] === 0xff && out[3] === 0x00) {{
+    throw new Error(new TextDecoder().decode(out.subarray(4)) || "dan-any: import failed");
+  }}
+  return out;
 }}
 
 {export_fn}{progress_fn}{downgrade_fn}{weight_formula_fn}/** 作为 ComponentModule 传给主入口 DanAnyClient.registerComponentModule（同步底层 ABI）。 */
@@ -470,7 +474,11 @@ export async function importBytes(
   {import_sig},
 ): Promise<Uint8Array> {{
   const {{ bytes }} = await normalizeInput(input);
-  return callComponent(KEY, bytes, seed, {import_cfg_expr});
+  const out = await callComponent(KEY, bytes, seed, {import_cfg_expr});
+  if (out.length >= 4 && out[0] === 0xff && out[1] === 0x00 && out[2] === 0xff && out[3] === 0x00) {{
+    throw new Error(new TextDecoder().decode(out.subarray(4)) || "dan-any: import failed");
+  }}
+  return out;
 }}
 
 {export_fn}{progress_fn}{downgrade_fn}{weight_formula_fn}/**
@@ -1187,8 +1195,36 @@ export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js
 '''
 
 
-def catalog_ts(entries, wasm):
-    """adapters/catalog：结构化 adapter 展示元数据与导入/导出配置能力。"""
+SHORT_FORMAT_OVERRIDES = {
+    "dan_any.adapter.bili-pb-bstar": "bili.pb.bstar",
+    "dan_any.adapter.bili-json-up": "bili.json.up",
+    "dan_any.adapter.bili-pb-command": "bili.pb.command",
+    "dan_any.adapter.danuni-v2-json": "danuni.v2.json",
+    "dan_any.adapter.danuni-v2-pb": "danuni.v2.binpb",
+    "dan_any.adapter.danuni-v3-bundle": "danuni.v3.bundle",
+}
+
+
+def resolve_short_format(entry):
+    return SHORT_FORMAT_OVERRIDES.get(
+        entry["id"],
+        entry["npmPath"].removeprefix("adapters/").replace("/", "."),
+    )
+
+
+def resolve_payload_kind(entry):
+    mimes = entry.get("mimes", [])
+    if "application/json" in mimes:
+        return "json"
+    if "application/xml" in mimes or "text/xml" in mimes:
+        return "xml"
+    if any(m.startswith("text/") for m in mimes):
+        return "text"
+    return "binary"
+
+
+def catalog_ts(entries, plugins, wasm):
+    """adapters/catalog：结构化 adapter 展示元数据、短格式名、载荷分类与配置能力。"""
     up = pkg_up("adapters/catalog")
     ready_import = (
         f'import {{ ready }} from "{ts_up("adapters/catalog")}full-loader.js";'
@@ -1199,6 +1235,10 @@ def catalog_ts(entries, wasm):
         "  " + json.dumps({
             "npmPath": r["npmPath"],
             "adapterId": r["id"],
+            "shortFormat": resolve_short_format(r),
+            "payloadKind": resolve_payload_kind(r),
+            "primaryExtension": (r["extensions"][0] if r.get("extensions") else ".bin"),
+            "primaryMime": (r["mimes"][0] if r.get("mimes") else "application/octet-stream"),
             "displayName": r["displayName"],
             "extensions": r["extensions"],
             "mimes": r["mimes"],
@@ -1207,12 +1247,21 @@ def catalog_ts(entries, wasm):
             "exportOptions": r["exportOptions"],
         }, ensure_ascii=False) + "," for r in entries
     )
+    plugin_lines = "\n".join(
+        "  " + json.dumps({
+            "npmPath": p,
+            "pluginId": plugin_id(p),
+            "slug": p.removeprefix("plugins/"),
+        }, ensure_ascii=False) + "," for p in plugins
+    )
     pkg = "WASM" if wasm else "JS"
-    return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 展示元数据与配置能力。
+    return f'''// 自动生成的 adapters/catalog 子路径（{pkg} 包）：adapter 与 plugin 展示元数据及配置能力。
 // 来源：scripts/packages-manifest.json（与 CLI `adapter --list` 交叉校验一致）。
 {ready_import}
 
 export {{ ready }};
+
+export type AdapterPayloadKind = "json" | "xml" | "text" | "binary";
 
 export interface AdapterOptionCapability {{
   /** 对应 proto 消息全名（空字符串表示不支持配置），如 "dan_any.v3.AdapterImportOptions" / "dan_any.v3.AssOptions"。 */
@@ -1228,6 +1277,14 @@ export interface AdapterCatalogEntry {{
   npmPath: string;
   /** 适配器 id，如 "dan_any.adapter.bili-xml"。 */
   adapterId: string;
+  /** 规范短格式名，如 "bili.xml"、"ddplay.json"、"danuni.v3.bundle"。 */
+  shortFormat: string;
+  /** 载荷大类（json / xml / text / binary）。 */
+  payloadKind: AdapterPayloadKind;
+  /** 主扩展名，如 ".xml"、".json"、".pb"。 */
+  primaryExtension: string;
+  /** 主 MIME 类型。 */
+  primaryMime: string;
   displayName: string;
   extensions: string[];
   mimes: string[];
@@ -1236,10 +1293,120 @@ export interface AdapterCatalogEntry {{
   exportOptions: AdapterOptionCapability;
 }}
 
+export interface PluginCatalogEntry {{
+  npmPath: string;
+  pluginId: string;
+  slug: string;
+}}
+
+/** 历史短格式别名 → 规范 shortFormat。 */
+export const FORMAT_ALIASES: Readonly<Record<string, string>> = {{
+  "danuni.json": "danuni.v2.json",
+  "danuni.binpb": "danuni.v2.binpb",
+  "ass": "generic.ass",
+  "xml": "bili.xml",
+}};
+
 /** 全部 adapter 的展示元数据与配置能力（与 manifest 一一对应）。 */
 export const adapterCatalog: AdapterCatalogEntry[] = [
 {lines}
 ];
+
+/** 全部内置插件元数据。 */
+export const pluginCatalog: PluginCatalogEntry[] = [
+{plugin_lines}
+];
+
+const BY_KEY = new Map<string, AdapterCatalogEntry>();
+for (const entry of adapterCatalog) {{
+  BY_KEY.set(entry.adapterId, entry);
+  BY_KEY.set(entry.shortFormat, entry);
+  BY_KEY.set(entry.npmPath, entry);
+  const slug = entry.adapterId.replace(/^dan_any\\.adapter\\./, "");
+  BY_KEY.set(slug, entry);
+}}
+
+/** 按完整 adapterId、slug、shortFormat、别名或 npmPath 解析目录条目。 */
+export function resolveAdapterEntry(idOrFormat: string): AdapterCatalogEntry | undefined {{
+  const key = idOrFormat.trim().toLowerCase();
+  const canonical = FORMAT_ALIASES[key] ?? key;
+  return BY_KEY.get(canonical);
+}}
+'''
+
+
+def lazy_ts(entries, plugins, wasm):
+    """lazy：按需动态加载适配器与插件子路径（静态可分析 dynamic import，保留 tree-shaking）。"""
+    up = pkg_up("lazy")
+    ready_import = (
+        f'import {{ ready }} from "{ts_up("lazy")}full-loader.js";'
+        if wasm
+        else f'import {{ ready }} from "{up}../npm-shared/src/ready.js";'
+    )
+    adapter_entries = "\n".join(
+        f'  "{r["id"]}": () => import("../{r["npmPath"]}/index.js") as Promise<LazyAdapterModule>,'
+        for r in entries
+    )
+    plugin_entries = "\n".join(
+        f'  "{plugin_id(p)}": () => import("../{p}/index.js") as Promise<LazyPluginModule>,'
+        for p in plugins
+    )
+    pkg = "WASM" if wasm else "JS"
+    return f'''// 自动生成的 lazy 子路径（{pkg} 包）：按需动态加载适配器与插件，避免下游手写加载表。
+import type {{ ComponentModule }} from "{up}../npm-shared/src/types.js";
+import {{ adapterCatalog, resolveAdapterEntry }} from "../adapters/catalog/index.js";
+{ready_import}
+
+export {{ ready }};
+
+export interface LazyAdapterModule {{
+  readonly component: ComponentModule;
+  readonly ready: Promise<void>;
+}}
+
+export interface LazyPluginModule {{
+  readonly PLUGIN_ID: string;
+  readonly component: ComponentModule;
+  readonly ready: Promise<void>;
+}}
+
+export const ADAPTER_LOADERS: Readonly<Record<string, () => Promise<LazyAdapterModule>>> = {{
+{adapter_entries}
+}};
+
+export const PLUGIN_LOADERS: Readonly<Record<string, () => Promise<LazyPluginModule>>> = {{
+{plugin_entries}
+}};
+
+/** 按 adapterId / slug / shortFormat 按需加载单个适配器模块。 */
+export async function loadAdapter(idOrFormat: string): Promise<LazyAdapterModule> {{
+  const entry = resolveAdapterEntry(idOrFormat);
+  const id = entry?.adapterId ?? (idOrFormat.startsWith("dan_any.adapter.") ? idOrFormat : `dan_any.adapter.${{idOrFormat}}`);
+  const loader = ADAPTER_LOADERS[id];
+  if (!loader) throw new Error(`dan-any: unknown adapter: ${{idOrFormat}}`);
+  const mod = await loader();
+  await mod.ready;
+  return mod;
+}}
+
+/** 按 pluginId / slug 按需加载单个插件模块。 */
+export async function loadPlugin(idOrSlug: string): Promise<LazyPluginModule> {{
+  const id = idOrSlug.startsWith("dan_any.plugin.") ? idOrSlug : `dan_any.plugin.${{idOrSlug}}`;
+  const loader = PLUGIN_LOADERS[id];
+  if (!loader) throw new Error(`dan-any: unknown plugin: ${{idOrSlug}}`);
+  const mod = await loader();
+  await mod.ready;
+  return mod;
+}}
+
+/** 按文件名扩展名筛选需要预加载检测的适配器 ID 列表（无匹配时返回全部）。 */
+export function selectAdapterIdsForFilename(filename = ""): string[] {{
+  const clean = filename.toLowerCase().replace(/\\.(?:gz|zz|z|br)$/, "");
+  const matched = adapterCatalog.filter((entry) =>
+    entry.extensions.some((ext) => ext && clean.endsWith(ext.toLowerCase())),
+  );
+  return (matched.length > 0 ? matched : adapterCatalog).map((e) => e.adapterId);
+}}
 '''
 
 
@@ -1290,6 +1457,7 @@ def sync_package_exports(core, plugins, adapters, all_entry):
             exports["./init"] = "./dist/index.js"
         exports["./plugins/all"] = "./dist/exports/plugins/all/index.js"
         exports["./adapters/catalog"] = "./dist/exports/adapters/catalog/index.js"
+        exports["./lazy"] = "./dist/exports/lazy/index.js"
         for p in paths:
             exports["./" + p] = "./dist/exports/" + p + "/index.js"
         if pkg["exports"] != exports:
@@ -1327,10 +1495,12 @@ def main():
         write("wasm", npm_path, wasm)
     write("js", "plugins/all", plugins_all_ts(plugin_paths, False))
     write("wasm", "plugins/all", plugins_all_ts(plugin_paths, True))
-    write("js", "adapters/catalog", catalog_ts(data["adapters"], False))
-    write("wasm", "adapters/catalog", catalog_ts(data["adapters"], True))
+    write("js", "adapters/catalog", catalog_ts(data["adapters"], plugin_paths, False))
+    write("wasm", "adapters/catalog", catalog_ts(data["adapters"], plugin_paths, True))
+    write("js", "lazy", lazy_ts(data["adapters"], plugin_paths, False))
+    write("wasm", "lazy", lazy_ts(data["adapters"], plugin_paths, True))
     sync_package_exports(core, plugins, adapters, all_entry)
-    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog; synced package exports")
+    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog + lazy; synced package exports")
 
 
 if __name__ == "__main__":

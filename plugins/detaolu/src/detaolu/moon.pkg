@@ -7,9 +7,13 @@ import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/processing" @processing,
   "ani-uni/dan-any/v3/core/dan-any-core/src/json_ext" @json_ext,
   "ani-uni/dan-any/v3/plugins/detaolu/src/detaolu/internal/rules" @rules,
+  "ani-uni/dan-any/v3/utils/dan-ops/src/regex" @danregex,
+  "ani-uni/dan-any/v3/utils/dan-ops/src/format" @danformat,
   "moonbitlang/protobuf" @lib,
   "moonbitlang/x/crypto" @crypto,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/buffer" @buffer,
+  "moonbitlang/core/json" @jsonlib,
+  "moonbitlang/core/math" @math,
 }
 warnings = "-test_unqualified_package-unused_package-unused_error_type"

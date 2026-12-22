@@ -1,14 +1,18 @@
 // Standalone Lite WASM foreign-library exports (zero protobuf, zero Full core).
 
+///|
 let lite_input_buf : Ref[FixedArray[Byte]] = Ref(FixedArray::make(0, b'\x00'))
 
+///|
 let lite_output_buf : Ref[Bytes] = Ref(Bytes::make(0, b'\x00'))
 
+///|
 #export_name("lite_abi_version")
 pub fn lite_abi_version() -> Int32 {
   @liteabi.LITE_ABI_VERSION
 }
 
+///|
 #export_name("lite_alloc")
 pub fn lite_alloc(len : Int32) -> Int32 {
   if len < 0 {
@@ -20,6 +24,7 @@ pub fn lite_alloc(len : Int32) -> Int32 {
   len
 }
 
+///|
 #export_name("lite_write_byte")
 pub fn lite_write_byte(offset : Int32, byte : Int32) -> Unit {
   if offset >= 0 && offset < lite_input_buf.val.length() {
@@ -27,13 +32,19 @@ pub fn lite_write_byte(offset : Int32, byte : Int32) -> Unit {
   }
 }
 
-fn write_u32_unchecked(buf : FixedArray[Byte], off : Int32, word : Int32) -> Unit {
+///|
+fn write_u32_unchecked(
+  buf : FixedArray[Byte],
+  off : Int32,
+  word : Int32,
+) -> Unit {
   buf[off] = (word & 0xFF).to_byte()
   buf[off + 1] = ((word >> 8) & 0xFF).to_byte()
   buf[off + 2] = ((word >> 16) & 0xFF).to_byte()
   buf[off + 3] = ((word >> 24) & 0xFF).to_byte()
 }
 
+///|
 #export_name("lite_write_u32")
 pub fn lite_write_u32(offset : Int32, word : Int32) -> Unit {
   let buf = lite_input_buf.val
@@ -42,6 +53,7 @@ pub fn lite_write_u32(offset : Int32, word : Int32) -> Unit {
   }
 }
 
+///|
 #export_name("lite_write_u32x8")
 pub fn lite_write_u32x8(
   offset : Int32,
@@ -67,6 +79,7 @@ pub fn lite_write_u32x8(
   }
 }
 
+///|
 #export_name("lite_process")
 pub fn lite_process(op : Int32, len : Int32) -> Int32 {
   if len < 0 || len > lite_input_buf.val.length() {
@@ -86,11 +99,13 @@ pub fn lite_process(op : Int32, len : Int32) -> Int32 {
   }
 }
 
+///|
 #export_name("lite_out_len")
 pub fn lite_out_len() -> Int32 {
   lite_output_buf.val.length()
 }
 
+///|
 #export_name("lite_read_byte")
 pub fn lite_read_byte(offset : Int32) -> Int32 {
   match lite_output_buf.val.get(offset) {
@@ -99,6 +114,7 @@ pub fn lite_read_byte(offset : Int32) -> Int32 {
   }
 }
 
+///|
 #export_name("lite_read_u32")
 pub fn lite_read_u32(offset : Int32) -> Int32 {
   let b = lite_output_buf.val
@@ -112,6 +128,7 @@ pub fn lite_read_u32(offset : Int32) -> Int32 {
   }
 }
 
+///|
 #export_name("lite_release")
 pub fn lite_release() -> Unit {
   if lite_input_buf.val.length() > 8 * 1024 * 1024 {

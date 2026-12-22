@@ -388,3 +388,192 @@ test "AssOptions：scroll_area 编解码、边界归一化与固定弹幕居中�
   assert_true(saw_top)
   assert_true(saw_bottom)
 }
+
+///|
+test "AssOptions：reference_height 按画布高度缩放尺寸参数" {
+  let hd = AssOptions::from_bytes(
+    encode_ass_options({
+      ..@v3.AssOptions::default(),
+      play_res_x: Some(1280),
+      play_res_y: Some(720),
+      reference_height: Some(1080U),
+      base_font_size: Some(25U),
+      outline: Some(2.0),
+      shadow: Some(1.5),
+      line_gap: Some(2.0),
+      side_margin: Some(4.0),
+      bottom_reserve_px: Some(60),
+    }),
+  )
+  assert_eq(hd.base_font_size, 17U)
+  assert_eq(hd.outline, 1.333)
+  assert_eq(hd.shadow, 1.0)
+  assert_eq(hd.line_gap, 1.333)
+  assert_eq(hd.side_margin, 2.667)
+  assert_eq(hd.bottom_reserve_px, 40)
+
+  let uhd = AssOptions::from_bytes(
+    encode_ass_options({
+      ..@v3.AssOptions::default(),
+      play_res_x: Some(3840),
+      play_res_y: Some(2160),
+      reference_height: Some(1080U),
+      base_font_size: Some(25U),
+      outline: Some(2.0),
+      shadow: Some(1.5),
+      line_gap: Some(2.0),
+      side_margin: Some(4.0),
+      bottom_reserve_px: Some(60),
+    }),
+  )
+  assert_eq(uhd.base_font_size, 50U)
+  assert_eq(uhd.outline, 4.0)
+  assert_eq(uhd.shadow, 3.0)
+  assert_eq(uhd.line_gap, 4.0)
+  assert_eq(uhd.side_margin, 8.0)
+  assert_eq(uhd.bottom_reserve_px, 120)
+
+  let bundle = make_bundle([
+    make_styled_record(
+      "r0",
+      "scaled",
+      @v3.Placement::PLACEMENT_SCROLL_RTL,
+      1000U,
+      None,
+      None,
+      None,
+    ),
+  ])
+  let cfg = encode_ass_params(Bytes::make(0, b'\x00'), [
+    ("play_res_x", "1280"),
+    ("play_res_y", "720"),
+    ("reference_height", "1080"),
+    ("shadow", "1.5"),
+    ("line_gap", "2"),
+    ("side_margin", "4"),
+    ("bottom_reserve_px", "60"),
+    ("include_raw", "false"),
+  ])
+  let t : &@adapter_api.DanmakuTransformer = AssTransformer::new()
+  let text = @utf8.decode(t.export_bytes_with_config(bundle, cfg)[:])
+  assert_true(
+    text.contains(
+      "Style: Default,SimHei,17,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1.333,1,7",
+    ),
+  )
+  assert_true(text.contains("\\fs17}scaled"))
+
+  let direct : AssOptions = {
+    ..AssOptions::default(),
+    play_res_y: 720,
+    reference_height: Some(1080U),
+    shadow: 1.5,
+    include_raw: false,
+  }
+  let direct_transformer : &@adapter_api.DanmakuTransformer = AssTransformer::with_options(
+    direct,
+  )
+  let direct_text = @utf8.decode(direct_transformer.export_bytes(bundle))
+  assert_true(direct_text.contains("Style: Default,SimHei,17,"))
+  assert_true(direct_text.contains(",1.333,1,7,"))
+  assert_true(direct_text.contains("\\fs17}scaled"))
+}
+
+///|
+test "AssOptions：reference_height 未设置或为 0 保持原值" {
+  let proto : @v3.AssOptions = {
+    ..@v3.AssOptions::default(),
+    play_res_y: Some(720),
+    base_font_size: Some(25U),
+    outline: Some(2.0),
+    shadow: Some(1.5),
+    line_gap: Some(2.0),
+    side_margin: Some(4.0),
+    bottom_reserve_px: Some(60),
+  }
+  let unchanged = AssOptions::from_bytes(encode_ass_options(proto))
+  let zero = AssOptions::from_bytes(
+    encode_ass_options({ ..proto, reference_height: Some(0U) }),
+  )
+  for options in [unchanged, zero] {
+    assert_eq(options.base_font_size, 25U)
+    assert_eq(options.outline, 2.0)
+    assert_eq(options.shadow, 1.5)
+    assert_eq(options.line_gap, 2.0)
+    assert_eq(options.side_margin, 4.0)
+    assert_eq(options.bottom_reserve_px, 60)
+  }
+
+  let tiny = AssOptions::from_bytes(
+    encode_ass_options({
+      ..@v3.AssOptions::default(),
+      play_res_y: Some(1),
+      reference_height: Some(1080U),
+      base_font_size: Some(25U),
+      bottom_reserve_px: Some(60),
+    }),
+  )
+  assert_eq(tiny.base_font_size, 1U)
+  assert_eq(tiny.bottom_reserve_px, 0)
+}
+
+///|
+test "exporter：控制字符与字体名清理" {
+  let bundle = make_bundle([
+    make_styled_record(
+      "r0",
+      "a\u{0000}b\u{0007}c\u{001B}d\u{007F}e\nnext",
+      @v3.Placement::PLACEMENT_SCROLL_RTL,
+      1000U,
+      Some(25U),
+      None,
+      None,
+    ),
+    make_styled_record(
+      "r1",
+      "\u{0000}\u{0007}\u{001B}\u{007F}",
+      @v3.Placement::PLACEMENT_SCROLL_RTL,
+      2000U,
+      Some(25U),
+      None,
+      None,
+    ),
+    make_styled_record(
+      "r2",
+      "ok",
+      @v3.Placement::PLACEMENT_SCROLL_RTL,
+      3000U,
+      Some(25U),
+      None,
+      None,
+    ),
+  ])
+  let t : &@adapter_api.DanmakuTransformer = AssTransformer::new()
+  let cfg = encode_ass_options({
+    ..@v3.AssOptions::default(),
+    font_name: Some(" Bad,Font\nName\rX "),
+    include_raw: Some(false),
+  })
+  let text = @utf8.decode(t.export_bytes_with_config(bundle, cfg)[:])
+  assert_true(text.contains("Style: Default,Bad Font Name X,25,"))
+  assert_true(text.contains("a b c d e\\Nnext"))
+  assert_true(!text.contains("\u{0000}"))
+  assert_true(!text.contains("\u{0007}"))
+  assert_true(!text.contains("\u{001B}"))
+  assert_true(!text.contains("\u{007F}"))
+  let mut dialogue_count = 0
+  for line in text.split("\n") {
+    if line.has_prefix("Dialogue:") {
+      dialogue_count += 1
+    }
+  }
+  assert_eq(dialogue_count, 2)
+
+  let empty_font_cfg = encode_ass_options({
+    ..@v3.AssOptions::default(),
+    font_name: Some(" ,\n "),
+    include_raw: Some(false),
+  })
+  let fallback_text = @utf8.decode(t.export_bytes_with_config(bundle, empty_font_cfg)[:])
+  assert_true(fallback_text.contains("Style: Default,SimHei,25,"))
+}

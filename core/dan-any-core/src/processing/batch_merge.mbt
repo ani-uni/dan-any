@@ -3,11 +3,12 @@
 // 语义（用户 2026-12-07 定案）：
 // - 默认保留全部记录、不重映射 id；输出顺序 = 批次输入顺序 + 批内顺序。
 // - 同一 record.id：content_digest 不同 → MergeError::RecordIdCollision；相同 → 保留一条并合并 links/origins。
-// - origins 按 id 分组调 merge_origin_group（保留首条元数据、扩展取并集、保真保守合并）。
+// - origins 按 id 分组调 merge_origin_group（溯源最丰富者作底、身份字段互补、扩展取并集、保真保守合并）。
 // - origin_links 按 (record_id, origin_id) 去重；attachments 按 sha256 去重。
 // - preservation.field_losses 拼接去重；relations 走 add_relation（(source,target,kind) 去重）。
 // - weight_signals / merge_groups 拼接。
-// - dedupe=true 时最后调 import_dedupe 并把报告写入结果 batch。
+// - dedupe=true 时依次调 import_dedupe（adapter 内）与 merge_same_platform_origins（跨 adapter
+//   同 (platform, platform_id)），合并报告写入结果 batch。
 //
 // OriginRecord.id 内容寻址，绝不前缀化；DanmakuRecord.id 是批内句柄，不做重映射。
 
@@ -272,8 +273,18 @@ fn MergeAccumulator::finish(
   let mut out = merged
   let mut dedupe_applied = false
   if dedupe {
-    let (deduped, _) = import_dedupe(merged)
-    out = deduped
+    let (within, within_stats) = import_dedupe(merged)
+    let (crossed, cross_stats) = merge_same_platform_origins(within)
+    let stats : ImportDedupeStats = {
+      input_records: within_stats.input_records,
+      output_records: cross_stats.output_records,
+      platform_id_removed: within_stats.platform_id_removed +
+        cross_stats.platform_id_removed,
+      content_key_removed: within_stats.content_key_removed,
+      origin_merged: within_stats.origin_merged + cross_stats.origin_merged,
+      link_merged: within_stats.link_merged + cross_stats.link_merged,
+    }
+    out = { ..crossed, dedupe_report: Some(make_report(stats)) }
     dedupe_applied = true
   }
 

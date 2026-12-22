@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+// 中文简繁字形转换插件（独立可选，避免字典增大默认核心体积）。
+
+enum ScriptConvertDirection {
+  SCRIPT_CONVERT_UNSPECIFIED = 0;
+  SCRIPT_CONVERT_TO_SIMPLIFIED = 1;
+  SCRIPT_CONVERT_TO_TRADITIONAL = 2;
+}
+
+message ScriptConvertEntry {
+  string from = 1;
+  string to = 2;
+}
+
+message ScriptConvertConfig {
+  ScriptConvertDirection direction = 1;
+  repeated ScriptConvertEntry custom_entries = 2;
+}
+
+message ScriptConvertReport {
+  uint32 input_count = 1;
+  uint32 converted_count = 2;
+  string algorithm_id = 3;
+  string algorithm_version = 4;
+}

@@ -1,6 +1,7 @@
 // Lightweight parsers for special carriers: generic/ass, generic/delimited, animeko/sqlite.
 
-fn ass_parse_bgr_color(s : String) -> (UInt, Int) {
+///|
+fn ass_parse_bgr_color(s : String) -> (UInt32, Int32) {
   let t = s.trim().to_owned()
   let b = @utf8.encode(t)
   let n = b.length()
@@ -41,7 +42,8 @@ fn ass_parse_bgr_color(s : String) -> (UInt, Int) {
   (@model.COLOR_WHITE, -1)
 }
 
-fn ass_parse_alpha_hex(s : String) -> Int {
+///|
+fn ass_parse_alpha_hex(s : String) -> Int32 {
   let t = s.trim().to_owned()
   let b = @utf8.encode(t)
   let n = b.length()
@@ -64,7 +66,8 @@ fn ass_parse_alpha_hex(s : String) -> Int {
   -1
 }
 
-fn ass_unescape_text(s : String, wrap_style : Int) -> String {
+///|
+fn ass_unescape_text(s : String, wrap_style : Int32) -> String {
   let sb = StringBuilder()
   let chars : Array[Char] = []
   for ch in s {
@@ -104,6 +107,7 @@ fn ass_unescape_text(s : String, wrap_style : Int) -> String {
   sb.to_string()
 }
 
+///|
 pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let text_all = @model.decode_utf8_lossy(raw, 0, raw.length())
@@ -117,7 +121,7 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
   let mut ev_field_count = 10
 
   // Style defaults keyed by style name: (font_size, color_rgb, opacity, alignment)
-  let styles : Map[String, (Int, UInt, Int, Int)] = Map([])
+  let styles : Map[String, (Int32, UInt32, Int32, Int32)] = Map([])
   let mut st_name_idx = 0
   let mut st_fs_idx = 2
   let mut st_color_idx = 3
@@ -151,7 +155,9 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
       let low = trimmed.to_lower()
       if low.has_prefix("playresy:") {
         let v = @model.parse_i64_str(trimmed[9:].to_owned())
-        if v > 0L { play_res_y = v.to_double() }
+        if v > 0L {
+          play_res_y = v.to_double()
+        }
       } else if low.has_prefix("wrapstyle:") {
         wrap_style = @model.parse_i64_str(trimmed[10:].to_owned()).to_int()
       }
@@ -161,10 +167,15 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
         let cols = trimmed[7:].to_owned().split(",").collect()
         for ci, c in cols {
           let cn = c.trim().to_lower()
-          if cn == "name" { st_name_idx = ci }
-          else if cn == "fontsize" { st_fs_idx = ci }
-          else if cn == "primarycolour" { st_color_idx = ci }
-          else if cn == "alignment" { st_align_idx = ci }
+          if cn == "name" {
+            st_name_idx = ci
+          } else if cn == "fontsize" {
+            st_fs_idx = ci
+          } else if cn == "primarycolour" {
+            st_color_idx = ci
+          } else if cn == "alignment" {
+            st_align_idx = ci
+          }
         }
       } else if low.has_prefix("style:") {
         let cols = trimmed[6:].to_owned().split(",").collect()
@@ -172,7 +183,11 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
           let sname = cols[st_name_idx].trim().to_owned()
           let fs = if st_fs_idx < cols.length() {
             let v = @model.parse_i64_str(cols[st_fs_idx].trim().to_owned()).to_int()
-            if v > 0 { v } else { @model.DEFAULT_FONT_SIZE }
+            if v > 0 {
+              v
+            } else {
+              @model.DEFAULT_FONT_SIZE
+            }
           } else {
             @model.DEFAULT_FONT_SIZE
           }
@@ -196,10 +211,15 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
         ev_field_count = cols.length()
         for ci, c in cols {
           let cn = c.trim().to_lower()
-          if cn == "start" { ev_start_idx = ci }
-          else if cn == "style" { ev_style_idx = ci }
-          else if cn == "name" { ev_name_idx = ci }
-          else if cn == "text" { ev_text_idx = ci }
+          if cn == "start" {
+            ev_start_idx = ci
+          } else if cn == "style" {
+            ev_style_idx = ci
+          } else if cn == "name" {
+            ev_name_idx = ci
+          } else if cn == "text" {
+            ev_text_idx = ci
+          }
         }
       } else if low.has_prefix("dialogue:") || low.has_prefix("comment:") {
         let prefix_len = if low.has_prefix("dialogue:") { 9 } else { 8 }
@@ -210,7 +230,9 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
         let mut fstart = 0
         for i in 0..<rn {
           if rb[i] == b',' && fields.length() + 1 < ev_field_count {
-            fields.push(@model.decode_utf8_lossy(rb, fstart, i).trim().to_owned())
+            fields.push(
+              @model.decode_utf8_lossy(rb, fstart, i).trim().to_owned(),
+            )
             fstart = i + 1
           }
         }
@@ -219,8 +241,16 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
           continue
         }
         let pos_ms = @model.parse_hms_to_ms(fields[ev_start_idx])
-        let style_name = if ev_style_idx < fields.length() { fields[ev_style_idx] } else { "Default" }
-        let author = if ev_name_idx < fields.length() { fields[ev_name_idx] } else { "" }
+        let style_name = if ev_style_idx < fields.length() {
+          fields[ev_style_idx]
+        } else {
+          "Default"
+        }
+        let author = if ev_name_idx < fields.length() {
+          fields[ev_name_idx]
+        } else {
+          ""
+        }
         let (st_fs, st_col, st_op, st_align) = match styles.get(style_name) {
           Some(v) => v
           None => (@model.DEFAULT_FONT_SIZE, @model.COLOR_WHITE, -1, 0)
@@ -267,8 +297,11 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
                     let as_ = bi + 1
                     bi += 1
                     while bi < blen && depth > 0 {
-                      if bb[bi] == b'(' { depth += 1 }
-                      else if bb[bi] == b')' { depth -= 1 }
+                      if bb[bi] == b'(' {
+                        depth += 1
+                      } else if bb[bi] == b')' {
+                        depth -= 1
+                      }
                       bi += 1
                     }
                     let ae = bi - 1
@@ -296,7 +329,9 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
                       align_override = @model.parse_i64_str(tag[2:].to_owned()).to_int()
                     } else if tag.has_prefix("fs") && tag.length() > 2 {
                       let fs = @model.parse_i64_str(tag[2:].to_owned()).to_int()
-                      if fs > 0 { font_size = fs }
+                      if fs > 0 {
+                        font_size = fs
+                      }
                     } else if tag.has_prefix("1c") {
                       let (c, _) = ass_parse_bgr_color(tag[2:].to_owned())
                       color_rgb = c
@@ -305,13 +340,19 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
                       color_rgb = c
                     } else if tag.has_prefix("1a") {
                       let op = ass_parse_alpha_hex(tag[2:].to_owned())
-                      if op >= 0 { opacity = op }
+                      if op >= 0 {
+                        opacity = op
+                      }
                     } else if tag.has_prefix("alpha") {
                       let op = ass_parse_alpha_hex(tag[5:].to_owned())
-                      if op >= 0 { opacity = op }
+                      if op >= 0 {
+                        opacity = op
+                      }
                     } else if tag.has_prefix("p") && tag.length() >= 2 {
                       let pv = @model.parse_i64_str(tag[1:].to_owned()).to_int()
-                      if pv > 0 { is_drawing = true }
+                      if pv > 0 {
+                        is_drawing = true
+                      }
                     }
                   }
                 } else {
@@ -329,35 +370,46 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
           continue
         }
         let body_raw = body_buf.to_bytes()
-        let text = ass_unescape_text(@model.decode_utf8_lossy(body_raw, 0, body_raw.length()), wrap_style)
+        let text = ass_unescape_text(
+          @model.decode_utf8_lossy(body_raw, 0, body_raw.length()),
+          wrap_style,
+        )
         if text.trim().length() == 0 {
           continue
         }
-        let eff_align = if align_override > 0 { align_override } else { st_align }
+        let eff_align = if align_override > 0 {
+          align_override
+        } else {
+          st_align
+        }
         let placement = if has_move {
-          if move_x1 < move_x2 { @model.MODE_REVERSE } else { @model.MODE_SCROLL }
+          if move_x1 < move_x2 {
+            @model.PLACEMENT_SCROLL_LTR
+          } else {
+            @model.PLACEMENT_SCROLL_RTL
+          }
         } else if has_pos {
           if eff_align >= 1 && eff_align <= 3 {
-            @model.MODE_BOTTOM
+            @model.PLACEMENT_BOTTOM
           } else if eff_align == 8 || eff_align == 9 {
-            @model.MODE_TOP
+            @model.PLACEMENT_TOP
           } else if pos_y > play_res_y / 2.0 {
-            @model.MODE_BOTTOM
+            @model.PLACEMENT_BOTTOM
           } else {
-            @model.MODE_TOP
+            @model.PLACEMENT_TOP
           }
         } else {
           let su = style_name.to_upper()
           if su.contains("BTM") || su.contains("BOTTOM") {
-            @model.MODE_BOTTOM
+            @model.PLACEMENT_BOTTOM
           } else if su.contains("L2R") {
-            @model.MODE_REVERSE
+            @model.PLACEMENT_SCROLL_LTR
           } else if su.contains("TOP") {
-            @model.MODE_TOP
+            @model.PLACEMENT_TOP
           } else if eff_align >= 1 && eff_align <= 3 {
-            @model.MODE_BOTTOM
+            @model.PLACEMENT_BOTTOM
           } else {
-            @model.MODE_SCROLL
+            @model.PLACEMENT_SCROLL_RTL
           }
         }
         out.push(
@@ -377,7 +429,12 @@ pub fn parse_generic_ass_bytes(raw : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
-fn split_delimited_line(b : Bytes, s : Int, e : Int) -> (Int, Int, Int, Int)? {
+///|
+fn split_delimited_line(
+  b : Bytes,
+  s : Int32,
+  e : Int32,
+) -> (Int32, Int32, Int32, Int32)? {
   // Try Tab, '|', then ',' (handling clock decimal comma HH:MM:SS,mmm,text)
   for sep in [b'\t', b'|'] {
     for i in s..<e {
@@ -417,13 +474,16 @@ fn split_delimited_line(b : Bytes, s : Int, e : Int) -> (Int, Int, Int, Int)? {
         break
       }
     }
-    if all_digits && second_comma > first_comma + 1 && second_comma - first_comma - 1 <= 6 {
+    if all_digits &&
+      second_comma > first_comma + 1 &&
+      second_comma - first_comma - 1 <= 6 {
       return Some((s, second_comma, second_comma + 1, e))
     }
   }
   Some((s, first_comma, first_comma + 1, e))
 }
 
+///|
 pub fn is_valid_delimited_time(s : String) -> Bool {
   let b = @utf8.encode(s)
   let n = b.length()
@@ -453,6 +513,7 @@ pub fn is_valid_delimited_time(s : String) -> Bool {
   b[n - 1] >= b'0' && b[n - 1] <= b'9'
 }
 
+///|
 pub fn looks_like_delimited(b : Bytes) -> Bool {
   let n = b.length()
   let mut start = 0
@@ -473,9 +534,13 @@ pub fn looks_like_delimited(b : Bytes) -> Bool {
   for i in start..<=n {
     if i == n || b[i] == b'\n' {
       let mut le = i
-      if le > ls && b[le - 1] == b'\r' { le -= 1 }
+      if le > ls && b[le - 1] == b'\r' {
+        le -= 1
+      }
       let mut s = ls
-      while s < le && (b[s] == b' ' || b[s] == b'\t') { s += 1 }
+      while s < le && (b[s] == b' ' || b[s] == b'\t') {
+        s += 1
+      }
       if s < le && b[s] != b'#' {
         total_lines += 1
         match split_delimited_line(b, s, le) {
@@ -498,6 +563,7 @@ pub fn looks_like_delimited(b : Bytes) -> Bool {
   total_lines > 0 && valid_lines * 10 >= total_lines * 6
 }
 
+///|
 pub fn parse_generic_delimited_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
@@ -537,6 +603,7 @@ pub fn parse_generic_delimited_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   out
 }
 
+///|
 fn sqlite_ddl_columns(sql : String) -> Array[String] {
   let out : Array[String] = []
   let mut start = -1
@@ -560,7 +627,9 @@ fn sqlite_ddl_columns(sql : String) -> Array[String] {
       depth -= 1
       if depth == 0 {
         let seg = sql[seg_start:i].to_owned().trim().to_owned()
-        if seg != "" { segments.push(seg) }
+        if seg != "" {
+          segments.push(seg)
+        }
         break
       }
     } else if c == ',' && depth == 1 {
@@ -570,8 +639,11 @@ fn sqlite_ddl_columns(sql : String) -> Array[String] {
   }
   for seg in segments {
     let up = seg.to_upper()
-    if up.has_prefix("PRIMARY") || up.has_prefix("FOREIGN") || up.has_prefix("UNIQUE") ||
-      up.has_prefix("CHECK") || up.has_prefix("CONSTRAINT") {
+    if up.has_prefix("PRIMARY") ||
+      up.has_prefix("FOREIGN") ||
+      up.has_prefix("UNIQUE") ||
+      up.has_prefix("CHECK") ||
+      up.has_prefix("CONSTRAINT") {
       continue
     }
     let mut end = seg.length()
@@ -585,9 +657,11 @@ fn sqlite_ddl_columns(sql : String) -> Array[String] {
     let raw_col = seg[:end].to_owned()
     // Strip optional SQLite identifier quotes (`col`, "col", [col])
     let col = if raw_col.length() >= 2 &&
-      ((raw_col.has_prefix("`") && raw_col.has_suffix("`")) ||
+      (
+        (raw_col.has_prefix("`") && raw_col.has_suffix("`")) ||
         (raw_col.has_prefix("\"") && raw_col.has_suffix("\"")) ||
-        (raw_col.has_prefix("[") && raw_col.has_suffix("]"))) {
+        (raw_col.has_prefix("[") && raw_col.has_suffix("]"))
+      ) {
       raw_col[1:raw_col.length() - 1].to_owned()
     } else {
       raw_col
@@ -597,6 +671,7 @@ fn sqlite_ddl_columns(sql : String) -> Array[String] {
   out
 }
 
+///|
 pub fn parse_animeko_sqlite_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   if b.length() < 16 {
@@ -634,12 +709,19 @@ pub fn parse_animeko_sqlite_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let mut idx_text = -1
   let mut idx_loc = -1
   for i, c in cols {
-    if c == "id" { idx_id = i }
-    else if c == "senderId" { idx_sender = i }
-    else if c == "content_playTimeMillis" { idx_time = i }
-    else if c == "content_color" { idx_color = i }
-    else if c == "content_text" { idx_text = i }
-    else if c == "content_location" { idx_loc = i }
+    if c == "id" {
+      idx_id = i
+    } else if c == "senderId" {
+      idx_sender = i
+    } else if c == "content_playTimeMillis" {
+      idx_time = i
+    } else if c == "content_color" {
+      idx_color = i
+    } else if c == "content_text" {
+      idx_text = i
+    } else if c == "content_location" {
+      idx_loc = i
+    }
   }
   if idx_text < 0 || idx_time < 0 || idx_loc < 0 {
     return out
@@ -652,7 +734,9 @@ pub fn parse_animeko_sqlite_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         @sqlite.Value::Text(s) => s
         _ => ""
       }
-    } else { "" }
+    } else {
+      ""
+    }
     if text.trim().length() == 0 {
       continue
     }
@@ -661,14 +745,16 @@ pub fn parse_animeko_sqlite_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         @sqlite.Value::Text(s) => s
         _ => ""
       }
-    } else { "" }
+    } else {
+      ""
+    }
     if loc != "TOP" && loc != "BOTTOM" && loc != "NORMAL" {
       continue
     }
     let placement = match loc {
-      "TOP" => @model.MODE_TOP
-      "BOTTOM" => @model.MODE_BOTTOM
-      _ => @model.MODE_SCROLL
+      "TOP" => @model.PLACEMENT_TOP
+      "BOTTOM" => @model.PLACEMENT_BOTTOM
+      _ => @model.PLACEMENT_SCROLL_RTL
     }
     let id = if idx_id >= 0 && idx_id < vals.length() {
       match vals[idx_id] {
@@ -676,25 +762,43 @@ pub fn parse_animeko_sqlite_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         @sqlite.Value::Integer(n) => n.to_string()
         _ => ""
       }
-    } else { "" }
+    } else {
+      ""
+    }
     let author = if idx_sender >= 0 && idx_sender < vals.length() {
       match vals[idx_sender] {
         @sqlite.Value::Text(s) => s
         _ => ""
       }
-    } else { "" }
+    } else {
+      ""
+    }
     let pos_ms = if idx_time < vals.length() {
       match vals[idx_time] {
-        @sqlite.Value::Integer(n) => if n >= 0L { n.to_int().reinterpret_as_uint() } else { 0U }
+        @sqlite.Value::Integer(n) =>
+          if n >= 0L {
+            n.to_int().reinterpret_as_uint()
+          } else {
+            0U
+          }
         _ => 0U
       }
-    } else { 0U }
+    } else {
+      0U
+    }
     let color_rgb = if idx_color >= 0 && idx_color < vals.length() {
       match vals[idx_color] {
-        @sqlite.Value::Integer(n) => if n >= 0L && n <= 0xFFFFFFL { n.to_int().reinterpret_as_uint() } else { @model.COLOR_WHITE }
+        @sqlite.Value::Integer(n) =>
+          if n >= 0L && n <= 0xFFFFFFL {
+            n.to_int().reinterpret_as_uint()
+          } else {
+            @model.COLOR_WHITE
+          }
         _ => @model.COLOR_WHITE
       }
-    } else { @model.COLOR_WHITE }
+    } else {
+      @model.COLOR_WHITE
+    }
     out.push(
       @model.LiteRecord::new(
         id~,

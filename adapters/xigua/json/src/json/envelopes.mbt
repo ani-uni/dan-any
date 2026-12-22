@@ -8,6 +8,7 @@
 pub enum XiguaEnvelope {
   List
   Page
+  Bare
 }
 
 ///|
@@ -59,16 +60,57 @@ pub fn detect_envelope(bytes : Bytes) -> XiguaEnvelope? {
 }
 
 ///|
-/// 取 data 数组；data=null 视为空数组。
-pub fn items_of(_env : XiguaEnvelope, bytes : Bytes) -> Array[@jsonlib.Json]? {
-  match parse_json(bytes) {
-    Some(@jsonlib.Json::Object(m)) =>
-      match m.get("data") {
-        Some(@jsonlib.Json::Array(a)) => Some(a)
-        Some(@jsonlib.Json::Null) => Some([])
+/// 裸数组内是否存在西瓜 item（显式 import 用，detect 保持保守）
+fn has_xigua_item(arr : Array[@jsonlib.Json]) -> Bool {
+  for item in arr {
+    match item {
+      @jsonlib.Json::Object(o) =>
+        if o.contains("text") || o.contains("offset_time") {
+          return true
+        }
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+/// 显式 import 入口：在 detect_envelope 之外额外接受同构条目的裸数组
+pub fn detect_import_envelope(bytes : Bytes) -> XiguaEnvelope? {
+  match detect_envelope(bytes) {
+    Some(e) => Some(e)
+    None =>
+      match parse_json(bytes) {
+        Some(@jsonlib.Json::Array(arr)) =>
+          if arr.length() > 0 && has_xigua_item(arr) {
+            Some(XiguaEnvelope::Bare)
+          } else {
+            None
+          }
         _ => None
       }
-    _ => None
+  }
+}
+
+///|
+/// 取 data 数组；data=null 视为空数组。
+pub fn items_of(env : XiguaEnvelope, bytes : Bytes) -> Array[@jsonlib.Json]? {
+  match env {
+    XiguaEnvelope::Bare =>
+      match parse_json(bytes) {
+        Some(@jsonlib.Json::Array(a)) => Some(a)
+        _ => None
+      }
+    _ =>
+      match parse_json(bytes) {
+        Some(@jsonlib.Json::Object(m)) =>
+          match m.get("data") {
+            Some(@jsonlib.Json::Array(a)) => Some(a)
+            Some(@jsonlib.Json::Null) => Some([])
+            _ => None
+          }
+        _ => None
+      }
   }
 }
 

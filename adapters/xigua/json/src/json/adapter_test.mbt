@@ -88,3 +88,34 @@ test "坏条目：坏时间/坏颜色/非对象/空正文 → 跳过 + FieldLoss
   // skipped 存在第一 origin
   assert_true(batch.origins[0].extensions.any(e => e.payload_type == @sem.XIGUA_EXT_SKIPPED))
 }
+
+///|
+test "offset_time 兼容 JSON 数字：毫秒映射" {
+  let text = "{\"start_time\":\"0\",\"end_time\":\"1\",\"count\":\"1\",\"data\":[{\"danmaku_id\":\"1\",\"text\":\"数字时间\",\"offset_time\":12345,\"text_color\":\"0xFF0000\",\"user_info\":{\"user_id\":\"7\"}}],\"base_resp\":{\"status_code\":0}}"
+  let a = XiguaJsonAdapter::new()
+  assert_true(@adapter_api.DanmakuAdapter::detect(a, @utf8.encode(text)))
+  let batch = import_src(text)
+  assert_eq(batch.records.length(), 1)
+  match batch.records[0].data.unwrap().time {
+    Some(t) => assert_eq(t.position_ms, 12345U)
+    None => fail("offset_time 数字应当映射为 position_ms")
+  }
+  assert_false(batch.preservation.unwrap().field_losses.any(l => l.field_path.contains("offset_time")))
+}
+
+///|
+test "裸数组输入：显式 import 接受，detect 保持保守" {
+  let bare = "[{\"danmaku_id\":\"2\",\"text\":\"裸数组\",\"offset_time\":\"500\",\"text_color\":\"0x00FF00\",\"user_info\":{\"user_id\":\"8\"}},{\"danmaku_id\":\"3\",\"text\":\"数字裸数组\",\"offset_time\":750,\"text_color\":\"0x0000FF\",\"user_info\":{\"user_id\":\"9\"}}]"
+  let a = XiguaJsonAdapter::new()
+  assert_false(@adapter_api.DanmakuAdapter::detect(a, @utf8.encode(bare)))
+  let batch = import_src(bare)
+  assert_eq(batch.records.length(), 2)
+  match batch.records[0].data.unwrap().time {
+    Some(t) => assert_eq(t.position_ms, 500U)
+    None => fail("裸数组 offset_time 应当映射")
+  }
+  match batch.records[1].data.unwrap().time {
+    Some(t) => assert_eq(t.position_ms, 750U)
+    None => fail("裸数组数字 offset_time 应当映射")
+  }
+}

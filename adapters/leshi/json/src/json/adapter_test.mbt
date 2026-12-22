@@ -179,7 +179,11 @@ test "detect：一手样本（纯 JSON + JSONP）/ 空窗口 / 裸数组与缺 l
 }
 
 test "import_bytes：非 leshi 抛 UnsupportedFormat" {
-  match try_import(not_leshi) {
+  match try_import(no_list) {
+    Err(@adapter_api.AdapterError::UnsupportedFormat) => ()
+    _ => fail("expect UnsupportedFormat")
+  }
+  match try_import("not json") {
     Err(@adapter_api.AdapterError::UnsupportedFormat) => ()
     _ => fail("expect UnsupportedFormat")
   }
@@ -291,4 +295,26 @@ test "无 _id：origin_id 使用内容摘要退化材料" {
   )
   assert_true(b.origins[0].source_danmaku is None)
   assert_true(@json_ext.read_platform_id(b.origins[0]) is None)
+}
+
+///|
+test "start 兼容数字串（含小数）：按毫秒精确映射" {
+  let text = "{\"code\":200,\"data\":{\"list\":[{\"uid\":1,\"start\":\"12.5\",\"txt\":\"字符串时间\",\"color\":\"FFFFFF\",\"font\":\"m\",\"type\":\"txt\",\"position\":4,\"addtime\":1795960009,\"from\":1,\"vip\":0,\"version\":\"0\",\"region\":\"CN\",\"appid\":0,\"sappid\":0,\"platid\":0,\"_id\":\"1234567890123456789\"}],\"user\":[]}}"
+  assert_true(detect_text(text))
+  let b = import_text(text)
+  assert_eq(b.records.length(), 1)
+  assert_eq(ms_of(b.records[0]), Some(12500U))
+  assert_false(loss_paths(b).iter().any(p => p.has_suffix(".start")))
+}
+
+///|
+test "裸数组输入：显式 import 接受，detect 保持保守" {
+  let bare = "[{\"uid\":1,\"start\":\"12.5\",\"txt\":\"裸数组\",\"color\":\"FFFFFF\",\"font\":\"m\",\"type\":\"txt\",\"position\":4,\"addtime\":1795960009,\"from\":1,\"vip\":0,\"version\":\"0\",\"region\":\"CN\",\"appid\":0,\"sappid\":0,\"platid\":0,\"_id\":\"1234567890123456789\"},{\"uid\":2,\"start\":7,\"txt\":\"数字时间\",\"color\":\"FF00AA\",\"font\":\"l\",\"type\":\"txt\",\"position\":1,\"addtime\":1795960009,\"from\":1,\"vip\":0,\"version\":\"0\",\"region\":\"CN\",\"appid\":0,\"sappid\":0,\"platid\":0,\"_id\":\"9876543210987654321\"}]"
+  assert_false(detect_text(bare))
+  let b = import_text(bare)
+  assert_eq(b.records.length(), 2)
+  assert_eq(text_of(b.records[0]), "裸数组")
+  assert_eq(ms_of(b.records[0]), Some(12500U))
+  assert_eq(ms_of(b.records[1]), Some(7000U))
+  assert_eq(placement_of_rec(b.records[1]), Some(@v3.Placement::PLACEMENT_TOP))
 }

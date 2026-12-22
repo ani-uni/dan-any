@@ -624,7 +624,7 @@ pub fn import_parsed(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[@v3.DanmakuBundle, String] raise {
+) -> Result[@v3.DanmakuBundle, String] {
   let id = match parsed.chosen {
     Some(c) => c.adapter_id
     None => return Err("ParsedInput 缺少 chosen")
@@ -633,7 +633,23 @@ pub fn import_parsed(
     Some(a) => a
     None => return Err("未注册的 adapter: \{id}")
   }
-  let batch = adapter.import_bytes(parsed.normalized_bytes, idp)
+  let (raw_batch, bare_hits) = @dan_any.run_with_lossy_reimport_scope(
+    false,
+    fn() raise { adapter.import_bytes(parsed.normalized_bytes, idp) },
+  ) catch {
+    e => return Err(e.to_string())
+  }
+  let guarded : Result[@v3.DanmakuBundle, @adapter_api.AdapterError] = try {
+    Ok(
+      @dan_any.guard_lossy_reimport(raw_batch, false, bare_lossy_hits=bare_hits),
+    )
+  } catch {
+    e => Err(e)
+  }
+  let batch = match guarded {
+    Ok(b) => b
+    Err(e) => return Err(e.message())
+  }
   // 原始字节内嵌附件（EXACT_BYTE）；若 batch 已有附件则追加（去重由调用方负责）
   let attachments = batch.attachments
   attachments.push({
@@ -651,7 +667,7 @@ pub fn import_parsed_with_stats(
   parsed : @parserproto.ParsedInput,
   registry : @adapter_api.Registry,
   idp : &@identity.RecordIdProvider,
-) -> Result[(@v3.DanmakuBundle, @processing.ImportDedupeStats), String] raise {
+) -> Result[(@v3.DanmakuBundle, @processing.ImportDedupeStats), String] {
   let batch = match import_parsed(parsed, registry, idp) {
     Ok(b) => b
     Err(e) => return Err(e)

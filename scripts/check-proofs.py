@@ -24,8 +24,9 @@ REQUIRED = {
     },
     "adapters/sohu/common/src/sem": {"rounded_seconds"},
     "plugins/curation/src/curation": {"time_gap", "align_shift_ms", "align_scale_ms"},
-    "plugins/ad-offset/src/ad_offset/internal/bounds": {
-        "ad_offset_shift", "combine_scaled_offset", "combine_high_offset",
+    "plugins/timeline/src/timeline/internal/bounds": {
+        "timeline_shift", "combine_scaled_offset", "combine_high_offset",
+        "in_clip_window", "apply_negative_policy",
     },
     "plugins/analytics/src/analytics/internal/bounds": {
         "resolve_auto_granularity", "heatmap_bucket_count", "heatmap_bucket_index",

@@ -83,7 +83,7 @@ jobs:
       - name: Install protoc
         uses: arduino/setup-protoc@v3
         with:
-          version: "36.2"
+          version: "37.0"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build npm packages

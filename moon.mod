@@ -1,5 +1,5 @@
 name = "ani-uni/dan-any/v3"
-version = "3.5.1"
+version = "3.6.0"
 
 readme = "README.md"
 
@@ -15,11 +15,11 @@ source = "."
 
 import {
   "moonbitlang/protobuf@0.2.0",
-  "moonbitlang/x@0.5.9",
+  "moonbitlang/x@0.5.10",
   "prowk/moonsqlitefile@0.8.1",
-  "moonbitstack/moonbase@0.5.1",
+  "moonbitstack/moonbase@0.6.0",
   "Milky2018/xml@0.6.1",
   "TheWaWaR/clap@0.3.0",
-  "moonbitstack/moonzip@0.4.1",
+  "moonbitstack/moonzip@0.6.0",
   "moonbit-community/html@0.2.5",
 }

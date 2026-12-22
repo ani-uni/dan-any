@@ -413,7 +413,9 @@ pub fn encode_import_params(
   let proto = @adapter_api.decode_import_options(base_bytes)
   for pair in params {
     let (key, val) = pair
-    if accepts_media_id_alias(slug, key) {
+    if key == "allow_lossy_reimport" {
+      proto.allow_lossy_reimport = Some(param_bool(key, val))
+    } else if accepts_media_id_alias(slug, key) {
       proto.media_id = Some(param_text(val))
     } else if slug == "animeko-sqlite" {
       match key {
@@ -465,6 +467,8 @@ pub fn encode_export_params(
     let (key, val) = pair
     if supports_embed_mode(slug) && (key == "embed_mode" || key == "embed") {
       proto.embed_mode = Some(param_embed_mode(key, val))
+    } else if supports_embed_mode(slug) && key == "lossy_marker" {
+      proto.lossy_marker = Some(param_bool(key, val))
     } else if (slug == "bili-xml" || slug == "bili-pb" || slug == "bili-pb-bstar") &&
       key == "skip_command" {
       proto.skip_command = Some(param_bool(key, val))
@@ -523,6 +527,7 @@ fn ass_export_fields() -> Array[String] {
     "override_opacity",
     "override_bold",
     "scroll_area",
+    "reference_height",
   ]
 }
 

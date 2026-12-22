@@ -31,6 +31,17 @@ pub(all) suberror AdapterError {
   LossyReimportRejected(String)
 }
 
+///|
+/// 错误的可读文本
+pub fn AdapterError::message(self : AdapterError) -> String {
+  match self {
+    UnsupportedFormat => "unsupported format"
+    MalformedInput(m) => m
+    UnsupportedFeature(m) => m
+    LossyReimportRejected(m) => m
+  }
+}
+
 ///| 展示用格式标识：`platform.carrier` 或 `platform.version.carrier`
 pub fn AdapterInfo::format_string(self : AdapterInfo) -> String {
   let base = match self.format_version {

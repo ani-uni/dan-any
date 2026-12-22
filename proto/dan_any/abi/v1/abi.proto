@@ -252,6 +252,25 @@ message NormalizeInputRequest {
   bool decode_text_encoding = 4;
 }
 
+enum PipelineDigestMode {
+  PIPELINE_DIGEST_ONCE_AT_END = 0;
+  PIPELINE_DIGEST_SKIP_FOR_VIEW = 1;
+  PIPELINE_DIGEST_EVERY_STEP = 2;
+}
+
+message PluginPipelineStep {
+  string plugin_id = 1;
+  string method = 2;
+  bytes config = 3;
+}
+
+message RunPipelineRequest {
+  bytes bundle = 1;
+  repeated PluginPipelineStep steps = 2;
+  PipelineDigestMode digest_mode = 3;
+  optional uint64 created_at_ms = 4;
+}
+
 // 请求：want_progress 控制响应是否携带 progress_state。
 message Request {
   bool want_progress = 1;
@@ -281,6 +300,7 @@ message Request {
     ProgressRegisterRequest progress_register = 24;
     ProgressQueryRequest progress_query = 25;
     NormalizeInputRequest normalize_input = 26;
+    RunPipelineRequest run_pipeline = 27;
   }
 }
 
@@ -328,6 +348,17 @@ message NormalizeInputPayload {
   bytes raw_data = 6; // 当编码发生转换时返回原始解压字节；空表示与 data 相同
 }
 
+message PipelineStepReport {
+  string plugin_id = 1;
+  string method = 2;
+  bytes report = 3;
+}
+
+message RunPipelinePayload {
+  bytes bundle = 1;
+  repeated PipelineStepReport step_reports = 2;
+}
+
 // 响应：payload 与 Request.payload 对应。
 message Response {
   AbiStatus status = 1;
@@ -344,5 +375,6 @@ message Response {
     SessionPullPayload session_pull = 11;
     JobProgressPayload job_progress = 12;
     NormalizeInputPayload normalize_input = 13;
+    RunPipelinePayload run_pipeline = 14;
   }
 }

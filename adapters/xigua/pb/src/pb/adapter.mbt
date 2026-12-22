@@ -197,7 +197,7 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
   @progress.begin_import_batch(page.data.length())
   for d in page.data {
     @progress.report_advance()
-    if d.dan_any_lossy != "" || d.dan_any == @sem.XIGUA_LOSSY_FLAG {
+    if @dan_any.check_pb_lossy_flag(Some(d.dan_any_lossy != "" || d.dan_any == @sem.XIGUA_LOSSY_FLAG)) {
       raise @adapter_api.AdapterError::LossyReimportRejected("xigua.pb 有损转换产物不允许反向还原")
     }
   }
@@ -238,7 +238,8 @@ pub impl @adapter_api.DanmakuAdapter for XiguaPbAdapter with fn import_bytes(
       Bytes::from_array([])
     }
     // 反向转换器无损载体（私有字段 1000）：内嵌 DanmakuRecord 优先于 PB 原生字段
-    if d.dan_any != "" {
+    // "lossy" 哨兵已在预扫描按显式准许范围处理；此处跳过以免二次计数与误报 MalformedInput。
+    if d.dan_any != "" && d.dan_any != @sem.XIGUA_LOSSY_FLAG {
       match @sem.decode_dan_any(d.dan_any) {
         @sem.DanAnyDecodeResult::Lossy =>
           raise @adapter_api.AdapterError::LossyReimportRejected("xigua.pb \{tag} 有损转换产物不允许反向还原")

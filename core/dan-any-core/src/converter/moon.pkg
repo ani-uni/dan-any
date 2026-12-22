@@ -1,5 +1,6 @@
 import {
   "ani-uni/dan-any/v3/core/dan-any-core/src/adapter_api" @adapter_api,
+  "ani-uni/dan-any/v3/core/dan-any-core/src/dan_any" @dan_any,
   "ani-uni/dan-any/v3/core/dan-any-core/src/parser" @parser,
   "ani-uni/dan-any/v3/core/dan-any-core/src/import_session" @import_session,
   "moonbitlang/core/env" @env,

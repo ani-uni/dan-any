@@ -190,6 +190,26 @@ test "畸形输入：跳过 + FieldLoss + count 不一致 note" {
 }
 
 ///|
+test "p[2] 旧版 hex 颜色修复：biliFF0000 / FF0000 / 十进制" {
+  let sample = "{\"comments\":[{\"cid\":7001,\"p\":\"12.5,1,biliFF0000,[bili]\",\"m\":\"带前缀\"},{\"cid\":7002,\"p\":\"12.5,1,FF0000,user\",\"m\":\"纯hex\"},{\"cid\":7003,\"p\":\"12.5,1,16777215,user\",\"m\":\"十进制\"}]}"
+  let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(
+    1764312000000L,
+  )
+  let batch = adapter.import_bytes(@utf8.encode(sample), idp)
+  assert_eq(batch.records.length(), 3)
+  let color_of = fn(i : Int) -> UInt32 {
+    batch.records[i].data.unwrap().appearance.unwrap().font.unwrap().color_argb.unwrap()
+  }
+  assert_eq(color_of(0), 16711680U)
+  assert_eq(color_of(1), 16711680U)
+  assert_eq(color_of(2), 16777215U)
+  assert_false(
+    batch.preservation.unwrap().field_losses.any(l => l.field_path.contains("p[2]")),
+  )
+}
+
+///|
 test "无 cid（0/缺失）：origin_id_v1 使用内容摘要回退" {
   let adapter : &@adapter_api.DanmakuAdapter = @json.DdplayJsonAdapter::new()
   let idp = @identity.DeterministicRecordIdProvider::new(1764312000000L)

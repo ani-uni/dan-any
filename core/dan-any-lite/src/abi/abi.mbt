@@ -1,27 +1,49 @@
 // Lite binary frame protocol & JS record marshaling.
 
-pub const LITE_ABI_VERSION : Int = 1
+///|
+pub const LITE_ABI_VERSION : Int32 = 2
 
-pub const LITE_OP_IMPORT_SOA : Int = 1
+///|
+pub const LITE_OP_IMPORT_SOA : Int32 = 1
 
-pub const LITE_OP_EXPORT_FROM_SOA : Int = 2
+///|
+pub const LITE_OP_EXPORT_FROM_SOA : Int32 = 2
 
-pub const LITE_OP_TRANSCODE : Int = 3
+///|
+pub const LITE_OP_TRANSCODE : Int32 = 3
 
-pub const LITE_OP_DETECT : Int = 4
+///|
+pub const LITE_OP_DETECT : Int32 = 4
 
-fn read_u16_le(b : Bytes, off : Int) -> Int {
+///|
+pub const LITE_OP_PROCESS_SOA : Int32 = 5
+
+///|
+pub const LITE_OP_ALIGN_MERGE_SOA : Int32 = 6
+
+///|
+pub const LITE_OP_VERIFY_WATERMARK : Int32 = 7
+
+///|
+pub const LITE_OP_STRIP_WATERMARK : Int32 = 8
+
+///|
+fn read_u16_le(b : Bytes, off : Int32) -> Int32 {
   b[off].to_int() | (b[off + 1].to_int() << 8)
 }
 
-fn read_u32_le(b : Bytes, off : Int) -> Int {
+///|
+fn read_u32_le(b : Bytes, off : Int32) -> Int32 {
   b[off].to_int() |
   (b[off + 1].to_int() << 8) |
   (b[off + 2].to_int() << 16) |
   (b[off + 3].to_int() << 24)
 }
 
-fn unpack_frame(frame : Bytes) -> Result[(String, String, Bytes, Bytes), String] {
+///|
+fn unpack_frame(
+  frame : Bytes,
+) -> Result[(String, String, Bytes, Bytes), String] {
   let n = frame.length()
   if n < 8 {
     return Err("lite frame too short")
@@ -29,14 +51,14 @@ fn unpack_frame(frame : Bytes) -> Result[(String, String, Bytes, Bytes), String]
   let mut off = 0
   let a_len = read_u16_le(frame, off)
   off += 2
-  if off + a_len + 2 > n {
+  if a_len < 0 || off + a_len + 2 > n {
     return Err("lite frame truncated at strA")
   }
   let str_a = @model.decode_utf8_lossy(frame, off, off + a_len)
   off += a_len
   let b_len = read_u16_le(frame, off)
   off += 2
-  if off + b_len + 4 > n {
+  if b_len < 0 || off + b_len + 4 > n {
     return Err("lite frame truncated at strB")
   }
   let str_b = @model.decode_utf8_lossy(frame, off, off + b_len)
@@ -46,33 +68,149 @@ fn unpack_frame(frame : Bytes) -> Result[(String, String, Bytes, Bytes), String]
   if opts_len < 0 || off + opts_len > n {
     return Err("lite frame truncated at opts")
   }
-  let opts = if opts_len > 0 { frame[off:off + opts_len].to_owned() } else { Bytes::make(0, b'\x00') }
+  let opts = if opts_len > 0 {
+    frame[off:off + opts_len].to_owned()
+  } else {
+    Bytes::make(0, b'\x00')
+  }
   off += opts_len
-  let payload = if off < n { frame[off:n].to_owned() } else { Bytes::make(0, b'\x00') }
+  let payload = if off < n {
+    frame[off:n].to_owned()
+  } else {
+    Bytes::make(0, b'\x00')
+  }
   Ok((str_a, str_b, opts, payload))
 }
 
-pub fn handle_lite_op(op : Int, frame : Bytes) -> Result[Bytes, String] {
+///|
+pub fn process_soa(soa_bytes : Bytes, opts_bytes : Bytes) -> Bytes {
+  let records = @model.decode_soa(soa_bytes)
+  let opts = @process.parse_process_options(opts_bytes)
+  @model.encode_soa(@process.process_lite(records, opts))
+}
+
+///|
+pub fn align_merge_packed(
+  packed_batches : Bytes,
+  opts_bytes : Bytes,
+) -> Result[Bytes, String] {
+  let n = packed_batches.length()
+  if n < 4 {
+    return Err("align merge payload too short")
+  }
+  let count = read_u32_le(packed_batches, 0)
+  if count < 0 || count > n {
+    return Err("align merge count invalid")
+  }
+  let batches : Array[Array[@model.LiteRecord]] = []
+  let mut off = 4
+  for _ in 0..<count {
+    if off + 4 > n {
+      return Err("align merge batch header truncated")
+    }
+    let len = read_u32_le(packed_batches, off)
+    off += 4
+    if len < 0 || off + len > n {
+      return Err("align merge batch body truncated")
+    }
+    let bytes = packed_batches[off:off + len].to_owned()
+    batches.push(@model.decode_soa(bytes))
+    off += len
+  }
+  let opts = @process.parse_align_options(opts_bytes)
+  Ok(@model.encode_soa(@process.align_and_merge_lite(batches, opts)))
+}
+
+///|
+pub fn verify_watermark_soa(
+  soa_bytes : Bytes,
+  secret : String,
+  expected_resource_key : String,
+) -> String {
+  let records = @model.decode_soa(soa_bytes)
+  let expected = if expected_resource_key.length() > 0 {
+    Some(expected_resource_key)
+  } else {
+    None
+  }
+  @process.verify_watermark_lite(records, secret, expected)
+}
+
+///|
+pub fn strip_watermark_soa(soa_bytes : Bytes) -> Bytes {
+  let records = @model.decode_soa(soa_bytes)
+  @model.encode_soa(@process.strip_watermark_lite(records))
+}
+
+///|
+fn opts_value(opts_bytes : Bytes, key : String) -> String? {
+  let n = opts_bytes.length()
+  let mut ls = 0
+  let mut found : String? = None
+  let prefix = "\{key}="
+  for i in 0..<=n {
+    if i == n || opts_bytes[i] == b'\n' {
+      let mut le = i
+      if le > ls && opts_bytes[le - 1] == b'\r' {
+        le -= 1
+      }
+      if le > ls {
+        let line = @model.decode_utf8_lossy(opts_bytes, ls, le)
+        if line.has_prefix(prefix) {
+          found = Some(line[prefix.length():].to_owned())
+        }
+      }
+      ls = i + 1
+    }
+  }
+  found
+}
+
+///|
+pub fn opts_allow_lossy_reimport(opts_bytes : Bytes) -> Bool {
+  match opts_value(opts_bytes, "allow_lossy_reimport") {
+    Some(v) => v == "1" || v == "true"
+    None => false
+  }
+}
+
+///|
+pub fn handle_lite_op(op : Int32, frame : Bytes) -> Result[Bytes, String] {
   let (str_a, str_b, opts_bytes, payload) = match unpack_frame(frame) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
   match op {
-    1 => {
-      match @adapters.import_lite_bytes(payload, str_a) {
+    1 =>
+      match
+        @adapters.import_lite_bytes(
+          payload,
+          str_a,
+          allow_lossy_reimport=opts_allow_lossy_reimport(opts_bytes),
+        ) {
         Ok(records) => Ok(@model.encode_soa(records))
         Err(e) => Err(e)
       }
-    }
     2 => {
       let records = @model.decode_soa(payload)
       let opts = @model.parse_export_options(opts_bytes)
       @exporters.export_lite(records, str_b, opts)
     }
     3 => {
-      let records = match @adapters.import_lite_bytes(payload, str_a) {
+      let mut records = match
+        @adapters.import_lite_bytes(
+          payload,
+          str_a,
+          allow_lossy_reimport=opts_allow_lossy_reimport(opts_bytes),
+        ) {
         Ok(r) => r
         Err(e) => return Err(e)
+      }
+      if @process.has_process_options(opts_bytes) {
+        records = @process.process_lite(
+          records,
+          @process.parse_process_options(opts_bytes),
+        )
       }
       let opts = @model.parse_export_options(opts_bytes)
       @exporters.export_lite(records, str_b, opts)
@@ -81,10 +219,15 @@ pub fn handle_lite_op(op : Int, frame : Bytes) -> Result[Bytes, String] {
       let id = @adapters.detect_lite(payload, str_a, str_b)
       Ok(@utf8.encode(id))
     }
+    5 => Ok(process_soa(payload, opts_bytes))
+    6 => align_merge_packed(payload, opts_bytes)
+    7 => Ok(@utf8.encode(verify_watermark_soa(payload, str_a, str_b)))
+    8 => Ok(strip_watermark_soa(payload))
     _ => Err("unknown lite op: \{op}")
   }
 }
 
+///|
 pub fn records_to_js(records : Array[@model.LiteRecord]) -> @scan.JsVal {
   let n = records.length()
   let arr = @scan.js_new_array(n)
@@ -104,11 +247,14 @@ pub fn records_to_js(records : Array[@model.LiteRecord]) -> @scan.JsVal {
       r.send_time.to_double(),
       r.author,
       r.text,
+      r.source_tag,
+      r.flags.reinterpret_as_int(),
     )
   }
   arr
 }
 
+///|
 pub fn js_to_records(arr : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   if !@scan.js_is_array(arr) {
@@ -119,7 +265,11 @@ pub fn js_to_records(arr : @scan.JsVal) -> Array[@model.LiteRecord] {
     let it = @scan.js_arr_get(arr, i)
     let id = @scan.js_str_prop(it, "id")
     let pos_ms = @scan.js_int_prop(it, "positionMs", 0).reinterpret_as_uint()
-    let placement = @scan.js_int_prop(it, "placement", @model.MODE_SCROLL)
+    let placement = @scan.js_int_prop(
+      it,
+      "placement",
+      @model.PLACEMENT_SCROLL_RTL,
+    )
     let color_rgb = (@scan.js_int_prop(it, "colorRgb", 0xFFFFFF) & 0xFFFFFF).reinterpret_as_uint()
     let grad_end_rgb = @scan.js_int_prop(it, "gradEndRgb", -1)
     let like_count = @scan.js_int_prop(it, "likeCount", -1)
@@ -128,6 +278,15 @@ pub fn js_to_records(arr : @scan.JsVal) -> Array[@model.LiteRecord] {
     let send_time = @scan.js_f64_prop(it, "sendTime", 0.0).to_int64()
     let author = @scan.js_str_prop(it, "author")
     let text = @scan.js_str_prop(it, "text")
+    let source_tag = {
+      let camel = @scan.js_str_prop(it, "sourceTag")
+      if camel.length() > 0 {
+        camel
+      } else {
+        @scan.js_str_prop(it, "source_tag")
+      }
+    }
+    let flags = @scan.js_int_prop(it, "flags", 0).reinterpret_as_uint()
     out.push(
       @model.LiteRecord::new(
         id~,
@@ -141,38 +300,55 @@ pub fn js_to_records(arr : @scan.JsVal) -> Array[@model.LiteRecord] {
         send_time~,
         author~,
         text~,
+        source_tag~,
+        flags~,
       ),
     )
   }
   out
 }
 
-pub fn detect_lite(bytes : Bytes, filename : String, content_type : String) -> String {
+///|
+pub fn detect_lite(
+  bytes : Bytes,
+  filename : String,
+  content_type : String,
+) -> String {
   @adapters.detect_lite(bytes, filename, content_type)
 }
 
+///|
 pub fn import_lite_bytes(
   bytes : Bytes,
   adapter_id : String,
+  allow_lossy_reimport~ : Bool = false,
 ) -> Result[Array[@model.LiteRecord], String] {
-  @adapters.import_lite_bytes(bytes, adapter_id)
+  @adapters.import_lite_bytes(bytes, adapter_id, allow_lossy_reimport~)
 }
 
+///|
 pub fn import_lite_object(
   root : @scan.JsVal,
   adapter_id : String,
+  allow_lossy_reimport~ : Bool = false,
 ) -> Result[Array[@model.LiteRecord], String] {
-  @adapters.import_lite_object(root, adapter_id)
+  @adapters.import_lite_object(root, adapter_id, allow_lossy_reimport~)
 }
 
+///|
 pub fn export_lite(
   records : Array[@model.LiteRecord],
   target_adapter_id : String,
   opts_bytes : Bytes,
 ) -> Result[Bytes, String] {
-  @exporters.export_lite(records, target_adapter_id, @model.parse_export_options(opts_bytes))
+  @exporters.export_lite(
+    records,
+    target_adapter_id,
+    @model.parse_export_options(opts_bytes),
+  )
 }
 
+///|
 pub fn export_lite_js_records(
   records_js : @scan.JsVal,
   target_adapter_id : String,
@@ -181,14 +357,17 @@ pub fn export_lite_js_records(
   let opts = @model.parse_export_options(opts_bytes)
   match @exporters.export_js_records_fast(records_js, target_adapter_id, opts) {
     Some(bytes) => Ok(bytes)
-    None => @exporters.export_lite(js_to_records(records_js), target_adapter_id, opts)
+    None =>
+      @exporters.export_lite(js_to_records(records_js), target_adapter_id, opts)
   }
 }
 
+///|
 pub fn encode_soa(records : Array[@model.LiteRecord]) -> Bytes {
   @model.encode_soa(records)
 }
 
+///|
 pub fn decode_soa(bytes : Bytes) -> Array[@model.LiteRecord] {
   @model.decode_soa(bytes)
 }

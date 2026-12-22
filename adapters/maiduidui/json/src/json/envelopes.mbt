@@ -134,6 +134,45 @@ pub fn detect_envelope(bytes : Bytes) -> MaiduiduiEnvelope? {
 }
 
 ///|
+/// 裸数组里是否存在核心字段齐备的 item（显式 import 用；允许缺 colorList）
+fn has_maiduidui_item_relaxed(arr : Array[@jsonlib.Json]) -> Bool {
+  for item in arr {
+    match item {
+      @jsonlib.Json::Object(o) =>
+        if o.contains("content") &&
+          o.contains("times") &&
+          (o.contains("uuid") || o.contains("colorList") || o.contains("color") || o.contains("barrageUuid")) {
+          return true
+        }
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+/// 显式 import 入口：接受核心字段齐备的裸数组（colorList 缺失时由 color 兜底）
+pub fn detect_import_envelope(bytes : Bytes) -> MaiduiduiEnvelope? {
+  match detect_envelope(bytes) {
+    Some(e) => Some(e)
+    None =>
+      match @jsonutil.parse_json_opt(bytes) {
+        Some(j) =>
+          match j {
+            @jsonlib.Json::Array(arr) =>
+              if arr.length() > 0 && has_maiduidui_item_relaxed(arr) {
+                Some(MaiduiduiEnvelope::Bare(j))
+              } else {
+                None
+              }
+            _ => None
+          }
+        None => None
+      }
+  }
+}
+
+///|
 /// 从对象 Map 里取 `data` 子数组
 fn data_array_of(m : Map[String, @jsonlib.Json]) -> Array[@jsonlib.Json]? {
   match m.get("data") {

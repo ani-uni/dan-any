@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package dan_any.v3;
+
+// 弹幕防泄露/溯源水印插件配置与报告。
+// 与 dan-any Provenance（OriginMeta / OriginRecord / OriginLink / PreservationReport）深度联动：
+// - 注入时可按记录上游 Origin 自动派生 resource_key，并写入标准 Provenance 溯源记录与保真标注；
+// - 校验时自动关联记录的上游 Origin 信息，并比对隐写签名与 Provenance 扩展一致性。
+
+message WatermarkInjectConfig {
+  string text = 1;
+  string secret = 2;
+  string resource_key = 3;
+  uint32 interval_sec = 4;
+  uint32 first_sec = 5;
+  uint32 max_watermarks = 6;
+  optional uint64 timestamp_ms = 7;
+  optional uint32 nonce = 8;
+  optional uint64 random_seed = 9;
+  // 为 true（默认）且 resource_key 为空时，按记录上游 OriginMeta（platform + source_media）自动派生 resource_key。
+  optional bool derive_resource_from_origin = 10;
+  // 为 true（默认）时，向 bundle 写入 watermark OriginMeta/OriginRecord/OriginLink（payload_type="dan_any.watermark.trace"）与 PreservationReport 标注。
+  optional bool record_provenance = 11;
+}
+
+message WatermarkInjectReport {
+  uint32 input_count = 1;
+  uint32 injected_count = 2;
+  bool has_signature = 3;
+  string algorithm_id = 4;
+  string algorithm_version = 5;
+  uint32 provenance_origins_added = 6;
+}
+
+message WatermarkVerifyConfig {
+  string secret = 1;
+  optional string expected_resource_key = 2;
+  // 为 true 时，将验真得到的溯源签名写回输出 bundle 的 Provenance（适用于经外部格式流转丢失原 Origin 后的取证归档）。
+  optional bool attach_verified_provenance = 3;
+}
+
+message WatermarkMatch {
+  string record_id = 1;
+  string deployment_tag = 2;
+  string resource_hash = 3;
+  optional bool resource_matched = 4;
+  uint32 timestamp_minutes = 5;
+  // 关联到的 dan-any Provenance 上游来源信息。
+  repeated string origin_ids = 6;
+  repeated string source_platforms = 7;
+  repeated string source_media_ids = 8;
+  repeated string source_danmaku_ids = 9;
+  bool has_watermark_provenance = 10;
+  // 当存在 dan_any.watermark.trace Provenance 扩展时，指示文本隐写载荷与 Provenance 记录是否一致。
+  optional bool provenance_consistent = 11;
+}
+
+message WatermarkVerifyReport {
+  uint32 scanned_count = 1;
+  uint32 valid_count = 2;
+  uint32 invalid_signature_count = 3;
+  repeated WatermarkMatch matches = 4;
+  string algorithm_id = 5;
+  string algorithm_version = 6;
+  uint32 provenance_matched_count = 7;
+  uint32 provenance_mismatch_count = 8;
+}
+
+message WatermarkStripReport {
+  uint32 input_count = 1;
+  uint32 stripped_count = 2;
+  string algorithm_id = 3;
+  string algorithm_version = 4;
+}
