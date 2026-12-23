@@ -24,6 +24,8 @@ const jsCatalog = await import("../bindings/js/dist/exports/adapters/catalog/ind
 const wasmCatalog = await import("../bindings/wasm/dist/exports/adapters/catalog/index.js");
 const jsWeightFormula = await import("../bindings/js/dist/exports/plugins/weight-formula/index.js");
 const wasmWeightFormula = await import("../bindings/wasm/dist/exports/plugins/weight-formula/index.js");
+const jsLite = await import("../bindings/js/dist/exports/lite/all/index.js");
+const wasmLite = await import("../bindings/wasm/dist/exports/lite/all/index.js");
 
 const XML = new TextEncoder().encode(
   '<i><chatid>42</chatid><d p="9.021,1,25,16777215,1516810212,0,f5b70f3d,4210753616,8">hello</d></i>',
@@ -353,3 +355,66 @@ test("createBundleFromRecords 与 client.importRecords：直接构造带 OriginM
   const assOut = new TextDecoder().decode(jsClient.export(jsBytes, "generic-ass"));
   expect(assOut).toContain("渐变弹幕");
 });
+
+test("含 U+0008 等 XML 1.0 非法字符的弹幕：Full/Lite 在 JS/WASM 下导出 XML 过滤非法字符，导出 JSON 保留转义", async () => {
+  const sampleJson = new TextEncoder().encode(
+    '{"count":1,"comments":[{"p":"1.00,1,16777215,[qq]","m":"甲\\b乙\\u0000\\t\\n\\r😀"}]}',
+  );
+  const decoder = new TextDecoder();
+
+  await wasmPkg.ready;
+  const [jsDdplay, jsBiliXml, jsIqiyiXml, jsTucaoXml] = await Promise.all([
+    import("../bindings/js/dist/exports/adapters/ddplay/json/index.js"),
+    import("../bindings/js/dist/exports/adapters/bili/xml/index.js"),
+    import("../bindings/js/dist/exports/adapters/iqiyi/xml/index.js"),
+    import("../bindings/js/dist/exports/adapters/tucao/xml/index.js"),
+  ]);
+  const jsClient = jsPkg.createClient();
+  jsClient.use([
+    jsDdplay.component,
+    jsBiliXml.component,
+    jsIqiyiXml.component,
+    jsTucaoXml.component,
+  ]);
+  const wasmClient = await wasmPkg.createClient({ target: "wasm-gc" });
+
+  const jsBundle = await jsClient.importBytes(sampleJson, "ddplay-json");
+  const wasmBundle = await wasmClient.importBytes(sampleJson, "ddplay-json");
+
+  for (const target of ["bili-xml", "iqiyi-xml", "tucao-xml"] as const) {
+    const outJs = decoder.decode(jsClient.export(jsBundle, target));
+    const outWasm = decoder.decode(wasmClient.export(wasmBundle, target));
+    expect(outWasm).toBe(outJs);
+    expect(outJs).not.toContain("\u0008");
+    expect(outJs).not.toContain("\u0000");
+    expect(outJs).toContain("甲乙\t\n");
+    expect(outJs).toContain("😀");
+  }
+  const fullJsonOut = decoder.decode(jsClient.export(jsBundle, "ddplay-json"));
+  expect(JSON.parse(fullJsonOut).comments[0].m).toBe("甲\b乙\u0000\t\n\r😀");
+
+  const jsLiteClient = (await jsLite.createLiteClient()).use(jsLite.liteAll);
+  const wasmLiteClient = (await wasmLite.createLiteClient()).use(wasmLite.liteAll);
+  const jsLiteRecs = jsLiteClient.import(sampleJson, "ddplay-json");
+  const wasmLiteRecs = wasmLiteClient.import(sampleJson, "ddplay-json");
+  expect(jsLiteRecs[0]!.text).toBe("甲\b乙\u0000\t\n\r😀");
+  expect(wasmLiteRecs[0]!.text).toBe("甲\b乙\u0000\t\n\r😀");
+
+  for (const target of ["bili-xml", "iqiyi-xml", "tucao-xml"] as const) {
+    const outJs = decoder.decode(jsLiteClient.export(jsLiteRecs, target, { lossyMarker: false }));
+    const outWasm = decoder.decode(wasmLiteClient.export(wasmLiteRecs, target, { lossyMarker: false }));
+    expect(outWasm).toBe(outJs);
+    expect(outJs).not.toContain("\u0008");
+    expect(outJs).not.toContain("\u0000");
+    expect(outJs).toContain("甲乙\t\n\r😀");
+  }
+  const liteJsonJs = decoder.decode(
+    jsLiteClient.export(jsLiteRecs, "ddplay-json", { lossyMarker: false }),
+  );
+  const liteJsonWasm = decoder.decode(
+    wasmLiteClient.export(wasmLiteRecs, "ddplay-json", { lossyMarker: false }),
+  );
+  expect(JSON.parse(liteJsonJs).comments[0].m).toBe("甲\b乙\u0000\t\n\r😀");
+  expect(JSON.parse(liteJsonWasm).comments[0].m).toBe("甲\b乙\u0000\t\n\r😀");
+});
+

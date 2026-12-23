@@ -366,56 +366,48 @@ pub fn format_hex6(rgb : UInt32) -> String {
 }
 
 ///|
+fn is_xml_char(code : Int32) -> Bool {
+  code == 0x9 ||
+  code == 0xA ||
+  code == 0xD ||
+  (code >= 0x20 && code <= 0xD7FF) ||
+  (code >= 0xE000 && code <= 0xFFFD) ||
+  (code >= 0x10000 && code <= 0x10FFFF)
+}
+
+///|
 pub fn write_xml_escaped(buf : Buffer, s : String) -> Unit {
-  let bytes = @utf8.encode(s)
-  let n = bytes.length()
-  let mut start = 0
-  for i in 0..<n {
-    let c = bytes[i]
-    if c == b'&' || c == b'<' || c == b'>' {
-      if i > start {
-        buf.write_bytesview(bytes[start:i])
-      }
-      if c == b'&' {
-        buf.write_string_utf8("&amp;")
-      } else if c == b'<' {
-        buf.write_string_utf8("&lt;")
-      } else {
-        buf.write_string_utf8("&gt;")
-      }
-      start = i + 1
+  for ch in s {
+    let code = ch.to_int()
+    if !is_xml_char(code) {
+      continue
     }
-  }
-  if start < n {
-    buf.write_bytesview(bytes[start:n])
+    match ch {
+      '&' => buf.write_string_utf8("&amp;")
+      '<' => buf.write_string_utf8("&lt;")
+      '>' => buf.write_string_utf8("&gt;")
+      _ => write_utf8_codepoint(buf, code)
+    }
   }
 }
 
 ///|
 pub fn write_xml_attr_escaped(buf : Buffer, s : String) -> Unit {
-  let bytes = @utf8.encode(s)
-  let n = bytes.length()
-  let mut start = 0
-  for i in 0..<n {
-    let c = bytes[i]
-    if c == b'&' || c == b'<' || c == b'>' || c == b'"' {
-      if i > start {
-        buf.write_bytesview(bytes[start:i])
-      }
-      if c == b'&' {
-        buf.write_string_utf8("&amp;")
-      } else if c == b'<' {
-        buf.write_string_utf8("&lt;")
-      } else if c == b'>' {
-        buf.write_string_utf8("&gt;")
-      } else {
-        buf.write_string_utf8("&quot;")
-      }
-      start = i + 1
+  for ch in s {
+    let code = ch.to_int()
+    if !is_xml_char(code) {
+      continue
     }
-  }
-  if start < n {
-    buf.write_bytesview(bytes[start:n])
+    match ch {
+      '&' => buf.write_string_utf8("&amp;")
+      '<' => buf.write_string_utf8("&lt;")
+      '>' => buf.write_string_utf8("&gt;")
+      '"' => buf.write_string_utf8("&quot;")
+      '\t' => buf.write_string_utf8("&#9;")
+      '\n' => buf.write_string_utf8("&#10;")
+      '\r' => buf.write_string_utf8("&#13;")
+      _ => write_utf8_codepoint(buf, code)
+    }
   }
 }
 

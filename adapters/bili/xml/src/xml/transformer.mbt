@@ -164,50 +164,60 @@ pub fn BiliXmlExportSession::new_with_state(t : BiliXmlTransformer, batch : @v3.
   let finish = fn() -> Bytes raise {
 
   // ---- 写出（@x.Writer 负责转义与结构校验）----
-  let writer = @x.Writer::new()
-  writer.start_element("i", [])
-  writer.start_element("chatserver", [])
-  writer.text("chat.bilibili.com")
-  writer.end_element("chatserver")
-  writer.start_element("chatid", [])
-  writer.text(chatid)
-  writer.end_element("chatid")
-  writer.start_element("mission", [])
-  writer.text("0")
-  writer.end_element("mission")
-  writer.start_element("maxlimit", [])
-  writer.text(count.to_string())
-  writer.end_element("maxlimit")
-  writer.start_element("state", [])
-  writer.text("0")
-  writer.end_element("state")
-  writer.start_element("real_name", [])
-  writer.text("0")
-  writer.end_element("real_name")
-  writer.start_element("source", [])
-  writer.text("k-v")
-  writer.end_element("source")
-  if t.embed != @adapter_api.ExportEmbedPolicy::Pure && !t.legacy_p8 {
-    // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
-    let info = @sem.client_info(
-      BILI_XML_TRANSFORMER_ID,
-      XML_ADAPTER_VERSION,
-      chatid,
-    )
-    writer.empty_element("dan_any", info.fields())
-  }
-  for row in rows {
-    let d_attrs : Array[(String, String)] = [("p", row.p)]
-    match row.dan_any {
-      Some(v) => d_attrs.push(("dan_any", v))
-      None => ()
+  let safe_chatid = @xmlcore.sanitize_xml_text(chatid)
+  let body = try {
+    let writer = @x.Writer::new()
+    writer.start_element("i", [])
+    writer.start_element("chatserver", [])
+    writer.text("chat.bilibili.com")
+    writer.end_element("chatserver")
+    writer.start_element("chatid", [])
+    writer.text(safe_chatid)
+    writer.end_element("chatid")
+    writer.start_element("mission", [])
+    writer.text("0")
+    writer.end_element("mission")
+    writer.start_element("maxlimit", [])
+    writer.text(count.to_string())
+    writer.end_element("maxlimit")
+    writer.start_element("state", [])
+    writer.text("0")
+    writer.end_element("state")
+    writer.start_element("real_name", [])
+    writer.text("0")
+    writer.end_element("real_name")
+    writer.start_element("source", [])
+    writer.text("k-v")
+    writer.end_element("source")
+    if t.embed != @adapter_api.ExportEmbedPolicy::Pure && !t.legacy_p8 {
+      // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=chatid）
+      let info = @sem.client_info(
+        BILI_XML_TRANSFORMER_ID,
+        XML_ADAPTER_VERSION,
+        safe_chatid,
+      )
+      writer.empty_element(
+        "dan_any",
+        info.fields().map(fn(pair) {
+          (pair.0, @xmlcore.sanitize_xml_text(pair.1))
+        }),
+      )
     }
-    writer.start_element("d", d_attrs)
-    writer.text(row.content)
-    writer.end_element("d")
-  }
-  writer.end_element("i")
-  let body = writer.to_string() catch {
+    for row in rows {
+      let d_attrs : Array[(String, String)] = [
+        ("p", @xmlcore.sanitize_xml_text(row.p)),
+      ]
+      match row.dan_any {
+        Some(v) => d_attrs.push(("dan_any", @xmlcore.sanitize_xml_text(v)))
+        None => ()
+      }
+      writer.start_element("d", d_attrs)
+      writer.text(@xmlcore.sanitize_xml_text(row.content))
+      writer.end_element("d")
+    }
+    writer.end_element("i")
+    writer.to_string()
+  } catch {
     @x.WriterError::InvalidName(m) =>
       raise @adapter_api.AdapterError::UnsupportedFeature(m)
     @x.WriterError::InvalidContent(m) =>

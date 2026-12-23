@@ -274,3 +274,31 @@ test "unified placement values from XML modes" {
   assert_eq(recs[3].placement, 2)
   assert_eq(recs[3].placement, @model.PLACEMENT_SCROLL_LTR)
 }
+
+///|
+test "XML parsers tolerate control chars such as U+0008 on input" {
+  let bili_recs = parse_bili_xml_bytes(
+    @utf8.encode(
+      "<i><d p=\"1,1,25,16777215,0,0,a,1,5\">甲\u{08}乙</d></i>",
+    ),
+  )
+  assert_eq(bili_recs.length(), 1)
+  assert_eq(bili_recs[0].text, "甲\u{08}乙")
+
+  let iqiyi_recs = parse_iqiyi_xml_bytes(
+    @utf8.encode(
+      "<danmu><bulletInfo><contentId>1</contentId><content>甲\u{08}乙</content><showTime>1</showTime><color>ffffff</color><contentType>0</contentType></bulletInfo></danmu>",
+    ),
+  )
+  assert_eq(iqiyi_recs.length(), 1)
+  assert_eq(iqiyi_recs[0].text, "甲\u{08}乙")
+
+  let tucao_recs = parse_tucao_xml_bytes(
+    @utf8.encode(
+      "<i><d p='1,1,25,16777215,0'>甲\u{08}乙</d></i>",
+    ),
+  )
+  assert_eq(tucao_recs.length(), 1)
+  assert_eq(tucao_recs[0].text, "甲\u{08}乙")
+}
+

@@ -190,51 +190,59 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
     }
   }
   // ---- 写出（@x.Writer 负责转义与结构校验）----
-  let writer = @x.Writer::new()
-  writer.start_element("danmu", [])
-  el(writer, "code", head_extra_code)
-  if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
-    // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
-    let info = @sem.client_info(
-      IQIYI_XML_TRANSFORMER_ID,
-      IQIYI_XML_ADAPTER_VERSION,
-      media_id,
-    )
-    writer.empty_element("dan_any", info.fields())
-  }
-  writer.start_element("data", [])
-  writer.start_element("entry", [])
-  el(writer, "int", "0")
-  writer.start_element("list", [])
-  for row in rows {
-    build_bullet(
-      writer,
-      row.content_id,
-      row.content,
-      row.raw,
-      row.user,
-      row.min_version,
-      row.show_time,
-      row.font,
-      row.color,
-      row.opacity,
-      row.position,
-      row.content_type,
-      row.uid,
-      row.add_time,
-      row.dan_any,
-    )
-  }
-  writer.end_element("list")
-  writer.end_element("entry")
-  writer.end_element("data")
-  el(writer, "sum", head_sum)
-  el(writer, "validSum", head_valid)
-  el(writer, "duration", head_duration)
-  el(writer, "ts", head_ts)
-  el(writer, "makeVersion", head_make_version)
-  writer.end_element("danmu")
-  let body = writer.to_string() catch {
+  let safe_media_id = @xmlcore.sanitize_xml_text(media_id)
+  let body = try {
+    let writer = @x.Writer::new()
+    writer.start_element("danmu", [])
+    el(writer, "code", head_extra_code)
+    if t.embed != @adapter_api.ExportEmbedPolicy::Pure {
+      // 产物客户端信息（core dan_any.ClientInfo 唯一口径；data=media_id）
+      let info = @sem.client_info(
+        IQIYI_XML_TRANSFORMER_ID,
+        IQIYI_XML_ADAPTER_VERSION,
+        safe_media_id,
+      )
+      writer.empty_element(
+        "dan_any",
+        info.fields().map(fn(pair) {
+          (pair.0, @xmlcore.sanitize_xml_text(pair.1))
+        }),
+      )
+    }
+    writer.start_element("data", [])
+    writer.start_element("entry", [])
+    el(writer, "int", "0")
+    writer.start_element("list", [])
+    for row in rows {
+      build_bullet(
+        writer,
+        row.content_id,
+        row.content,
+        row.raw,
+        row.user,
+        row.min_version,
+        row.show_time,
+        row.font,
+        row.color,
+        row.opacity,
+        row.position,
+        row.content_type,
+        row.uid,
+        row.add_time,
+        row.dan_any,
+      )
+    }
+    writer.end_element("list")
+    writer.end_element("entry")
+    writer.end_element("data")
+    el(writer, "sum", head_sum)
+    el(writer, "validSum", head_valid)
+    el(writer, "duration", head_duration)
+    el(writer, "ts", head_ts)
+    el(writer, "makeVersion", head_make_version)
+    writer.end_element("danmu")
+    writer.to_string()
+  } catch {
     @x.WriterError::InvalidName(m) =>
       raise @adapter_api.AdapterError::UnsupportedFeature(m)
     @x.WriterError::InvalidContent(m) =>
@@ -243,6 +251,7 @@ pub fn IqiyiXmlExportSession::new_with_state(t : IqiyiXmlTransformer, batch : @v
       raise @adapter_api.AdapterError::UnsupportedFeature(m)
     @x.WriterError::InvalidDeclaration(m) =>
       raise @adapter_api.AdapterError::UnsupportedFeature(m)
+    e => raise e
   }
   let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + body
   @utf8.encode(xml)
@@ -591,7 +600,7 @@ fn build_bullet(
 /// `<name>value</name>`（值为空也写出，保持元素存在性可预期）
 fn el(writer : @x.Writer, name : String, value : String) -> Unit raise {
   writer.start_element(name, [])
-  writer.text(value)
+  writer.text(@xmlcore.sanitize_xml_text(value))
   writer.end_element(name)
 }
 

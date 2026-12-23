@@ -351,6 +351,16 @@ test "位置映射：终点恰在纯删除处时取删除前的原始位置" {
 }
 
 ///|
+test "sanitize_xml_text 过滤 XML 1.0 非法字符并保留合法空白与字符" {
+  assert_eq(sanitize_xml_text("甲乙"), "甲乙")
+  assert_eq(sanitize_xml_text("甲\u{08}乙"), "甲乙")
+  assert_eq(
+    sanitize_xml_text("\u{00}\u{01}\u{08}\t\n\r\u{0B}\u{0C}\u{1F}ok\u{FFFE}\u{FFFF}😀"),
+    "\t\n\rok😀",
+  )
+}
+
+///|
 test "结构修复：位置映射——忽略中途闭合标签 / 剔除长尾之后的记录仍定位正确" {
   let mut tail = ""
   let mut k = 0

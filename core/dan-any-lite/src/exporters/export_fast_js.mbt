@@ -39,12 +39,59 @@ extern "js" fn js_export_bili_xml_raw(
   #|   const srcN = Array.isArray(records) ? records.length : 0;
   #|   const marker = markerText ? { id: "dan_any:marker:lossy_export", positionMs: 0, placement: 1, colorRgb: 0xffffff, gradEndRgb: -1, likeCount: -1, fontSize: 1, opacity: 0, sendTime: 0, author: "", sourceTag: "", flags: 0, text: markerText } : null;
   #|   const n = srcN + (marker ? 1 : 0);
-  #|   const escText = (s) => s.indexOf("&") === -1 && s.indexOf("<") === -1 && s.indexOf(">") === -1
-  #|     ? s
-  #|     : s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  #|   const escAttr = (s) => s.indexOf("&") === -1 && s.indexOf("<") === -1 && s.indexOf(">") === -1 && s.indexOf('"') === -1
-  #|     ? s
-  #|     : s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  #|   const xmlSuspectRe = /[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/;
+  #|   const stripXmlInvalid = (s) => {
+  #|     if (!xmlSuspectRe.test(s)) return s;
+  #|     let out = "";
+  #|     let start = 0;
+  #|     const len = s.length;
+  #|     for (let i = 0; i < len; i++) {
+  #|       const code = s.charCodeAt(i);
+  #|       if (
+  #|         (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+  #|         code === 0xfffe ||
+  #|         code === 0xffff
+  #|       ) {
+  #|         if (i > start) out += s.slice(start, i);
+  #|         start = i + 1;
+  #|       } else if (code >= 0xd800 && code <= 0xdbff) {
+  #|         if (i + 1 < len) {
+  #|           const next = s.charCodeAt(i + 1);
+  #|           if (next >= 0xdc00 && next <= 0xdfff) {
+  #|             i++;
+  #|             continue;
+  #|           }
+  #|         }
+  #|         if (i > start) out += s.slice(start, i);
+  #|         start = i + 1;
+  #|       } else if (code >= 0xdc00 && code <= 0xdfff) {
+  #|         if (i > start) out += s.slice(start, i);
+  #|         start = i + 1;
+  #|       }
+  #|     }
+  #|     if (start === 0) return s;
+  #|     if (start < len) out += s.slice(start);
+  #|     return out;
+  #|   };
+  #|   const escText = (raw) => {
+  #|     const s = stripXmlInvalid(raw);
+  #|     return s.indexOf("&") === -1 && s.indexOf("<") === -1 && s.indexOf(">") === -1
+  #|       ? s
+  #|       : s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  #|   };
+  #|   const escAttr = (raw) => {
+  #|     const s = stripXmlInvalid(raw);
+  #|     return !/[&<>"\t\n\r]/.test(s)
+  #|       ? s
+  #|       : s
+  #|           .replace(/&/g, "&amp;")
+  #|           .replace(/</g, "&lt;")
+  #|           .replace(/>/g, "&gt;")
+  #|           .replace(/"/g, "&quot;")
+  #|           .replace(/\t/g, "&#9;")
+  #|           .replace(/\n/g, "&#10;")
+  #|           .replace(/\r/g, "&#13;");
+  #|   };
   #|   const chunks = new Array(n + 2);
   #|   chunks[0] = `<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver><chatid>0</chatid><mission>0</mission><maxlimit>${n}</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source>`;
   #|   const tail = legacyP8 ? '">' : ',5">';

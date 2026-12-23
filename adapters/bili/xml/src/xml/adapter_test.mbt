@@ -951,3 +951,70 @@ test "bili_xml_legacy_p8：p 只写 8 段（省略 weight），header 仅旧版�
   }
   assert_false(text.contains("<dan_any"))
 }
+
+///|
+fn assert_strict_xml_ok(xml : String) -> Unit raise {
+  let reader = @x.Reader::from_string(xml)
+  let mut done = false
+  while !done {
+    let ev = reader.read_event()
+    match ev.kind {
+      @x.EventKind::Eof => done = true
+      _ => ()
+    }
+  }
+}
+
+///|
+test "XML 1.0 非法字符：导入允许、导出过滤并保留合法空白与原始 Bundle" {
+  let adapter : &@adapter_api.DanmakuAdapter = @xml.BiliXmlAdapter::new()
+  let transformer : &@adapter_api.DanmakuTransformer = @xml.BiliXmlTransformer::new()
+  let idp : &@identity.RecordIdProvider = @identity.DeterministicRecordIdProvider::new(1L)
+  // 1. 输入侧允许含 U+0008 等非法字符的非标 XML
+  let dirty_in = "<i><chatid>7</chatid><d p=\"1.0,1,25,16777215,0,0,u\u{08}1,1,5\">甲\u{08}乙</d></i>"
+  let parsed = adapter.import_bytes(@utf8.encode(dirty_in), idp)
+  assert_eq(parsed.records.length(), 1)
+  assert_eq(text_of(parsed, 0), "甲乙")
+
+  // 2. 非 XML 来源的 Bundle 含 U+0008 / NUL / U+000B / U+000C / U+001F / U+FFFE / U+FFFF，
+  //    导出为 bili-xml 时过滤非法字符，保留 \t \n \r 与合法 emoji，且通过严格 XML 1.0 解析
+  let raw_text = "甲\u{08}乙\u{00}\u{0B}\u{0C}\u{1F}\t\n\r😀\u{FFFE}\u{FFFF}"
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 1000U, duration_ms: None }),
+    author: Some({ id: Some({ domain: "qq", id: "u\u{08}1" }) }),
+    classification: None,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: Some(25U),
+        color_argb: Some(0xFFFFFFFFU),
+        opacity: None,
+        gradient: None,
+        bold: None,
+      }),
+    }),
+    content: Some({ body: @v3.DanmakuContent_Body::Text(raw_text) }),
+    send_time: Some({ seconds: 1700000000L, nanos: 0 }),
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..@v3.DanmakuBundle::default(),
+    records: [
+      {
+        id: "r-bs-1",
+        data: Some(data),
+        content_digest: Some(@digest.semantic_digest(data)),
+      },
+    ],
+  }
+  let out = @utf8.decode(transformer.export_bytes(batch).clamped_view())
+  assert_strict_xml_ok(out)
+  assert_false(out.contains("\u{08}"))
+  assert_false(out.contains("\u{00}"))
+  assert_false(out.contains("\u{FFFE}"))
+  assert_false(out.contains("\u{FFFF}"))
+  assert_true(out.contains(",u1,0,0\""))
+  assert_true(out.contains(">甲乙\t\n&#13;😀</d>"))
+  // 不修改原始 Bundle 中的数据
+  assert_eq(text_of(batch, 0), raw_text)
+}
+

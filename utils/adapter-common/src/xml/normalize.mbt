@@ -200,13 +200,39 @@ fn u16_width(c : Char) -> Int32 {
 
 ///|
 /// XML 1.0 合法字符（Char 产生式）
-fn is_legal_char(code : Int32) -> Bool {
+pub fn is_xml_char(code : Int32) -> Bool {
   code == 0x9 ||
   code == 0xA ||
   code == 0xD ||
   (code >= 0x20 && code <= 0xD7FF) ||
   (code >= 0xE000 && code <= 0xFFFD) ||
   (code >= 0x10000 && code <= 0x10FFFF)
+}
+
+///|
+fn is_legal_char(code : Int32) -> Bool {
+  is_xml_char(code)
+}
+
+///|
+pub fn sanitize_xml_text(s : String) -> String {
+  let mut needs_clean = false
+  for ch in s {
+    if !is_xml_char(ch.to_int()) {
+      needs_clean = true
+      break
+    }
+  }
+  if !needs_clean {
+    return s
+  }
+  let out = StringBuilder()
+  for ch in s {
+    if is_xml_char(ch.to_int()) {
+      out.write_char(ch)
+    }
+  }
+  out.to_string()
 }
 
 ///|

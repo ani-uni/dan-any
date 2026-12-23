@@ -986,3 +986,65 @@ test "导出：content 与 name 里的 < > & 与 ]]> 正确转义，产物可被
   assert_eq(again.records.length(), 1)
   assert_eq(iq_text(again, 0), text)
 }
+
+///|
+fn assert_iqiyi_strict_xml_ok(xml : String) -> Unit raise {
+  let reader = @x.Reader::from_string(xml)
+  let mut done = false
+  while !done {
+    let ev = reader.read_event()
+    match ev.kind {
+      @x.EventKind::Eof => done = true
+      _ => ()
+    }
+  }
+}
+
+///|
+test "XML 1.0 非法字符：导入允许、导出过滤并严格合法" {
+  // 1. 输入侧允许含 U+0008 的非标 XML
+  let dirty_in = one_bullet_raw("1700000000000000001", "甲\u{08}乙", "昵\u{08}称")
+  let parsed = import_ok(dirty_in, "t")
+  assert_eq(parsed.records.length(), 1)
+  assert_eq(iq_text(parsed, 0), "甲乙")
+
+  // 2. 外来 Bundle 含 U+0008 / NUL / U+FFFE 等非法字符，导出 iqiyi-xml 不报错且严格合法
+  let data : @v3.Danmaku = {
+    time: Some({ position_ms: 2000U, duration_ms: None }),
+    author: Some({ id: Some({ domain: "qq", id: "uid\u{08}9" }) }),
+    classification: None,
+    appearance: Some({
+      placement: @v3.PLACEMENT_SCROLL_RTL,
+      font: Some({
+        size_px: Some(25U),
+        color_argb: Some(0xFFFFFFFFU),
+        opacity: None,
+        gradient: None,
+        bold: None,
+      }),
+    }),
+    content: Some({
+      body: @v3.DanmakuContent_Body::Text("甲\u{08}乙\u{00}\u{0B}\t\n\r😀\u{FFFE}"),
+    }),
+    send_time: Some({ seconds: 1700000000L, nanos: 0 }),
+  }
+  let batch : @v3.DanmakuBundle = {
+    ..@v3.DanmakuBundle::default(),
+    records: [
+      {
+        id: "r-iq-bs",
+        data: Some(data),
+        content_digest: Some(@digest.semantic_digest(data)),
+      },
+    ],
+  }
+  let tf = @xml.IqiyiXmlTransformer::new()
+  let out = @utf8.decode(@adapter_api.DanmakuTransformer::export_bytes(tf, batch))
+  assert_iqiyi_strict_xml_ok(out)
+  assert_false(out.contains("\u{08}"))
+  assert_false(out.contains("\u{00}"))
+  assert_false(out.contains("\u{FFFE}"))
+  assert_true(out.contains("<content>甲乙\t\n&#13;😀</content>"))
+  assert_true(out.contains("<uid>uid9</uid>"))
+}
+

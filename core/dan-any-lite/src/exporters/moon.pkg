@@ -9,6 +9,7 @@ proof_enabled = true
 options(
   targets: {
     "export_fast_js.mbt": [ "js" ],
+    "export_fast_js_wbtest.mbt": [ "js" ],
     "export_fast_stub.mbt": [ "native", "wasm", "wasm-gc" ],
   },
 )

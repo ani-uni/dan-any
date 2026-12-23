@@ -224,3 +224,43 @@ test "export_lite embed_mode: lossy injects marker, none omits marker, embed ret
     Ok(_) => fail("expected embed mode to fail in lite")
   }
 }
+
+///|
+test "XML exporters strip XML 1.0 invalid chars and lone surrogates while JSON preserves escaped control chars" {
+  let sb = StringBuilder()
+  sb.write_string("甲\u{08}乙\u{00}\u{0B}\u{0C}\u{1F}\t\n\r😀\u{D7FF}\u{E000}\u{FFFD}")
+  sb.write_char(Int::unsafe_to_char(0xD800))
+  sb.write_string("x")
+  sb.write_char(Int::unsafe_to_char(0xDC00))
+  sb.write_string("\u{FFFE}\u{FFFF}&<>")
+  let dirty = sb.to_string()
+  let recs = [
+    @model.LiteRecord::new(
+      id="id\u{08}1",
+      position_ms=1000U,
+      author="u\u{08}\t\n\r1",
+      text=dirty,
+    ),
+  ]
+  let opts = @model.parse_export_options(ascii_bytes("lossy_marker=0\n"))
+  for target in ["bili-xml", "iqiyi-xml", "tucao-xml"] {
+    let out = export_text(recs, target, opts)
+    assert_true(!out.contains("\u{08}"))
+    assert_true(!out.contains("\u{00}"))
+    assert_true(!out.contains("\u{0B}"))
+    assert_true(!out.contains("\u{0C}"))
+    assert_true(!out.contains("\u{1F}"))
+    assert_true(!out.contains("\u{FFFE}"))
+    assert_true(!out.contains("\u{FFFF}"))
+    assert_true(out.contains("甲乙\t\n\r😀\u{D7FF}\u{E000}\u{FFFD}x&amp;&lt;&gt;"))
+  }
+  let bili_out = export_text(recs, "bili-xml", opts)
+  assert_true(bili_out.contains(",u&#9;&#10;&#13;1,id1,5\""))
+  // JSON 允许并转义控制字符，不作过滤
+  let json_recs = [
+    @model.LiteRecord::new(id="1", position_ms=1000U, author="u1", text="甲\u{08}乙"),
+  ]
+  let json_out = export_text(json_recs, "ddplay-json", opts)
+  assert_true(json_out.contains("\\u0008"))
+}
+

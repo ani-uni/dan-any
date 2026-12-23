@@ -90,10 +90,13 @@ fn raw_mode_of(o : @v3.OriginRecord) -> Int32? {
 }
 
 ///|
-/// XML 文本转义（& < >；其余原样）
+/// XML 文本转义（& < >；过滤 XML 1.0 非法字符，其余原样）
 fn escape_text(s : String) -> String {
   let out = StringBuilder()
   for ch in s {
+    if !@xmlcore.is_xml_char(ch.to_int()) {
+      continue
+    }
     match ch {
       '&' => out.write_string("&amp;")
       '<' => out.write_string("&lt;")
@@ -105,16 +108,22 @@ fn escape_text(s : String) -> String {
 }
 
 ///|
-/// XML 属性值转义（在文本转义基础上补单/双引号）
+/// XML 属性值转义（在文本转义基础上补单/双引号并过滤 XML 1.0 非法字符）
 fn escape_attr(s : String) -> String {
   let out = StringBuilder()
   for ch in s {
+    if !@xmlcore.is_xml_char(ch.to_int()) {
+      continue
+    }
     match ch {
       '&' => out.write_string("&amp;")
       '<' => out.write_string("&lt;")
       '>' => out.write_string("&gt;")
       '\'' => out.write_string("&apos;")
       '"' => out.write_string("&quot;")
+      '\t' => out.write_string("&#9;")
+      '\n' => out.write_string("&#10;")
+      '\r' => out.write_string("&#13;")
       _ => out.write_char(ch)
     }
   }

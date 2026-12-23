@@ -432,3 +432,47 @@ test "原生记录被下游改过 placement → 重新生成 p 而不是回放�
   assert_true(out.contains("<d p='329.9,2,25,16777215,1409441773'>sf</d>"))
   assert_false(out.contains("<d p='329.9,1,25,16777215,1409441773'>sf</d>"))
 }
+
+///|
+fn assert_tucao_strict_xml_ok(xml : String) -> Unit raise {
+  let reader = @x.Reader::from_string(xml)
+  let mut done = false
+  while !done {
+    let ev = reader.read_event()
+    match ev.kind {
+      @x.EventKind::Eof => done = true
+      _ => ()
+    }
+  }
+}
+
+///|
+test "XML 1.0 非法字符：导入允许、导出过滤并严格合法" {
+  let dirty_in = "<?xml version=\"1.0\" encoding=\"utf-8\"?><i><d p='1.0,1,25,16777215,1700000000'>甲\u{08}乙</d></i>"
+  let parsed = imp(dirty_in)
+  assert_eq(parsed.records.length(), 1)
+  match data_of(parsed.records[0]).content.unwrap().body {
+    @v3.DanmakuContent_Body::Text(t) => assert_eq(t, "甲乙")
+    _ => abort("expected text")
+  }
+
+  let b = batch_of([
+    mk_record(
+      "r-bs",
+      Some(1000U),
+      @v3.Placement::PLACEMENT_SCROLL_RTL,
+      Some(25U),
+      Some(0xFFFFFFFFU),
+      Some(1700000000L),
+      "甲\u{08}乙\u{00}\u{0B}\t\n\r😀\u{FFFE}\u{FFFF}",
+    ),
+  ])
+  let out = exp(b)
+  assert_tucao_strict_xml_ok(out)
+  assert_false(out.contains("\u{08}"))
+  assert_false(out.contains("\u{00}"))
+  assert_false(out.contains("\u{FFFE}"))
+  assert_false(out.contains("\u{FFFF}"))
+  assert_true(out.contains(">甲乙\t\n\r😀</d>"))
+}
+
