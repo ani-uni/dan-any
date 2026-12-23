@@ -94,11 +94,15 @@ export interface LiteImportOptions {
   allowLossyReimport?: boolean;
 }
 
+export type LiteEmbedMode = "embed" | "lossy" | "none";
+
 export interface LiteExportOptions {
   biliXmlLegacyP8?: boolean;
   ddplayEmitColorV2?: boolean;
-  /** Inject the dan-any lossy export marker record (default: true) */
+  /** Inject the dan-any lossy export marker record (default: true). Ignored when `embedMode` is specified. */
   lossyMarker?: boolean;
+  /** Export embedding mode matching Full `ExportEmbedMode`: `"lossy"` injects Lite marker, `"none"` omits marker, `"embed"` throws in Lite. */
+  embedMode?: LiteEmbedMode;
   assPlayResX?: number;
   assPlayResY?: number;
   assReferenceHeight?: number;
@@ -151,6 +155,7 @@ export interface LiteProcessOptions {
   minLikes?: number;
   scriptConvert?: "simplified" | "traditional";
   scriptConvertCustom?: LiteScriptConvertCustomEntry[];
+  scriptConvertRegional?: boolean;
   groupBucketMs?: number;
   timePointToleranceMs?: number;
   timeWindowMs?: number;
@@ -267,8 +272,8 @@ export type LiteInput = Uint8Array | string;
 
 const SOA_HEADER_BYTES = 28;
 const SOA_COL_COUNT = 12;
-const textDecoder = new TextDecoder();
-const textEncoder = new TextEncoder();
+const textDecoder = /*@__PURE__*/ new TextDecoder();
+const textEncoder = /*@__PURE__*/ new TextEncoder();
 
 export function toLiteBytes(input: LiteInput): Uint8Array {
   return typeof input === "string" ? textEncoder.encode(input) : input;
@@ -638,6 +643,7 @@ export function encodeLiteExportOptions(options?: LiteExportOptions): Uint8Array
   if (options.assSideMargin != null) pairs.push(`ass_side_margin=${options.assSideMargin}`);
   if (options.assDropOverflow != null) pairs.push(`ass_drop_overflow=${options.assDropOverflow ? 1 : 0}`);
   if (options.lossyMarker != null) pairs.push(`lossy_marker=${options.lossyMarker ? 1 : 0}`);
+  if (options.embedMode != null) pairs.push(`embed_mode=${options.embedMode}`);
   return pairs.length === 0 ? new Uint8Array(0) : textEncoder.encode(pairs.join("\n"));
 }
 
@@ -731,6 +737,7 @@ export function encodeLiteProcessOptions(options?: LiteProcessOptions): Uint8Arr
   if (options.scriptConvertCustom !== undefined && options.scriptConvertCustom !== null) {
     pairs.push(`script_convert_custom=${encodeLiteScriptConvertCustom(options.scriptConvertCustom)}`);
   }
+  addBool("script_convert_regional", options.scriptConvertRegional);
   addInt("group_bucket_ms", options.groupBucketMs);
   addInt("time_point_tolerance_ms", options.timePointToleranceMs);
   addInt("time_window_ms", options.timeWindowMs);
@@ -917,7 +924,7 @@ interface RawLiteProcessReport {
   invalid_patterns?: unknown;
 }
 
-function parseLiteProcessReport(jsonText: string): LiteProcessReport {
+export function parseLiteProcessReport(jsonText: string): LiteProcessReport {
   const raw = JSON.parse(jsonText) as RawLiteProcessReport;
   const rawHits = Array.isArray(raw.blacklist_hits)
     ? (raw.blacklist_hits as RawLiteBlacklistRuleStats[])
@@ -1110,6 +1117,7 @@ export type LiteAnalyticsReportFor<M extends LiteAnalyticsMethod> =
 export interface LiteScriptConvertOptions {
   direction: "simplified" | "traditional";
   customEntries?: LiteScriptConvertCustomEntry[];
+  regional?: boolean;
 }
 
 export interface LiteAlignEstimate {
@@ -1196,6 +1204,9 @@ export function encodeLiteScriptConvertOptions(
   const pairs = [`script_convert=${options.direction}`];
   if (options.customEntries && options.customEntries.length > 0) {
     pairs.push(`script_convert_custom=${encodeLiteScriptConvertCustom(options.customEntries)}`);
+  }
+  if (options.regional) {
+    pairs.push("script_convert_regional=1");
   }
   return textEncoder.encode(pairs.join("\n"));
 }
@@ -1383,7 +1394,7 @@ interface RawLiteCurateReport {
   matched_group_count?: unknown;
 }
 
-function parseLiteAlignEstimates(jsonText: string): LiteAlignEstimate[] {
+export function parseLiteAlignEstimates(jsonText: string): LiteAlignEstimate[] {
   const raw = JSON.parse(jsonText) as unknown;
   if (!Array.isArray(raw)) return [];
   return raw.map((e) => {
@@ -1481,4 +1492,782 @@ export function unpackLiteCurateBatches(frame: Uint8Array): LiteCurateResult<Lit
     batches: unpackLitePackedBatches(parts.packed),
     report: parts.json.length > 0 ? parseLiteCurateReport(parts.json) : emptyReport,
   };
+}
+
+const LITE_ADAPTER_PREFIX = "dan_any.adapter.";
+const LITE_TRANSFORMER_PREFIX = "dan_any.transformer.";
+const LITE_PLUGIN_PREFIX = "dan_any.plugin.";
+
+export const LITE_PLUGIN_IDS = [
+  "dan_any.plugin.analytics",
+  "dan_any.plugin.curation",
+  "dan_any.plugin.detaolu",
+  "dan_any.plugin.script-convert",
+  "dan_any.plugin.timeline",
+  "dan_any.plugin.transform",
+  "dan_any.plugin.watermark",
+] as const;
+
+export type LitePluginId = (typeof LITE_PLUGIN_IDS)[number];
+
+/** Normalize an adapter ID or bare slug into canonical `dan_any.adapter.<slug>` form. */
+export function canonicalLiteAdapterId(value: string): string {
+  if (value.startsWith(LITE_ADAPTER_PREFIX)) return value;
+  if (value.startsWith(LITE_TRANSFORMER_PREFIX)) {
+    return LITE_ADAPTER_PREFIX + value.slice(LITE_TRANSFORMER_PREFIX.length);
+  }
+  return LITE_ADAPTER_PREFIX + value;
+}
+
+/** Normalize a plugin ID or bare slug into canonical `dan_any.plugin.<slug>` form. */
+export function canonicalLitePluginId(value: string): string {
+  if (value.startsWith(LITE_PLUGIN_PREFIX)) return value;
+  return LITE_PLUGIN_PREFIX + value;
+}
+
+export interface LiteConvertOptions extends LiteTranscodeOptions {
+  /** Source adapter ID or bare slug; omitted triggers auto-detection via `detect()`. */
+  from?: string;
+  /** Target adapter ID or bare slug. */
+  to: string;
+}
+
+export interface LiteConvertResult {
+  bytes: Uint8Array;
+  inputAdapterId: string;
+  outputAdapterId: string;
+}
+
+export interface LiteWatermarkInjectOptions {
+  text?: string;
+  secret?: string;
+  resourceKey?: string;
+  intervalSec?: number;
+  firstSec?: number;
+  max?: number;
+  timestampMs?: number | bigint;
+  nonce?: number;
+  seed?: number | bigint;
+  watermarkText?: string;
+  watermarkSecret?: string;
+  watermarkResourceKey?: string;
+  watermarkIntervalSec?: number;
+  watermarkFirstSec?: number;
+  watermarkMax?: number;
+  watermarkTimestampMs?: number | bigint;
+  watermarkNonce?: number;
+  watermarkSeed?: number | bigint;
+}
+
+export interface LiteWatermarkVerifyOptions {
+  secret: string;
+  expectedResourceKey?: string;
+}
+
+export type LitePluginInput =
+  | readonly LiteRecord[]
+  | LiteColumns
+  | readonly (readonly LiteRecord[] | LiteColumns)[]
+  | string;
+
+export interface LitePluginCallResult {
+  records?: LiteRecord[];
+  batches?: LiteRecord[][];
+  text?: string;
+  report?: unknown;
+}
+
+export interface LitePipelineStep {
+  pluginId: string;
+  method?: string;
+  config?: Record<string, unknown>;
+}
+
+export interface LitePipelineStepReport {
+  pluginId: string;
+  method: string;
+  report?: unknown;
+}
+
+export interface LitePipelineResult {
+  records: LiteRecord[];
+  stepReports: LitePipelineStepReport[];
+}
+
+export interface LiteAdapterModule {
+  readonly kind: "adapter";
+  readonly id: string;
+  readonly importBytes: (bytes: Uint8Array, allowLossy: boolean) => LiteRecord[];
+  readonly importObject?: (parsed: unknown, allowLossy: boolean) => LiteRecord[];
+}
+
+export interface LiteExporterModule {
+  readonly kind: "exporter";
+  readonly id: string;
+  readonly exportRecords: (records: readonly LiteRecord[], optsBytes: Uint8Array) => Uint8Array;
+}
+
+export interface LitePluginModule {
+  readonly kind: "plugin";
+  readonly id: string;
+  readonly invoke: (
+    method: string,
+    config: Record<string, unknown> | undefined,
+    input: LitePluginInput,
+  ) => LitePluginCallResult;
+}
+
+export interface LiteDetectorModule {
+  readonly kind: "detector";
+  readonly detect: (bytes: Uint8Array, filename: string, contentType: string) => string | null;
+}
+
+export interface LiteProcessModule {
+  readonly kind: "process";
+  readonly processWithReport: (
+    input: readonly LiteRecord[] | LiteColumns,
+    options?: LiteProcessOptions,
+  ) => LiteProcessResult<LiteRecord[]>;
+}
+
+export interface LiteNoopModule {
+  readonly kind: "noop";
+  readonly id?: string;
+}
+
+export type LiteUseModule =
+  | LiteAdapterModule
+  | LiteExporterModule
+  | LitePluginModule
+  | LiteDetectorModule
+  | LiteProcessModule
+  | LiteNoopModule
+  | readonly LiteUseModule[];
+
+export interface LiteClient {
+  use(modules: LiteUseModule): this;
+  detect(input: LiteInput, options?: LiteImportOptions): string | null;
+  import(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteRecord[];
+  importObject(parsed: unknown, adapterId: string, options?: LiteImportOptions): LiteRecord[];
+  importColumns(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteColumns;
+  importChunked(
+    input: LiteInput | Record<string, unknown> | unknown[],
+    adapterId: string,
+    options: LiteChunkedOptions,
+  ): Promise<number>;
+  export(
+    input: readonly LiteRecord[] | LiteColumns,
+    targetAdapterId: string,
+    options?: LiteExportOptions,
+  ): Uint8Array;
+  exportText(
+    input: readonly LiteRecord[] | LiteColumns,
+    targetAdapterId: string,
+    options?: LiteExportOptions,
+  ): string;
+  convert(input: LiteInput, options: LiteConvertOptions): LiteConvertResult;
+  convertText(input: LiteInput, options: LiteConvertOptions): string;
+  process(
+    input: readonly LiteRecord[] | LiteColumns,
+    options?: LiteProcessOptions,
+  ): LiteProcessResult<LiteRecord[]>;
+  plugin(
+    pluginId: string,
+    method: string,
+    config: Record<string, unknown> | undefined,
+    input: LitePluginInput,
+  ): LitePluginCallResult;
+  runPipeline(
+    input: readonly LiteRecord[] | LiteColumns,
+    steps: readonly LitePipelineStep[],
+  ): LitePipelineResult;
+}
+
+export interface LiteClientRuntime {
+  detect(input: LiteInput, options?: LiteImportOptions): string | null;
+  import(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteRecord[];
+  importObject(parsed: unknown, adapterId: string, options?: LiteImportOptions): LiteRecord[];
+  importColumns(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteColumns;
+  importChunked(
+    input: LiteInput | Record<string, unknown> | unknown[],
+    adapterId: string,
+    options: LiteChunkedOptions,
+  ): Promise<number>;
+  export(
+    input: readonly LiteRecord[] | LiteColumns,
+    targetAdapterId: string,
+    options?: LiteExportOptions,
+  ): Uint8Array;
+  transcode(
+    input: LiteInput,
+    srcAdapterId: string,
+    dstAdapterId: string,
+    options?: LiteTranscodeOptions,
+  ): Uint8Array;
+  processWithReport(
+    input: readonly LiteRecord[] | LiteColumns,
+    options?: LiteProcessOptions,
+  ): LiteProcessResult<LiteRecord[]>;
+  analytics<M extends LiteAnalyticsMethod>(
+    input: readonly LiteRecord[] | LiteColumns,
+    method: M,
+    options?: LiteAnalyticsOptions,
+  ): LiteAnalyticsReportFor<M>;
+  convertScript(
+    input: readonly LiteRecord[] | LiteColumns,
+    options: LiteScriptConvertOptions,
+  ): LiteRecord[];
+  convertScriptText(text: string, options: LiteScriptConvertOptions): string;
+  alignBatches(
+    batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+    options?: LiteAlignOptions,
+  ): LiteAlignBatchesResult<LiteRecord[][]>;
+  alignAndMerge(
+    batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+    options?: LiteAlignOptions,
+  ): LiteRecord[];
+  curate(
+    batches: readonly (readonly LiteRecord[] | LiteColumns)[],
+    options?: LiteCurateOptions,
+  ): LiteCurateResult;
+  verifyWatermark(
+    input: readonly LiteRecord[] | LiteColumns,
+    secret: string,
+    expectedResourceKey?: string,
+  ): LiteWatermarkVerifyReport;
+  stripWatermark(input: readonly LiteRecord[] | LiteColumns): LiteRecord[];
+}
+
+export function normalizeWatermarkInjectConfig(cfg?: Record<string, unknown>): LiteProcessOptions {
+  const w = (cfg ?? {}) as LiteWatermarkInjectOptions;
+  return {
+    watermarkText: w.watermarkText ?? w.text,
+    watermarkSecret: w.watermarkSecret ?? w.secret,
+    watermarkResourceKey: w.watermarkResourceKey ?? w.resourceKey,
+    watermarkIntervalSec: w.watermarkIntervalSec ?? w.intervalSec,
+    watermarkFirstSec: w.watermarkFirstSec ?? w.firstSec,
+    watermarkMax: w.watermarkMax ?? w.max,
+    watermarkTimestampMs: w.watermarkTimestampMs ?? w.timestampMs,
+    watermarkNonce: w.watermarkNonce ?? w.nonce,
+    watermarkSeed: w.watermarkSeed ?? w.seed,
+  };
+}
+
+function defaultMethodForLitePlugin(pluginId: string): string {
+  switch (pluginId) {
+    case "dan_any.plugin.watermark":
+      return "inject";
+    case "dan_any.plugin.curation":
+      return "curate";
+    case "dan_any.plugin.analytics":
+      return "heatmap";
+    default:
+      return "apply";
+  }
+}
+
+/** Build a symmetric LiteClient façade over a JS or pre-initialized WASM runtime. */
+export function buildLiteClient(rt: LiteClientRuntime): LiteClient {
+  const convert = (input: LiteInput, options: LiteConvertOptions): LiteConvertResult => {
+    const rawFrom = options.from ?? rt.detect(input, options);
+    if (!rawFrom) {
+      throw new Error("dan-any lite: could not detect source adapter format");
+    }
+    const inputAdapterId = canonicalLiteAdapterId(rawFrom);
+    const outputAdapterId = canonicalLiteAdapterId(options.to);
+    const bytes = rt.transcode(input, inputAdapterId, outputAdapterId, options);
+    return { bytes, inputAdapterId, outputAdapterId };
+  };
+
+  const plugin = (
+    pluginId: string,
+    method: string,
+    config: Record<string, unknown> | undefined,
+    input: LitePluginInput,
+  ): LitePluginCallResult => {
+    const id = canonicalLitePluginId(pluginId);
+    const m = (method || defaultMethodForLitePlugin(id)).trim().toLowerCase();
+    switch (id) {
+      case "dan_any.plugin.analytics": {
+        if (
+          m !== "heatmap" &&
+          m !== "find_peak" &&
+          m !== "content_stats" &&
+          m !== "field_stats" &&
+          m !== "daily_heatmap"
+        ) {
+          throw new Error(`dan-any lite: unknown analytics method '${method}'`);
+        }
+        const report = rt.analytics(
+          input as readonly LiteRecord[] | LiteColumns,
+          m,
+          config as LiteAnalyticsOptions | undefined,
+        );
+        return { report };
+      }
+      case "dan_any.plugin.curation": {
+        const batches = input as readonly (readonly LiteRecord[] | LiteColumns)[];
+        if (m === "align" || m === "estimate_offset") {
+          const res = rt.alignBatches(batches, config as LiteAlignOptions | undefined);
+          return { batches: res.batches, report: res.estimates };
+        }
+        if (m === "align_and_merge") {
+          const records = rt.alignAndMerge(batches, config as LiteAlignOptions | undefined);
+          return { records };
+        }
+        if (m === "curate") {
+          const res = rt.curate(batches, config as LiteCurateOptions | undefined);
+          return { batches: res.batches, report: res.report };
+        }
+        throw new Error(`dan-any lite: unknown curation method '${method}'`);
+      }
+      case "dan_any.plugin.detaolu":
+      case "dan_any.plugin.timeline":
+      case "dan_any.plugin.transform": {
+        if (m !== "apply") {
+          throw new Error(`dan-any lite: unknown method '${method}' for ${id}`);
+        }
+        const res = rt.processWithReport(
+          input as readonly LiteRecord[] | LiteColumns,
+          config as LiteProcessOptions | undefined,
+        );
+        return { records: res.records, report: res.report };
+      }
+      case "dan_any.plugin.script-convert": {
+        const opts = (config ?? { direction: "simplified" }) as unknown as LiteScriptConvertOptions;
+        if (m === "convert_text" || typeof input === "string") {
+          return { text: rt.convertScriptText(String(input), opts) };
+        }
+        if (m !== "apply") {
+          throw new Error(`dan-any lite: unknown script-convert method '${method}'`);
+        }
+        return {
+          records: rt.convertScript(input as readonly LiteRecord[] | LiteColumns, opts),
+        };
+      }
+      case "dan_any.plugin.watermark": {
+        const recs = input as readonly LiteRecord[] | LiteColumns;
+        if (m === "inject" || m === "apply") {
+          const res = rt.processWithReport(recs, normalizeWatermarkInjectConfig(config));
+          return { records: res.records, report: res.report };
+        }
+        if (m === "verify") {
+          const vc = (config ?? {}) as unknown as LiteWatermarkVerifyOptions;
+          return { report: rt.verifyWatermark(recs, vc.secret ?? "", vc.expectedResourceKey) };
+        }
+        if (m === "strip") {
+          return { records: rt.stripWatermark(recs) };
+        }
+        throw new Error(`dan-any lite: unknown watermark method '${method}'`);
+      }
+      case "dan_any.plugin.federation-dedupe":
+      case "dan_any.plugin.native-downgrade":
+      case "dan_any.plugin.weight-formula":
+        throw new Error(`dan-any lite: plugin '${id}' requires Full DanmakuBundle runtime`);
+      default:
+        throw new Error(`dan-any lite: unknown plugin '${pluginId}'`);
+    }
+  };
+
+  const runPipeline = (
+    input: readonly LiteRecord[] | LiteColumns,
+    steps: readonly LitePipelineStep[],
+  ): LitePipelineResult => {
+    let current: LiteRecord[] = isLiteColumns(input) ? input.toRecords() : [...input];
+    const stepReports: LitePipelineStepReport[] = [];
+    for (const step of steps) {
+      const id = canonicalLitePluginId(step.pluginId);
+      const method = step.method ?? defaultMethodForLitePlugin(id);
+      const out = plugin(id, method, step.config, current);
+      if (out.records !== undefined) {
+        current = out.records;
+      }
+      stepReports.push({ pluginId: id, method, report: out.report });
+    }
+    return { records: current, stepReports };
+  };
+
+  const client: LiteClient = {
+    use(_modules: LiteUseModule) {
+      return client;
+    },
+    detect: (input, options) => rt.detect(input, options),
+    import: (input, adapterId, options) =>
+      rt.import(input, canonicalLiteAdapterId(adapterId), options),
+    importObject: (parsed, adapterId, options) =>
+      rt.importObject(parsed, canonicalLiteAdapterId(adapterId), options),
+    importColumns: (input, adapterId, options) =>
+      rt.importColumns(input, canonicalLiteAdapterId(adapterId), options),
+    importChunked: (input, adapterId, options) =>
+      rt.importChunked(input, canonicalLiteAdapterId(adapterId), options),
+    export: (input, targetAdapterId, options) =>
+      rt.export(input, canonicalLiteAdapterId(targetAdapterId), options),
+    exportText: (input, targetAdapterId, options) =>
+      textDecoder.decode(rt.export(input, canonicalLiteAdapterId(targetAdapterId), options)),
+    convert,
+    convertText: (input, options) => textDecoder.decode(convert(input, options).bytes),
+    process: (input, options) => rt.processWithReport(input, options),
+    plugin,
+    runPipeline,
+  };
+  return client;
+}
+
+/**
+ * Create a tree-shakeable empty LiteClient (mirroring Full JS `createClient()`).
+ * Register only needed adapters, exporters, and plugins via `client.use(...)`.
+ */
+export function createEmptyLiteClient(): LiteClient {
+  const adapters = new Map<string, LiteAdapterModule>();
+  const exporters = new Map<string, LiteExporterModule>();
+  const plugins = new Map<string, LitePluginModule>();
+  let detector: LiteDetectorModule | null = null;
+  let processor: LiteProcessModule | null = null;
+
+  const registerOne = (mod: LiteUseModule): void => {
+    if (Array.isArray(mod)) {
+      for (const item of mod) registerOne(item);
+      return;
+    }
+    const single = mod as Exclude<LiteUseModule, readonly LiteUseModule[]>;
+    switch (single.kind) {
+      case "adapter":
+        adapters.set(canonicalLiteAdapterId(single.id), single);
+        break;
+      case "exporter":
+        exporters.set(canonicalLiteAdapterId(single.id), single);
+        break;
+      case "plugin":
+        plugins.set(canonicalLitePluginId(single.id), single);
+        break;
+      case "detector":
+        detector = single;
+        break;
+      case "process":
+        processor = single;
+        break;
+      case "noop":
+        break;
+    }
+  };
+
+  const getAdapter = (adapterId: string): LiteAdapterModule => {
+    const cid = canonicalLiteAdapterId(adapterId);
+    const mod = adapters.get(cid);
+    if (!mod) {
+      throw new Error(
+        `dan-any lite: adapter '${cid}' is not registered; call client.use(...) first`,
+      );
+    }
+    return mod;
+  };
+
+  const getExporter = (adapterId: string): LiteExporterModule => {
+    const cid = canonicalLiteAdapterId(adapterId);
+    const mod = exporters.get(cid);
+    if (!mod) {
+      throw new Error(
+        `dan-any lite: exporter '${cid}' is not registered; call client.use(...) first`,
+      );
+    }
+    return mod;
+  };
+
+  const detect = (input: LiteInput, options?: LiteImportOptions): string | null => {
+    if (!detector) {
+      throw new Error(
+        "dan-any lite: detector is not registered; pass liteDetector or liteAllAdapters to client.use(...)",
+      );
+    }
+    return detector.detect(
+      toLiteBytes(input),
+      options?.filename ?? "",
+      options?.contentType ?? "",
+    );
+  };
+
+  const importRecords = (
+    input: LiteInput,
+    adapterId: string,
+    options?: LiteImportOptions,
+  ): LiteRecord[] => {
+    return getAdapter(adapterId).importBytes(
+      toLiteBytes(input),
+      options?.allowLossyReimport === true,
+    );
+  };
+
+  const importObj = (
+    parsed: unknown,
+    adapterId: string,
+    options?: LiteImportOptions,
+  ): LiteRecord[] => {
+    if (parsed === null || parsed === undefined) return [];
+    if (typeof parsed === "string") return importRecords(parsed, adapterId, options);
+    const mod = getAdapter(adapterId);
+    if (mod.importObject) {
+      return mod.importObject(parsed, options?.allowLossyReimport === true);
+    }
+    return mod.importBytes(
+      toLiteBytes(JSON.stringify(parsed)),
+      options?.allowLossyReimport === true,
+    );
+  };
+
+  const exportRecords = (
+    input: readonly LiteRecord[] | LiteColumns,
+    targetAdapterId: string,
+    options?: LiteExportOptions,
+  ): Uint8Array => {
+    const recs = isLiteColumns(input) ? input.toRecords() : input;
+    return getExporter(targetAdapterId).exportRecords(recs, encodeLiteExportOptions(options));
+  };
+
+  const processRecords = (
+    input: readonly LiteRecord[] | LiteColumns,
+    options?: LiteProcessOptions,
+  ): LiteProcessResult<LiteRecord[]> => {
+    if (processor) {
+      return processor.processWithReport(input, options);
+    }
+    const opts = options ?? {};
+    const initial: LiteRecord[] = isLiteColumns(input) ? input.toRecords() : [...input];
+    const hasTimelineOpts =
+      opts.clipStartMs != null ||
+      opts.clipEndMs != null ||
+      (opts.offsetMs != null && Number(opts.offsetMs) !== 0) ||
+      opts.scaleRatio != null ||
+      opts.sourceDurationMs != null ||
+      opts.targetDurationMs != null ||
+      (opts.timelineSegments != null && opts.timelineSegments.length > 0);
+    const hasScriptOpts = opts.scriptConvert === "simplified" || opts.scriptConvert === "traditional";
+    const hasDetaoluOpts =
+      Boolean(opts.blockedWords) ||
+      Boolean(opts.whitelist) ||
+      (opts.forceRules != null && opts.forceRules.length > 0) ||
+      (opts.minLikes != null && opts.minLikes > 0) ||
+      opts.dedupe === true ||
+      opts.sortByPosition === true ||
+      (opts.groupBucketMs != null && opts.groupBucketMs > 0) ||
+      (opts.timePointToleranceMs != null && opts.timePointToleranceMs > 0) ||
+      (opts.timeWindowMs != null && opts.timeWindowMs > 0);
+    const hasTransformOpts =
+      opts.likeBadgeEnabled === true ||
+      (opts.maxRecords != null && opts.maxRecords > 0) ||
+      opts.foldTopBottom === true ||
+      opts.foldReverse === true ||
+      Boolean(opts.colorMode) ||
+      (opts.gradientChance != null && opts.gradientChance > 0);
+    const hasWatermarkOpts = Boolean(opts.watermarkText);
+
+    const tlPlugin = plugins.get("dan_any.plugin.timeline");
+    const scPlugin = plugins.get("dan_any.plugin.script-convert");
+    const dtPlugin = plugins.get("dan_any.plugin.detaolu");
+    const trPlugin = plugins.get("dan_any.plugin.transform");
+    const wmPlugin = plugins.get("dan_any.plugin.watermark");
+
+    if (!tlPlugin && !scPlugin && !dtPlugin && !trPlugin && !wmPlugin) {
+      throw new Error(
+        "dan-any lite: no process stage plugins registered; pass litePluginDetaolu / litePluginTransform / litePluginProcess to client.use(...)",
+      );
+    }
+    if (hasTimelineOpts && !tlPlugin) {
+      throw new Error(
+        "dan-any lite: timeline options require litePluginTimeline; register it via client.use(...)",
+      );
+    }
+    if (hasScriptOpts && !scPlugin) {
+      throw new Error(
+        "dan-any lite: scriptConvert options require litePluginScriptConvert; register it via client.use(...)",
+      );
+    }
+    if (hasDetaoluOpts && !dtPlugin) {
+      throw new Error(
+        "dan-any lite: filter/dedupe options require litePluginDetaolu; register it via client.use(...)",
+      );
+    }
+    if (hasTransformOpts && !trPlugin) {
+      throw new Error(
+        "dan-any lite: display/badge/limit options require litePluginTransform; register it via client.use(...)",
+      );
+    }
+    if (hasWatermarkOpts && !wmPlugin) {
+      throw new Error(
+        "dan-any lite: watermark options require litePluginWatermark; register it via client.use(...)",
+      );
+    }
+
+    let current = initial;
+    let timelineKeptCount = current.length;
+    let scriptConverted = 0;
+    let filteredCount = current.length;
+    let groupedCount = current.length;
+    let sampledDropped = 0;
+    let placementFolded = 0;
+    let colorChanged = 0;
+    let gradientChanged = 0;
+    let likeBadgesApplied = 0;
+    let watermarksInjected = 0;
+    let blacklistHits: LiteBlacklistRuleStats[] = [];
+    let invalidPatterns: string[] = [];
+
+    if (hasTimelineOpts && tlPlugin) {
+      const res = tlPlugin.invoke("apply", opts as Record<string, unknown>, current);
+      if (res.records) current = res.records;
+      const rep = res.report as LiteProcessReport | undefined;
+      timelineKeptCount = rep?.timelineKeptCount ?? current.length;
+      filteredCount = current.length;
+      groupedCount = current.length;
+    }
+    if (hasScriptOpts && scPlugin) {
+      const res = scPlugin.invoke(
+        "apply",
+        {
+          direction: opts.scriptConvert,
+          customEntries: opts.scriptConvertCustom,
+          regional: opts.scriptConvertRegional,
+        },
+        current,
+      );
+      if (res.records) current = res.records;
+      const rep = res.report as LiteProcessReport | undefined;
+      scriptConverted = rep?.scriptConverted ?? 0;
+    }
+    if (hasDetaoluOpts && dtPlugin) {
+      const res = dtPlugin.invoke("apply", opts as Record<string, unknown>, current);
+      if (res.records) current = res.records;
+      const rep = res.report as LiteProcessReport | undefined;
+      filteredCount = rep?.filteredCount ?? current.length;
+      groupedCount = rep?.groupedCount ?? current.length;
+      blacklistHits = rep?.blacklistHits ?? [];
+      invalidPatterns = rep?.invalidPatterns ?? [];
+    }
+    if (hasTransformOpts && trPlugin) {
+      const res = trPlugin.invoke("apply", opts as Record<string, unknown>, current);
+      if (res.records) current = res.records;
+      const rep = res.report as LiteProcessReport | undefined;
+      sampledDropped = rep?.sampledDropped ?? 0;
+      placementFolded = rep?.placementFolded ?? 0;
+      colorChanged = rep?.colorChanged ?? 0;
+      gradientChanged = rep?.gradientChanged ?? 0;
+      likeBadgesApplied = rep?.likeBadgesApplied ?? 0;
+    }
+    if (hasWatermarkOpts && wmPlugin) {
+      const res = wmPlugin.invoke("inject", opts as Record<string, unknown>, current);
+      if (res.records) current = res.records;
+      const rep = res.report as LiteProcessReport | undefined;
+      watermarksInjected = rep?.watermarksInjected ?? 0;
+    }
+
+    return {
+      records: current,
+      report: {
+        inputCount: initial.length,
+        timelineKeptCount,
+        scriptConverted,
+        filteredCount,
+        groupedCount,
+        outputCount: current.length,
+        sampledDropped,
+        placementFolded,
+        colorChanged,
+        gradientChanged,
+        likeBadgesApplied,
+        watermarksInjected,
+        blacklistHits,
+        invalidPatterns,
+      },
+    };
+  };
+
+  const convert = (input: LiteInput, options: LiteConvertOptions): LiteConvertResult => {
+    const rawFrom = options.from ?? detect(input, options);
+    if (!rawFrom) {
+      throw new Error("dan-any lite: could not detect source adapter format");
+    }
+    const inputAdapterId = canonicalLiteAdapterId(rawFrom);
+    const outputAdapterId = canonicalLiteAdapterId(options.to);
+    let recs = importRecords(input, inputAdapterId, options);
+    if (options.process) {
+      recs = processRecords(recs, options.process).records;
+    }
+    const bytes = exportRecords(recs, outputAdapterId, options);
+    return { bytes, inputAdapterId, outputAdapterId };
+  };
+
+  const callPlugin = (
+    pluginId: string,
+    method: string,
+    config: Record<string, unknown> | undefined,
+    input: LitePluginInput,
+  ): LitePluginCallResult => {
+    const id = canonicalLitePluginId(pluginId);
+    if (
+      id === "dan_any.plugin.federation-dedupe" ||
+      id === "dan_any.plugin.native-downgrade" ||
+      id === "dan_any.plugin.weight-formula"
+    ) {
+      throw new Error(`dan-any lite: plugin '${id}' requires Full DanmakuBundle runtime`);
+    }
+    const mod = plugins.get(id);
+    if (!mod) {
+      throw new Error(
+        `dan-any lite: plugin '${id}' is not registered; call client.use(...) first`,
+      );
+    }
+    const m = (method || defaultMethodForLitePlugin(id)).trim().toLowerCase();
+    return mod.invoke(m, config, input);
+  };
+
+  const runPipeline = (
+    input: readonly LiteRecord[] | LiteColumns,
+    steps: readonly LitePipelineStep[],
+  ): LitePipelineResult => {
+    let current: LiteRecord[] = isLiteColumns(input) ? input.toRecords() : [...input];
+    const stepReports: LitePipelineStepReport[] = [];
+    for (const step of steps) {
+      const id = canonicalLitePluginId(step.pluginId);
+      const method = step.method ?? defaultMethodForLitePlugin(id);
+      const out = callPlugin(id, method, step.config, current);
+      if (out.records !== undefined) {
+        current = out.records;
+      }
+      stepReports.push({ pluginId: id, method, report: out.report });
+    }
+    return { records: current, stepReports };
+  };
+
+  const client: LiteClient = {
+    use(modules: LiteUseModule) {
+      registerOne(modules);
+      return client;
+    },
+    detect,
+    import: importRecords,
+    importObject: importObj,
+    importColumns: (input, adapterId, options) =>
+      decodeLiteSoa(encodeLiteSoa(importRecords(input, adapterId, options))),
+    importChunked: async (input, adapterId, options) => {
+      const chunkSize = Math.max(1, Math.trunc(options.chunkSize ?? 1000));
+      const all =
+        typeof input === "object" && input !== null && !(input instanceof Uint8Array)
+          ? importObj(input, adapterId, options)
+          : importRecords(input as LiteInput, adapterId, options);
+      const total = all.length;
+      for (let off = 0; off < total; off += chunkSize) {
+        const end = Math.min(off + chunkSize, total);
+        await options.onChunk(all.slice(off, end), { processed: end, total });
+      }
+      return total;
+    },
+    export: exportRecords,
+    exportText: (input, targetAdapterId, options) =>
+      textDecoder.decode(exportRecords(input, targetAdapterId, options)),
+    convert,
+    convertText: (input, options) => textDecoder.decode(convert(input, options).bytes),
+    process: processRecords,
+    plugin: callPlugin,
+    runPipeline,
+  };
+  return client;
 }

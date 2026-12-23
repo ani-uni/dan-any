@@ -562,7 +562,8 @@ test "run_plugin：inject / verify / strip 端到端往返" {
   assert_eq(inject_report.input_count, 2U)
   assert_true(inject_report.injected_count >= 1U)
   assert_true(inject_report.has_signature)
-  assert_true(wm_text_of(out_batch.records[0]) != "hello")
+  assert_eq(wm_text_of(out_batch.records[0]), "hello")
+  assert_true(wm_text_of(out_batch.records[1]) != "world")
 
   // verify 不产出 bundle
   let verify_cfg : @v3.WatermarkVerifyConfig = {

@@ -28,6 +28,10 @@ PROCESSING_IDS = {
     "extract_dedupe_keys_wrap": "dan_any.core.processing.extract_dedupe_keys",
     "filter_by_keys_wrap": "dan_any.core.processing.filter_by_keys",
 }
+DIGEST_IDS = {
+    "semantic_digest_wrap": "dan_any.core.digest.semantic_digest",
+    "fill_bundle_digests_wrap": "dan_any.core.digest.fill_bundle_digests",
+}
 
 CORE_FUNCS = {
     "core/parser": [
@@ -229,6 +233,22 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "pub fn available() -> Int32 { 1 }",
             "",
         ]
+    elif npm_path == "core/digest":
+        lines += [
+            '#export_name("semantic_digest")',
+            "pub fn semantic_digest_wrap(bytes : Bytes) -> Bytes {",
+            "  @target.semantic_digest_bytes(bytes)",
+            "}",
+            "",
+            '#export_name("fill_bundle_digests")',
+            "pub fn fill_bundle_digests_wrap(bytes : Bytes) -> Bytes {",
+            "  @target.fill_bundle_digests_bytes(bytes)",
+            "}",
+            "",
+            '#export_name("available")',
+            "pub fn available() -> Int32 { 1 }",
+            "",
+        ]
     if adapter or transformer:
         lines += [
             "fn encode_bundle(b : @v3.DanmakuBundle) -> Bytes {",
@@ -362,7 +382,7 @@ def write_wrapper(npm_path: str, pkg_path: str, adapter: str, transformer: str):
             "pub fn available() -> Int32 { 1 }",
             "",
         ]
-    elif not adapter and not transformer and npm_path != "core/processing":
+    elif not adapter and not transformer and npm_path not in ("core/processing", "core/digest"):
         lines += [
             "// 该子包无组件 ABI；通过主入口 DanAnyClient 的对应 ABI op 使用。",
             '#export_name("available")',
@@ -1030,6 +1050,15 @@ fn register_processing(
   aux_components.val["__FILTER_ID__"] = filter_handler
 }
 
+///| 注册 core/digest 的工具函数：只进辅助表。
+fn register_digest(
+  semantic : (Bytes) -> Bytes,
+  fill_bundle : (Bytes) -> Bytes,
+) -> Unit {
+  aux_components.val["__DIGEST_SEMANTIC_ID__"] = fn(payload, _seed, _config) { Some(semantic(payload)) }
+  aux_components.val["__DIGEST_FILL_ID__"] = fn(payload, _seed, _config) { Some(fill_bundle(payload)) }
+}
+
 ///| 组件注册是惰性的：首次 process 时执行一次。
 fn ensure_components() -> Unit {
   if components_ready.val {
@@ -1046,7 +1075,7 @@ def alias(npm_path: str) -> str:
 
 
 def write_full(data, target_pkgs):
-    adapters, plugins, processing = [], [], None
+    adapters, plugins, processing, digest = [], [], None, None
     for npm_path, _, adapter, transformer in target_pkgs:
         if adapter:
             adapters.append((npm_path, transformer is not None))
@@ -1054,8 +1083,12 @@ def write_full(data, target_pkgs):
             plugins.append(npm_path)
         elif npm_path == "core/processing":
             processing = npm_path
+        elif npm_path == "core/digest":
+            digest = npm_path
     if processing is None:
         raise ValueError("full 组合包需要 core/processing 包装")
+    if digest is None:
+        raise ValueError("full 组合包需要 core/digest 包装")
     imports = [
         '  "ani-uni/dan-any/v3/bindings/abi/src/dispatch" @abidispatch,',
         '  "ani-uni/dan-any/v3/core/dan-any-core/src/progress" @progress,',
@@ -1064,7 +1097,7 @@ def write_full(data, target_pkgs):
         '  "moonbitlang/core/buffer" @buffer,',
         '  "moonbitlang/core/encoding/utf8" @utf8,',
     ]
-    linked = adapters + [(p, False) for p in plugins] + [(processing, False)]
+    linked = adapters + [(p, False) for p in plugins] + [(processing, False), (digest, False)]
     imports += [
         f'  "ani-uni/dan-any/v3/bindings/exports/{p}/src/api" @{alias(p)},' for p, _ in linked
     ]
@@ -1138,6 +1171,8 @@ def write_full(data, target_pkgs):
         )
     p = f"@{alias(processing)}"
     regs.append(f"  register_processing({p}.extract_dedupe_keys_wrap, {p}.filter_by_keys_wrap)")
+    dg = f"@{alias(digest)}"
+    regs.append(f"  register_digest({dg}.semantic_digest_wrap, {dg}.fill_bundle_digests_wrap)")
     FULL_PKG_DIR = WRAPPERS / "full" / "src" / "api"
     FULL_PKG_DIR.mkdir(parents=True, exist_ok=True)
     (FULL_PKG_DIR / "moon.pkg").write_text(
@@ -1148,6 +1183,8 @@ def write_full(data, target_pkgs):
     api = FULL_API.replace("/*REGS*/", "\n".join(regs))
     api = api.replace("__EXTRACT_ID__", PROCESSING_IDS["extract_dedupe_keys_wrap"])
     api = api.replace("__FILTER_ID__", PROCESSING_IDS["filter_by_keys_wrap"])
+    api = api.replace("__DIGEST_SEMANTIC_ID__", DIGEST_IDS["semantic_digest_wrap"])
+    api = api.replace("__DIGEST_FILL_ID__", DIGEST_IDS["fill_bundle_digests_wrap"])
     (FULL_PKG_DIR / "api.mbt").write_text(api, encoding="utf-8")
     return len(adapters), len(plugins)
 
@@ -1168,6 +1205,81 @@ def verify_discovery(data, target_pkgs):
     )
 
 
+def write_lite_modular_mbt(data):
+    """Generate per-adapter and per-exporter JS foreign_library exports for tree-shakeable Lite."""
+    lite_api_dir = ROOT / "bindings" / "lite" / "src" / "api"
+    lines = [
+        "// Auto-generated per-adapter & per-exporter Lite JS exports (tree-shakeable).",
+        "",
+        "fn throw_empty_arr(msg : String) -> @scan.JsVal {",
+        "  @scan.js_throw_error(msg)",
+        "  @scan.js_empty_array()",
+        "}",
+        "",
+        "fn throw_empty_bytes(msg : String) -> Bytes {",
+        "  @scan.js_throw_error(msg)",
+        "  Bytes::make(0, b'\\x00')",
+        "}",
+        "",
+    ]
+    opts_exporters = {"bili-xml", "ddplay-json", "generic-ass"}
+    for entry in data["adapters"]:
+        aid = entry["id"]
+        slug = aid.removeprefix("dan_any.adapter.")
+        snake = slug.replace("-", "_")
+        is_json = slug.endswith("-json") or slug == "bili-json-up"
+        if is_json:
+            fn_js = f"parse_{snake}_js"
+            lines += [
+                f'#export_name("js_lite_adapter_{snake}")',
+                f"pub fn js_lite_adapter_{snake}(bytes : Bytes, allow_lossy : Bool) -> @scan.JsVal {{",
+                f"  match @adapters.import_single_json_bytes_js(bytes, @adapters.{fn_js}, allow_lossy_reimport=allow_lossy) {{",
+                "    Ok(records) => @liteabi.records_to_js(records)",
+                "    Err(msg) => throw_empty_arr(msg)",
+                "  }",
+                "}",
+                "",
+                f'#export_name("js_lite_adapter_{snake}_obj")',
+                f"pub fn js_lite_adapter_{snake}_obj(parsed : @scan.JsVal, allow_lossy : Bool) -> @scan.JsVal {{",
+                f"  match @adapters.import_single_json_object_js(parsed, @adapters.{fn_js}, allow_lossy_reimport=allow_lossy) {{",
+                "    Ok(records) => @liteabi.records_to_js(records)",
+                "    Err(msg) => throw_empty_arr(msg)",
+                "  }",
+                "}",
+                "",
+            ]
+        else:
+            parse_snake = "bili_pb" if slug == "bili-pb-bstar" else snake
+            lines += [
+                f'#export_name("js_lite_adapter_{snake}")',
+                f"pub fn js_lite_adapter_{snake}(bytes : Bytes, allow_lossy : Bool) -> @scan.JsVal {{",
+                f"  match @adapters.guard_lossy_reimport(@adapters.parse_{parse_snake}_bytes(bytes), allow_lossy) {{",
+                "    Ok(records) => @liteabi.records_to_js(records)",
+                "    Err(msg) => throw_empty_arr(msg)",
+                "  }",
+                "}",
+                "",
+            ]
+        if entry.get("canExport"):
+            exp_snake = "bili_pb" if slug == "bili-pb-bstar" else snake
+            if slug in opts_exporters:
+                fmt_fn = f"@exporters.export_{exp_snake}"
+            else:
+                fmt_fn = f"fn(recs, _opts) {{ @exporters.export_{exp_snake}(recs) }}"
+            lines += [
+                f'#export_name("js_lite_exporter_{snake}")',
+                f"pub fn js_lite_exporter_{snake}(records_js : @scan.JsVal, opts_bytes : Bytes) -> Bytes {{",
+                "  let opts = @model.parse_export_options(opts_bytes)",
+                f'  match @exporters.export_single_lite(@liteabi.js_to_records(records_js), "{aid}", opts, {fmt_fn}) {{',
+                "    Ok(out) => out",
+                "    Err(msg) => throw_empty_bytes(msg)",
+                "  }",
+                "}",
+                "",
+            ]
+    (lite_api_dir / "api_js_modular.mbt").write_text("\n".join(lines), encoding="utf-8")
+
+
 def main():
     if not MANIFEST.exists():
         raise ValueError(f"缺少 {MANIFEST}")
@@ -1181,7 +1293,8 @@ def main():
         target_pkgs.append((npm_path, pkg_path, a, t))
     verify_discovery(data, target_pkgs)
     na, np = write_full(data, target_pkgs)
-    print(f"generated {len(target_pkgs)} wrappers + full bundle ({na} adapters, {np} plugins)")
+    write_lite_modular_mbt(data)
+    print(f"generated {len(target_pkgs)} wrappers + full bundle ({na} adapters, {np} plugins) + lite modular JS exports")
     for npm_path, _, a, t in target_pkgs:
         print(f"  {npm_path}: adapter={a} transformer={t}")
 

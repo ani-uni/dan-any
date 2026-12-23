@@ -307,7 +307,8 @@ pub fn parse_danuni_id_part(s : String) -> String {
 
 ///|
 pub fn parse_5dm_placement_str(s : String) -> Int32 {
-  match s.trim().to_lower() {
+  let v = s.trim().to_lower().to_owned()
+  match v {
     "1" | "top" => @model.PLACEMENT_TOP
     "2" | "bottom" => @model.PLACEMENT_BOTTOM
     _ => @model.PLACEMENT_SCROLL_RTL
@@ -585,7 +586,8 @@ pub fn parse_placement_012(s : String) -> Int32 {
 
 ///|
 pub fn parse_leshi_font(s : String) -> Int32 {
-  match s.trim().to_lower() {
+  let v = s.trim().to_lower().to_owned()
+  match v {
     "l" => 24
     "s" => 18
     "m" => 20

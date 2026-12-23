@@ -53,7 +53,7 @@ fn is_marker_record(text : String) -> Bool {
 }
 
 ///|
-fn guard_lossy_reimport(
+pub fn guard_lossy_reimport(
   records : Array[@model.LiteRecord],
   allow_corrupted : Bool,
 ) -> Result[Array[@model.LiteRecord], String] {
@@ -122,6 +122,34 @@ pub fn import_lite_bytes(
     Err(e) => Err(e)
     Ok(records) => guard_lossy_reimport(records, allow_lossy_reimport)
   }
+}
+
+///|
+/// Single-adapter JSON bytes helper on JS target (parses via host JSON.parse without linking other adapters).
+pub fn import_single_json_bytes_js(
+  bytes : Bytes,
+  parser : (@scan.JsVal) -> Array[@model.LiteRecord],
+  allow_lossy_reimport~ : Bool = false,
+) -> Result[Array[@model.LiteRecord], String] {
+  let clean = strip_jsonp_wrapper(bytes)
+  let root = @scan.js_parse_json_utf8(clean)
+  if @scan.js_is_nullish(root) {
+    return Ok([])
+  }
+  guard_lossy_reimport(parser(root), allow_lossy_reimport)
+}
+
+///|
+/// Single-adapter JSON object helper on JS target.
+pub fn import_single_json_object_js(
+  root : @scan.JsVal,
+  parser : (@scan.JsVal) -> Array[@model.LiteRecord],
+  allow_lossy_reimport~ : Bool = false,
+) -> Result[Array[@model.LiteRecord], String] {
+  if @scan.js_is_nullish(root) {
+    return Ok([])
+  }
+  guard_lossy_reimport(parser(root), allow_lossy_reimport)
 }
 
 ///|

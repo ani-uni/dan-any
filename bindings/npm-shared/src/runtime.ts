@@ -7,9 +7,15 @@ export type RuntimeKind = "workers" | "edge" | "browser" | "node";
 export interface RuntimeProfile {
   readonly tier: HostTier;
   readonly memoryLimitMB: number;
+  readonly heapLimitMB?: number;
   readonly cpuCount: number;
   readonly runtime: RuntimeKind;
   readonly wasmCapability: WasmCapability;
+}
+
+export interface RuntimeProfileOptions {
+  /** Optional explicit V8/host heap ceiling in MiB to combine via min() with OS/cgroup limits. */
+  heapLimitMB?: number;
 }
 
 export interface BackendSelectionInput {
@@ -20,6 +26,7 @@ export interface BackendSelectionInput {
   isObjectInput?: boolean;
   preferred?: "auto" | "wasm" | "js";
   profile?: RuntimeProfile;
+  heapLimitMB?: number;
   memoryUnderPressure?: boolean;
 }
 
@@ -105,11 +112,42 @@ function readCgroupMemoryLimitBytes(proc: NodeProcessLike): number | null {
   return null;
 }
 
+function computeTier(memoryLimitMB: number, cpuCount: number): HostTier {
+  return memoryLimitMB <= LOW_MEMORY_MB || cpuCount <= 1
+    ? "constrained"
+    : memoryLimitMB <= BALANCED_MEMORY_MB || cpuCount <= 2
+      ? "balanced"
+      : "high";
+}
+
+function clampProfileHeap(profile: RuntimeProfile, heapLimitMB?: number): RuntimeProfile {
+  if (typeof heapLimitMB !== "number" || !Number.isFinite(heapLimitMB) || heapLimitMB <= 0) {
+    return profile;
+  }
+  const roundedHeap = Math.round(heapLimitMB);
+  const memoryLimitMB = Math.min(profile.memoryLimitMB, roundedHeap);
+  const mergedHeap =
+    profile.heapLimitMB !== undefined ? Math.min(profile.heapLimitMB, roundedHeap) : roundedHeap;
+  return {
+    ...profile,
+    memoryLimitMB,
+    heapLimitMB: mergedHeap,
+    tier:
+      profile.runtime === "workers" || profile.runtime === "edge"
+        ? "constrained"
+        : computeTier(memoryLimitMB, profile.cpuCount),
+  };
+}
+
 /** Inspect host memory, CPU parallelism, runtime kind, and WebAssembly capability. */
-export function detectRuntimeProfile(): RuntimeProfile {
+export function detectRuntimeProfile(options?: RuntimeProfileOptions): RuntimeProfile {
   const wasmCapability = detectWasmCapability();
+  const explicitHeapMB = options?.heapLimitMB;
   if (isCloudflareWorkers()) {
-    return { tier: "constrained", memoryLimitMB: 128, cpuCount: 1, runtime: "workers", wasmCapability };
+    return clampProfileHeap(
+      { tier: "constrained", memoryLimitMB: 128, cpuCount: 1, runtime: "workers", wasmCapability },
+      explicitHeapMB,
+    );
   }
   const proc = getNodeProcess();
   if (typeof proc?.versions?.node !== "string") {
@@ -118,9 +156,15 @@ export function detectRuntimeProfile(): RuntimeProfile {
     const cpuCount = Math.max(1, Math.trunc(g.navigator?.hardwareConcurrency ?? 1));
     if (isBrowser) {
       const tier: HostTier = cpuCount <= 2 ? "balanced" : "high";
-      return { tier, memoryLimitMB: 2048, cpuCount, runtime: "browser", wasmCapability };
+      return clampProfileHeap(
+        { tier, memoryLimitMB: 2048, cpuCount, runtime: "browser", wasmCapability },
+        explicitHeapMB,
+      );
     }
-    return { tier: "constrained", memoryLimitMB: 256, cpuCount: 1, runtime: "edge", wasmCapability };
+    return clampProfileHeap(
+      { tier: "constrained", memoryLimitMB: 256, cpuCount: 1, runtime: "edge", wasmCapability },
+      explicitHeapMB,
+    );
   }
 
   let totalMemBytes: number | null = null;
@@ -148,12 +192,14 @@ export function detectRuntimeProfile(): RuntimeProfile {
     effectiveBytes = effectiveBytes !== null ? Math.min(effectiveBytes, cgroupBytes) : cgroupBytes;
   }
 
-  if (effectiveBytes === null && typeof proc.getBuiltinModule === "function") {
+  let detectedHeapBytes: number | null = null;
+  if (typeof proc.getBuiltinModule === "function") {
     try {
       const v8 = proc.getBuiltinModule("node:v8") as NodeV8Like | undefined;
       const heapLimit = v8?.getHeapStatistics?.()?.heap_size_limit;
       if (typeof heapLimit === "number" && Number.isFinite(heapLimit) && heapLimit > 0) {
-        effectiveBytes = heapLimit;
+        detectedHeapBytes = heapLimit;
+        effectiveBytes = effectiveBytes !== null ? Math.min(effectiveBytes, heapLimit) : heapLimit;
       }
     } catch {
       // Ignore unavailable v8 module.
@@ -161,26 +207,30 @@ export function detectRuntimeProfile(): RuntimeProfile {
   }
 
   const memoryLimitMB = effectiveBytes !== null ? Math.round(effectiveBytes / MIB) : 512;
-  const tier: HostTier =
-    memoryLimitMB <= LOW_MEMORY_MB || cpuCount <= 1
-      ? "constrained"
-      : memoryLimitMB <= BALANCED_MEMORY_MB || cpuCount <= 2
-        ? "balanced"
-        : "high";
-
-  return { tier, memoryLimitMB, cpuCount, runtime: "node", wasmCapability };
+  const heapLimitMB = detectedHeapBytes !== null ? Math.round(detectedHeapBytes / MIB) : undefined;
+  const baseProfile: RuntimeProfile = {
+    tier: computeTier(memoryLimitMB, cpuCount),
+    memoryLimitMB,
+    ...(heapLimitMB !== undefined ? { heapLimitMB } : {}),
+    cpuCount,
+    runtime: "node",
+    wasmCapability,
+  };
+  return clampProfileHeap(baseProfile, explicitHeapMB);
 }
 
 /** Check whether Node RSS memory usage exceeds the given fraction of the host limit. */
 export function isMemoryUnderPressure(
   profile: RuntimeProfile = detectRuntimeProfile(),
   thresholdRatio = 0.7,
+  heapLimitMB?: number,
 ): boolean {
+  const effective = clampProfileHeap(profile, heapLimitMB);
   const proc = getNodeProcess();
-  if (typeof proc?.memoryUsage !== "function" || !profile.memoryLimitMB) return false;
+  if (typeof proc?.memoryUsage !== "function" || !effective.memoryLimitMB) return false;
   try {
     const rssMB = (proc.memoryUsage().rss ?? 0) / MIB;
-    return rssMB >= profile.memoryLimitMB * thresholdRatio;
+    return rssMB >= effective.memoryLimitMB * thresholdRatio;
   } catch {
     return false;
   }
@@ -191,7 +241,11 @@ export function selectRecommendedBackend(input: BackendSelectionInput = {}): "js
   const preferred = input.preferred ?? "auto";
   if (preferred === "wasm" || preferred === "js") return preferred;
 
-  const profile = input.profile ?? detectRuntimeProfile();
+  const profile = input.profile
+    ? clampProfileHeap(input.profile, input.heapLimitMB)
+    : detectRuntimeProfile(
+        input.heapLimitMB !== undefined ? { heapLimitMB: input.heapLimitMB } : undefined,
+      );
   if (profile.tier === "constrained" || profile.wasmCapability === "none") return "js";
 
   const pressure = input.memoryUnderPressure ?? isMemoryUnderPressure(profile);

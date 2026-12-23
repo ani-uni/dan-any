@@ -195,3 +195,55 @@ test("client.detect 返回 Codec 枚举数值，并利用 extensions/mimes 优�
     testedBinpb[1],
   );
 });
+
+test("根入口与 ./core/digest 暴露语义 SHA-256 computeContentDigest / fillBundleDigests（JS/WASM 逐字节一致）", async () => {
+  const jsDigest = await import("../bindings/js/dist/exports/core/digest/index.js");
+  const wasmDigest = await import("../bindings/wasm/dist/exports/core/digest/index.js");
+  await wasmPkg.ready;
+  await wasmDigest.ready;
+
+  const client = await wasmPkg.createClient({ target: "wasm-gc" });
+  const imported = await client.import(XML, "dan_any.adapter.bili-xml", { codecHint: "none" });
+  const rec = imported.records[0]!;
+  const dm = rec.data!;
+  const expected = rec.contentDigest!;
+  expect(expected.algorithm).toBe("sha256");
+  expect(expected.value.length).toBe(32);
+
+  for (const mod of [jsPkg, wasmPkg, jsDigest, wasmDigest]) {
+    const d = mod.computeContentDigest(dm);
+    expect(d.algorithm).toBe("sha256");
+    expect(d.value).toEqual(expected.value);
+  }
+
+  // 清除 contentDigest 后调用 fillBundleDigests 应精确恢复。
+  const stripped = create(jsPkg.v3.DanmakuBundleSchema, {
+    ...imported,
+    records: imported.records.map((r) => ({ ...r, contentDigest: undefined })),
+  });
+  for (const mod of [jsPkg, wasmPkg, jsDigest, wasmDigest]) {
+    const filled = mod.fillBundleDigests(stripped);
+    expect(filled.records[0]!.contentDigest?.value).toEqual(expected.value);
+  }
+});
+
+test("detectRuntimeProfile 纳入 V8 heap_size_limit 取 min，并支持 ./runtime 零 Full 依赖导入与 heapLimitMB 显式覆盖", async () => {
+  const jsRuntime = await import("../bindings/js/dist/runtime.js");
+  const wasmRuntime = await import("../bindings/wasm/dist/runtime.js");
+  for (const mod of [jsPkg, jsRuntime, wasmRuntime]) {
+    const base = mod.detectRuntimeProfile();
+    expect(base.runtime).toBe("node");
+    expect(base.heapLimitMB).toBeDefined();
+    expect(base.memoryLimitMB).toBeLessThanOrEqual(base.heapLimitMB!);
+
+    const constrained = mod.detectRuntimeProfile({ heapLimitMB: 256 });
+    expect(constrained.memoryLimitMB).toBeLessThanOrEqual(256);
+    expect(constrained.tier).toBe("constrained");
+    expect(
+      mod.selectRecommendedBackend({
+        engine: "full",
+        heapLimitMB: 256,
+      }),
+    ).toBe("js");
+  }
+});

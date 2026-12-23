@@ -927,6 +927,38 @@ test "detaolu time_window_ms sliding window with optional bucket" {
   assert_eq(bucket_out[1].position_ms, 5000U)
 }
 
+test "watermark first_sec strictly skips early candidates unless none >= first_sec" {
+  let opts = parse_process_options(
+    opt_bytes([
+      "watermark_text=测试水印",
+      "watermark_secret=secret-1234567890",
+      "watermark_resource_key=ep1",
+      "watermark_first_sec=5",
+      "watermark_interval_sec=300",
+      "watermark_max=1",
+      "watermark_timestamp_ms=1700000000000",
+      "watermark_seed=42",
+    ]),
+  )
+  let mixed = [
+    @model.LiteRecord::new(id="early", position_ms=3000U, text="片头弹幕"),
+    @model.LiteRecord::new(id="later", position_ms=6000U, text="正片弹幕"),
+  ]
+  let (out_mixed, rep_mixed) = process_lite_with_report(mixed, opts)
+  assert_eq(rep_mixed.watermarks_injected, 1)
+  assert_eq(out_mixed[0].text, "片头弹幕")
+  assert_true(out_mixed[1].text.contains("\u{200B}"))
+
+  let only_early = [
+    @model.LiteRecord::new(id="e1", position_ms=1000U, text="短片一"),
+    @model.LiteRecord::new(id="e2", position_ms=3000U, text="短片二"),
+  ]
+  let (out_early, rep_early) = process_lite_with_report(only_early, opts)
+  assert_eq(rep_early.watermarks_injected, 1)
+  assert_true(out_early[0].text.contains("\u{200B}"))
+  assert_eq(out_early[1].text, "短片二")
+}
+
 test "detaolu max_edit_distance and max_cosine similarity clustering" {
   let typo_recs = [
     @model.LiteRecord::new(id="a", position_ms=1000U, text="你指尖跃动的电光"),

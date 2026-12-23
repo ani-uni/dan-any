@@ -482,9 +482,17 @@ pub fn inject_watermarks(
       if used[ci] {
         continue
       }
-      if ti == 0 || candidates[ci].position_ms >= target {
+      if candidates[ci].position_ms >= target {
         picked = Some(ci)
         break
+      }
+    }
+    if picked is None && ti == 0 {
+      for ci in 0..<candidates.length() {
+        if !used[ci] {
+          picked = Some(ci)
+          break
+        }
       }
     }
     match picked {

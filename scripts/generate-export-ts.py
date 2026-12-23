@@ -21,6 +21,10 @@ PROCESSING_IDS = {
     "extractDedupeKeys": "dan_any.core.processing.extract_dedupe_keys",
     "filterByKeys": "dan_any.core.processing.filter_by_keys",
 }
+DIGEST_IDS = {
+    "semanticDigest": "dan_any.core.digest.semantic_digest",
+    "fillBundleDigests": "dan_any.core.digest.fill_bundle_digests",
+}
 
 # plugin_id → { method → spec }，由 cli 编译产物提供。
 PLUGIN_METHODS = {}
@@ -1046,6 +1050,106 @@ export function filterByKeys(
 '''
 
 
+def core_digest_ts(npm_path):
+    """JS 包的 core/digest 子路径：语义 SHA-256 content_digest API。"""
+    up = pkg_up(npm_path)
+    return f'''// 自动生成的 core/digest 子路径：语义 SHA-256 content_digest API。
+import {{ toBinary, fromBinary }} from "@bufbuild/protobuf";
+import * as mb from "{up}moonbit-dist/exports/core/digest/api.js";
+import {{
+  DanmakuBundleSchema,
+  type DanmakuBundle,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
+import {{
+  DanmakuSchema,
+  type Danmaku,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/danmaku_pb.js";
+import {{
+  DigestSchema,
+  type Digest,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/common_pb.js";
+
+export {{ ready }} from "{up}../npm-shared/src/ready.js";
+export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
+export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js";
+
+export function available(): boolean {{ return (mb.available?.() as number ?? 0) !== 0; }}
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（返回序列化 Digest 字节）。 */
+export function computeContentDigestBytes(danmaku: Danmaku | Uint8Array): Uint8Array {{
+  const bytes = danmaku instanceof Uint8Array ? danmaku : toBinary(DanmakuSchema, danmaku);
+  return mb.semantic_digest(bytes) as Uint8Array;
+}}
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（返回解码后的 Digest）。 */
+export function computeContentDigest(danmaku: Danmaku | Uint8Array): Digest {{
+  return fromBinary(DigestSchema, computeContentDigestBytes(danmaku)) as Digest;
+}}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（返回序列化 DanmakuBundle 字节）。 */
+export function fillBundleDigestsBytes(bundle: DanmakuBundle | Uint8Array): Uint8Array {{
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
+  return mb.fill_bundle_digests(bytes) as Uint8Array;
+}}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（返回解码后的 DanmakuBundle）。 */
+export function fillBundleDigests(bundle: DanmakuBundle | Uint8Array): DanmakuBundle {{
+  return fromBinary(DanmakuBundleSchema, fillBundleDigestsBytes(bundle)) as DanmakuBundle;
+}}
+'''
+
+
+def wasm_core_digest_ts(npm_path):
+    """WASM 包的 core/digest 子路径：经 full 辅助表里的 digest 工具。"""
+    up = pkg_up(npm_path)
+    semantic_id = DIGEST_IDS["semanticDigest"]
+    fill_id = DIGEST_IDS["fillBundleDigests"]
+    return f'''// 自动生成的 WASM 包 core/digest 子路径：语义 SHA-256 content_digest API（经 full 组合包）。
+import {{ toBinary, fromBinary }} from "@bufbuild/protobuf";
+import {{
+  DanmakuBundleSchema,
+  type DanmakuBundle,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/bundle_pb.js";
+import {{
+  DanmakuSchema,
+  type Danmaku,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/danmaku_pb.js";
+import {{
+  DigestSchema,
+  type Digest,
+}} from "{up}../npm-shared/src/gen/dan_any/v3/common_pb.js";
+import {{ callComponentSync, ready }} from "{ts_up(npm_path)}full-loader.js";
+
+export {{ ready }};
+export {{ normalizeInput, normalizeInputSync }} from "{up}../npm-shared/src/io.js";
+export type {{ DanAnyClient, BinaryInput }} from "{up}../npm-shared/src/types.js";
+
+export function available(): boolean {{ return true; }}
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（返回序列化 Digest 字节）。须先 await ready。 */
+export function computeContentDigestBytes(danmaku: Danmaku | Uint8Array): Uint8Array {{
+  const bytes = danmaku instanceof Uint8Array ? danmaku : toBinary(DanmakuSchema, danmaku);
+  return callComponentSync("{semantic_id}", bytes);
+}}
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（返回解码后的 Digest）。须先 await ready。 */
+export function computeContentDigest(danmaku: Danmaku | Uint8Array): Digest {{
+  return fromBinary(DigestSchema, computeContentDigestBytes(danmaku)) as Digest;
+}}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（返回序列化 DanmakuBundle 字节）。须先 await ready。 */
+export function fillBundleDigestsBytes(bundle: DanmakuBundle | Uint8Array): Uint8Array {{
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
+  return callComponentSync("{fill_id}", bytes);
+}}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（返回解码后的 DanmakuBundle）。须先 await ready。 */
+export function fillBundleDigests(bundle: DanmakuBundle | Uint8Array): DanmakuBundle {{
+  return fromBinary(DanmakuBundleSchema, fillBundleDigestsBytes(bundle)) as DanmakuBundle;
+}}
+'''
+
+
 def adapters_all_ts(npm_path, wasm):
     """adapters/all：总打包的平台降级表（仅保留各适配器降级函数，不打包完整解析器）与可用标记。"""
     up = pkg_up(npm_path)
@@ -1450,6 +1554,7 @@ def sync_package_exports(core, plugins, adapters, all_entry):
         exports = {
             ".": "./dist/index.js",
             "./lite": "./dist/lite.js",
+            "./runtime": "./dist/runtime.js",
             "./package.json": "./package.json",
             "./gen/*": "./dist/gen/*",
         }
@@ -1471,6 +1576,354 @@ def write(pkg, npm_path, content):
     (d / "index.ts").write_text(content, encoding="utf-8")
 
 
+def pascal_slug(slug):
+    return "".join(part[:1].upper() + part[1:] for part in slug.split("-"))
+
+
+def write_lite_modules_ts(adapters_data):
+    """Generate tree-shakeable modular Lite adapter/exporter/plugin descriptors for JS and WASM."""
+    js_lines = [
+        "// Auto-generated modular Lite descriptors for tree-shakeable `createLiteClient().use(...)`.",
+        'import * as liteMbt from "../../moonbit-dist/lite/api.js";',
+        "import {",
+        "  encodeLiteAnalyticsOptions,",
+        "  encodeLiteScriptConvertCustom,",
+        "  isLiteColumns,",
+        "  normalizeWatermarkInjectConfig,",
+        "  parseLiteAlignEstimates,",
+        "  parseLiteAnalyticsReport,",
+        "  parseLiteCurateReport,",
+        "  parseLiteProcessReport,",
+        "  parseLiteWatermarkReport,",
+        "  type LiteAdapterModule,",
+        "  type LiteAlignOptions,",
+        "  type LiteAnalyticsMethod,",
+        "  type LiteAnalyticsOptions,",
+        "  type LiteColumns,",
+        "  type LiteCurateOptions,",
+        "  type LiteDetectorModule,",
+        "  type LiteExporterModule,",
+        "  type LitePluginModule,",
+        "  type LiteProcessOptions,",
+        "  type LiteRecord,",
+        "  type LiteScriptConvertOptions,",
+        "  type LiteUseModule,",
+        "  type LiteWatermarkVerifyOptions,",
+        '} from "../../../npm-shared/src/lite.js";',
+        "",
+        "function toRecs(input: readonly LiteRecord[] | LiteColumns): readonly LiteRecord[] {",
+        "  return isLiteColumns(input) ? input.toRecords() : input;",
+        "}",
+        "",
+        "function toBatches(",
+        "  batches: readonly (readonly LiteRecord[] | LiteColumns)[],",
+        "): (readonly LiteRecord[])[] {",
+        "  return batches.map((b) => (isLiteColumns(b) ? b.toRecords() : b));",
+        "}",
+        "",
+    ]
+    wasm_lines = [
+        "// Auto-generated WASM Lite modular descriptors (no-op for source parity with JS `createLiteClient().use(...)`).",
+        'import type { LiteNoopModule, LiteUseModule } from "../../../npm-shared/src/lite.js";',
+        "",
+        "function mkNoop(id: string): LiteNoopModule {",
+        '  return { kind: "noop", id };',
+        "}",
+        "",
+    ]
+    adapter_names = []
+    exporter_names = []
+    for entry in adapters_data:
+        aid = entry["id"]
+        slug = aid.removeprefix("dan_any.adapter.")
+        snake = slug.replace("-", "_")
+        pascal = pascal_slug(slug)
+        is_json = slug.endswith("-json") or slug == "bili-json-up"
+        aname = f"liteAdapter{pascal}"
+        adapter_names.append(aname)
+        if is_json:
+            js_lines += [
+                f"export const {aname}: LiteAdapterModule = /*@__PURE__*/ Object.freeze({{",
+                '  kind: "adapter",',
+                f'  id: "{aid}",',
+                f"  importBytes: (bytes, allowLossy) => liteMbt.js_lite_adapter_{snake}(bytes, allowLossy) as LiteRecord[],",
+                f"  importObject: (parsed, allowLossy) => liteMbt.js_lite_adapter_{snake}_obj(parsed, allowLossy) as LiteRecord[],",
+                "});",
+            ]
+        else:
+            js_lines += [
+                f"export const {aname}: LiteAdapterModule = /*@__PURE__*/ Object.freeze({{",
+                '  kind: "adapter",',
+                f'  id: "{aid}",',
+                f"  importBytes: (bytes, allowLossy) => liteMbt.js_lite_adapter_{snake}(bytes, allowLossy) as LiteRecord[],",
+                "});",
+            ]
+        wasm_lines.append(f'export const {aname}: LiteNoopModule = /*@__PURE__*/ mkNoop("{aid}");')
+        if entry.get("canExport"):
+            ename = f"liteExporter{pascal}"
+            exporter_names.append(ename)
+            js_lines += [
+                f"export const {ename}: LiteExporterModule = /*@__PURE__*/ Object.freeze({{",
+                '  kind: "exporter",',
+                f'  id: "{aid}",',
+                f"  exportRecords: (records, optsBytes) => liteMbt.js_lite_exporter_{snake}(records, optsBytes) as Uint8Array,",
+                "});",
+            ]
+            wasm_lines.append(f'export const {ename}: LiteNoopModule = /*@__PURE__*/ mkNoop("{aid}:export");')
+
+    js_lines += [
+        "",
+        "export const liteDetector: LiteDetectorModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "detector",',
+        "  detect: (bytes, filename, contentType) => {",
+        "    const id = liteMbt.js_lite_detect(bytes, filename, contentType);",
+        "    return id.length > 0 ? id : null;",
+        "  },",
+        "});",
+        "",
+        "export const litePluginAnalytics: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.analytics",',
+        "  invoke: (method, config, input) => {",
+        "    if (",
+        '      method !== "heatmap" &&',
+        '      method !== "find_peak" &&',
+        '      method !== "content_stats" &&',
+        '      method !== "field_stats" &&',
+        '      method !== "daily_heatmap"',
+        "    ) {",
+        "      throw new Error(`dan-any lite: unknown analytics method '${method}'`);",
+        "    }",
+        "    const json = liteMbt.js_lite_analytics_records(",
+        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
+        "      method,",
+        "      encodeLiteAnalyticsOptions(config as LiteAnalyticsOptions | undefined),",
+        "    );",
+        "    return { report: parseLiteAnalyticsReport(method as LiteAnalyticsMethod, json) };",
+        "  },",
+        "});",
+        "",
+        "export const litePluginCuration: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.curation",',
+        "  invoke: (method, config, input) => {",
+        "    const batches = toBatches(input as readonly (readonly LiteRecord[] | LiteColumns)[]);",
+        '    if (method === "align" || method === "estimate_offset") {',
+        "      const [aligned, json] = liteMbt.js_lite_align_batches_records(",
+        "        batches,",
+        "        (config as LiteAlignOptions | undefined) ?? null,",
+        "      ) as [LiteRecord[][], string];",
+        "      return { batches: aligned, report: json.length > 0 ? parseLiteAlignEstimates(json) : [] };",
+        "    }",
+        '    if (method === "align_and_merge") {',
+        "      return {",
+        "        records: liteMbt.js_lite_align_merge_records(",
+        "          batches,",
+        "          (config as LiteAlignOptions | undefined) ?? null,",
+        "        ) as LiteRecord[],",
+        "      };",
+        "    }",
+        '    if (method === "curate") {',
+        "      const opts = config as LiteCurateOptions | undefined;",
+        "      const tol = Math.max(0, Math.min(0xffffffff, Math.trunc(opts?.timeToleranceMs ?? 0))) >>> 0;",
+        "      const [resBatches, json] = liteMbt.js_lite_curate_batches_records(",
+        "        batches,",
+        "        opts ?? null,",
+        "        tol,",
+        "        opts?.applyAlignment === true,",
+        "      ) as [LiteRecord[][], string];",
+        "      return { batches: resBatches, report: parseLiteCurateReport(json) };",
+        "    }",
+        "    throw new Error(`dan-any lite: unknown curation method '${method}'`);",
+        "  },",
+        "});",
+        "",
+        "export const litePluginDetaolu: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.detaolu",',
+        "  invoke: (method, config, input) => {",
+        '    if (method !== "apply") {',
+        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.detaolu`);",
+        "    }",
+        "    const [records, reportJson] = liteMbt.js_lite_detaolu_records(",
+        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
+        "      (config as LiteProcessOptions | undefined) ?? null,",
+        "    ) as [LiteRecord[], string];",
+        "    return { records, report: parseLiteProcessReport(reportJson) };",
+        "  },",
+        "});",
+        "",
+        "export const litePluginTimeline: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.timeline",',
+        "  invoke: (method, config, input) => {",
+        '    if (method !== "apply") {',
+        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.timeline`);",
+        "    }",
+        "    const [records, reportJson] = liteMbt.js_lite_timeline_records(",
+        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
+        "      (config as LiteProcessOptions | undefined) ?? null,",
+        "    ) as [LiteRecord[], string];",
+        "    return { records, report: parseLiteProcessReport(reportJson) };",
+        "  },",
+        "});",
+        "",
+        "export const litePluginTransform: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.transform",',
+        "  invoke: (method, config, input) => {",
+        '    if (method !== "apply") {',
+        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.transform`);",
+        "    }",
+        "    const [records, reportJson] = liteMbt.js_lite_transform_records(",
+        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
+        "      (config as LiteProcessOptions | undefined) ?? null,",
+        "    ) as [LiteRecord[], string];",
+        "    return { records, report: parseLiteProcessReport(reportJson) };",
+        "  },",
+        "});",
+        "",
+        "export const litePluginScriptConvert: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.script-convert",',
+        "  invoke: (method, config, input) => {",
+        '    const opts = (config ?? { direction: "simplified" }) as unknown as LiteScriptConvertOptions;',
+        '    if (method === "convert_text" || typeof input === "string") {',
+        "      return {",
+        "        text: liteMbt.js_lite_convert_script_text(",
+        "          String(input),",
+        "          opts.direction,",
+        "          encodeLiteScriptConvertCustom(opts.customEntries ?? []),",
+        "          opts.regional === true,",
+        "        ),",
+        "      };",
+        "    }",
+        '    if (method !== "apply") {',
+        "      throw new Error(`dan-any lite: unknown script-convert method '${method}'`);",
+        "    }",
+        "    const [records, reportJson] = liteMbt.js_lite_script_convert_stage_records(",
+        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
+        "      {",
+        "        scriptConvert: opts.direction,",
+        "        scriptConvertCustom: opts.customEntries,",
+        "        scriptConvertRegional: opts.regional,",
+        "      },",
+        "    ) as [LiteRecord[], string];",
+        "    return { records, report: parseLiteProcessReport(reportJson) };",
+        "  },",
+        "});",
+        "",
+        "export const litePluginWatermark: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "plugin",',
+        '  id: "dan_any.plugin.watermark",',
+        "  invoke: (method, config, input) => {",
+        "    const recs = toRecs(input as readonly LiteRecord[] | LiteColumns);",
+        '    if (method === "inject" || method === "apply") {',
+        "      const [records, reportJson] = liteMbt.js_lite_inject_watermark_records(",
+        "        recs,",
+        "        normalizeWatermarkInjectConfig(config),",
+        "      ) as [LiteRecord[], string];",
+        "      return { records, report: parseLiteProcessReport(reportJson) };",
+        "    }",
+        '    if (method === "verify") {',
+        "      const vc = (config ?? {}) as unknown as LiteWatermarkVerifyOptions;",
+        "      return {",
+        "        report: parseLiteWatermarkReport(",
+        '          liteMbt.js_lite_verify_watermark_records(recs, vc.secret ?? "", vc.expectedResourceKey ?? ""),',
+        "        ),",
+        "      };",
+        "    }",
+        '    if (method === "strip") {',
+        "      return { records: liteMbt.js_lite_strip_watermark_records(recs) as LiteRecord[] };",
+        "    }",
+        "    throw new Error(`dan-any lite: unknown watermark method '${method}'`);",
+        "  },",
+        "});",
+        "",
+        "/** Composed stage bundle (no monolithic kernel): timeline + script-convert + detaolu + transform + watermark. */",
+        "export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  litePluginTimeline,",
+        "  litePluginScriptConvert,",
+        "  litePluginDetaolu,",
+        "  litePluginTransform,",
+        "  litePluginWatermark,",
+        "]);",
+        "",
+        "export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  liteDetector,",
+        *[f"  {n}," for n in adapter_names],
+        "]);",
+        "",
+        "export const liteAllExporters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        *[f"  {n}," for n in exporter_names],
+        "]);",
+        "",
+        "export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  litePluginAnalytics,",
+        "  litePluginCuration,",
+        "  litePluginDetaolu,",
+        "  litePluginScriptConvert,",
+        "  litePluginTimeline,",
+        "  litePluginTransform,",
+        "  litePluginWatermark,",
+        "]);",
+        "",
+        "export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  liteAllAdapters,",
+        "  liteAllExporters,",
+        "  liteAllPlugins,",
+        "]);",
+        "",
+    ]
+
+    wasm_lines += [
+        'export const liteDetector: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.lite.detector");',
+        'export const litePluginAnalytics: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.analytics");',
+        'export const litePluginCuration: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.curation");',
+        'export const litePluginDetaolu: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.detaolu");',
+        'export const litePluginScriptConvert: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.script-convert");',
+        'export const litePluginTimeline: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.timeline");',
+        'export const litePluginTransform: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.transform");',
+        'export const litePluginWatermark: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.watermark");',
+        "export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  litePluginTimeline,",
+        "  litePluginScriptConvert,",
+        "  litePluginDetaolu,",
+        "  litePluginTransform,",
+        "  litePluginWatermark,",
+        "]);",
+        "export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  liteDetector,",
+        *[f"  {n}," for n in adapter_names],
+        "]);",
+        "export const liteAllExporters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        *[f"  {n}," for n in exporter_names],
+        "]);",
+        "export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  litePluginAnalytics,",
+        "  litePluginCuration,",
+        "  litePluginDetaolu,",
+        "  litePluginScriptConvert,",
+        "  litePluginTimeline,",
+        "  litePluginTransform,",
+        "  litePluginWatermark,",
+        "]);",
+        "export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
+        "  liteAllAdapters,",
+        "  liteAllExporters,",
+        "  liteAllPlugins,",
+        "]);",
+        "",
+    ]
+
+    (ROOT / "bindings" / "js" / "src" / "ts" / "lite-modules.ts").write_text(
+        "\n".join(js_lines), encoding="utf-8"
+    )
+    (ROOT / "bindings" / "wasm" / "src" / "ts" / "lite-modules.ts").write_text(
+        "\n".join(wasm_lines), encoding="utf-8"
+    )
+
+
 def main():
     if not MANIFEST.exists():
         raise ValueError(f"缺少 {MANIFEST}")
@@ -1482,6 +1935,8 @@ def main():
     for npm_path in paths:
         if npm_path == "core/processing":
             js, wasm = core_processing_ts(npm_path), wasm_core_processing_ts(npm_path)
+        elif npm_path == "core/digest":
+            js, wasm = core_digest_ts(npm_path), wasm_core_digest_ts(npm_path)
         elif npm_path.startswith("plugins/"):
             js, wasm = plugin_ts(npm_path), wasm_plugin_ts(npm_path)
         elif npm_path == all_entry:
@@ -1499,8 +1954,9 @@ def main():
     write("wasm", "adapters/catalog", catalog_ts(data["adapters"], plugin_paths, True))
     write("js", "lazy", lazy_ts(data["adapters"], plugin_paths, False))
     write("wasm", "lazy", lazy_ts(data["adapters"], plugin_paths, True))
+    write_lite_modules_ts(data["adapters"])
     sync_package_exports(core, plugins, adapters, all_entry)
-    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog + lazy; synced package exports")
+    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog + lazy + lite-modules; synced package exports")
 
 
 if __name__ == "__main__":

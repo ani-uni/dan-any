@@ -21,6 +21,7 @@ pub(all) struct LiteProcessOptions {
   mut min_likes : Int
   mut script_convert : String
   mut script_convert_custom : Array[(String, String)]
+  mut script_convert_regional : Bool
   mut group_bucket_ms : Int
   mut time_point_tolerance_ms : Int
   mut time_window_ms : Int
@@ -89,6 +90,7 @@ pub fn LiteProcessOptions::default() -> LiteProcessOptions {
     min_likes: 0,
     script_convert: "",
     script_convert_custom: [],
+    script_convert_regional: false,
     group_bucket_ms: 0,
     time_point_tolerance_ms: 0,
     time_window_ms: 0,
@@ -166,8 +168,27 @@ fn option_raw_val(bytes : Bytes, start : Int, end : Int) -> String {
   @model.decode_utf8_lossy(bytes, start, end)
 }
 
+fn ascii_lower_trimmed(val : String) -> String {
+  let s = val.trim().to_owned()
+  let sb = StringBuilder()
+  let mut changed = false
+  for c in s {
+    if c >= 'A' && c <= 'Z' {
+      sb.write_char((c.to_int() + 32).unsafe_to_char())
+      changed = true
+    } else {
+      sb.write_char(c)
+    }
+  }
+  if changed {
+    sb.to_string()
+  } else {
+    s
+  }
+}
+
 fn option_bool(val : String) -> Bool {
-  let s = val.trim().to_lower()
+  let s = ascii_lower_trimmed(val)
   s == "1" || s == "true" || s == "yes" || s == "on"
 }
 
@@ -406,7 +427,7 @@ fn split_custom_entries(raw : String) -> Array[String] {
   out
 }
 
-fn parse_custom_pairs(raw : String) -> Array[(String, String)] {
+pub fn parse_custom_pairs(raw : String) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
   for entry in split_custom_entries(raw) {
     let chars = entry.to_array()
@@ -502,7 +523,7 @@ fn is_process_option_key(key : String) -> Bool {
     "clip_start_ms" | "clip_end_ms" | "offset_ms" | "scale_ratio"
     | "source_duration_ms" | "target_duration_ms" | "negative_policy"
     | "timeline_segments" | "blocked_words" | "whitelist" | "keep_whitelist_untouched"
-    | "force_rules" | "min_likes" | "script_convert" | "script_convert_custom"
+    | "force_rules" | "min_likes" | "script_convert" | "script_convert_custom" | "script_convert_regional"
     | "group_bucket_ms" | "time_point_tolerance_ms" | "time_window_ms"
     | "max_edit_distance" | "max_cosine" | "trim_ending" | "trim_space" | "trim_width"
     | "dedupe"
@@ -609,7 +630,7 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
       "scale_ratio" => o.scale_ratio = Some(option_f64(val))
       "source_duration_ms" => o.source_duration_ms = Some(option_u64(val))
       "target_duration_ms" => o.target_duration_ms = Some(option_u64(val))
-      "negative_policy" => o.negative_policy = val.to_lower()
+      "negative_policy" => o.negative_policy = ascii_lower_trimmed(val)
       "timeline_segments" => o.timeline_segments = parse_timeline_segments(val)
       "blocked_words" => o.blocked_words = val
       "whitelist" => o.whitelist = val
@@ -617,7 +638,7 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
       "force_rules" => o.force_rules = parse_force_rules(val)
       "min_likes" => o.min_likes = option_i64(val).to_int()
       "script_convert" => {
-        let dir = val.trim().to_lower().to_owned()
+        let dir = ascii_lower_trimmed(val)
         if dir == "simplified" || dir == "traditional" {
           o.script_convert = dir
         } else {
@@ -625,6 +646,7 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
         }
       }
       "script_convert_custom" => o.script_convert_custom = parse_custom_pairs(val)
+      "script_convert_regional" => o.script_convert_regional = option_bool(val)
       "group_bucket_ms" => o.group_bucket_ms = option_i64(val).to_int()
       "time_point_tolerance_ms" => o.time_point_tolerance_ms = option_i64(val).to_int()
       "time_window_ms" => o.time_window_ms = option_i64(val).to_int()
@@ -637,7 +659,7 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
       "trim_space" => o.trim_space = option_bool(val)
       "trim_width" => o.trim_width = option_bool(val)
       "dedupe" => {
-        let s = val.trim().to_lower()
+        let s = ascii_lower_trimmed(val)
         if s == "1" || s == "true" {
           o.dedupe = Some(true)
         } else if s == "0" || s == "false" {
@@ -664,7 +686,7 @@ pub fn parse_process_options(bytes : Bytes) -> LiteProcessOptions {
       "max_records" => o.max_records = option_i64(val).to_int()
       "fold_top_bottom" => o.fold_top_bottom = option_bool(val)
       "fold_reverse" => o.fold_reverse = option_bool(val)
-      "color_mode" => o.color_mode = val.to_lower()
+      "color_mode" => o.color_mode = ascii_lower_trimmed(val)
       "reset_color_rgb" => match parse_option_rgb(val) {
         Some(c) => o.reset_color_rgb = c
         None => ()

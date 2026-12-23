@@ -10,7 +10,7 @@ fn canonical_export_id(id : String) -> String {
 }
 
 ///|
-pub const LITE_CLIENT_VERSION : String = "3.6.1"
+pub const LITE_CLIENT_VERSION : String = "3.6.4"
 
 ///|
 const LOSSY_MARKER_RECORD_ID : String = "dan_any:marker:lossy_export"
@@ -73,7 +73,7 @@ fn lossy_marker_text(
 }
 
 ///|
-fn with_lossy_marker(
+pub fn with_lossy_marker(
   records : Array[@model.LiteRecord],
   target_adapter_id : String,
   opts : @model.LiteExportOptions,
@@ -111,11 +111,32 @@ fn with_lossy_marker(
 }
 
 ///|
+pub const EMBED_MODE_UNSUPPORTED_ERR : String = "dan-any lite: embedMode 'embed' requires Full DanmakuBundle runtime"
+
+///|
+/// Single-format export helper: validates embedMode, injects Lite lossy marker, and calls only the given formatter.
+pub fn export_single_lite(
+  records : Array[@model.LiteRecord],
+  target_adapter_id : String,
+  opts : @model.LiteExportOptions,
+  formatter : (Array[@model.LiteRecord], @model.LiteExportOptions) -> Bytes,
+) -> Result[Bytes, String] {
+  if opts.embed_mode == "embed" {
+    return Err(EMBED_MODE_UNSUPPORTED_ERR)
+  }
+  let marked = with_lossy_marker(records, target_adapter_id, opts)
+  Ok(formatter(marked, opts))
+}
+
+///|
 pub fn export_lite(
   records : Array[@model.LiteRecord],
   target_adapter_id : String,
   opts : @model.LiteExportOptions,
 ) -> Result[Bytes, String] {
+  if opts.embed_mode == "embed" {
+    return Err(EMBED_MODE_UNSUPPORTED_ERR)
+  }
   let records = with_lossy_marker(records, target_adapter_id, opts)
   match canonical_export_id(target_adapter_id) {
     "dan_any.adapter.bili-xml" => Ok(export_bili_xml(records, opts))

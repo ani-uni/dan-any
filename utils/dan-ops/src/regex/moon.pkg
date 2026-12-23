@@ -1,1 +1,8 @@
+options(
+  targets: {
+    "regex_js.mbt": [ "js" ],
+    "regex_native.mbt": [ "native", "wasm", "wasm-gc" ],
+  },
+)
+
 warnings = "-test_unqualified_package-unused_package"

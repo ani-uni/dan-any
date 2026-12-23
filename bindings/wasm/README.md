@@ -31,12 +31,12 @@ const { bytes, bundle } = await client.convert(file, { to: "ddplay-json" });
 
 | 目标                  | 文件                                     | 原始 / Gzip 体积      | 说明                                                           |
 | --------------------- | ---------------------------------------- | --------------------- | -------------------------------------------------------------- |
-| `wasm-gc`             | `moonbit-dist/full/dan-any-full.gc.wasm` | 2,231.3 / 790.9 KiB   | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+           |
-| `wasm`                | `moonbit-dist/full/dan-any-full.wasm`    | 2,834.7 / 1,104.3 KiB | 线性内存，兼容更早的运行环境                                   |
-| `wasm-gc`（`./lite`） | `moonbit-dist/lite/dan-any-lite.gc.wasm` | 450.7 / 168.6 KiB     | 实时轻量引擎，全 38 适配器 + 35 导出器 + 轻量插件，零 Protobuf |
-| `wasm`（`./lite`）    | `moonbit-dist/lite/dan-any-lite.wasm`    | 542.0 / 213.3 KiB     | 实时轻量引擎线性内存回退                                       |
+| `wasm-gc`             | `moonbit-dist/full/dan-any-full.gc.wasm` | 2,162.7 / 777.6 KiB   | 需 Chrome 119 / Firefox 120 / Safari 18.4 / Node 22+           |
+| `wasm`                | `moonbit-dist/full/dan-any-full.wasm`    | 2,761.3 / 1,102.8 KiB | 线性内存，兼容更早的运行环境                                   |
+| `wasm-gc`（`./lite`） | `moonbit-dist/lite/dan-any-lite.gc.wasm` | 375.0 / 144.5 KiB     | 实时轻量引擎，全 38 适配器 + 35 导出器 + 轻量插件，零 Protobuf |
+| `wasm`（`./lite`）    | `moonbit-dist/lite/dan-any-lite.wasm`    | 463.0 / 195.4 KiB     | 实时轻量引擎线性内存回退                                       |
 
-`"auto"` 按宿主能力选择，不支持 `wasm-gc` 时自动回退 `wasm`；显式指定时不回退。两个 `.wasm` 按需加载，只拉取选中的一份。根入口同时导出运行时探测与后端选择工具（`detectRuntimeProfile` / `selectRecommendedBackend` / `detectWasmCapability` / `supportsWasmGc` / `isMemoryUnderPressure`）。性能对比见仓库根 [README.md](../../README.md)。
+`"auto"` 按宿主能力选择，不支持 `wasm-gc` 时自动回退 `wasm`；显式指定时不回退。两个 `.wasm` 按需加载，只拉取选中的一份。根入口同时导出运行时探测与语义摘要工具（`detectRuntimeProfile` / `selectRecommendedBackend` / `detectWasmCapability` / `supportsWasmGc` / `isMemoryUnderPressure`、`computeContentDigest` / `fillBundleDigests`，同步导出于 `./core/digest`）。性能对比见仓库根 [README.md](../../README.md)。
 
 ### `ready`
 
@@ -71,30 +71,23 @@ WASM 执行中无法回调宿主，相比 JS 包 `@dan-uni/dan-any` 有以下边
 `@ani-uni/dan-any/lite` 加载独立的 `moonbit-dist/lite/dan-any-lite.{gc.,}wasm`（不拉入 `dan-any-full` 或 `@bufbuild/protobuf`），内置全 38 个适配器的零 DOM 字节扫描器、全 35 个格式导出器与 `DLT2` 零拷贝列式二进制协议（`LITE_ABI_VERSION = 2`）：
 
 ```js
-import {
-  readyLite,
-  detectLite,
-  importLite,
-  importLiteColumns,
-  importLiteChunked,
-  exportLiteText,
-  transcodeLiteText,
-} from "@ani-uni/dan-any/lite";
+import { createLiteClient } from "@ani-uni/dan-any/lite";
 
-await readyLite(); // 可选预热；未调用时首次操作自动初始化
-const cols = await importLiteColumns(rawBytes, "tencent-json"); // 零拷贝 TypedArray 视图
-const xml = await exportLiteText(cols, "bili-xml");
-const direct = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml"); // WASM 内一步直出
+const lite = await createLiteClient(); // 异步加载 wasm，返回与 JS 包同构的同步 LiteClient
+const cols = lite.importColumns(rawBytes, "tencent-json"); // 零拷贝 TypedArray 视图
+const { records } = lite.plugin("script-convert", "apply", { direction: "simplified" }, cols);
+const xml = lite.exportText(records, "bili-xml");
+const direct = lite.convertText(rawBytes, { from: "tencent-json", to: "bili-xml" });
 ```
 
-- 支持 `{ target: "auto" | "wasm-gc" | "wasm" }` 选项；`importLiteChunked` 支持字节、字符串或已解析 JSON 对象输入。
-- 内置 `processLite[WithReport]`（时间轴分段/词级繁简/真正则+白名单+强制规则+点赞过滤/滑动窗+分桶+连续微容差+相似度去重/点赞角标/采样折叠染色/水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite` / `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
+- 支持 `{ target: "auto" | "wasm-gc" | "wasm" }` 选项；`createLiteClient()` 与 Full 共用 `dan_any.adapter.*` / `dan_any.plugin.*` ID（支持全 ID 与裸 slug），提供 `detect` / `import` / `importObject` / `importColumns` / `importChunked` / `export` / `exportText` / `convert` / `convertText` / `process` / `plugin` / `runPipeline`；原有全部扁平异步函数继续保留。
+- 内置 `processLite[WithReport]`（时间轴分段/OpenCC 标准字形与正字消歧+可选 `regional` 地区词/真正则+白名单+强制规则+点赞过滤/滑动窗+分桶+连续微容差+相似度去重/点赞角标/采样折叠染色/水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite` / `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
 - 统一模型新增 `sourceTag` 与 `flags`（含 `LITE_FLAG_LOSSY_REIMPORT`）；`placement` 采用与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`；Lite 导出默认注入 `DANANY|1|...|lite|...` 独立标记条目（`lossyMarker: false` 可关闭），导入遇到合法标记自动剥离并打标，遇到损坏标记默认拒收（`allowLossyReimport: true` 显式放行）。
 - Vite 构建仅引用 `./lite` 时只会输出两个 `dan-any-lite*.wasm` 资源，不会打包 `dan-any-full` 或 `@bufbuild/protobuf`。
 
 ## 子路径与配置传参
 
-`./lite`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full`（或 `./lite` 的独立轻包）执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
+`./lite`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full`（或 `./lite` 的独立轻包，`./runtime` 零外部/WASM 依赖）执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
 
 - 主入口同形导出 `ass`（`dan_any/v3/ass_pb`，含 `referenceHeight` 基准画布高度自适应缩放）、`adapterOptions`（`dan_any/v3/adapter_options_pb`）与 `transform`（`dan_any/v3/transform_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。`client.detect` 自动执行压缩流预解压与 UTF-8/UTF-16 文本编码归一化。
 - `./adapters/catalog` 同形导出 `adapterCatalog`（含 `shortFormat` / `payloadKind` / `primaryExtension` / `primaryMime` 与每个适配器的 `importOptions` / `exportOptions` 能力声明：`schema`、`fields`（`snake_case`）与可选 `aliases`）、`pluginCatalog`、`FORMAT_ALIASES` 与 `resolveAdapterEntry`。

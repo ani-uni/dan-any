@@ -1,7 +1,11 @@
 // @dan-uni/dan-any (JS)：直接加载 MoonBit JS 产物，无初始化步骤。
 
 import * as moonbit from "../../moonbit-dist/api.js";
+import { toBinary, fromBinary } from "@bufbuild/protobuf";
 import { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
+import { DanmakuBundleSchema, type DanmakuBundle } from "./gen/dan_any/v3/bundle_pb.js";
+import { DanmakuSchema, type Danmaku } from "./gen/dan_any/v3/danmaku_pb.js";
+import { DigestSchema, type Digest } from "./gen/dan_any/v3/common_pb.js";
 import type {
   ComponentHandler,
   DanAnyClient,
@@ -25,6 +29,28 @@ export function createClient(options?: EnvOptionsInit): DanAnyClient {
 
 /** 默认 client（JS 版无异步初始化，直接可用）。 */
 export const danAny: DanAnyClient = createClient();
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（序列化 Digest 字节）。 */
+export function computeContentDigestBytes(danmaku: Danmaku | Uint8Array): Uint8Array {
+  const bytes = danmaku instanceof Uint8Array ? danmaku : toBinary(DanmakuSchema, danmaku);
+  return moonbit.dan_any_semantic_digest(bytes) as Uint8Array;
+}
+
+/** 计算单条 Danmaku 的规范语义 SHA-256 content_digest（解码 Digest）。 */
+export function computeContentDigest(danmaku: Danmaku | Uint8Array): Digest {
+  return fromBinary(DigestSchema, computeContentDigestBytes(danmaku)) as Digest;
+}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（序列化字节）。 */
+export function fillBundleDigestsBytes(bundle: DanmakuBundle | Uint8Array): Uint8Array {
+  const bytes = bundle instanceof Uint8Array ? bundle : toBinary(DanmakuBundleSchema, bundle);
+  return moonbit.dan_any_fill_bundle_digests(bytes) as Uint8Array;
+}
+
+/** 为 DanmakuBundle 每条含 data 的记录批量重算 content_digest（解码对象）。 */
+export function fillBundleDigests(bundle: DanmakuBundle | Uint8Array): DanmakuBundle {
+  return fromBinary(DanmakuBundleSchema, fillBundleDigestsBytes(bundle)) as DanmakuBundle;
+}
 
 /** 已完成的 Promise：与 WASM 包的 ready 用法一致（await ready 在两边都能跑）。 */
 export { ready } from "../../../npm-shared/src/ready.js";
@@ -71,6 +97,7 @@ export {
   type HostTier,
   type RuntimeKind,
   type RuntimeProfile,
+  type RuntimeProfileOptions,
   type BackendSelectionInput,
 } from "../../../npm-shared/src/runtime.js";
 export { normalizeInput, normalizeInputSync } from "../../../npm-shared/src/io.js";

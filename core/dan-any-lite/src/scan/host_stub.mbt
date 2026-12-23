@@ -64,6 +64,18 @@ pub fn js_has_prop(_v : JsVal, _key : String) -> Bool {
   false
 }
 
+pub fn js_bool_prop(_v : JsVal, _key : String, fallback : Bool) -> Bool {
+  fallback
+}
+
+pub fn js_i64_lo_prop(_v : JsVal, _key : String) -> Int {
+  0
+}
+
+pub fn js_i64_hi_prop(_v : JsVal, _key : String) -> Int {
+  0
+}
+
 pub fn js_f64(_v : JsVal, fallback : Double) -> Double {
   fallback
 }
@@ -97,6 +109,14 @@ pub fn js_arr_set_record(
 }
 
 pub fn js_empty_array() -> JsVal {
+  { _dummy: 0 }
+}
+
+pub fn js_arr_set(_arr : JsVal, _idx : Int, _val : JsVal) -> Unit {
+  ()
+}
+
+pub fn js_pair(_a : JsVal, _b : String) -> JsVal {
   { _dummy: 0 }
 }
 

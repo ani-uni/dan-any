@@ -1,68 +1,108 @@
-// script_convert 共享引擎测试：字表完整性、消歧、地区术语与自定义词条优先级。
+// script_convert 共享引擎测试：OpenCC 标准单字表、正字消歧、可选地区词与自定义词条优先级。
 
 ///|
-test "字表完整性：TRAD/SIMP 等长且主表与变体表键唯一" {
-  assert_eq(TRAD.length(), SIMP.length())
-  assert_eq(TRAD.char_length(), SIMP.char_length())
-  assert_true(TRAD.length() >= 1500 && TRAD.length() <= 2500)
-  let seen_trad : Map[Char, Bool] = Map([])
-  for c in TRAD {
-    assert_true(!seen_trad.contains(c))
-    seen_trad[c] = true
+test "字表完整性：主表与扩展表等长且键唯一" {
+  assert_eq(bij_simp.char_length(), bij_trad.char_length())
+  assert_eq(s2t_extra_simp.char_length(), s2t_extra_trad.char_length())
+  assert_eq(t2s_extra_trad.char_length(), t2s_extra_simp.char_length())
+  assert_true(bij_simp.char_length() >= 2500)
+  let seen_s : Map[Char, Bool] = Map([])
+  for c in bij_simp {
+    assert_true(!seen_s.contains(c))
+    seen_s[c] = true
   }
-  let seen_simp : Map[Char, Bool] = Map([])
-  for c in SIMP {
-    assert_true(!seen_simp.contains(c))
-    seen_simp[c] = true
+  for c in s2t_extra_simp {
+    assert_true(!seen_s.contains(c))
+    seen_s[c] = true
   }
-  assert_eq(TRAD_VARIANTS.length(), SIMP_VARIANTS.length())
-  let seen_variant : Map[Char, Bool] = Map([])
-  for c in TRAD_VARIANTS {
-    assert_true(!seen_variant.contains(c))
-    assert_true(!seen_trad.contains(c))
-    seen_variant[c] = true
+  let seen_t : Map[Char, Bool] = Map([])
+  for c in bij_trad {
+    assert_true(!seen_t.contains(c))
+    seen_t[c] = true
   }
-  assert_true(TRAD.contains("動"))
-  assert_true(TRAD.contains("體"))
-  assert_true(TRAD.contains("係"))
-  assert_true(TRAD_VARIANTS.contains("裡"))
-  assert_true(TRAD_VARIANTS.contains("髮"))
+  for c in t2s_extra_trad {
+    assert_true(!seen_t.contains(c))
+    seen_t[c] = true
+  }
 }
 
 ///|
-test "词表完整性：无空键、无重复键与双向覆盖" {
-  assert_true(s2t_phrases.length() >= 1000)
-  assert_true(t2s_phrases.length() >= 200)
-  let seen_s2t : Map[String, Bool] = Map([])
-  for (from, to) in s2t_phrases {
-    assert_true(from.length() > 0)
-    assert_true(to.length() > 0)
-    assert_true(!seen_s2t.contains(from))
-    seen_s2t[from] = true
+fn check_packed(packed : String) -> Int raise {
+  let seen : Map[String, Bool] = Map([])
+  let mut count = 0
+  for item_view in packed.split("|") {
+    let item = item_view.to_owned()
+    match item.find("=") {
+      Some(eq) => {
+        let from = item[:eq].to_owned()
+        let to = item[eq + 1:].to_owned()
+        assert_true(from.length() > 0)
+        assert_true(to.length() > 0)
+        assert_true(!seen.contains(from))
+        seen[from] = true
+        count += 1
+      }
+      None => fail("invalid packed phrase entry: \{item}")
+    }
   }
-  let seen_t2s : Map[String, Bool] = Map([])
-  for (from, to) in t2s_phrases {
-    assert_true(from.length() > 0)
-    assert_true(to.length() > 0)
-    assert_true(!seen_t2s.contains(from))
-    seen_t2s[from] = true
-  }
-  assert_eq(seen_s2t.get("里面"), Some(true))
-  assert_eq(seen_t2s.get("記憶體"), Some(true))
+  count
+}
+
+///|
+test "打包词表完整性：无空键、无重复键" {
+  assert_true(check_packed(s2t_ortho_packed) >= 400)
+  assert_true(check_packed(t2s_ortho_packed) >= 40)
+  assert_true(check_packed(s2t_regional_packed) >= 100)
+  assert_true(check_packed(t2s_regional_packed) >= 100)
+}
+
+///|
+test "OpenCC 标准单字修复：无古字异体误映射，默认不改地区术语" {
+  assert_eq(to_traditional("里"), "裡")
+  assert_eq(to_traditional("为"), "為")
+  assert_eq(to_traditional("真"), "真")
+  assert_eq(to_traditional("众"), "眾")
+  assert_eq(to_traditional("启"), "啟")
+  assert_eq(to_traditional("峰"), "峰")
+  assert_eq(to_traditional("群"), "群")
+  assert_eq(to_traditional("床"), "床")
+  assert_eq(to_traditional("面"), "面")
+  assert_eq(
+    to_traditional("真的为什么群众启动山峰床上面前"),
+    "真的為什麼群眾啟動山峰床上面前",
+  )
+  assert_eq(to_traditional("来看能不能发弹幕"), "來看能不能發彈幕")
+  assert_eq(to_traditional("软件"), "軟件")
+  assert_eq(to_simplified("記憶體"), "记忆体")
+  assert_eq(to_simplified("蓋亞記憶體"), "盖亚记忆体")
+  assert_eq(to_simplified("軟體"), "软体")
+  assert_eq(to_simplified("軟體", regional=true), "软件")
+  assert_eq(to_simplified("日本語"), "日本语")
+  assert_eq(to_simplified("來看能不能發彈幕"), "来看能不能发弹幕")
+  assert_eq(to_simplified("裡裏為爲眞眾衆啟啓峯羣牀麪麵"), "里里为为真众众启启峰群床面面")
 }
 
 ///|
 test "方向与便捷入口：Unspecified 原样返回，双向单字映射" {
   assert_eq(convert_text("動畫彈幕", Unspecified), "動畫彈幕")
-  assert_eq(convert_text("動畫彈幕", Unspecified, custom_entries=[("動畫", "x")]), "動畫彈幕")
-  assert_eq(to_simplified("動畫彈幕視頻國學時說會歡樂體"), "动画弹幕视频国学时说会欢乐体")
+  assert_eq(
+    convert_text("動畫彈幕", Unspecified, custom_entries=[("動畫", "x")]),
+    "動畫彈幕",
+  )
+  assert_eq(
+    to_simplified("動畫彈幕視頻國學時說會歡樂體"),
+    "动画弹幕视频国学时说会欢乐体",
+  )
   assert_eq(to_simplified("裡髮乾臺鐘麵"), "里发干台钟面")
-  assert_eq(to_traditional("动画弹幕视频国学时说会欢乐体"), "動畫彈幕視頻國學時說會歡樂體")
+  assert_eq(
+    to_traditional("动画弹幕视频国学时说会欢乐体"),
+    "動畫彈幕視頻國學時說會歡樂體",
+  )
   assert_eq(to_traditional("你好，世界！123 ABC"), "你好，世界！123 ABC")
 }
 
 ///|
-test "短语消歧：一字多繁按词定形，不误伤同字他词" {
+test "短语消歧：默认一字多繁按词定形，不误伤同字他词" {
   assert_eq(to_traditional("家里"), "家裡")
   assert_eq(to_traditional("公里"), "公里")
   assert_eq(to_traditional("头发"), "頭髮")
@@ -74,8 +114,8 @@ test "短语消歧：一字多繁按词定形，不误伤同字他词" {
   assert_eq(to_traditional("一只"), "一隻")
   assert_eq(to_traditional("只有"), "只有")
   assert_eq(to_traditional("拉面"), "拉麵")
-  assert_eq(to_traditional("方便面"), "泡麵")
   assert_eq(to_traditional("面条"), "麵條")
+  assert_eq(to_traditional("画面"), "畫面")
   assert_eq(to_traditional("台湾"), "台灣")
   assert_eq(to_traditional("舞台"), "舞台")
   assert_eq(to_traditional("后台"), "後台")
@@ -101,55 +141,58 @@ test "短语消歧：一字多繁按词定形，不误伤同字他词" {
   assert_eq(to_traditional("老板"), "老闆")
   assert_eq(to_traditional("木板"), "木板")
   assert_eq(to_traditional("了解"), "瞭解")
-  assert_eq(to_traditional("家里有只猫，公里数不多"), "家裡有隻貓，公里數不多")
-}
-
-///|
-test "最长匹配：多字词优先于短词与单字" {
-  assert_eq(to_traditional("方便面"), "泡麵")
-  assert_eq(to_traditional("操作系统"), "作業系統")
-  assert_eq(to_traditional("数据库"), "資料庫")
-  assert_eq(to_traditional("分辨率"), "解析度")
-  assert_eq(to_traditional("自定义词条"), "自定義詞條")
-  assert_eq(to_traditional("可视化界面"), "可視化介面")
-}
-
-///|
-test "陆台港科技与弹幕词：双向词汇映射" {
   assert_eq(
-    to_traditional("软件视频内存鼠标屏幕网络默认缓存"),
-    "軟件視頻記憶體滑鼠螢幕網路預設快取",
+    to_traditional("家里有只猫，公里数不多"),
+    "家裡有隻貓，公里數不多",
+  )
+  assert_eq(to_simplified("瞭解反覆回覆藉酒消愁"), "了解反复回复借酒消愁")
+}
+
+///|
+test "可选地区词（regional=true）：陆台港科技与日常术语双向互译" {
+  assert_eq(to_traditional("方便面"), "方便麵")
+  assert_eq(to_traditional("方便面", regional=true), "泡麵")
+  assert_eq(to_traditional("操作系统", regional=true), "作業系統")
+  assert_eq(to_traditional("数据库", regional=true), "資料庫")
+  assert_eq(to_traditional("分辨率", regional=true), "解析度")
+  assert_eq(to_traditional("可视化界面", regional=true), "可視化介面")
+  assert_eq(
+    to_traditional("软件视频内存鼠标屏幕网络默认缓存", regional=true),
+    "軟體視訊記憶體滑鼠螢幕網路預設快取",
   )
   assert_eq(
-    to_traditional("服务器文件程序加载刷新链接插件"),
+    to_traditional("服务器文件程序加载刷新链接插件", regional=true),
     "伺服器檔案程式載入重新整理連結外掛",
   )
   assert_eq(
-    to_traditional("全屏画质异步线程函数变量数组"),
+    to_traditional("全屏画质异步线程函数变量数组", regional=true),
     "全螢幕畫質非同步執行緒函式變數陣列",
   )
   assert_eq(
-    to_traditional("哈希证书权限令牌调试日志"),
+    to_traditional("哈希证书权限令牌调试日志", regional=true),
     "雜湊憑證權限權杖除錯日誌",
   )
   assert_eq(
-    to_simplified("軟體視頻記憶體滑鼠螢幕網路預設快取"),
+    to_simplified("軟體視頻記憶體滑鼠螢幕網路預設快取", regional=true),
     "软件视频内存鼠标屏幕网络默认缓存",
   )
   assert_eq(
-    to_simplified("伺服器檔案程式載入重新整理連結外掛"),
+    to_simplified("伺服器檔案程式載入重新整理連結外掛", regional=true),
     "服务器文件程序加载刷新链接插件",
   )
   assert_eq(
-    to_simplified("全螢幕畫質非同步執行緒函式變數陣列"),
+    to_simplified("全螢幕畫質非同步執行緒函式變數陣列", regional=true),
     "全屏画质异步线程函数变量数组",
   )
   assert_eq(
-    to_simplified("雜湊憑證權限權杖除錯日誌"),
+    to_simplified("雜湊憑證權限權杖除錯日誌", regional=true),
     "哈希证书权限令牌调试日志",
   )
-  assert_eq(to_simplified("部落客實況主按讚重播"), "博主主播点赞回放")
-  assert_eq(to_simplified("高畫質 unicode"), "高清 unicode")
+  assert_eq(
+    to_simplified("部落客實況主按讚重播", regional=true),
+    "博主主播点赞回放",
+  )
+  assert_eq(to_simplified("高畫質 unicode", regional=true), "高清 unicode")
 }
 
 ///|
@@ -163,7 +206,10 @@ test "自定义词条：优先于内置词条与字表且替换结果不再重�
     "videoSoftware公里",
   )
   assert_eq(
-    to_simplified("裡面動畫", custom_entries=[("裡面", "inside"), ("動", "dong")]),
+    to_simplified("裡面動畫", custom_entries=[
+      ("裡面", "inside"),
+      ("動", "dong"),
+    ]),
     "insidedong画",
   )
   assert_eq(

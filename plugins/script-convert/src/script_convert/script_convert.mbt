@@ -16,24 +16,6 @@ pub(all) struct ScriptConvertOutcome {
 }
 
 ///|
-pub const TRAD : String = @sc.TRAD
-
-///|
-pub const SIMP : String = @sc.SIMP
-
-///|
-pub const TRAD_VARIANTS : String = @sc.TRAD_VARIANTS
-
-///|
-pub const SIMP_VARIANTS : String = @sc.SIMP_VARIANTS
-
-///|
-pub let s2t_phrases : Array[(String, String)] = @sc.s2t_phrases
-
-///|
-pub let t2s_phrases : Array[(String, String)] = @sc.t2s_phrases
-
-///|
 /// 转换纯文本：未指定方向原样返回；其余委托共享纯文本引擎。
 pub fn convert_text(text : String, config : @v3.ScriptConvertConfig) -> String {
   let direction = match config.direction {
@@ -47,7 +29,12 @@ pub fn convert_text(text : String, config : @v3.ScriptConvertConfig) -> String {
   for entry in config.custom_entries {
     custom_entries.push((entry.from, entry.to))
   }
-  @sc.convert_text(text, direction, custom_entries=custom_entries)
+  @sc.convert_text(
+    text,
+    direction,
+    custom_entries=custom_entries,
+    regional=config.regional,
+  )
 }
 
 ///|

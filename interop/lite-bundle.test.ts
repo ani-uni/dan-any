@@ -16,8 +16,9 @@ test("@dan-uni/dan-any/lite：零 protobuf/full 依赖且 gzip 体积 ≤ 140 KB
   expect(code).not.toContain("DanmakuBundleSchema");
   expect(code).not.toContain("dan-any-full");
   expect(code).not.toContain("full-loader");
+  expect(code).toContain("@__PURE__");
   const gz = gzipSync(buf).byteLength;
-  expect(gz, `bindings/js/dist/lite.js gzip=${gz}B`).toBeLessThanOrEqual(140 * 1024);
+  expect(gz, `bindings/js/dist/lite.js gzip=${gz}B`).toBeLessThanOrEqual(135 * 1024);
 });
 
 test("@ani-uni/dan-any/lite：JS 包装层零 protobuf/full 依赖，双 WASM 均 ≤ 240 KB gzip", async () => {
@@ -40,4 +41,15 @@ test("@ani-uni/dan-any/lite：JS 包装层零 protobuf/full 依赖，双 WASM �
   const linearGz = gzipSync(linearBytes).byteLength;
   expect(gcGz, `dan-any-lite.gc.wasm gzip=${gcGz}B`).toBeLessThanOrEqual(240 * 1024);
   expect(linearGz, `dan-any-lite.wasm gzip=${linearGz}B`).toBeLessThanOrEqual(240 * 1024);
+});
+
+test("双包 ./runtime 子路径零 Full/protobuf/MoonBit/WASM 依赖且体积 ≤ 8 KB", async () => {
+  for (const rel of ["../bindings/js/dist/runtime.js", "../bindings/wasm/dist/runtime.js"]) {
+    const code = await readFile(new URL(rel, import.meta.url), "utf8");
+    expect(code, rel).not.toContain("@bufbuild/protobuf");
+    expect(code, rel).not.toContain("dan-any-full");
+    expect(code, rel).not.toContain("dan-any-lite");
+    expect(code, rel).not.toContain("moonbit");
+    expect(Buffer.byteLength(code, "utf8"), rel).toBeLessThanOrEqual(8 * 1024);
+  }
 });

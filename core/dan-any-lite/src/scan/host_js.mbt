@@ -57,6 +57,15 @@ pub extern "js" fn js_i64_str_prop(v : JsVal, key : String) -> String =
 pub extern "js" fn js_has_prop(v : JsVal, key : String) -> Bool =
   #| (v, k) => v !== null && typeof v === "object" && v[k] !== undefined && v[k] !== null
 
+pub extern "js" fn js_bool_prop(v : JsVal, key : String, fallback : Bool) -> Bool =
+  #| (v, k, d) => { if (v === null || typeof v !== "object") return d; const x = v[k]; return x === undefined || x === null ? d : Boolean(x); }
+
+pub extern "js" fn js_i64_lo_prop(v : JsVal, key : String) -> Int =
+  #| (v, k) => { if (v === null || typeof v !== "object") return 0; const x = v[k]; if (typeof x === "bigint") return Number(x & 0xffffffffn) | 0; const n = Number(x); return Number.isFinite(n) ? (Math.trunc(n) | 0) : 0; }
+
+pub extern "js" fn js_i64_hi_prop(v : JsVal, key : String) -> Int =
+  #| (v, k) => { if (v === null || typeof v !== "object") return 0; const x = v[k]; if (typeof x === "bigint") return Number((x >> 32n) & 0xffffffffn) | 0; const n = Number(x); return Number.isFinite(n) ? (Math.floor(Math.trunc(n) / 4294967296) | 0) : 0; }
+
 pub extern "js" fn js_f64(v : JsVal, fallback : Double) -> Double =
   #| (v, d) => { if (v === null || v === undefined || v === "") return d; const n = Number(v); return Number.isFinite(n) ? n : d; }
 
@@ -89,6 +98,12 @@ pub extern "js" fn js_arr_set_record(
 
 pub extern "js" fn js_empty_array() -> JsVal =
   #| () => []
+
+pub extern "js" fn js_arr_set(arr : JsVal, idx : Int, val : JsVal) -> Unit =
+  #| (arr, i, v) => { arr[i] = v; }
+
+pub extern "js" fn js_pair(a : JsVal, b : String) -> JsVal =
+  #| (a, b) => [a, b]
 
 pub extern "js" fn js_obj_keys(v : JsVal) -> JsVal =
   #| (v) => (v !== null && typeof v === "object") ? Object.keys(v) : []

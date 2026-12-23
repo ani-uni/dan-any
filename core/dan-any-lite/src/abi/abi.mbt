@@ -189,6 +189,15 @@ pub fn align_merge_packed(
 }
 
 ///|
+pub fn analytics_records(
+  records : Array[@model.LiteRecord],
+  method_ : String,
+  opts_bytes : Bytes,
+) -> Result[String, String] {
+  @analytics.run_analytics_lite(records, method_, opts_bytes)
+}
+
+///|
 pub fn analytics_soa(
   soa_bytes : Bytes,
   method_ : String,
@@ -209,18 +218,18 @@ pub fn convert_script_text(
   text : String,
   direction : String,
   custom_raw : String,
+  regional~ : Bool = false,
 ) -> String {
-  let opts = if custom_raw.length() > 0 {
-    @process.parse_process_options(
-      @utf8.encode("script_convert_custom=\{custom_raw}\n"),
-    )
+  let custom_entries = if custom_raw.length() > 0 {
+    @process.parse_custom_pairs(custom_raw)
   } else {
-    @process.LiteProcessOptions::default()
+    []
   }
   @process.convert_script_text_lite(
     text,
     direction,
-    custom_entries=opts.script_convert_custom,
+    custom_entries~,
+    regional~,
   )
 }
 
@@ -497,6 +506,29 @@ pub fn js_to_records(arr : @scan.JsVal) -> Array[@model.LiteRecord] {
 }
 
 ///|
+pub fn js_to_batches(arr : @scan.JsVal) -> Array[Array[@model.LiteRecord]] {
+  let out : Array[Array[@model.LiteRecord]] = []
+  if !@scan.js_is_array(arr) {
+    return out
+  }
+  let n = @scan.js_arr_len(arr)
+  for i in 0..<n {
+    out.push(js_to_records(@scan.js_arr_get(arr, i)))
+  }
+  out
+}
+
+///|
+pub fn batches_to_js(batches : Array[Array[@model.LiteRecord]]) -> @scan.JsVal {
+  let n = batches.length()
+  let arr = @scan.js_new_array(n)
+  for i in 0..<n {
+    @scan.js_arr_set(arr, i, records_to_js(batches[i]))
+  }
+  arr
+}
+
+///|
 pub fn detect_lite(
   bytes : Bytes,
   filename : String,
@@ -543,6 +575,9 @@ pub fn export_lite_js_records(
   opts_bytes : Bytes,
 ) -> Result[Bytes, String] {
   let opts = @model.parse_export_options(opts_bytes)
+  if opts.embed_mode == "embed" {
+    return Err(@exporters.EMBED_MODE_UNSUPPORTED_ERR)
+  }
   match @exporters.export_js_records_fast(records_js, target_adapter_id, opts) {
     Some(bytes) => Ok(bytes)
     None =>

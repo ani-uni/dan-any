@@ -53,7 +53,7 @@ fn effective_scale_ratio(opts : LiteProcessOptions) -> Double {
 }
 
 fn clamp_negative_policy(opts : LiteProcessOptions) -> Bool {
-  let p = opts.negative_policy.trim().to_lower()
+  let p = ascii_lower_trimmed(opts.negative_policy)
   p == "clamp" || p == "clamp_zero" || p == "timeline_negative_clamp_zero"
 }
 
@@ -414,11 +414,11 @@ fn finalize_lite_groups(
     let mut source_tag = first.source_tag
     let mut display_count = member_count
     if opts.normalize_by_distinct_sources {
-      let seen : Map[String, Bool] = Map([])
+      let seen : Map[String, Int] = Map([])
       let tags : Array[String] = []
       for m in g.members {
         if m.source_tag.length() > 0 && !seen.contains(m.source_tag) {
-          seen[m.source_tag] = true
+          seen[m.source_tag] = 1
           tags.push(m.source_tag)
         }
       }
@@ -537,6 +537,30 @@ fn normalize_compare_text_lite(s : String, opts : LiteProcessOptions) -> String 
   out
 }
 
+fn replace_all_literal(s : String, old : String, rep : String) -> String {
+  let old_len = old.length()
+  if old_len == 0 || !s.contains(old) {
+    return s
+  }
+  let sb = StringBuilder()
+  let mut pos = 0
+  let n = s.length()
+  while pos < n {
+    match s[pos:].find(old) {
+      Some(rel) => {
+        sb.write_substring(s, pos, rel)
+        sb.write_string(rep)
+        pos += rel + old_len
+      }
+      None => {
+        sb.write_substring(s, pos, n - pos)
+        break
+      }
+    }
+  }
+  sb.to_string()
+}
+
 fn apply_force_rules_lite(s : String, opts : LiteProcessOptions) -> String {
   let mut out = s
   for (pattern, replacement, is_regex, flags) in opts.force_rules {
@@ -553,7 +577,7 @@ fn apply_force_rules_lite(s : String, opts : LiteProcessOptions) -> String {
         None => ()
       }
     } else {
-      out = out.replace_all(old=pattern, new=replacement)
+      out = replace_all_literal(out, pattern, replacement)
     }
   }
   out
@@ -1008,7 +1032,7 @@ fn apply_display_transform_with_stats_lite(
   let mut placement_folded = 0
   let mut color_changed = 0
   let mut gradient_changed = 0
-  let mode = opts.color_mode.trim().to_lower()
+  let mode = ascii_lower_trimmed(opts.color_mode)
   let stops = resolve_gradient_stops(opts)
   let rng = new_xorshift64(opts.random_seed)
   let chance = if opts.gradient_chance.is_nan() {
@@ -1226,9 +1250,17 @@ fn inject_watermarks_count_lite(
       if used[ci] {
         continue
       }
-      if ti == 0 || candidates[ci].position_ms >= target {
+      if candidates[ci].position_ms >= target {
         picked = Some(ci)
         break
+      }
+    }
+    if picked is None && ti == 0 {
+      for ci in 0..<candidates.length() {
+        if !used[ci] {
+          picked = Some(ci)
+          break
+        }
       }
     }
     match picked {
@@ -1376,4 +1408,80 @@ pub fn process_lite(
   opts : LiteProcessOptions,
 ) -> Array[@model.LiteRecord] {
   process_lite_with_report(records, opts).0
+}
+
+fn empty_stage_report(input_count : Int, output_count : Int) -> LiteProcessReport {
+  {
+    input_count,
+    timeline_kept_count: input_count,
+    script_converted: 0,
+    filtered_count: input_count,
+    grouped_count: input_count,
+    output_count,
+    sampled_dropped: 0,
+    placement_folded: 0,
+    color_changed: 0,
+    gradient_changed: 0,
+    like_badges_applied: 0,
+    watermarks_injected: 0,
+    blacklist_hits: [],
+    invalid_patterns: [],
+  }
+}
+
+pub fn run_timeline_lite(
+  records : Array[@model.LiteRecord],
+  opts : LiteProcessOptions,
+) -> (Array[@model.LiteRecord], LiteProcessReport) {
+  let out = apply_timeline_lite(records, opts)
+  let base = empty_stage_report(records.length(), out.length())
+  (out, { ..base, timeline_kept_count: out.length(), filtered_count: out.length(), grouped_count: out.length() })
+}
+
+pub fn run_script_convert_lite(
+  records : Array[@model.LiteRecord],
+  opts : LiteProcessOptions,
+) -> (Array[@model.LiteRecord], LiteProcessReport) {
+  let (out, script_converted) = apply_script_convert_lite(records, opts)
+  let base = empty_stage_report(records.length(), out.length())
+  (out, { ..base, script_converted })
+}
+
+pub fn run_detaolu_lite(
+  records : Array[@model.LiteRecord],
+  opts : LiteProcessOptions,
+) -> (Array[@model.LiteRecord], LiteProcessReport) {
+  let (r2, blacklist_hits, invalid_patterns) = filter_blocked_words_with_stats_lite(records, opts)
+  let r3 = group_dedupe_lite(r2, opts)
+  let base = empty_stage_report(records.length(), r3.length())
+  (r3, { ..base, filtered_count: r2.length(), grouped_count: r3.length(), blacklist_hits, invalid_patterns })
+}
+
+pub fn run_transform_lite(
+  records : Array[@model.LiteRecord],
+  opts : LiteProcessOptions,
+) -> (Array[@model.LiteRecord], LiteProcessReport) {
+  let (r4, like_badges_applied) = apply_like_badges_count_lite(records, opts)
+  let (r5, display_stats) = apply_display_transform_with_stats_lite(r4, opts)
+  let base = empty_stage_report(records.length(), r5.length())
+  (
+    r5,
+    {
+      ..base,
+      sampled_dropped: display_stats.sampled_dropped,
+      placement_folded: display_stats.placement_folded,
+      color_changed: display_stats.color_changed,
+      gradient_changed: display_stats.gradient_changed,
+      like_badges_applied,
+    },
+  )
+}
+
+pub fn run_watermark_inject_lite(
+  records : Array[@model.LiteRecord],
+  opts : LiteProcessOptions,
+) -> (Array[@model.LiteRecord], LiteProcessReport) {
+  let (out, watermarks_injected) = inject_watermarks_count_lite(records, opts)
+  let base = empty_stage_report(records.length(), out.length())
+  (out, { ..base, watermarks_injected })
 }

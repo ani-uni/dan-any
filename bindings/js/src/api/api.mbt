@@ -33,3 +33,15 @@ pub fn dan_any_register_component_job(
 ) -> Unit {
   @abi.register_component_job(id, begin, step, abort)
 }
+
+///| 语义 SHA-256 content_digest：Danmaku bytes -> Digest bytes
+#export_name("dan_any_semantic_digest")
+pub fn dan_any_semantic_digest(danmaku_bytes : Bytes) -> Bytes {
+  @digest.semantic_digest_bytes(danmaku_bytes)
+}
+
+///| 批量补齐 DanmakuBundle 每条记录的 content_digest：DanmakuBundle bytes -> DanmakuBundle bytes
+#export_name("dan_any_fill_bundle_digests")
+pub fn dan_any_fill_bundle_digests(bundle_bytes : Bytes) -> Bytes {
+  @digest.fill_bundle_digests_bytes(bundle_bytes)
+}

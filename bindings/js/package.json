@@ -1,6 +1,6 @@
 {
   "name": "@dan-uni/dan-any",
-  "version": "3.6.1",
+  "version": "3.6.4",
   "description": "dan-any v3 JS bindings: friendly TypeScript API over the MoonBit core (protobuf / DanmakuBundle).",
   "homepage": "https://github.com/ani-uni/dan-any#readme",
   "bugs": {
@@ -21,6 +21,7 @@
   "exports": {
     ".": "./dist/index.js",
     "./lite": "./dist/lite.js",
+    "./runtime": "./dist/runtime.js",
     "./package.json": "./package.json",
     "./gen/*": "./dist/gen/*",
     "./plugins/all": "./dist/exports/plugins/all/index.js",

@@ -567,19 +567,8 @@ pub fn unescape_xml_bytes(b : Bytes, s : Int32, e : Int32) -> String {
     buf.write_byte(b[i])
     i += 1
   }
-  @utf8.decode(buf.to_bytes()[:]) catch {
-    _ => ""
-  }
-}
-
-///|
-pub fn decode_utf8_lossy(b : Bytes, s : Int32, e : Int32) -> String {
-  if s < 0 || e <= s || e > b.length() {
-    return ""
-  }
-  @utf8.decode(b[s:e]) catch {
-    _ => @utf8.decode_lossy(b[s:e])
-  }
+  let out_bytes = buf.to_bytes()
+  decode_utf8_lossy(out_bytes, 0, out_bytes.length())
 }
 
 ///|

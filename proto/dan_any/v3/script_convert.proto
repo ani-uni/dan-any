@@ -18,6 +18,7 @@ message ScriptConvertEntry {
 message ScriptConvertConfig {
   ScriptConvertDirection direction = 1;
   repeated ScriptConvertEntry custom_entries = 2;
+  bool regional = 3;
 }
 
 message ScriptConvertReport {

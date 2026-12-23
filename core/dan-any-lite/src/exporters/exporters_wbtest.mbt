@@ -204,3 +204,23 @@ test "export_lite skips marker for danuni targets, empty input, lossy_marker=0 o
     3,
   )
 }
+
+///|
+test "export_lite embed_mode: lossy injects marker, none omits marker, embed returns Err" {
+  let records = [
+    @model.LiteRecord::new(id="1", position_ms=1000U, text="hello", source_tag="bili"),
+  ]
+  let lossy_opts = @model.parse_export_options(ascii_bytes("lossy_marker=0\nembed_mode=lossy\n"))
+  assert_true(lossy_opts.lossy_marker)
+  assert_true(export_text(records, "bili-xml", lossy_opts).contains("DANANY|1|"))
+
+  let none_opts = @model.parse_export_options(ascii_bytes("lossy_marker=1\nembed_mode=none\n"))
+  assert_true(!none_opts.lossy_marker)
+  assert_true(!export_text(records, "bili-xml", none_opts).contains("DANANY|"))
+
+  let embed_opts = @model.parse_export_options(ascii_bytes("embed_mode=embed\n"))
+  match export_lite(records, "bili-xml", embed_opts) {
+    Err(msg) => assert_true(msg.contains("Full DanmakuBundle"))
+    Ok(_) => fail("expected embed mode to fail in lite")
+  }
+}

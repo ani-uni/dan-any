@@ -66,13 +66,13 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 ### 子路径与配置传参
 
-可用子路径：`./lite`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
+可用子路径：`./lite`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
 
 - **按次配置（并发安全）**：主入口导出 `ass`（`AssOptionsSchema` / `AssFontSizeMode`，含 `referenceHeight` 基准画布高度自适应缩放）、`adapterOptions`（`AdapterImportOptionsSchema` 含 `allowLossyReimport` / `AdapterExportOptionsSchema` 含 `ExportEmbedMode` `EMBED`/`LOSSY`/`NONE`、`lossyMarker`、`biliXmlLegacyP8`、`ddplayEmitColorV2`）与 `transform`（`TransformConfigSchema` / `ColorTransformMode`）。`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）均按次传入编码后的 protobuf `Uint8Array`。`client.detect` 与 `client.import` 均自动执行压缩流预解压（gzip/zlib/deflate/brotli）及 UTF-8 BOM / UTF-16LE/BE 文本编码归一化；合法 0 字节 Protobuf 导出返回空 `Uint8Array(0)` 而非报错。
 - **子路径直调**：`./adapters/generic/ass` 重导出 `AssOptionsSchema` / `AssFontSizeMode` / `encodeAssOptions`，`exportBytes(bundle, config?)` 接受 `Uint8Array` 或 `AssOptionsInit` 对象；其余适配器子路径重导出 `AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` / `encodeImportOptions` / `encodeExportOptions`，`importBytes(input, seed?, config?)` 与 `exportBytes(bundle, config?)` 均接受 `Uint8Array` 或选项对象。
 - `./adapters/catalog` 导出 `adapterCatalog`（`adapterId` / `npmPath` / `shortFormat` / `payloadKind` / `primaryExtension` / `primaryMime` / 中文名 / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`，字段名统一 `snake_case` 并附带平台别名）、`pluginCatalog`（内置插件 ID / 子路径 / slug）、`FORMAT_ALIASES` 与 `resolveAdapterEntry`，由 `scripts/packages-manifest.json` 生成。
 - `./lazy` 导出 `loadAdapter` / `loadPlugin` / `selectAdapterIdsForFilename` 与 `ADAPTER_LOADERS` / `PLUGIN_LOADERS`，按 ID / slug / `shortFormat` 动态加载适配器或插件子路径。
-- 根入口导出运行时探测工具：`detectRuntimeProfile`、`selectRecommendedBackend`、`detectWasmCapability`、`supportsWasmGc` 与 `isMemoryUnderPressure`。
+- `./runtime`（零 Full/Protobuf/WASM 依赖，亦重导出于 `./lite` 与根入口）导出运行时探测工具：`detectRuntimeProfile`（综合 OS/cgroup 与 V8 `heap_size_limit` 取最小值，支持 `heapLimitMB` 覆盖）、`selectRecommendedBackend`、`detectWasmCapability`、`supportsWasmGc`、`isMemoryUnderPressure`；根入口与 `./core/digest` 导出 `computeContentDigest` / `computeContentDigestBytes` / `fillBundleDigests` / `fillBundleDigestsBytes`。
 - `./adapters/all` 仅为发行包包含全量适配器的可用性标记，不导出注册表数组。
 - 插件子路径（10 个内置插件）导出 `callPlugin(...)`（返回 `{ bundle?, report? }`，无报告的 method 返回 `report: undefined`）、`PLUGIN_ID`、`PLUGIN_METHODS` 与 `component`。
 
@@ -86,31 +86,40 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 ## 实时轻量入口（`./lite`）
 
-`@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `475.8 KiB`（gzip `127.0 KiB`），内置全 38 个适配器、35 个可导出格式与完整轻量插件能力，适用于 Workers、边缘节点、实时 API 与低性能设备：
+`@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `440.9 KiB`（gzip `122.0 KiB`，带 `@__PURE__` 标记支持按需 tree-shaking），内置全 38 个适配器、35 个可导出格式与完整轻量插件能力，适用于 Workers、边缘节点、实时 API 与低性能设备：
 
 ```js
 import {
-  detectLiteSync,
-  importLiteSync,
-  importLiteObjectSync,
-  importLiteColumnsSync,
-  importLiteChunked,
-  exportLiteTextSync,
-  transcodeLiteTextSync,
+  createLiteClient,
+  liteAdapterTencentJson,
+  liteExporterBiliXml,
+  litePluginScriptConvert,
+  litePluginDetaolu,
 } from "@dan-uni/dan-any/lite";
 
-const records = importLiteObjectSync(parsedJson, "tencent-json"); // 跳过 JSON.stringify 往返
-const xml = exportLiteTextSync(records, "bili-xml", { biliXmlLegacyP8: true });
-const out = transcodeLiteTextSync(rawBytes, "tencent-json", "ddplay-json");
+// 参照 Full createClient().use(...) 按需注册，仅打包引用到的适配器/导出器/插件；
+// 全量场景可直接 createLiteClient().use(liteAll)。
+const lite = createLiteClient().use([
+  liteAdapterTencentJson,
+  liteExporterBiliXml,
+  litePluginScriptConvert,
+  litePluginDetaolu,
+]);
+const records = lite.importObject(parsedJson, "tencent-json"); // 跳过 JSON.stringify 往返
+const { records: cleaned } = lite.runPipeline(records, [
+  { pluginId: "script-convert", method: "apply", config: { direction: "simplified" } },
+  { pluginId: "detaolu", method: "apply", config: { blockedWords: "刷屏", dedupe: true } },
+]);
+const xml = lite.exportText(cleaned, "bili-xml", { biliXmlLegacyP8: true, embedMode: "lossy" });
 ```
 
-- **同步/异步双套导出**：`detectLite[Sync]`、`importLite[Sync]`、`importLiteObject[Sync]`、`importLiteColumns[Sync]`、`exportLite[Sync]`、`exportLiteText[Sync]`、`transcodeLite[Sync]`、`transcodeLiteText[Sync]`，以及分块流式 `importLiteChunked(input, adapterId, { chunkSize, onChunk })`。
-- **处理、统计、繁简、对齐与水印**：内置 `processLite[WithReport]`（时间轴分段/词级繁简/真正则+白名单+强制规则+点赞过滤/滑动窗+分桶+连续微容差+相似度去重/点赞角标/采样折叠染色/水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite` / `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite`，以及一步 `transcodeLite(..., { process })`。
-- **`DLT2` 与统一模型**：列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），每行新增 `sourceTag` 与 `flags`；`placement` 统一为与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`。
+- **按需注册 + 扁平函数双通道**：`createLiteClient()` 初始为空容器（纯可 tree-shake），通过 `.use(...)` 按单适配器（`liteAdapter*`）、单导出器（`liteExporter*`）、单插件（`litePlugin*`）或组合包（`liteAllAdapters` / `liteAllExporters` / `liteAllPlugins` / `liteAll`）注册，与 Full 共用 `dan_any.adapter.*` 与 `dan_any.plugin.*` ID（支持全 ID 与裸 slug）；导出选项支持 `embedMode: "lossy" | "none" | "embed"`（`"embed"` 显式抛错提示改用 Full）；原有扁平同步/异步函数继续保留。
+- **繁简词表口径**：基于 OpenCC 标准 BMP 单字表与正字消歧词表（默认不做地区词汇互译，如 `記憶體→记忆体`、`里→裡`）；需大陆/台湾地区术语互译（如 `内存↔記憶體`、`软件↔軟體`）时传入 `regional: true`（或在 `process` 中传 `scriptConvertRegional: true`）。
+- **`DLT2` 与统一模型**：列式协议为 `DLT2`（`LITE_ABI_VERSION = 2`），每行含 `sourceTag` 与 `flags`；`placement` 统一为与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`。
 - **列式零拷贝视图**：`importLiteColumns` 返回基于 `DLT2` 二进制布局的 `Uint32Array`/`Int32Array` 零拷贝视图，并可直接传回 `exportLite` / `processLite`。
 - **数值精度说明**：JS 侧 JSON 通道通过宿主原生 `JSON.parse` 与对象直通提速；未加引号的 JSON 整数受 IEEE-754 安全整数（`≤ 2^53 - 1`）限制，带引号的大整数 ID（如 `id_str`）或 WASM 字节扫描路径保留完整 64 位精度。
 
 ## 体积与性能
 
-- Full 根入口体积约 `999.8 KiB`（gzip `196.4 KiB`），按需叠加单个适配器；实时轻量入口 `./lite` 单文件约 `475.8 KiB`（gzip `127.0 KiB`）即可覆盖全 38 平台与完整轻量插件能力。
+- Full 根入口体积约 `999.8 KiB`（gzip `196.4 KiB`），按需叠加单个适配器；实时轻量入口 `./lite` 单文件约 `440.9 KiB`（gzip `122.0 KiB`，支持 bundler 按需 tree-shaking）即可覆盖全 38 平台与完整轻量插件能力。
 - 完整 Full vs Lite 与 WASM 对比数据见仓库根 [README.md](../../README.md)。

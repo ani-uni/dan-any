@@ -1085,6 +1085,7 @@ test("Lite 去重开关 + 连续微容差聚簇 + processLiteWithReport + detaol
   const opts = {
     timelineSegments: [{ clipStartMs: 1000, clipEndMs: 3000, offsetMs: 0 }],
     scriptConvert: "simplified" as const,
+    scriptConvertRegional: true,
     blockedWords: "垃圾",
     whitelist: "保留",
     keepWhitelistUntouched: true,
@@ -1142,15 +1143,56 @@ test("Lite 插件全覆盖：analyticsLite / convertScriptLite / alignBatchesLit
   expect(dhGc).toEqual(dhJs);
   expect(dhJs.days.length).toBeGreaterThanOrEqual(2);
 
-  // script-convert: records + pure text
-  const scJs = jsLite.convertScriptTextLiteSync("这里的软件和内存鼠标", { direction: "traditional" });
-  const scGc = await wasmLite.convertScriptTextLite("这里的软件和内存鼠标", { direction: "traditional", target: "wasm-gc" });
-  expect(scGc).toBe(scJs);
-  expect(scJs).toBe("這裡的軟件和記憶體滑鼠");
+  // script-convert: OpenCC 标准单字 + 正字消歧（默认非地区词）+ 可选 regional 地区词
+  const orthoJs = jsLite.convertScriptTextLiteSync("真的为什么群众启动山峰床上面前家里公里", {
+    direction: "traditional",
+  });
+  const orthoGc = await wasmLite.convertScriptTextLite("真的为什么群众启动山峰床上面前家里公里", {
+    direction: "traditional",
+    target: "wasm-gc",
+  });
+  expect(orthoGc).toBe(orthoJs);
+  expect(orthoJs).toBe("真的為什麼群眾啟動山峰床上面前家裡公里");
+  expect(jsLite.convertScriptTextLiteSync("里", { direction: "traditional" })).toBe("裡");
+  expect(jsLite.convertScriptTextLiteSync("蓋亞記憶體", { direction: "simplified" })).toBe("盖亚记忆体");
+  expect(
+    await wasmLite.convertScriptTextLite("蓋亞記憶體", { direction: "simplified", target: "wasm-gc" }),
+  ).toBe("盖亚记忆体");
+
+  const scDefaultJs = jsLite.convertScriptTextLiteSync("这里的软件和内存鼠标", {
+    direction: "traditional",
+  });
+  const scDefaultGc = await wasmLite.convertScriptTextLite("这里的软件和内存鼠标", {
+    direction: "traditional",
+    target: "wasm-gc",
+  });
+  expect(scDefaultGc).toBe(scDefaultJs);
+  expect(scDefaultJs).toBe("這裡的軟件和內存鼠標");
+
+  const scRegJs = jsLite.convertScriptTextLiteSync("这里的软件和内存鼠标", {
+    direction: "traditional",
+    regional: true,
+  });
+  const scRegGc = await wasmLite.convertScriptTextLite("这里的软件和内存鼠标", {
+    direction: "traditional",
+    regional: true,
+    target: "wasm-gc",
+  });
+  expect(scRegGc).toBe(scRegJs);
+  expect(scRegJs).toBe("這裡的軟體和記憶體滑鼠");
+
   const scRecsJs = jsLite.convertScriptLiteSync(sample, { direction: "simplified" });
-  const scRecsGc = await wasmLite.convertScriptLite(sample, { direction: "simplified", target: "wasm-gc" });
+  const scRecsGc = await wasmLite.convertScriptLite(sample, {
+    direction: "simplified",
+    target: "wasm-gc",
+  });
   expect(scRecsGc).toEqual(scRecsJs);
-  expect(scRecsJs[2]!.text).toBe("动画软件");
+  expect(scRecsJs[2]!.text).toBe("动画软体");
+  const scRecsRegJs = jsLite.convertScriptLiteSync(sample, {
+    direction: "simplified",
+    regional: true,
+  });
+  expect(scRecsRegJs[2]!.text).toBe("动画软件");
 
   // curation: alignBatchesLite (preserves separate batches) + curateLite
   const ref: LiteRecord[] = [
@@ -1177,4 +1219,169 @@ test("Lite 插件全覆盖：analyticsLite / convertScriptLite / alignBatchesLit
   const cuGc = await wasmLite.curateLite([ref, shifted], { applyAlignment: true, timeToleranceMs: 500, target: "wasm-gc" });
   expect(cuGc).toEqual(cuJs);
   expect(cuJs.report.matches.length).toBe(3);
+});
+
+test("createLiteClient：JS 按需 use() / liteAll 与 WASM 共用 Full 适配器/插件 ID 的统一调用接口与 runPipeline", async () => {
+  const jsEmpty = jsLite.createLiteClient();
+  expect(() => jsEmpty.import("{}", "tencent-json")).toThrow(/not registered/i);
+  expect(() => jsEmpty.export([], "ddplay-json")).toThrow(/not registered/i);
+  expect(() => jsEmpty.plugin("detaolu", "apply", {}, [])).toThrow(/not registered/i);
+
+  const jsModular = jsLite.createLiteClient().use([
+    jsLite.liteAdapterTencentJson,
+    jsLite.liteExporterDdplayJson,
+    jsLite.litePluginDetaolu,
+    jsLite.litePluginTransform,
+    jsLite.litePluginScriptConvert,
+    jsLite.litePluginCuration,
+  ]);
+  const modularRaw = JSON.stringify({
+    barrage_list: [
+      { id: "1", content: "蓋亞記憶體", time_offset: "1000", up_count: "12" },
+      { id: "2", content: "刷屏广告", time_offset: "2000", up_count: "1" },
+    ],
+  });
+  const modRecs = jsModular.importObject(JSON.parse(modularRaw), "tencent-json");
+  expect(modRecs.length).toBe(2);
+  expect(() => jsModular.import("<i></i>", "bili-xml")).toThrow(/not registered/i);
+  expect(() => jsModular.plugin("analytics", "heatmap", {}, modRecs)).toThrow(/not registered/i);
+  const modPipe = jsModular.runPipeline(modRecs, [
+    { pluginId: "script-convert", method: "apply", config: { direction: "simplified" } },
+    { pluginId: "detaolu", method: "apply", config: { blockedWords: "广告" } },
+    { pluginId: "transform", method: "apply", config: { foldTopBottom: true } },
+  ]);
+  expect(modPipe.records.map((r) => r.text)).toEqual(["盖亚记忆体"]);
+  // jsModular 仅注册了 4 个阶段，可直接调用 lite.process() 组合执行并拒绝未注册的 watermark 选项
+  const modProc = jsModular.process(modRecs, {
+    scriptConvert: "simplified",
+    blockedWords: "广告",
+    foldTopBottom: true,
+  });
+  expect(modProc.records.map((r) => r.text)).toEqual(["盖亚记忆体"]);
+  expect(modProc.report.scriptConverted).toBe(1);
+  expect(modProc.report.filteredCount).toBe(1);
+  expect(() =>
+    jsModular.process(modRecs, { watermarkText: "wm", watermarkSecret: "secret-1234567890" }),
+  ).toThrow(/litePluginWatermark/i);
+  // 独立阶段函数（timelineLite / detaoluLite / transformLite / injectWatermarkLite）与组合等价
+  expect(jsLite.detaoluLiteSync(modRecs, { blockedWords: "广告" }).records.length).toBe(1);
+  expect(jsLite.timelineLiteSync(modRecs, { offsetMs: 500 }).records[0]!.positionMs).toBe(1500);
+  expect(jsLite.transformLiteSync(modRecs, { maxRecords: 1 }).records.length).toBe(1);
+  expect(
+    jsLite.injectWatermarkLiteSync(
+      [mkLite({ id: "m1", positionMs: 6000, text: "正片" })],
+      { watermarkText: "wm", watermarkSecret: "secret-1234567890", watermarkFirstSec: 5 },
+    ).report.watermarksInjected,
+  ).toBe(1);
+  const modDd = jsModular.exportText(modPipe.records, "ddplay-json", { embedMode: "none" });
+  expect(modDd).not.toContain("DANANY|1|");
+  expect(() =>
+    jsModular.exportText(modPipe.records, "ddplay-json", { embedMode: "embed" }),
+  ).toThrow(/Full DanmakuBundle/i);
+
+  const jsClient = jsLite.createLiteClient().use(jsLite.liteAll);
+  const wasmGcClient = (await wasmLite.createLiteClient({ target: "wasm-gc" })).use(wasmLite.liteAll);
+  const wasmLinClient = await wasmLite.createLiteClient({ target: "wasm" });
+
+  const rawJson = JSON.stringify({
+    barrage_list: [
+      { id: "1", content: "蓋亞記憶體", time_offset: "1000", up_count: "12" },
+      { id: "2", content: "刷屏广告", time_offset: "2000", up_count: "1" },
+      { id: "3", content: "前方高能", time_offset: "3000", up_count: "50" },
+    ],
+  });
+
+  for (const [label, client] of [
+    ["js", jsClient],
+    ["wasm-gc", wasmGcClient],
+    ["wasm", wasmLinClient],
+  ] as const) {
+    expect(client.detect(rawJson), label).toBe("dan_any.adapter.tencent-json");
+
+    // 同时支持完整 ID 与裸 slug
+    const recsFullId = client.import(rawJson, "dan_any.adapter.tencent-json");
+    const recsSlug = client.import(rawJson, "tencent-json");
+    expect(recsSlug, label).toEqual(recsFullId);
+    expect(recsSlug.length, label).toBe(3);
+
+    // convert 支持省略 from 自动检测与显式 from/to，以及 embedMode (lossy/none/embed)
+    const autoConv = client.convert(rawJson, { to: "dan_any.adapter.ddplay-json" });
+    expect(autoConv.inputAdapterId, label).toBe("dan_any.adapter.tencent-json");
+    expect(autoConv.outputAdapterId, label).toBe("dan_any.adapter.ddplay-json");
+    const exportedText = client.exportText(recsSlug, "bili-xml");
+    expect(exportedText, label).toContain("蓋亞記憶體");
+    expect(client.exportText(recsSlug, "bili-xml", { embedMode: "lossy" }), label).toContain("DANANY|1|");
+    expect(client.exportText(recsSlug, "bili-xml", { embedMode: "none" }), label).not.toContain("DANANY|1|");
+    expect(() => client.exportText(recsSlug, "bili-xml", { embedMode: "embed" }), label).toThrow(
+      /Full DanmakuBundle/i,
+    );
+
+    // 统一 plugin(pluginId, method, config, input) 覆盖 7 个 Lite 插件（全 ID 与裸 slug）
+    const scText = client.plugin("script-convert", "convert_text", { direction: "simplified" }, "蓋亞記憶體");
+    expect(scText.text, label).toBe("盖亚记忆体");
+    const scTextReg = client.plugin(
+      "dan_any.plugin.script-convert",
+      "convert_text",
+      { direction: "simplified", regional: true },
+      "記憶體",
+    );
+    expect(scTextReg.text, label).toBe("内存");
+
+    const tl = client.plugin("dan_any.plugin.timeline", "apply", { offsetMs: 500 }, recsSlug);
+    expect(tl.records![0]!.positionMs, label).toBe(1500);
+
+    const dt = client.plugin("detaolu", "apply", { blockedWords: "广告" }, tl.records!);
+    expect(dt.records!.length, label).toBe(2);
+
+    const hm = client.plugin("dan_any.plugin.analytics", "heatmap", { granularityMs: 2000 }, dt.records!);
+    expect((hm.report as jsLite.LiteHeatmapReport).totalRecords, label).toBe(2);
+
+    // 水印注入严格遵循 firstSec=5：跳过 3s 弹幕，注入 6s 弹幕
+    const wmSample: LiteRecord[] = [
+      mkLite({ id: "early", positionMs: 3000, text: "片头" }),
+      mkLite({ id: "main", positionMs: 6000, text: "正片" }),
+    ];
+    const wm = client.plugin(
+      "watermark",
+      "inject",
+      { text: "wm", secret: "sec-1234567890", resourceKey: "ep1", firstSec: 5, max: 1 },
+      wmSample,
+    );
+    expect(wm.records![0]!.text, label).toBe("片头");
+    expect(wm.records![1]!.text, label).toContain("\u200B");
+    const verified = client.plugin(
+      "dan_any.plugin.watermark",
+      "verify",
+      { secret: "sec-1234567890", expectedResourceKey: "ep1" },
+      wm.records!,
+    );
+    expect((verified.report as jsLite.LiteWatermarkVerifyReport).validCount, label).toBe(1);
+    const stripped = client.plugin("watermark", "strip", undefined, wm.records!);
+    expect(stripped.records!.length, label).toBe(2);
+
+    // curation align
+    const shifted = recsSlug.map((r) => ({ ...r, positionMs: r.positionMs + 5000 }));
+    const aligned = client.plugin("curation", "align", { referenceIndex: 0 }, [recsSlug, shifted]);
+    expect(aligned.batches!.length, label).toBe(2);
+    expect(aligned.batches![1]![0]!.positionMs, label).toBe(1000);
+
+    // Full-only 插件清晰报错
+    expect(() => client.plugin("weight-formula", "apply", {}, recsSlug)).toThrow(/Full DanmakuBundle/i);
+    expect(() => client.plugin("dan_any.plugin.native-downgrade", "apply", {}, recsSlug)).toThrow(
+      /Full DanmakuBundle/i,
+    );
+
+    // runPipeline 串联多插件步骤
+    const pipe = client.runPipeline(recsSlug, [
+      { pluginId: "timeline", method: "apply", config: { offsetMs: 1000 } },
+      { pluginId: "dan_any.plugin.script-convert", method: "apply", config: { direction: "simplified" } },
+      { pluginId: "detaolu", method: "apply", config: { blockedWords: "广告" } },
+      { pluginId: "transform", method: "apply", config: { foldTopBottom: true } },
+      { pluginId: "analytics", method: "content_stats", config: { topN: 5 } },
+    ]);
+    expect(pipe.records.map((r) => r.text), label).toEqual(["盖亚记忆体", "前方高能"]);
+    expect(pipe.records[0]!.positionMs, label).toBe(2000);
+    expect(pipe.stepReports.length, label).toBe(5);
+    expect(pipe.stepReports[4]!.pluginId, label).toBe("dan_any.plugin.analytics");
+  }
 });

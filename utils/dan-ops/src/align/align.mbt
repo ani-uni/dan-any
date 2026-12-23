@@ -108,15 +108,15 @@ pub fn estimate_offset(
   if ref_items.length() == 0 || target_items.length() == 0 {
     return empty_estimate()
   }
-  let ref_map : Map[String, UInt] = Map([])
+  let ref_map : Map[String, Int] = Map([])
   for item in ref_items {
     let key = normalize_align_text(item.text)
     if key.length() > 0 {
       match ref_map.get(key) {
-        None => ref_map[key] = item.position_ms
+        None => ref_map[key] = item.position_ms.reinterpret_as_int()
         Some(prev) =>
-          if item.position_ms < prev {
-            ref_map[key] = item.position_ms
+          if item.position_ms < prev.reinterpret_as_uint() {
+            ref_map[key] = item.position_ms.reinterpret_as_int()
           }
       }
     }
@@ -127,7 +127,8 @@ pub fn estimate_offset(
   for item in target_items {
     let key = normalize_align_text(item.text)
     match ref_map.get(key) {
-      Some(ref_time) => {
+      Some(ref_raw) => {
+        let ref_time = ref_raw.reinterpret_as_uint()
         match_count += 1
         let diff = item.position_ms.to_int64() - ref_time.to_int64()
         let offset = bucket_offset(diff, params.bucket_ms)

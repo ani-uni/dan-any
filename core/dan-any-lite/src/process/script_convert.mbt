@@ -1,5 +1,5 @@
 fn script_direction_lite(direction : String) -> @sc.Direction {
-  match direction.trim().to_lower() {
+  match ascii_lower_trimmed(direction) {
     "simplified" | "to_simplified" | "t2s" => @sc.Direction::ToSimplified
     "traditional" | "to_traditional" | "s2t" => @sc.Direction::ToTraditional
     _ => @sc.Direction::Unspecified
@@ -10,8 +10,14 @@ pub fn convert_script_text_lite(
   text : String,
   direction : String,
   custom_entries? : Array[(String, String)] = [],
+  regional? : Bool = false,
 ) -> String {
-  @sc.convert_text(text, script_direction_lite(direction), custom_entries=custom_entries)
+  @sc.convert_text(
+    text,
+    script_direction_lite(direction),
+    custom_entries=custom_entries,
+    regional=regional,
+  )
 }
 
 fn apply_script_convert_lite(
@@ -29,6 +35,7 @@ fn apply_script_convert_lite(
       r.text,
       dir,
       custom_entries=opts.script_convert_custom,
+      regional=opts.script_convert_regional,
     )
     if text != r.text {
       out.push({ ..r, text })

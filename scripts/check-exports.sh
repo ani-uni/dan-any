@@ -30,6 +30,7 @@ for target in ("js", "wasm"):
     exports = {
         ".": "./dist/index.js",
         "./lite": "./dist/lite.js",
+        "./runtime": "./dist/runtime.js",
         "./package.json": "./package.json",
         "./gen/*": "./dist/gen/*",
     }

@@ -130,6 +130,7 @@ pub(all) struct LiteExportOptions {
   ass_side_margin : Double
   ass_drop_overflow : Bool
   lossy_marker : Bool
+  embed_mode : String
 }
 
 ///|
@@ -153,6 +154,7 @@ pub fn LiteExportOptions::default() -> LiteExportOptions {
     ass_side_margin: 0.0,
     ass_drop_overflow: false,
     lossy_marker: true,
+    embed_mode: "",
   }
 }
 

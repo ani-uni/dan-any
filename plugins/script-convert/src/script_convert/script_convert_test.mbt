@@ -85,48 +85,36 @@ fn sc_text_of(r : @v3.DanmakuRecord) -> String {
 }
 
 ///|
-fn sc_simp_config() -> @v3.ScriptConvertConfig {
+fn sc_simp_config(regional? : Bool = false) -> @v3.ScriptConvertConfig {
   {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_TO_SIMPLIFIED,
     custom_entries: [],
+    regional,
   }
 }
 
 ///|
-fn sc_trad_config() -> @v3.ScriptConvertConfig {
+fn sc_trad_config(regional? : Bool = false) -> @v3.ScriptConvertConfig {
   {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_TO_TRADITIONAL,
     custom_entries: [],
+    regional,
   }
 }
 
 ///|
-test "table：TRAD/SIMP 等长、主表与变体表键唯一且覆盖高频字" {
-  assert_eq(TRAD.length(), SIMP.length())
-  assert_eq(TRAD.char_length(), SIMP.char_length())
-  assert_true(TRAD.length() >= 1500 && TRAD.length() <= 2500)
-  let seen_trad : Map[Char, Bool] = Map([])
-  for c in TRAD {
-    assert_true(!seen_trad.contains(c))
-    seen_trad[c] = true
-  }
-  let seen_simp : Map[Char, Bool] = Map([])
-  for c in SIMP {
-    assert_true(!seen_simp.contains(c))
-    seen_simp[c] = true
-  }
-  assert_eq(TRAD_VARIANTS.length(), SIMP_VARIANTS.length())
-  let seen_variant : Map[Char, Bool] = Map([])
-  for c in TRAD_VARIANTS {
-    assert_true(!seen_variant.contains(c))
-    assert_true(!seen_trad.contains(c))
-    seen_variant[c] = true
-  }
-  assert_true(TRAD.contains("動"))
-  assert_true(TRAD.contains("體"))
-  assert_true(TRAD.contains("係"))
-  assert_true(TRAD_VARIANTS.contains("裡"))
-  assert_true(TRAD_VARIANTS.contains("髮"))
+test "convert_text：OpenCC 标准单字修复与默认非地区词行为" {
+  let t = sc_trad_config()
+  assert_eq(
+    convert_text("真的为什么群众启动山峰床上面前", t),
+    "真的為什麼群眾啟動山峰床上面前",
+  )
+  assert_eq(convert_text("里", t), "裡")
+  assert_eq(convert_text("软件", t), "軟件")
+  let s = sc_simp_config()
+  assert_eq(convert_text("記憶體", s), "记忆体")
+  assert_eq(convert_text("蓋亞記憶體", s), "盖亚记忆体")
+  assert_eq(convert_text("日本語", s), "日本语")
 }
 
 ///|
@@ -168,7 +156,7 @@ test "convert_text TO_TRADITIONAL：简体转繁体与反向配对" {
   )
   assert_eq(
     convert_text("译错绝对关系样实际网络红蓝绿黄颜色", cfg),
-    "譯錯絕對關係樣實際網路紅藍綠黃顏色",
+    "譯錯絕對關係樣實際網絡紅藍綠黃顏色",
   )
   assert_eq(convert_text("关系", cfg), "關係")
   assert_eq(
@@ -181,6 +169,7 @@ test "convert_text TO_TRADITIONAL：简体转繁体与反向配对" {
       { from: "内存", to: "記憶體", },
       { from: "鼠标", to: "滑鼠", },
     ],
+    regional: false,
   }
   assert_eq(convert_text("内存鼠标", custom), "記憶體滑鼠")
 }
@@ -197,6 +186,7 @@ test "convert_text custom_entries：多字词条先于逐字映射替换" {
       { from: "", to: "应忽略", },
       { from: "ABC", to: "ABC", },
     ],
+    regional: false,
   }
   assert_eq(
     convert_text("觀看視頻，軟件與滑鼠記憶體", cfg),
@@ -205,8 +195,10 @@ test "convert_text custom_entries：多字词条先于逐字映射替换" {
   assert_eq(convert_text("視頻視頻", cfg), "视频视频")
   assert_eq(convert_text("ABC", cfg), "ABC")
   let plain = sc_simp_config()
-  assert_eq(convert_text("記憶體", plain), "内存")
-  assert_eq(convert_text("滑鼠", plain), "鼠标")
+  assert_eq(convert_text("記憶體", plain), "记忆体")
+  let reg = sc_simp_config(regional=true)
+  assert_eq(convert_text("記憶體", reg), "内存")
+  assert_eq(convert_text("滑鼠", reg), "鼠标")
 }
 
 ///|
@@ -214,6 +206,7 @@ test "convert_text UNSPECIFIED：无操作且不应用 custom_entries" {
   let cfg : @v3.ScriptConvertConfig = {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_UNSPECIFIED,
     custom_entries: [{ from: "動畫", to: "替换", }],
+    regional: false,
   }
   assert_eq(convert_text("動畫彈幕", cfg), "動畫彈幕")
   assert_eq(convert_text("ABC", cfg), "ABC")
@@ -306,6 +299,7 @@ test "apply_script_convert：混合记录仅统计并重算文本变化者" {
   let custom : @v3.ScriptConvertConfig = {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_TO_SIMPLIFIED,
     custom_entries: [{ from: "視頻", to: "视频", }],
+    regional: false,
   }
   let out = apply_script_convert(batch, custom)
   assert_eq(sc_to_bytes(batch), before)
@@ -351,6 +345,7 @@ test "apply_script_convert UNSPECIFIED：原样返回且 converted_count 为 0" 
   let cfg : @v3.ScriptConvertConfig = {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_UNSPECIFIED,
     custom_entries: [{ from: "動畫", to: "替换", }],
+    regional: false,
   }
   let batch = sc_batch([sc_record("r", @v3.DanmakuContent_Body::Text("動畫"))])
   let before = sc_to_bytes(batch)
@@ -420,6 +415,7 @@ test "run_plugin：apply 往返输出转换批次与报告" {
   let config : @v3.ScriptConvertConfig = {
     direction: @v3.ScriptConvertDirection::SCRIPT_CONVERT_TO_SIMPLIFIED,
     custom_entries: [{ from: "視頻", to: "视频", }],
+    regional: false,
   }
   let req : @v3.PluginRequest = {
     ..Default::default(),
@@ -466,28 +462,6 @@ test "run_plugin：apply 往返输出转换批次与报告" {
 }
 
 ///|
-test "词表完整性：无空键、无重复键、长度覆盖高频词表" {
-  assert_true(s2t_phrases.length() >= 1000)
-  assert_true(t2s_phrases.length() >= 200)
-  let seen_s2t : Map[String, Bool] = Map([])
-  for (from, to) in s2t_phrases {
-    assert_true(from.length() > 0)
-    assert_true(to.length() > 0)
-    assert_true(!seen_s2t.contains(from))
-    seen_s2t[from] = true
-  }
-  let seen_t2s : Map[String, Bool] = Map([])
-  for (from, to) in t2s_phrases {
-    assert_true(from.length() > 0)
-    assert_true(to.length() > 0)
-    assert_true(!seen_t2s.contains(from))
-    seen_t2s[from] = true
-  }
-  assert_eq(seen_s2t.get("里面"), Some(true))
-  assert_eq(seen_t2s.get("記憶體"), Some(true))
-}
-
-///|
 test "短语消歧：一字多繁按词定形，不误伤同字他词" {
   let cfg = sc_trad_config()
   assert_eq(convert_text("家里", cfg), "家裡")
@@ -504,7 +478,7 @@ test "短语消歧：一字多繁按词定形，不误伤同字他词" {
   assert_eq(convert_text("一只", cfg), "一隻")
   assert_eq(convert_text("只有", cfg), "只有")
   assert_eq(convert_text("拉面", cfg), "拉麵")
-  assert_eq(convert_text("方便面", cfg), "泡麵")
+  assert_eq(convert_text("方便面", cfg), "方便麵")
   assert_eq(convert_text("面条", cfg), "麵條")
   assert_eq(convert_text("画面", cfg), "畫面")
   assert_eq(convert_text("表面", cfg), "表面")
@@ -553,8 +527,8 @@ test "短语消歧：一字多繁按词定形，不误伤同字他词" {
 }
 
 ///|
-test "最长匹配：多字词优先于短词与单字" {
-  let cfg = sc_trad_config()
+test "最长匹配与可选地区词（regional=true）：多字词优先于短词与单字" {
+  let cfg = sc_trad_config(regional=true)
   assert_eq(convert_text("方便面", cfg), "泡麵")
   assert_eq(convert_text("操作系统", cfg), "作業系統")
   assert_eq(convert_text("数据库", cfg), "資料庫")
@@ -564,11 +538,11 @@ test "最长匹配：多字词优先于短词与单字" {
 }
 
 ///|
-test "陆台港高频词：简转繁与繁转简双向词汇映射" {
-  let t = sc_trad_config()
+test "陆台港高频词（regional=true）：简转繁与繁转简双向词汇映射" {
+  let t = sc_trad_config(regional=true)
   assert_eq(
     convert_text("软件视频内存鼠标屏幕网络默认缓存", t),
-    "軟件視頻記憶體滑鼠螢幕網路預設快取",
+    "軟體視訊記憶體滑鼠螢幕網路預設快取",
   )
   assert_eq(
     convert_text("服务器文件程序加载刷新链接插件", t),
@@ -582,7 +556,7 @@ test "陆台港高频词：简转繁与繁转简双向词汇映射" {
     convert_text("哈希证书权限令牌调试日志", t),
     "雜湊憑證權限權杖除錯日誌",
   )
-  let s = sc_simp_config()
+  let s = sc_simp_config(regional=true)
   assert_eq(
     convert_text("軟體視頻記憶體滑鼠螢幕網路預設快取", s),
     "软件视频内存鼠标屏幕网络默认缓存",
@@ -615,6 +589,7 @@ test "custom_entries 优先级：覆盖内置词条与字表且替换结果不�
       { from: "软件", to: "Software", },
       { from: "里面", to: "公里", },
     ],
+    regional: false,
   }
   assert_eq(
     convert_text("视频软件里面", override_phrase),
@@ -626,6 +601,7 @@ test "custom_entries 优先级：覆盖内置词条与字表且替换结果不�
       { from: "裡面", to: "inside", },
       { from: "動", to: "dong", },
     ],
+    regional: false,
   }
   assert_eq(convert_text("裡面動畫", override_simp), "insidedong画")
   let longest : @v3.ScriptConvertConfig = {
@@ -634,6 +610,7 @@ test "custom_entries 优先级：覆盖内置词条与字表且替换结果不�
       { from: "内存", to: "MEM", },
       { from: "内存条", to: "RAM", },
     ],
+    regional: false,
   }
   assert_eq(convert_text("内存条与内存", longest), "RAM與MEM")
 }

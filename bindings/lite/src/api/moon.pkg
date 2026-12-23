@@ -3,6 +3,9 @@ pkgtype(kind: "foreign_library")
 import {
   "moonbitlang/core/encoding/utf8",
   "ani-uni/dan-any/v3/core/dan-any-lite/src/abi" @liteabi,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/adapters" @adapters,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/exporters" @exporters,
+  "ani-uni/dan-any/v3/core/dan-any-lite/src/model" @model,
   "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",
   "ani-uni/dan-any/v3/core/dan-any-lite/src/process",
 }
@@ -10,6 +13,7 @@ import {
 options(
   targets: {
     "api_js.mbt": [ "js" ],
+    "api_js_modular.mbt": [ "js" ],
     "api_wasm.mbt": [ "wasm", "wasm-gc", "native" ],
   },
 )

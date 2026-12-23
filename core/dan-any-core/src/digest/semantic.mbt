@@ -312,3 +312,40 @@ pub fn verify_blob(bytes : Bytes, expected : @v3.Digest) -> Bool {
   }
   Bytes::from_array(@crypto.sha256(bytes)) == expected.value
 }
+
+///|
+/// 字节级语义摘要：输入序列化的 dan_any.v3.Danmaku，输出序列化的 dan_any.v3.Digest。
+pub fn semantic_digest_bytes(danmaku_bytes : Bytes) -> Bytes {
+  let dm = @v3.Danmaku::read(@lib.BytesReader::from_bytes(danmaku_bytes)) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  let digest = semantic_digest(dm)
+  let buf : @buffer.Buffer = Buffer()
+  digest.write(buf) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  buf.to_bytes()
+}
+
+///|
+/// 字节级批量摘要补齐：输入序列化的 DanmakuBundle，按每条记录的 data 重算并写回 content_digest。
+pub fn fill_bundle_digests_bytes(bundle_bytes : Bytes) -> Bytes {
+  let bundle = @v3.DanmakuBundle::read(
+    @lib.BytesReader::from_bytes(bundle_bytes),
+  ) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  let records : Array[@v3.DanmakuRecord] = []
+  for r in bundle.records {
+    match r.data {
+      Some(d) => records.push({ ..r, content_digest: Some(semantic_digest(d)) })
+      None => records.push(r)
+    }
+  }
+  let updated : @v3.DanmakuBundle = { ..bundle, records }
+  let buf : @buffer.Buffer = Buffer()
+  updated.write(buf) catch {
+    _ => return Bytes::make(0, b'\x00')
+  }
+  buf.to_bytes()
+}

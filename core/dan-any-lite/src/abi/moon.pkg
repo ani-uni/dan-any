@@ -9,5 +9,9 @@ import {
 }
 
 options(
-  targets: { "abi_js_wbtest.mbt": [ "js" ] },
+  targets: {
+    "abi_js_wbtest.mbt": [ "js" ],
+    "js_options.mbt": [ "js" ],
+    "js_options_stub.mbt": [ "native", "wasm", "wasm-gc" ],
+  },
 )

@@ -50,7 +50,7 @@
 
 ## 计算规则
 
-- `inject`：只处理非空 `Text` 记录，按 `(position_ms, index)` 排序；首个水印使用首个未用候选，其余按 `@wm.create_schedule` 的目标时间选择首个 `position_ms >= target` 的未用候选。可见文本经零宽混淆，前缀/后缀由 xorshift32 选择；写入后的记录重算 `content_digest`。每条注入记录按自身有效 `resource_key` 生成签名载荷。
+- `inject`：只处理非空 `Text` 记录，按 `(position_ms, index)` 排序；每个目标时间（含首个 `first_sec`）优先选择首个 `position_ms >= target` 的未用候选，仅首个目标在全集均早于 `first_sec` 时才兜底首条未用候选。可见文本经零宽混淆，前缀/后缀由 xorshift32 选择；写入后的记录重算 `content_digest`。每条注入记录按自身有效 `resource_key` 生成签名载荷。
 - `inject` 溯源：默认按 `resource_key` 显式值或上游 Origin（`<platform>:<media_id>` → `<platform>` → 首个 `origin_id` → `unknown`）派生资源键；注入后追加一条 `OriginMeta`（byte 部分保真、语义精确），为每条注入记录追加带 `dan_any.watermark.trace` 扩展的 `OriginRecord` 并挂到 `OriginLink`，同时在 `PreservationReport` 标注 `content.text / watermark_injected`。
 - `verify`：扫描全部 `Text` 记录，使用 `@wm.decode_watermark` 提取有效匹配；签名不一致计入 `invalid_signature_count`。关联记录上游来源，若 `expected_resource_key` 未指定则按上游派生键自动复验；比对 `dan_any.watermark.trace` 中的 `deployment_tag`、`resource_hash`、`timestamp_minutes` 与隐写载荷一致性，分别计入 `provenance_matched_count` / `provenance_mismatch_count`。
 - `strip`：对 `Text` 与 `RichText` 文本块剥离零宽水印字符（保留可见文字），仅对发生变化的记录重算 `content_digest`；`Native` 原样保留。

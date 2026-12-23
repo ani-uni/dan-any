@@ -140,11 +140,195 @@ pub fn js_lite_process_soa_with_report(soa_bytes : Bytes, opts_bytes : Bytes) ->
 #export_name("js_lite_process_records")
 pub fn js_lite_process_records(
   records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  @liteabi.records_to_js(@process.process_lite(records, opts))
+}
+
+///|
+#export_name("js_lite_process_records_with_report")
+pub fn js_lite_process_records_with_report(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.process_lite_with_report(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_timeline_records")
+pub fn js_lite_timeline_records(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.run_timeline_lite(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_script_convert_stage_records")
+pub fn js_lite_script_convert_stage_records(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.run_script_convert_lite(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_detaolu_records")
+pub fn js_lite_detaolu_records(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.run_detaolu_lite(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_transform_records")
+pub fn js_lite_transform_records(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.run_transform_lite(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_inject_watermark_records")
+pub fn js_lite_inject_watermark_records(
+  records_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  let opts = @liteabi.js_to_process_options(opts_js)
+  let (out, report) = @process.run_watermark_inject_lite(records, opts)
+  @scan.js_pair(
+    @liteabi.records_to_js(out),
+    @process.encode_process_report_json(report),
+  )
+}
+
+///|
+#export_name("js_lite_align_merge_records")
+pub fn js_lite_align_merge_records(
+  batches_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let batches = @liteabi.js_to_batches(batches_js)
+  let opts = @liteabi.js_to_align_options(opts_js)
+  @liteabi.records_to_js(@process.align_and_merge_lite(batches, opts))
+}
+
+///|
+#export_name("js_lite_align_batches_records")
+pub fn js_lite_align_batches_records(
+  batches_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+) -> @scan.JsVal {
+  let batches = @liteabi.js_to_batches(batches_js)
+  let opts = @liteabi.js_to_align_options(opts_js)
+  let (aligned, estimates) = @process.align_batches_lite(batches, opts)
+  @scan.js_pair(
+    @liteabi.batches_to_js(aligned),
+    @process.encode_align_estimates_json(estimates),
+  )
+}
+
+///|
+#export_name("js_lite_curate_batches_records")
+pub fn js_lite_curate_batches_records(
+  batches_js : @scan.JsVal,
+  opts_js : @scan.JsVal,
+  time_tolerance_ms : UInt,
+  apply_alignment : Bool,
+) -> @scan.JsVal {
+  let batches = @liteabi.js_to_batches(batches_js)
+  let (result, report_json) = @process.curate_lite_json(
+    batches,
+    @liteabi.js_to_align_options(opts_js),
+    time_tolerance_ms,
+    apply_alignment,
+  )
+  @scan.js_pair(@liteabi.batches_to_js(result), report_json)
+}
+
+///|
+#export_name("js_lite_convert_script_records")
+pub fn js_lite_convert_script_records(
+  records_js : @scan.JsVal,
   opts_bytes : Bytes,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @process.parse_process_options(opts_bytes)
-  @liteabi.records_to_js(@process.process_lite(records, opts))
+  @liteabi.records_to_js(@process.convert_script_lite(records, opts_bytes))
+}
+
+///|
+#export_name("js_lite_verify_watermark_records")
+pub fn js_lite_verify_watermark_records(
+  records_js : @scan.JsVal,
+  secret : String,
+  expected_resource_key : String,
+) -> String {
+  let records = @liteabi.js_to_records(records_js)
+  let expected = if expected_resource_key.length() > 0 {
+    Some(expected_resource_key)
+  } else {
+    None
+  }
+  @process.verify_watermark_lite(records, secret, expected)
+}
+
+///|
+#export_name("js_lite_strip_watermark_records")
+pub fn js_lite_strip_watermark_records(records_js : @scan.JsVal) -> @scan.JsVal {
+  let records = @liteabi.js_to_records(records_js)
+  @liteabi.records_to_js(@process.strip_watermark_lite(records))
+}
+
+///|
+#export_name("js_lite_analytics_records")
+pub fn js_lite_analytics_records(
+  records_js : @scan.JsVal,
+  method_ : String,
+  opts_bytes : Bytes,
+) -> String {
+  let records = @liteabi.js_to_records(records_js)
+  match @liteabi.analytics_records(records, method_, opts_bytes) {
+    Ok(json) => json
+    Err(msg) => {
+      @scan.js_throw_error(msg)
+      ""
+    }
+  }
 }
 
 ///|
@@ -206,8 +390,9 @@ pub fn js_lite_convert_script_text(
   text : String,
   direction : String,
   custom_raw : String,
+  regional : Bool,
 ) -> String {
-  @liteabi.convert_script_text(text, direction, custom_raw)
+  @liteabi.convert_script_text(text, direction, custom_raw, regional~)
 }
 
 ///|

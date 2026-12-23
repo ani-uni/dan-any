@@ -7,6 +7,7 @@ export default defineConfig({
       "src/ts/full-loader.ts",
       "src/ts/lite.ts",
       "src/ts/lite-loader.ts",
+      "src/ts/runtime.ts",
       "src/ts/exports/**/index.ts",
       "src/ts/gen/**/*.ts",
     ],
@@ -18,8 +19,22 @@ export default defineConfig({
   },
   lint: {
     options: { typeAware: true, typeCheck: true },
-    ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"],
+    ignorePatterns: [
+      "moonbit-dist/**",
+      "dist/**",
+      "node_modules/**",
+      "src/ts/gen/**",
+      "src/ts/lite-modules.ts",
+    ],
   },
-  fmt: { ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"] },
+  fmt: {
+    ignorePatterns: [
+      "moonbit-dist/**",
+      "dist/**",
+      "node_modules/**",
+      "src/ts/gen/**",
+      "src/ts/lite-modules.ts",
+    ],
+  },
   test: { environment: "edge-runtime" },
 });

@@ -23,6 +23,8 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
   let mut ass_side_margin = base.ass_side_margin
   let mut ass_drop_overflow = base.ass_drop_overflow
   let mut lossy_marker = base.lossy_marker
+  let mut embed_mode = base.embed_mode
+  let mut has_embed_mode = false
 
   let mut ls = 0
   for i in 0..<=n {
@@ -75,10 +77,24 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
             "ass_drop_overflow" =>
               ass_drop_overflow = val == "1" || val == "true"
             "lossy_marker" =>
-              lossy_marker = !(val == "0" ||
-                val == "false" ||
-                val == "no" ||
-                val == "off")
+              if !has_embed_mode {
+                lossy_marker = !(val == "0" ||
+                  val == "false" ||
+                  val == "no" ||
+                  val == "off")
+              }
+            "embed_mode" => {
+              let mode = val.trim().to_lower().to_owned()
+              if mode == "embed" || mode == "lossy" || mode == "none" {
+                embed_mode = mode
+                has_embed_mode = true
+                if mode == "none" {
+                  lossy_marker = false
+                } else if mode == "lossy" {
+                  lossy_marker = true
+                }
+              }
+            }
             _ => ()
           }
         }
@@ -105,5 +121,6 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
     ass_side_margin,
     ass_drop_overflow,
     lossy_marker,
+    embed_mode,
   }
 }

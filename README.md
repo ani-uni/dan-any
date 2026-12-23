@@ -119,37 +119,40 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 当业务只需实时规范化与格式互转（不依赖无损 `OriginRecord` / 附件 / 插件链）时，可直接导入双包对称的 `./lite` 子入口：
 
 ```js
-// JS 包（Workers / Node / 浏览器；JSON 平台支持直接吃已解析对象）
+// JS 包（Workers / Node / 浏览器；参照 Full client.use() 按需注册实现深度 tree-shaking）
 import {
-  importLiteObjectSync,
-  importLiteChunked,
-  exportLiteTextSync,
-  transcodeLiteTextSync,
-  detectLiteSync,
+  createLiteClient,
+  liteAdapterTencentJson,
+  liteExporterBiliXml,
+  litePluginScriptConvert,
+  litePluginDetaolu,
 } from "@dan-uni/dan-any/lite";
 
-const records = importLiteObjectSync(parsedTencentJson, "tencent-json");
-const xmlText = exportLiteTextSync(records, "bili-xml", { biliXmlLegacyP8: true });
+const lite = createLiteClient().use([
+  liteAdapterTencentJson,
+  liteExporterBiliXml,
+  litePluginScriptConvert,
+  litePluginDetaolu,
+]); // 或 createLiteClient().use(liteAll) 一次性加载全 38 适配器 + 35 导出器 + 7 插件
+const records = lite.importObject(parsedTencentJson, "tencent-json");
+const { records: cleaned } = lite.runPipeline(records, [
+  { pluginId: "script-convert", method: "apply", config: { direction: "simplified" } },
+  { pluginId: "detaolu", method: "apply", config: { blockedWords: "刷屏", dedupe: true } },
+]);
+const xmlText = lite.exportText(cleaned, "bili-xml", { biliXmlLegacyP8: true, embedMode: "lossy" });
 
-// 分块实时消费（首块延迟 < 1 ms）
-await importLiteChunked(parsedTencentJson, "tencent-json", {
-  chunkSize: 1000,
-  onChunk(chunk, { processed, total }) {
-    // 增量推送或渲染
-  },
-});
+// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，异步初始化后内置全量，.use() 链式空操作保持源码同构）
+import { createLiteClient as createWasmLiteClient } from "@ani-uni/dan-any/lite";
 
-// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，支持零拷贝 DLT2 列式视图与一步直出）
-import { importLiteColumns, transcodeLiteText } from "@ani-uni/dan-any/lite";
-
-const cols = await importLiteColumns(rawBytes, "bili-pb"); // Uint32Array / Int32Array 零拷贝视图
-const outXml = await transcodeLiteText(rawBytes, "tencent-json", "bili-xml");
+const wasmLite = await createWasmLiteClient();
+const cols = wasmLite.importColumns(rawBytes, "bili-pb"); // Uint32Array / Int32Array 零拷贝视图
+const outXml = wasmLite.convertText(rawBytes, { to: "bili-xml" }); // 省略 from 自动识别格式
 ```
 
 - 统一 13 字段 `LiteRecord`：`id`、`positionMs`、`placement`（与 Full 对齐的 `Placement` 枚举：`1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`）、`colorRgb`、`gradEndRgb`、`likeCount`（内置 13 平台点赞直出，免 `weight-formula` 二次解码）、`fontSize`、`opacity`、`sendTime`、`author`、`text`、`sourceTag`、`flags`。
-- 列式协议升级为 `DLT2`（`LITE_ABI_VERSION = 2`），新增 `sourceTag` 与 `flags`；内置完整轻量插件能力：`processLite` / `processLiteWithReport`（时间轴分段、词级繁简转换、真正则/白名单/强制规则/点赞阈值过滤、滑动窗/固定桶/连续微容差/编辑距离/2-gram 余弦去重、点赞角标、采样折叠染色、水印）、`analyticsLite`（`heatmapLite` / `findPeakLite` / `contentStatsLite` / `fieldStatsLite` / `dailyHeatmapLite`）、`convertScriptLite` / `convertScriptTextLite`、`alignBatchesLite`（保留独立批次与偏移估算）/ `alignAndMergeLite` / `curateLite`、`verifyWatermarkLite` / `stripWatermarkLite` 与一步 `transcodeLite(..., { process })`。
+- 列式协议为 `DLT2`（`LITE_ABI_VERSION = 2`），提供对称 `createLiteClient()` + `client.use(...)`（按单适配器 `liteAdapter*`、单导出器 `liteExporter*`、单插件 `litePlugin*` 或 `liteAll` 注册，与 Full 共用 `dan_any.adapter.*` / `dan_any.plugin.*` ID），支持 `embedMode: "lossy" | "none" | "embed"`（`"embed"` 在 Lite 显式抛错）与 OpenCC 标准繁简字表（默认正字消歧，可选 `regional: true` 地区词）。
 - 覆盖全部 38 个适配器与 35 个可导出格式，并与 Full 管道保持语义同步门禁（`./scripts/check-lite-sync.sh` + `interop/lite-parity.test.ts`）。
-- 严格隔离 Full 依赖：打包产物不含 `@bufbuild/protobuf`、`DanmakuBundleSchema` 与 `dan-any-full`。
+- 严格隔离 Full 依赖：打包产物不含 `@bufbuild/protobuf`、`DanmakuBundleSchema` 与 `dan-any-full`，并附带完整 `@__PURE__` 注解支持下游 bundler 按需 tree-shaking。
 
 ### 3. 适配器与导出配置（按次传参）
 
@@ -347,12 +350,12 @@ moon run cli/src/main -- import in.xml | moon run cli/src/main -- export - --ada
 
 | 产物 | 原始大小 | Gzip（level 9） | 说明 |
 |---|---:|---:|---|
-| JS Lite 全量（`@dan-uni/dan-any/lite`） | 475.8 KiB | **127.0 KiB** | 单文件零外部依赖，内置全 38 适配器 + 35 导出器 + 完整轻量插件（处理/统计/繁简/对齐/水印） |
-| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 450.7 KiB | **168.6 KiB** | 内置全 38 适配器 + 35 导出器 + 完整轻量插件；冷初始化约 `16.4 ms` |
-| WASM 线性 Lite（`dan-any-lite.wasm`） | 542.0 KiB | **213.3 KiB** | 兼容无 WasmGC 环境；冷初始化约 `12.1 ms` |
+| JS Lite 全量（`@dan-uni/dan-any/lite`） | 440.9 KiB | **122.0 KiB** | 单文件零外部依赖，支持 `@__PURE__` 按需 tree-shaking；内置全 38 适配器 + 35 导出器 + 完整轻量插件 |
+| WASM-GC Lite（`dan-any-lite.gc.wasm`） | 375.0 KiB | **144.5 KiB** | 内置全 38 适配器 + 35 导出器 + 完整轻量插件；冷初始化约 `16.4 ms` |
+| WASM 线性 Lite（`dan-any-lite.wasm`） | 463.0 KiB | **195.4 KiB** | 兼容无 WasmGC 环境；冷初始化约 `12.1 ms` |
 | JS Full 核心（`@dan-uni/dan-any` 根入口） | 999.8 KiB | 196.4 KiB | 完整 `DanmakuBundle` 与插件框架，按需叠加单适配器 |
-| WASM-GC Full（`dan-any-full.gc.wasm`） | 2,231.3 KiB | 790.9 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `76.2 ms` |
-| WASM 线性 Full（`dan-any-full.wasm`） | 2,834.7 KiB | 1,104.3 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `48.0 ms` |
+| WASM-GC Full（`dan-any-full.gc.wasm`） | 2,162.7 KiB | 777.6 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `76.2 ms` |
+| WASM 线性 Full（`dan-any-full.wasm`） | 2,761.3 KiB | 1,102.8 KiB | 内置全 38 适配器 + 10 插件；冷初始化约 `48.0 ms` |
 
 > 小结：相比 Full 无损归档引擎，Lite 实时轻量引擎在解析、导出与互转热路径上提速 **30–100×**、产物压缩 **5–7×**、冷启动降至 `~12–16 ms`，同时内置正则/白名单/相似度去重、统计热力图、词级繁简、跨源对齐与水印能力；Full 引擎继续服务需要无损还原、`OriginRecord` 溯源、跨批互补合并与全量插件链的归档/分析场景。
 
