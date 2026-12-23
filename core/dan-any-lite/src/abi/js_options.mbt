@@ -1,4 +1,4 @@
-// Direct JS object -> LiteProcessOptions / LiteAlignOptions bridge (zero key=value round-trip).
+// Direct JS object -> per-stage LiteProcessOptions / LiteAlignOptions bridges (zero key=value round-trip).
 
 fn js_num_array_to_u32s(v : @scan.JsVal) -> Array[UInt] {
   let out : Array[UInt] = []
@@ -37,11 +37,7 @@ fn js_i64_prop(v : @scan.JsVal, key : String) -> Int64 {
   js_u64_prop(v, key).reinterpret_as_int64()
 }
 
-pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
-  let o = @process.LiteProcessOptions::default()
-  if !@scan.js_is_object(v) {
-    return o
-  }
+fn fill_timeline_options(o : @process.LiteProcessOptions, v : @scan.JsVal) -> Unit {
   if @scan.js_has_prop(v, "clipStartMs") {
     o.clip_start_ms = Some(@scan.js_int_prop(v, "clipStartMs", 0).reinterpret_as_uint())
   }
@@ -82,6 +78,39 @@ pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
       }
     }
   }
+}
+
+fn fill_script_convert_options(o : @process.LiteProcessOptions, v : @scan.JsVal) -> Unit {
+  if @scan.js_has_prop(v, "scriptConvert") {
+    o.script_convert = @scan.js_str_prop(v, "scriptConvert")
+  } else if @scan.js_has_prop(v, "direction") {
+    o.script_convert = @scan.js_str_prop(v, "direction")
+  }
+  let sc_custom = if @scan.js_has_prop(v, "scriptConvertCustom") {
+    @scan.js_get(v, "scriptConvertCustom")
+  } else {
+    @scan.js_get(v, "customEntries")
+  }
+  if @scan.js_is_array(sc_custom) {
+    let n = @scan.js_arr_len(sc_custom)
+    for i in 0..<n {
+      let e = @scan.js_arr_get(sc_custom, i)
+      if @scan.js_is_object(e) {
+        let f = @scan.js_str_prop(e, "from")
+        if f.length() > 0 {
+          o.script_convert_custom.push((f, @scan.js_str_prop(e, "to")))
+        }
+      }
+    }
+  }
+  if @scan.js_has_prop(v, "scriptConvertRegional") {
+    o.script_convert_regional = @scan.js_bool_prop(v, "scriptConvertRegional", false)
+  } else if @scan.js_has_prop(v, "regional") {
+    o.script_convert_regional = @scan.js_bool_prop(v, "regional", false)
+  }
+}
+
+fn fill_detaolu_options(o : @process.LiteProcessOptions, v : @scan.JsVal) -> Unit {
   if @scan.js_has_prop(v, "blockedWords") {
     o.blocked_words = @scan.js_str_prop(v, "blockedWords")
   }
@@ -108,23 +137,6 @@ pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
     }
   }
   o.min_likes = @scan.js_int_prop(v, "minLikes", o.min_likes)
-  if @scan.js_has_prop(v, "scriptConvert") {
-    o.script_convert = @scan.js_str_prop(v, "scriptConvert")
-  }
-  let sc_custom = @scan.js_get(v, "scriptConvertCustom")
-  if @scan.js_is_array(sc_custom) {
-    let n = @scan.js_arr_len(sc_custom)
-    for i in 0..<n {
-      let e = @scan.js_arr_get(sc_custom, i)
-      if @scan.js_is_object(e) {
-        let f = @scan.js_str_prop(e, "from")
-        if f.length() > 0 {
-          o.script_convert_custom.push((f, @scan.js_str_prop(e, "to")))
-        }
-      }
-    }
-  }
-  o.script_convert_regional = @scan.js_bool_prop(v, "scriptConvertRegional", o.script_convert_regional)
   o.group_bucket_ms = @scan.js_int_prop(v, "groupBucketMs", o.group_bucket_ms)
   o.time_point_tolerance_ms = @scan.js_int_prop(v, "timePointToleranceMs", o.time_point_tolerance_ms)
   o.time_window_ms = @scan.js_int_prop(v, "timeWindowMs", o.time_window_ms)
@@ -153,6 +165,9 @@ pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
   o.normalize_by_distinct_sources = @scan.js_bool_prop(v, "normalizeByDistinctSources", o.normalize_by_distinct_sources)
   o.aggregate_likes = @scan.js_bool_prop(v, "aggregateLikes", o.aggregate_likes)
   o.inherit_gradient = @scan.js_bool_prop(v, "inheritGradient", o.inherit_gradient)
+}
+
+fn fill_transform_options(o : @process.LiteProcessOptions, v : @scan.JsVal) -> Unit {
   o.like_badge_enabled = @scan.js_bool_prop(v, "likeBadgeEnabled", o.like_badge_enabled)
   o.like_min_display = @scan.js_int_prop(v, "likeMinDisplay", o.like_min_display)
   o.like_hot_threshold = @scan.js_int_prop(v, "likeHotThreshold", o.like_hot_threshold)
@@ -205,26 +220,104 @@ pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
   if @scan.js_has_prop(v, "randomSeed") {
     o.random_seed = js_u64_prop(v, "randomSeed")
   }
+}
+
+fn fill_watermark_options(o : @process.LiteProcessOptions, v : @scan.JsVal) -> Unit {
   if @scan.js_has_prop(v, "watermarkText") {
     o.watermark_text = @scan.js_str_prop(v, "watermarkText")
+  } else if @scan.js_has_prop(v, "text") {
+    o.watermark_text = @scan.js_str_prop(v, "text")
   }
   if @scan.js_has_prop(v, "watermarkSecret") {
     o.watermark_secret = @scan.js_str_prop(v, "watermarkSecret")
+  } else if @scan.js_has_prop(v, "secret") {
+    o.watermark_secret = @scan.js_str_prop(v, "secret")
   }
   if @scan.js_has_prop(v, "watermarkResourceKey") {
     o.watermark_resource_key = @scan.js_str_prop(v, "watermarkResourceKey")
+  } else if @scan.js_has_prop(v, "resourceKey") {
+    o.watermark_resource_key = @scan.js_str_prop(v, "resourceKey")
   }
-  o.watermark_interval_sec = @scan.js_int_prop(v, "watermarkIntervalSec", o.watermark_interval_sec)
-  o.watermark_first_sec = @scan.js_int_prop(v, "watermarkFirstSec", o.watermark_first_sec)
-  o.watermark_max = @scan.js_int_prop(v, "watermarkMax", o.watermark_max)
+  if @scan.js_has_prop(v, "watermarkIntervalSec") {
+    o.watermark_interval_sec = @scan.js_int_prop(v, "watermarkIntervalSec", o.watermark_interval_sec)
+  } else if @scan.js_has_prop(v, "intervalSec") {
+    o.watermark_interval_sec = @scan.js_int_prop(v, "intervalSec", o.watermark_interval_sec)
+  }
+  if @scan.js_has_prop(v, "watermarkFirstSec") {
+    o.watermark_first_sec = @scan.js_int_prop(v, "watermarkFirstSec", o.watermark_first_sec)
+  } else if @scan.js_has_prop(v, "firstSec") {
+    o.watermark_first_sec = @scan.js_int_prop(v, "firstSec", o.watermark_first_sec)
+  }
+  if @scan.js_has_prop(v, "watermarkMax") {
+    o.watermark_max = @scan.js_int_prop(v, "watermarkMax", o.watermark_max)
+  } else if @scan.js_has_prop(v, "max") {
+    o.watermark_max = @scan.js_int_prop(v, "max", o.watermark_max)
+  }
   if @scan.js_has_prop(v, "watermarkTimestampMs") {
     o.watermark_timestamp_ms = js_u64_prop(v, "watermarkTimestampMs")
+  } else if @scan.js_has_prop(v, "timestampMs") {
+    o.watermark_timestamp_ms = js_u64_prop(v, "timestampMs")
   }
   if @scan.js_has_prop(v, "watermarkNonce") {
     o.watermark_nonce = Some(@scan.js_int_prop(v, "watermarkNonce", 0))
+  } else if @scan.js_has_prop(v, "nonce") {
+    o.watermark_nonce = Some(@scan.js_int_prop(v, "nonce", 0))
   }
   if @scan.js_has_prop(v, "watermarkSeed") {
     o.watermark_seed = js_u64_prop(v, "watermarkSeed")
+  } else if @scan.js_has_prop(v, "seed") {
+    o.watermark_seed = js_u64_prop(v, "seed")
+  }
+}
+
+pub fn js_to_timeline_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_timeline_options(o, v)
+  }
+  o
+}
+
+pub fn js_to_script_convert_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_script_convert_options(o, v)
+  }
+  o
+}
+
+pub fn js_to_detaolu_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_detaolu_options(o, v)
+  }
+  o
+}
+
+pub fn js_to_transform_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_transform_options(o, v)
+  }
+  o
+}
+
+pub fn js_to_watermark_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_watermark_options(o, v)
+  }
+  o
+}
+
+pub fn js_to_process_options(v : @scan.JsVal) -> @process.LiteProcessOptions {
+  let o = @process.LiteProcessOptions::default()
+  if @scan.js_is_object(v) {
+    fill_timeline_options(o, v)
+    fill_script_convert_options(o, v)
+    fill_detaolu_options(o, v)
+    fill_transform_options(o, v)
+    fill_watermark_options(o, v)
   }
   o
 }

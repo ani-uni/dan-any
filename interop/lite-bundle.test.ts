@@ -9,16 +9,29 @@ const wasmLiteLoaderPath = new URL("../bindings/wasm/dist/lite-loader.js", impor
 const wasmLiteGcPath = new URL("../bindings/wasm/moonbit-dist/lite/dan-any-lite.gc.wasm", import.meta.url);
 const wasmLiteLinearPath = new URL("../bindings/wasm/moonbit-dist/lite/dan-any-lite.wasm", import.meta.url);
 
-test("@dan-uni/dan-any/lite：零 protobuf/full 依赖且 gzip 体积 ≤ 140 KB", async () => {
+test("@dan-uni/dan-any/lite：零 protobuf/full/MoonBit 轻量核心，独立水印/繁简子路径不拉全量 Lite", async () => {
   const buf = await readFile(jsLitePath);
   const code = buf.toString("utf8");
   expect(code).not.toContain("@bufbuild/protobuf");
   expect(code).not.toContain("DanmakuBundleSchema");
   expect(code).not.toContain("dan-any-full");
   expect(code).not.toContain("full-loader");
-  expect(code).toContain("@__PURE__");
-  const gz = gzipSync(buf).byteLength;
-  expect(gz, `bindings/js/dist/lite.js gzip=${gz}B`).toBeLessThanOrEqual(135 * 1024);
+  expect(buf.byteLength, `bindings/js/dist/lite.js raw=${buf.byteLength}B`).toBeLessThanOrEqual(16 * 1024);
+
+  const wmCode = await readFile(
+    new URL("../bindings/js/dist/exports/lite/plugins/watermark/index.js", import.meta.url),
+    "utf8",
+  );
+  expect(wmCode).not.toContain("@bufbuild/protobuf");
+  expect(wmCode).not.toContain("dan-any-full");
+  expect(wmCode).not.toContain("moonsqlite");
+
+  const scCode = await readFile(
+    new URL("../bindings/js/dist/exports/lite/plugins/script-convert/index.js", import.meta.url),
+    "utf8",
+  );
+  expect(scCode).not.toContain("@bufbuild/protobuf");
+  expect(scCode).not.toContain("dan-any-full");
 });
 
 test("@ani-uni/dan-any/lite：JS 包装层零 protobuf/full 依赖，双 WASM 均 ≤ 240 KB gzip", async () => {

@@ -87,7 +87,7 @@ const direct = lite.convertText(rawBytes, { from: "tencent-json", to: "bili-xml"
 
 ## 子路径与配置传参
 
-`./lite`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full`（或 `./lite` 的独立轻包，`./runtime` 零外部/WASM 依赖）执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
+`./lite`、`./lite/adapters/<platform>/<format>`、`./lite/adapters/all`、`./lite/plugins/<name>`、`./lite/plugins/all`、`./lite/all`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`，导出名与 JS 包同名子路径一致，底层均通过 `full`（或 `./lite` 的独立轻包，`./runtime` 零外部/WASM 依赖）执行。子路径导出的 `component` 对象也可注册到 JS 包的 client（由 JS 核心编排、WASM 执行计算）。
 
 - 主入口同形导出 `ass`（`dan_any/v3/ass_pb`，含 `referenceHeight` 基准画布高度自适应缩放）、`adapterOptions`（`dan_any/v3/adapter_options_pb`）与 `transform`（`dan_any/v3/transform_pb`）；`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）按次传入编码后的 `Uint8Array`，与 JS 包产物逐字节一致。`client.detect` 自动执行压缩流预解压与 UTF-8/UTF-16 文本编码归一化。
 - `./adapters/catalog` 同形导出 `adapterCatalog`（含 `shortFormat` / `payloadKind` / `primaryExtension` / `primaryMime` 与每个适配器的 `importOptions` / `exportOptions` 能力声明：`schema`、`fields`（`snake_case`）与可选 `aliases`）、`pluginCatalog`、`FORMAT_ALIASES` 与 `resolveAdapterEntry`。

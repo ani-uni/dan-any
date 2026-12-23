@@ -23,22 +23,10 @@ export default defineConfig({
   },
   lint: {
     options: { typeAware: true, typeCheck: true },
-    ignorePatterns: [
-      "moonbit-dist/**",
-      "dist/**",
-      "node_modules/**",
-      "src/ts/gen/**",
-      "src/ts/lite-modules.ts",
-    ],
+    ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"],
   },
   fmt: {
-    ignorePatterns: [
-      "moonbit-dist/**",
-      "dist/**",
-      "node_modules/**",
-      "src/ts/gen/**",
-      "src/ts/lite-modules.ts",
-    ],
+    ignorePatterns: ["moonbit-dist/**", "dist/**", "node_modules/**", "src/ts/gen/**"],
   },
   test: {
     // Vitest v4 compatibility: preserve mock call history.

@@ -66,13 +66,13 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 
 ### 子路径与配置传参
 
-可用子路径：`./lite`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
+可用子路径：`./lite`、`./lite/adapters/<platform>/<format>`、`./lite/adapters/all`、`./lite/plugins/<name>`、`./lite/plugins/all`、`./lite/all`、`./runtime`、`./core/*`、`./adapters/<platform>/<format>`、`./adapters/catalog`、`./adapters/all`、`./lazy`、`./plugins/<name>`、`./plugins/all`、`./gen/*`。
 
 - **按次配置（并发安全）**：主入口导出 `ass`（`AssOptionsSchema` / `AssFontSizeMode`，含 `referenceHeight` 基准画布高度自适应缩放）、`adapterOptions`（`AdapterImportOptionsSchema` 含 `allowLossyReimport` / `AdapterExportOptionsSchema` 含 `ExportEmbedMode` `EMBED`/`LOSSY`/`NONE`、`lossyMarker`、`biliXmlLegacyP8`、`ddplayEmitColorV2`）与 `transform`（`TransformConfigSchema` / `ColorTransformMode`）。`client.import` / `client.importBytes`（`options.config`）、`client.export`（`options.config`）与 `client.convert`（`importConfig` / `exportConfig`）均按次传入编码后的 protobuf `Uint8Array`。`client.detect` 与 `client.import` 均自动执行压缩流预解压（gzip/zlib/deflate/brotli）及 UTF-8 BOM / UTF-16LE/BE 文本编码归一化；合法 0 字节 Protobuf 导出返回空 `Uint8Array(0)` 而非报错。
 - **子路径直调**：`./adapters/generic/ass` 重导出 `AssOptionsSchema` / `AssFontSizeMode` / `encodeAssOptions`，`exportBytes(bundle, config?)` 接受 `Uint8Array` 或 `AssOptionsInit` 对象；其余适配器子路径重导出 `AdapterImportOptionsSchema` / `AdapterExportOptionsSchema` / `ExportEmbedMode` / `encodeImportOptions` / `encodeExportOptions`，`importBytes(input, seed?, config?)` 与 `exportBytes(bundle, config?)` 均接受 `Uint8Array` 或选项对象。
 - `./adapters/catalog` 导出 `adapterCatalog`（`adapterId` / `npmPath` / `shortFormat` / `payloadKind` / `primaryExtension` / `primaryMime` / 中文名 / 扩展名 / MIME / `canExport` / `importOptions` / `exportOptions`，字段名统一 `snake_case` 并附带平台别名）、`pluginCatalog`（内置插件 ID / 子路径 / slug）、`FORMAT_ALIASES` 与 `resolveAdapterEntry`，由 `scripts/packages-manifest.json` 生成。
 - `./lazy` 导出 `loadAdapter` / `loadPlugin` / `selectAdapterIdsForFilename` 与 `ADAPTER_LOADERS` / `PLUGIN_LOADERS`，按 ID / slug / `shortFormat` 动态加载适配器或插件子路径。
-- `./runtime`（零 Full/Protobuf/WASM 依赖，亦重导出于 `./lite` 与根入口）导出运行时探测工具：`detectRuntimeProfile`（综合 OS/cgroup 与 V8 `heap_size_limit` 取最小值，支持 `heapLimitMB` 覆盖）、`selectRecommendedBackend`、`detectWasmCapability`、`supportsWasmGc`、`isMemoryUnderPressure`；根入口与 `./core/digest` 导出 `computeContentDigest` / `computeContentDigestBytes` / `fillBundleDigests` / `fillBundleDigestsBytes`。
+- `./runtime`（零 Full/Protobuf/WASM 依赖，亦重导出于 `./lite` 与根入口）导出运行时探测工具：`detectRuntimeProfile`（独立报告 OS/cgroup `memoryLimitMB` 与 V8 `heapLimitMB`，支持 `heapLimitMB` 覆盖）、`selectRecommendedBackend`、`detectWasmCapability`、`supportsWasmGc`、`isMemoryUnderPressure`（分别比对 `rss` 与 `memoryLimitMB`、`heapUsed` 与 `heapLimitMB`）；根入口与 `./core/digest` 导出 `computeContentDigest` / `fillBundleDigests`，根入口及 `DanAnyClient` 同步提供 `createBundleFromRecords` / `createBundleBytesFromRecords` / `client.importRecords` / `client.importRecordsBytes` 从普通记录直接构建带规范 `OriginMeta` 与 SHA-256 `contentDigest` 的 `DanmakuBundle`。
 - `./adapters/all` 仅为发行包包含全量适配器的可用性标记，不导出注册表数组。
 - 插件子路径（10 个内置插件）导出 `callPlugin(...)`（返回 `{ bundle?, report? }`，无报告的 method 返回 `report: undefined`）、`PLUGIN_ID`、`PLUGIN_METHODS` 与 `component`。
 
@@ -89,21 +89,19 @@ const merged = client.mergeBytes([bytesA, bytesB], { dedupe: true });
 `@dan-uni/dan-any/lite` 是独立于 Full `DanmakuBundle` 体系的轻量实时通道，**零 `@bufbuild/protobuf` 依赖**、单文件约 `440.9 KiB`（gzip `122.0 KiB`，带 `@__PURE__` 标记支持按需 tree-shaking），内置全 38 个适配器、35 个可导出格式与完整轻量插件能力，适用于 Workers、边缘节点、实时 API 与低性能设备：
 
 ```js
-import {
-  createLiteClient,
-  liteAdapterTencentJson,
-  liteExporterBiliXml,
-  litePluginScriptConvert,
-  litePluginDetaolu,
-} from "@dan-uni/dan-any/lite";
+import { createLiteClient } from "@dan-uni/dan-any/lite";
+import * as tencent from "@dan-uni/dan-any/lite/adapters/tencent/json";
+import * as biliXml from "@dan-uni/dan-any/lite/adapters/bili/xml";
+import * as scriptConvert from "@dan-uni/dan-any/lite/plugins/script-convert";
+import * as detaolu from "@dan-uni/dan-any/lite/plugins/detaolu";
 
-// 参照 Full createClient().use(...) 按需注册，仅打包引用到的适配器/导出器/插件；
-// 全量场景可直接 createLiteClient().use(liteAll)。
+// 与 Full createClient().use(...) 完全对称：按需导入独立子路径并注册；
+// 全量场景可直接导入 "@dan-uni/dan-any/lite/all"。
 const lite = createLiteClient().use([
-  liteAdapterTencentJson,
-  liteExporterBiliXml,
-  litePluginScriptConvert,
-  litePluginDetaolu,
+  tencent.component,
+  biliXml.component,
+  scriptConvert.component,
+  detaolu.component,
 ]);
 const records = lite.importObject(parsedJson, "tencent-json"); // 跳过 JSON.stringify 往返
 const { records: cleaned } = lite.runPipeline(records, [
@@ -113,7 +111,7 @@ const { records: cleaned } = lite.runPipeline(records, [
 const xml = lite.exportText(cleaned, "bili-xml", { biliXmlLegacyP8: true, embedMode: "lossy" });
 ```
 
-- **按需注册 + 扁平函数双通道**：`createLiteClient()` 初始为空容器（纯可 tree-shake），通过 `.use(...)` 按单适配器（`liteAdapter*`）、单导出器（`liteExporter*`）、单插件（`litePlugin*`）或组合包（`liteAllAdapters` / `liteAllExporters` / `liteAllPlugins` / `liteAll`）注册，与 Full 共用 `dan_any.adapter.*` 与 `dan_any.plugin.*` ID（支持全 ID 与裸 slug）；导出选项支持 `embedMode: "lossy" | "none" | "embed"`（`"embed"` 显式抛错提示改用 Full）；原有扁平同步/异步函数继续保留。
+- **与 Full 完全对称的子路径拆分**：`./lite` 为零 MoonBit 轻量核心空容器（~7.5 KiB）；每个适配器位于 `./lite/adapters/<platform>/<format>`（导出 `ADAPTER_ID`、`adapter`、`exporter`、`component` 与直调函数）；每个插件位于 `./lite/plugins/<name>`（导出 `PLUGIN_ID`、`plugin`、`component` 与直调函数，其中 `watermark` 与 `script-convert` 独立编译打包，Node 冷启动无需加载全量 Lite）；聚合入口为 `./lite/adapters/all`、`./lite/plugins/all` 与 `./lite/all`。导出选项支持 `embedMode: "lossy" | "none" | "embed"`（`"embed"` 显式抛错提示改用 Full）。
 - **繁简词表口径**：基于 OpenCC 标准 BMP 单字表与正字消歧词表（默认不做地区词汇互译，如 `記憶體→记忆体`、`里→裡`）；需大陆/台湾地区术语互译（如 `内存↔記憶體`、`软件↔軟體`）时传入 `regional: true`（或在 `process` 中传 `scriptConvertRegional: true`）。
 - **`DLT2` 与统一模型**：列式协议为 `DLT2`（`LITE_ABI_VERSION = 2`），每行含 `sourceTag` 与 `flags`；`placement` 统一为与 Full 对齐的 `1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`。
 - **列式零拷贝视图**：`importLiteColumns` 返回基于 `DLT2` 二进制布局的 `Uint32Array`/`Int32Array` 零拷贝视图，并可直接传回 `exportLite` / `processLite`。

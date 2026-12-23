@@ -1,5 +1,5 @@
 name = "ani-uni/dan-any/v3"
-version = "3.6.4"
+version = "3.6.5"
 
 readme = "README.md"
 

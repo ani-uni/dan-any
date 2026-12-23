@@ -105,6 +105,9 @@ pub extern "js" fn js_arr_set(arr : JsVal, idx : Int, val : JsVal) -> Unit =
 pub extern "js" fn js_pair(a : JsVal, b : String) -> JsVal =
   #| (a, b) => [a, b]
 
+pub extern "js" fn js_pair_int(a : JsVal, b : Int) -> JsVal =
+  #| (a, b) => [a, b]
+
 pub extern "js" fn js_obj_keys(v : JsVal) -> JsVal =
   #| (v) => (v !== null && typeof v === "object") ? Object.keys(v) : []
 

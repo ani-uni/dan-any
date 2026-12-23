@@ -82,12 +82,18 @@ import type {
   UseModule,
 } from "./types.js";
 import { normalizeInput } from "./io.js";
+import {
+  buildBundleBytesFromRecords,
+  buildBundleFromRecords,
+} from "./bundle-records.js";
 
 /** 传输层：JS 直接调用 MoonBit JS 产物；WASM 走 loader + 标量 ABI。 */
 export interface Transport {
   abiVersion(): number;
   process(request: Uint8Array): Uint8Array;
   registerComponent(id: string, handler: ComponentHandler): void;
+  /** 可选字节级批量 content_digest 补齐入口（JS 直调 MoonBit；缺省回退 ABI componentCall）。 */
+  fillBundleDigests?: (bundleBytes: Uint8Array) => Uint8Array;
   /** 是否支持 ABI 作业协议（WASM 宿主：jobStart/jobStep）。 */
   jobs?: boolean;
 }
@@ -859,6 +865,44 @@ export function createDanAnyClient(
     },
     async importBytes(input, adapterId, options) {
       return runImportSession(input, adapterId, options);
+    },
+    importRecordsBytes(records, options) {
+      const fillDigests = (bytes: Uint8Array): Uint8Array => {
+        if (transport.fillBundleDigests) {
+          return transport.fillBundleDigests(bytes);
+        }
+        const resp = send(
+          {
+            case: "componentCall",
+            value: create(ComponentCallRequestSchema, {
+              componentId: "dan_any.core.digest.fill_bundle_digests",
+              payload: bytes,
+            }),
+          },
+          "importRecords",
+        );
+        return bytesOf(resp, "importRecords");
+      };
+      return buildBundleBytesFromRecords(records, fillDigests, options);
+    },
+    importRecords(records, options) {
+      const fillDigests = (bytes: Uint8Array): Uint8Array => {
+        if (transport.fillBundleDigests) {
+          return transport.fillBundleDigests(bytes);
+        }
+        const resp = send(
+          {
+            case: "componentCall",
+            value: create(ComponentCallRequestSchema, {
+              componentId: "dan_any.core.digest.fill_bundle_digests",
+              payload: bytes,
+            }),
+          },
+          "importRecords",
+        );
+        return bytesOf(resp, "importRecords");
+      };
+      return buildBundleFromRecords(records, fillDigests, options);
     },
     batchSummary(bundle, options) {
       const sections = (options?.include ?? []).map((s) =>

@@ -3,6 +3,12 @@
 import * as moonbit from "../../moonbit-dist/api.js";
 import { toBinary, fromBinary } from "@bufbuild/protobuf";
 import { createDanAnyClient, type Transport } from "../../../npm-shared/src/client.js";
+import {
+  buildBundleBytesFromRecords,
+  buildBundleFromRecords,
+  type BundleRecordInput,
+  type CreateBundleFromRecordsOptions,
+} from "../../../npm-shared/src/bundle-records.js";
 import { DanmakuBundleSchema, type DanmakuBundle } from "./gen/dan_any/v3/bundle_pb.js";
 import { DanmakuSchema, type Danmaku } from "./gen/dan_any/v3/danmaku_pb.js";
 import { DigestSchema, type Digest } from "./gen/dan_any/v3/common_pb.js";
@@ -15,6 +21,7 @@ import type {
 const transport: Transport = {
   abiVersion: () => moonbit.dan_any_js_abi_version() as number,
   process: (request) => moonbit.dan_any_js_process(request) as Uint8Array,
+  fillBundleDigests: (bytes) => moonbit.dan_any_fill_bundle_digests(bytes) as Uint8Array,
   registerComponent: (id, handler: ComponentHandler) => {
     // MoonBit JS 后端：(Bytes, UInt64) -> Bytes? 映射为 (Uint8Array, bigint) -> Uint8Array | undefined。
     // 直接传递 (payload, seed)，无二进制分帧。
@@ -51,6 +58,24 @@ export function fillBundleDigestsBytes(bundle: DanmakuBundle | Uint8Array): Uint
 export function fillBundleDigests(bundle: DanmakuBundle | Uint8Array): DanmakuBundle {
   return fromBinary(DanmakuBundleSchema, fillBundleDigestsBytes(bundle)) as DanmakuBundle;
 }
+
+/** 从普通记录（兼容 LiteRecord）直接构建带规范 OriginMeta 与 SHA-256 content_digest 的序列化 DanmakuBundle。 */
+export function createBundleBytesFromRecords(
+  records: readonly BundleRecordInput[],
+  options?: CreateBundleFromRecordsOptions,
+): Uint8Array {
+  return buildBundleBytesFromRecords(records, fillBundleDigestsBytes, options);
+}
+
+/** 从普通记录（兼容 LiteRecord）直接构建带规范 OriginMeta 与 SHA-256 content_digest 的 DanmakuBundle。 */
+export function createBundleFromRecords(
+  records: readonly BundleRecordInput[],
+  options?: CreateBundleFromRecordsOptions,
+): DanmakuBundle {
+  return buildBundleFromRecords(records, fillBundleDigestsBytes, options);
+}
+
+export type { BundleRecordInput, CreateBundleFromRecordsOptions };
 
 /** 已完成的 Promise：与 WASM 包的 ready 用法一致（await ready 在两边都能跑）。 */
 export { ready } from "../../../npm-shared/src/ready.js";

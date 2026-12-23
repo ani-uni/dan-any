@@ -169,7 +169,7 @@ pub fn js_lite_timeline_records(
   opts_js : @scan.JsVal,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @liteabi.js_to_process_options(opts_js)
+  let opts = @liteabi.js_to_timeline_options(opts_js)
   let (out, report) = @process.run_timeline_lite(records, opts)
   @scan.js_pair(
     @liteabi.records_to_js(out),
@@ -184,7 +184,7 @@ pub fn js_lite_script_convert_stage_records(
   opts_js : @scan.JsVal,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @liteabi.js_to_process_options(opts_js)
+  let opts = @liteabi.js_to_script_convert_options(opts_js)
   let (out, report) = @process.run_script_convert_lite(records, opts)
   @scan.js_pair(
     @liteabi.records_to_js(out),
@@ -199,7 +199,7 @@ pub fn js_lite_detaolu_records(
   opts_js : @scan.JsVal,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @liteabi.js_to_process_options(opts_js)
+  let opts = @liteabi.js_to_detaolu_options(opts_js)
   let (out, report) = @process.run_detaolu_lite(records, opts)
   @scan.js_pair(
     @liteabi.records_to_js(out),
@@ -214,7 +214,7 @@ pub fn js_lite_transform_records(
   opts_js : @scan.JsVal,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @liteabi.js_to_process_options(opts_js)
+  let opts = @liteabi.js_to_transform_options(opts_js)
   let (out, report) = @process.run_transform_lite(records, opts)
   @scan.js_pair(
     @liteabi.records_to_js(out),
@@ -229,7 +229,7 @@ pub fn js_lite_inject_watermark_records(
   opts_js : @scan.JsVal,
 ) -> @scan.JsVal {
   let records = @liteabi.js_to_records(records_js)
-  let opts = @liteabi.js_to_process_options(opts_js)
+  let opts = @liteabi.js_to_watermark_options(opts_js)
   let (out, report) = @process.run_watermark_inject_lite(records, opts)
   @scan.js_pair(
     @liteabi.records_to_js(out),

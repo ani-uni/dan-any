@@ -1545,6 +1545,17 @@ export const allPluginComponents: Record<string, ComponentModule> = {{
 '''
 
 
+LITE_PLUGIN_NAMES = [
+    "analytics",
+    "curation",
+    "detaolu",
+    "script-convert",
+    "timeline",
+    "transform",
+    "watermark",
+]
+
+
 def sync_package_exports(core, plugins, adapters, all_entry):
     """由 manifest 确定性更新两个 package.json 的 exports 字段。"""
     paths = list(core) + list(plugins) + [all_entry] + list(adapters)
@@ -1563,8 +1574,17 @@ def sync_package_exports(core, plugins, adapters, all_entry):
         exports["./plugins/all"] = "./dist/exports/plugins/all/index.js"
         exports["./adapters/catalog"] = "./dist/exports/adapters/catalog/index.js"
         exports["./lazy"] = "./dist/exports/lazy/index.js"
-        for p in paths:
-            exports["./" + p] = "./dist/exports/" + p + "/index.js"
+        exports["./lite/all"] = "./dist/exports/lite/all/index.js"
+        exports["./lite/adapters/all"] = "./dist/exports/lite/adapters/all/index.js"
+        exports["./lite/plugins/all"] = "./dist/exports/lite/plugins/all/index.js"
+        for item in paths:
+            exports["./" + item] = "./dist/exports/" + item + "/index.js"
+        for item in adapters:
+            lp = "lite/" + item
+            exports["./" + lp] = "./dist/exports/" + lp + "/index.js"
+        for name in LITE_PLUGIN_NAMES:
+            lp = "lite/plugins/" + name
+            exports["./" + lp] = "./dist/exports/" + lp + "/index.js"
         if pkg["exports"] != exports:
             pkg["exports"] = exports
             path.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -1576,15 +1596,162 @@ def write(pkg, npm_path, content):
     (d / "index.ts").write_text(content, encoding="utf-8")
 
 
-def pascal_slug(slug):
-    return "".join(part[:1].upper() + part[1:] for part in slug.split("-"))
+def lite_adapter_js_ts(entry):
+    npm_path = "lite/" + entry["npmPath"]
+    aid = entry["id"]
+    slug = aid.removeprefix("dan_any.adapter.")
+    snake = slug.replace("-", "_")
+    is_json = slug.endswith("-json") or slug == "bili-json-up"
+    can_export = bool(entry.get("canExport"))
+    up = pkg_up(npm_path)
+    lines = [
+        f"// Auto-generated JS Lite adapter subpath: {aid}",
+        f'import * as mb from "{up}moonbit-dist/lite/api.js";',
+        "import {",
+        "  encodeLiteExportOptions,",
+        "  isLiteColumns,",
+        "  toLiteBytes,",
+        "  type LiteAdapterModule,",
+        "  type LiteColumns,",
+        "  type LiteExportOptions,",
+        "  type LiteExporterModule,",
+        "  type LiteImportOptions,",
+        "  type LiteInput,",
+        "  type LiteRecord,",
+        "  type LiteUseModule,",
+        f'}} from "{up}../npm-shared/src/lite.js";',
+        "",
+        f'export const ADAPTER_ID = "{aid}";',
+        "export function readyLite(): Promise<void> { return Promise.resolve(); }",
+        "",
+        "export function importLiteSync(input: LiteInput, options?: LiteImportOptions): LiteRecord[] {",
+        f"  return mb.js_lite_adapter_{snake}(toLiteBytes(input), options?.allowLossyReimport === true) as LiteRecord[];",
+        "}",
+        "export async function importLite(input: LiteInput, options?: LiteImportOptions): Promise<LiteRecord[]> {",
+        "  return importLiteSync(input, options);",
+        "}",
+    ]
+    if is_json:
+        lines += [
+            "export function importLiteObjectSync(parsed: unknown, options?: LiteImportOptions): LiteRecord[] {",
+            "  if (parsed === null || parsed === undefined) return [];",
+            '  if (typeof parsed === "string") return importLiteSync(parsed, options);',
+            f"  return mb.js_lite_adapter_{snake}_obj(parsed, options?.allowLossyReimport === true) as LiteRecord[];",
+            "}",
+            "export async function importLiteObject(parsed: unknown, options?: LiteImportOptions): Promise<LiteRecord[]> {",
+            "  return importLiteObjectSync(parsed, options);",
+            "}",
+        ]
+    lines += [
+        "export const adapter: LiteAdapterModule = /*@__PURE__*/ Object.freeze({",
+        '  kind: "adapter",',
+        "  id: ADAPTER_ID,",
+        f"  importBytes: (bytes, allowLossy) => mb.js_lite_adapter_{snake}(bytes, allowLossy) as LiteRecord[],",
+        *([f"  importObject: (parsed, allowLossy) => mb.js_lite_adapter_{snake}_obj(parsed, allowLossy) as LiteRecord[],"] if is_json else []),
+        "});",
+    ]
+    if can_export:
+        lines += [
+            "const textDecoder = /*@__PURE__*/ new TextDecoder();",
+            "export function exportLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions): Uint8Array {",
+            "  const recs = isLiteColumns(input) ? input.toRecords() : input;",
+            f"  return mb.js_lite_exporter_{snake}(recs, encodeLiteExportOptions(options)) as Uint8Array;",
+            "}",
+            "export async function exportLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions): Promise<Uint8Array> {",
+            "  return exportLiteSync(input, options);",
+            "}",
+            "export function exportLiteTextSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions): string {",
+            "  return textDecoder.decode(exportLiteSync(input, options));",
+            "}",
+            "export async function exportLiteText(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions): Promise<string> {",
+            "  return exportLiteTextSync(input, options);",
+            "}",
+            "export const exporter: LiteExporterModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "exporter",',
+            "  id: ADAPTER_ID,",
+            f"  exportRecords: (records, optsBytes) => mb.js_lite_exporter_{snake}(records, optsBytes) as Uint8Array,",
+            "});",
+            "export const component: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([adapter, exporter]);",
+        ]
+    else:
+        lines += [
+            "export const component: LiteAdapterModule = adapter;",
+        ]
+    lines.append("")
+    return "\n".join(lines)
 
 
-def write_lite_modules_ts(adapters_data):
-    """Generate tree-shakeable modular Lite adapter/exporter/plugin descriptors for JS and WASM."""
-    js_lines = [
-        "// Auto-generated modular Lite descriptors for tree-shakeable `createLiteClient().use(...)`.",
-        'import * as liteMbt from "../../moonbit-dist/lite/api.js";',
+def lite_adapter_wasm_ts(entry):
+    npm_path = "lite/" + entry["npmPath"]
+    aid = entry["id"]
+    slug = aid.removeprefix("dan_any.adapter.")
+    is_json = slug.endswith("-json") or slug == "bili-json-up"
+    can_export = bool(entry.get("canExport"))
+    up = pkg_up(npm_path)
+    tup = ts_up(npm_path)
+    lines = [
+        f"// Auto-generated WASM Lite adapter subpath: {aid}",
+        "import {",
+        "  exportLite as exportLiteAll,",
+        "  exportLiteText as exportLiteTextAll,",
+        "  importLite as importLiteAll,",
+        "  importLiteObject as importLiteObjectAll,",
+        "  readyLite,",
+        "  type LiteWasmOptions,",
+        f'}} from "{tup}lite.js";',
+        "import type {",
+        "  LiteColumns,",
+        "  LiteExportOptions,",
+        "  LiteImportOptions,",
+        "  LiteInput,",
+        "  LiteNoopModule,",
+        "  LiteRecord,",
+        "  LiteUseModule,",
+        f'}} from "{up}../npm-shared/src/lite.js";',
+        "",
+        f'export const ADAPTER_ID = "{aid}";',
+        "export { readyLite };",
+        "export function importLite(input: LiteInput, options?: LiteImportOptions & LiteWasmOptions): Promise<LiteRecord[]> {",
+        "  return importLiteAll(input, ADAPTER_ID, options);",
+        "}",
+    ]
+    if is_json:
+        lines += [
+            "export function importLiteObject(parsed: unknown, options?: LiteImportOptions & LiteWasmOptions): Promise<LiteRecord[]> {",
+            "  return importLiteObjectAll(parsed, ADAPTER_ID, options);",
+            "}",
+        ]
+    lines += [
+        'export const adapter: LiteNoopModule = /*@__PURE__*/ Object.freeze({ kind: "noop", id: ADAPTER_ID });',
+    ]
+    if can_export:
+        lines += [
+            "export function exportLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions & LiteWasmOptions): Promise<Uint8Array> {",
+            "  return exportLiteAll(input, ADAPTER_ID, options);",
+            "}",
+            "export function exportLiteText(input: readonly LiteRecord[] | LiteColumns, options?: LiteExportOptions & LiteWasmOptions): Promise<string> {",
+            "  return exportLiteTextAll(input, ADAPTER_ID, options);",
+            "}",
+            'export const exporter: LiteNoopModule = /*@__PURE__*/ Object.freeze({ kind: "noop", id: `${ADAPTER_ID}:export` });',
+            "export const component: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([adapter, exporter]);",
+        ]
+    else:
+        lines += [
+            "export const component: LiteNoopModule = adapter;",
+        ]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def lite_plugin_js_ts(name):
+    npm_path = f"lite/plugins/{name}"
+    pid = f"dan_any.plugin.{name}"
+    up = pkg_up(npm_path)
+    standalone = name in ("script-convert", "watermark")
+    mb_import = f'{up}moonbit-dist/exports/{npm_path}/api.js' if standalone else f'{up}moonbit-dist/lite/api.js'
+    header = [
+        f"// Auto-generated JS Lite plugin subpath: {pid}",
+        f'import * as mb from "{mb_import}";',
         "import {",
         "  encodeLiteAnalyticsOptions,",
         "  encodeLiteScriptConvertCustom,",
@@ -1592,336 +1759,748 @@ def write_lite_modules_ts(adapters_data):
         "  normalizeWatermarkInjectConfig,",
         "  parseLiteAlignEstimates,",
         "  parseLiteAnalyticsReport,",
+        "  parseLiteContentStatsReport,",
         "  parseLiteCurateReport,",
+        "  parseLiteDailyHeatmapReport,",
+        "  parseLiteFieldStatsReport,",
+        "  parseLiteFindPeakReport,",
+        "  parseLiteHeatmapReport,",
         "  parseLiteProcessReport,",
         "  parseLiteWatermarkReport,",
-        "  type LiteAdapterModule,",
+        "  type LiteAlignBatchesResult,",
         "  type LiteAlignOptions,",
         "  type LiteAnalyticsMethod,",
         "  type LiteAnalyticsOptions,",
+        "  type LiteAnalyticsReportFor,",
         "  type LiteColumns,",
+        "  type LiteContentStatsReport,",
         "  type LiteCurateOptions,",
-        "  type LiteDetectorModule,",
-        "  type LiteExporterModule,",
+        "  type LiteCurateResult,",
+        "  type LiteDailyHeatmapReport,",
+        "  type LiteFieldStatsReport,",
+        "  type LiteHeatmapPoint,",
+        "  type LiteHeatmapReport,",
         "  type LitePluginModule,",
         "  type LiteProcessOptions,",
+        "  type LiteProcessReport,",
+        "  type LiteProcessResult,",
         "  type LiteRecord,",
         "  type LiteScriptConvertOptions,",
-        "  type LiteUseModule,",
         "  type LiteWatermarkVerifyOptions,",
-        '} from "../../../npm-shared/src/lite.js";',
+        "  type LiteWatermarkVerifyReport,",
+        f'}} from "{up}../npm-shared/src/lite.js";',
         "",
+        f'export const PLUGIN_ID = "{pid}";',
+        "export function readyLite(): Promise<void> { return Promise.resolve(); }",
         "function toRecs(input: readonly LiteRecord[] | LiteColumns): readonly LiteRecord[] {",
         "  return isLiteColumns(input) ? input.toRecords() : input;",
         "}",
         "",
-        "function toBatches(",
-        "  batches: readonly (readonly LiteRecord[] | LiteColumns)[],",
-        "): (readonly LiteRecord[])[] {",
-        "  return batches.map((b) => (isLiteColumns(b) ? b.toRecords() : b));",
-        "}",
-        "",
     ]
-    wasm_lines = [
-        "// Auto-generated WASM Lite modular descriptors (no-op for source parity with JS `createLiteClient().use(...)`).",
-        'import type { LiteNoopModule, LiteUseModule } from "../../../npm-shared/src/lite.js";',
-        "",
-        "function mkNoop(id: string): LiteNoopModule {",
-        '  return { kind: "noop", id };',
-        "}",
-        "",
-    ]
-    adapter_names = []
-    exporter_names = []
+    if name == "analytics":
+        body = [
+            "function analyticsJson(input: readonly LiteRecord[] | LiteColumns, method: LiteAnalyticsMethod, options?: LiteAnalyticsOptions): string {",
+            "  return mb.js_lite_analytics_records(toRecs(input), method, encodeLiteAnalyticsOptions(options));",
+            "}",
+            "export function analyticsLiteSync<M extends LiteAnalyticsMethod>(input: readonly LiteRecord[] | LiteColumns, method: M, options?: LiteAnalyticsOptions): LiteAnalyticsReportFor<M> {",
+            "  return parseLiteAnalyticsReport(method, analyticsJson(input, method, options));",
+            "}",
+            "export async function analyticsLite<M extends LiteAnalyticsMethod>(input: readonly LiteRecord[] | LiteColumns, method: M, options?: LiteAnalyticsOptions): Promise<LiteAnalyticsReportFor<M>> {",
+            "  return analyticsLiteSync(input, method, options);",
+            "}",
+            'export function heatmapLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): LiteHeatmapReport { return parseLiteHeatmapReport(analyticsJson(input, "heatmap", options)); }',
+            "export async function heatmapLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): Promise<LiteHeatmapReport> { return heatmapLiteSync(input, options); }",
+            'export function findPeakLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): LiteHeatmapPoint { return parseLiteFindPeakReport(analyticsJson(input, "find_peak", options)); }',
+            "export async function findPeakLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): Promise<LiteHeatmapPoint> { return findPeakLiteSync(input, options); }",
+            'export function contentStatsLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): LiteContentStatsReport { return parseLiteContentStatsReport(analyticsJson(input, "content_stats", options)); }',
+            "export async function contentStatsLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): Promise<LiteContentStatsReport> { return contentStatsLiteSync(input, options); }",
+            'export function fieldStatsLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): LiteFieldStatsReport { return parseLiteFieldStatsReport(analyticsJson(input, "field_stats", options)); }',
+            "export async function fieldStatsLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): Promise<LiteFieldStatsReport> { return fieldStatsLiteSync(input, options); }",
+            'export function dailyHeatmapLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): LiteDailyHeatmapReport { return parseLiteDailyHeatmapReport(analyticsJson(input, "daily_heatmap", options)); }',
+            "export async function dailyHeatmapLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteAnalyticsOptions): Promise<LiteDailyHeatmapReport> { return dailyHeatmapLiteSync(input, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            '    if (method !== "heatmap" && method !== "find_peak" && method !== "content_stats" && method !== "field_stats" && method !== "daily_heatmap") {',
+            "      throw new Error(`dan-any lite: unknown analytics method '${method}'`);",
+            "    }",
+            "    return { report: analyticsLiteSync(input as readonly LiteRecord[] | LiteColumns, method as LiteAnalyticsMethod, config as LiteAnalyticsOptions | undefined) };",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "curation":
+        body = [
+            "function toBatches(batches: readonly (readonly LiteRecord[] | LiteColumns)[]): (readonly LiteRecord[])[] {",
+            "  return batches.map((b) => (isLiteColumns(b) ? b.toRecords() : b));",
+            "}",
+            "export function alignBatchesLiteSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): LiteAlignBatchesResult<LiteRecord[][]> {",
+            "  const [aligned, json] = mb.js_lite_align_batches_records(toBatches(batches), options ?? null) as [LiteRecord[][], string];",
+            "  return { batches: aligned, estimates: json.length > 0 ? parseLiteAlignEstimates(json) : [] };",
+            "}",
+            "export async function alignBatchesLite(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): Promise<LiteAlignBatchesResult<LiteRecord[][]>> { return alignBatchesLiteSync(batches, options); }",
+            "export function alignAndMergeLiteSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): LiteRecord[] {",
+            "  return mb.js_lite_align_merge_records(toBatches(batches), options ?? null) as LiteRecord[];",
+            "}",
+            "export async function alignAndMergeLite(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): Promise<LiteRecord[]> { return alignAndMergeLiteSync(batches, options); }",
+            "export function curateLiteSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteCurateOptions): LiteCurateResult {",
+            "  const tol = Math.max(0, Math.min(0xffffffff, Math.trunc(options?.timeToleranceMs ?? 0))) >>> 0;",
+            "  const [resBatches, json] = mb.js_lite_curate_batches_records(toBatches(batches), options ?? null, tol, options?.applyAlignment === true) as [LiteRecord[][], string];",
+            "  return { batches: resBatches, report: parseLiteCurateReport(json) };",
+            "}",
+            "export async function curateLite(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteCurateOptions): Promise<LiteCurateResult> { return curateLiteSync(batches, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            "    const batches = input as readonly (readonly LiteRecord[] | LiteColumns)[];",
+            '    if (method === "align" || method === "estimate_offset") {',
+            "      const res = alignBatchesLiteSync(batches, config as LiteAlignOptions | undefined);",
+            "      return { batches: res.batches, report: res.estimates };",
+            "    }",
+            '    if (method === "align_and_merge") return { records: alignAndMergeLiteSync(batches, config as LiteAlignOptions | undefined) };',
+            '    if (method === "curate") {',
+            "      const res = curateLiteSync(batches, config as LiteCurateOptions | undefined);",
+            "      return { batches: res.batches, report: res.report };",
+            "    }",
+            "    throw new Error(`dan-any lite: unknown curation method '${method}'`);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "detaolu":
+        body = [
+            "export function detaoluLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteProcessResult<LiteRecord[]> {",
+            "  const [records, reportJson] = mb.js_lite_detaolu_records(toRecs(input), options ?? null) as [LiteRecord[], string];",
+            "  return { records, report: parseLiteProcessReport(reportJson) };",
+            "}",
+            "export async function detaoluLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteProcessResult<LiteRecord[]>> { return detaoluLiteSync(input, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            "    if (method !== \"apply\") throw new Error(`dan-any lite: unknown method '${method}' for ${PLUGIN_ID}`);",
+            "    return detaoluLiteSync(input as readonly LiteRecord[] | LiteColumns, config as LiteProcessOptions | undefined);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "timeline":
+        body = [
+            "export function timelineLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteProcessResult<LiteRecord[]> {",
+            "  const [records, reportJson] = mb.js_lite_timeline_records(toRecs(input), options ?? null) as [LiteRecord[], string];",
+            "  return { records, report: parseLiteProcessReport(reportJson) };",
+            "}",
+            "export async function timelineLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteProcessResult<LiteRecord[]>> { return timelineLiteSync(input, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            "    if (method !== \"apply\") throw new Error(`dan-any lite: unknown method '${method}' for ${PLUGIN_ID}`);",
+            "    return timelineLiteSync(input as readonly LiteRecord[] | LiteColumns, config as LiteProcessOptions | undefined);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "transform":
+        body = [
+            "export function transformLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteProcessResult<LiteRecord[]> {",
+            "  const [records, reportJson] = mb.js_lite_transform_records(toRecs(input), options ?? null) as [LiteRecord[], string];",
+            "  return { records, report: parseLiteProcessReport(reportJson) };",
+            "}",
+            "export async function transformLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteProcessResult<LiteRecord[]>> { return transformLiteSync(input, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            "    if (method !== \"apply\") throw new Error(`dan-any lite: unknown method '${method}' for ${PLUGIN_ID}`);",
+            "    return transformLiteSync(input as readonly LiteRecord[] | LiteColumns, config as LiteProcessOptions | undefined);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "script-convert":
+        body = [
+            "function mkScriptReport(inputCount: number, scriptConverted: number, outputCount: number): LiteProcessReport {",
+            "  return { inputCount, timelineKeptCount: inputCount, scriptConverted, filteredCount: inputCount, groupedCount: inputCount, outputCount, sampledDropped: 0, placementFolded: 0, colorChanged: 0, gradientChanged: 0, likeBadgesApplied: 0, watermarksInjected: 0, blacklistHits: [], invalidPatterns: [] };",
+            "}",
+            "export function convertScriptTextLiteSync(text: string, options: LiteScriptConvertOptions): string {",
+            "  return mb.convert_script_text(text, options.direction, encodeLiteScriptConvertCustom(options.customEntries ?? []), options.regional === true);",
+            "}",
+            "export async function convertScriptTextLite(text: string, options: LiteScriptConvertOptions): Promise<string> { return convertScriptTextLiteSync(text, options); }",
+            "export function convertScriptLiteWithReportSync(input: readonly LiteRecord[] | LiteColumns, options: LiteScriptConvertOptions): LiteProcessResult<LiteRecord[]> {",
+            "  const recs = toRecs(input);",
+            "  const [records, converted] = mb.convert_script_records(recs, options) as [LiteRecord[], number];",
+            "  return { records, report: mkScriptReport(recs.length, converted, records.length) };",
+            "}",
+            "export function convertScriptLiteSync(input: readonly LiteRecord[] | LiteColumns, options: LiteScriptConvertOptions): LiteRecord[] {",
+            "  return convertScriptLiteWithReportSync(input, options).records;",
+            "}",
+            "export async function convertScriptLite(input: readonly LiteRecord[] | LiteColumns, options: LiteScriptConvertOptions): Promise<LiteRecord[]> { return convertScriptLiteSync(input, options); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            '    const opts = (config ?? { direction: "simplified" }) as unknown as LiteScriptConvertOptions;',
+            '    if (method === "convert_text" || typeof input === "string") return { text: convertScriptTextLiteSync(String(input), opts) };',
+            "    if (method !== \"apply\") throw new Error(`dan-any lite: unknown script-convert method '${method}'`);",
+            "    return convertScriptLiteWithReportSync(input as readonly LiteRecord[] | LiteColumns, opts);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    elif name == "watermark":
+        body = [
+            "function mkWatermarkReport(inputCount: number, watermarksInjected: number, outputCount: number): LiteProcessReport {",
+            "  return { inputCount, timelineKeptCount: inputCount, scriptConverted: 0, filteredCount: inputCount, groupedCount: inputCount, outputCount, sampledDropped: 0, placementFolded: 0, colorChanged: 0, gradientChanged: 0, likeBadgesApplied: 0, watermarksInjected, blacklistHits: [], invalidPatterns: [] };",
+            "}",
+            "export function injectWatermarkLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteProcessResult<LiteRecord[]> {",
+            "  const recs = toRecs(input);",
+            "  const [records, injected] = mb.inject_watermark_records(recs, options ?? null) as [LiteRecord[], number];",
+            "  return { records, report: mkWatermarkReport(recs.length, injected, records.length) };",
+            "}",
+            "export async function injectWatermarkLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteProcessResult<LiteRecord[]>> { return injectWatermarkLiteSync(input, options); }",
+            "export function verifyWatermarkLiteSync(input: readonly LiteRecord[] | LiteColumns, secret: string, expectedResourceKey?: string): LiteWatermarkVerifyReport {",
+            '  return parseLiteWatermarkReport(mb.verify_watermark_records(toRecs(input), secret, expectedResourceKey ?? ""));',
+            "}",
+            "export async function verifyWatermarkLite(input: readonly LiteRecord[] | LiteColumns, secret: string, expectedResourceKey?: string): Promise<LiteWatermarkVerifyReport> { return verifyWatermarkLiteSync(input, secret, expectedResourceKey); }",
+            "export function stripWatermarkLiteSync(input: readonly LiteRecord[] | LiteColumns): LiteRecord[] {",
+            "  return mb.strip_watermark_records(toRecs(input)) as LiteRecord[];",
+            "}",
+            "export async function stripWatermarkLite(input: readonly LiteRecord[] | LiteColumns): Promise<LiteRecord[]> { return stripWatermarkLiteSync(input); }",
+            "export const plugin: LitePluginModule = /*@__PURE__*/ Object.freeze({",
+            '  kind: "plugin",',
+            "  id: PLUGIN_ID,",
+            "  invoke: (method, config, input) => {",
+            "    const recs = input as readonly LiteRecord[] | LiteColumns;",
+            '    if (method === "inject" || method === "apply") return injectWatermarkLiteSync(recs, normalizeWatermarkInjectConfig(config));',
+            '    if (method === "verify") {',
+            "      const vc = (config ?? {}) as unknown as LiteWatermarkVerifyOptions;",
+            '      return { report: verifyWatermarkLiteSync(recs, vc.secret ?? "", vc.expectedResourceKey) };',
+            "    }",
+            '    if (method === "strip") return { records: stripWatermarkLiteSync(recs) };',
+            "    throw new Error(`dan-any lite: unknown watermark method '${method}'`);",
+            "  },",
+            "});",
+            "export const component: LitePluginModule = plugin;",
+        ]
+    else:
+        raise ValueError(f"unknown lite plugin: {name}")
+    return "\n".join(header + body + [""])
+
+
+def lite_plugin_wasm_ts(name):
+    npm_path = f"lite/plugins/{name}"
+    pid = f"dan_any.plugin.{name}"
+    up = pkg_up(npm_path)
+    tup = ts_up(npm_path)
+    reexports = {
+        "analytics": "analyticsLite, heatmapLite, findPeakLite, contentStatsLite, fieldStatsLite, dailyHeatmapLite, readyLite",
+        "curation": "alignBatchesLite, alignBatchesLiteColumns, alignAndMergeLite, alignAndMergeLiteColumns, curateLite, curateLiteColumns, readyLite",
+        "detaolu": "detaoluLite, readyLite",
+        "script-convert": "convertScriptLite, convertScriptLiteColumns, convertScriptTextLite, readyLite",
+        "timeline": "timelineLite, readyLite",
+        "transform": "transformLite, readyLite",
+        "watermark": "injectWatermarkLite, verifyWatermarkLite, stripWatermarkLite, readyLite",
+    }[name]
+    return f"""// Auto-generated WASM Lite plugin subpath: {pid}
+import type {{ LiteNoopModule }} from "{up}../npm-shared/src/lite.js";
+export {{ {reexports} }} from "{tup}lite.js";
+
+export const PLUGIN_ID = "{pid}";
+export const plugin: LiteNoopModule = /*@__PURE__*/ Object.freeze({{ kind: "noop", id: PLUGIN_ID }});
+export const component: LiteNoopModule = plugin;
+"""
+
+
+def write_lite_subpaths_ts(adapters_data):
     for entry in adapters_data:
-        aid = entry["id"]
-        slug = aid.removeprefix("dan_any.adapter.")
-        snake = slug.replace("-", "_")
-        pascal = pascal_slug(slug)
-        is_json = slug.endswith("-json") or slug == "bili-json-up"
-        aname = f"liteAdapter{pascal}"
-        adapter_names.append(aname)
-        if is_json:
-            js_lines += [
-                f"export const {aname}: LiteAdapterModule = /*@__PURE__*/ Object.freeze({{",
-                '  kind: "adapter",',
-                f'  id: "{aid}",',
-                f"  importBytes: (bytes, allowLossy) => liteMbt.js_lite_adapter_{snake}(bytes, allowLossy) as LiteRecord[],",
-                f"  importObject: (parsed, allowLossy) => liteMbt.js_lite_adapter_{snake}_obj(parsed, allowLossy) as LiteRecord[],",
-                "});",
-            ]
-        else:
-            js_lines += [
-                f"export const {aname}: LiteAdapterModule = /*@__PURE__*/ Object.freeze({{",
-                '  kind: "adapter",',
-                f'  id: "{aid}",',
-                f"  importBytes: (bytes, allowLossy) => liteMbt.js_lite_adapter_{snake}(bytes, allowLossy) as LiteRecord[],",
-                "});",
-            ]
-        wasm_lines.append(f'export const {aname}: LiteNoopModule = /*@__PURE__*/ mkNoop("{aid}");')
-        if entry.get("canExport"):
-            ename = f"liteExporter{pascal}"
-            exporter_names.append(ename)
-            js_lines += [
-                f"export const {ename}: LiteExporterModule = /*@__PURE__*/ Object.freeze({{",
-                '  kind: "exporter",',
-                f'  id: "{aid}",',
-                f"  exportRecords: (records, optsBytes) => liteMbt.js_lite_exporter_{snake}(records, optsBytes) as Uint8Array,",
-                "});",
-            ]
-            wasm_lines.append(f'export const {ename}: LiteNoopModule = /*@__PURE__*/ mkNoop("{aid}:export");')
+        lp = "lite/" + entry["npmPath"]
+        write("js", lp, lite_adapter_js_ts(entry))
+        write("wasm", lp, lite_adapter_wasm_ts(entry))
+    for name in LITE_PLUGIN_NAMES:
+        lp = f"lite/plugins/{name}"
+        write("js", lp, lite_plugin_js_ts(name))
+        write("wasm", lp, lite_plugin_wasm_ts(name))
 
-    js_lines += [
-        "",
-        "export const liteDetector: LiteDetectorModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "detector",',
-        "  detect: (bytes, filename, contentType) => {",
-        "    const id = liteMbt.js_lite_detect(bytes, filename, contentType);",
-        "    return id.length > 0 ? id : null;",
-        "  },",
-        "});",
-        "",
-        "export const litePluginAnalytics: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.analytics",',
-        "  invoke: (method, config, input) => {",
-        "    if (",
-        '      method !== "heatmap" &&',
-        '      method !== "find_peak" &&',
-        '      method !== "content_stats" &&',
-        '      method !== "field_stats" &&',
-        '      method !== "daily_heatmap"',
-        "    ) {",
-        "      throw new Error(`dan-any lite: unknown analytics method '${method}'`);",
-        "    }",
-        "    const json = liteMbt.js_lite_analytics_records(",
-        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
-        "      method,",
-        "      encodeLiteAnalyticsOptions(config as LiteAnalyticsOptions | undefined),",
-        "    );",
-        "    return { report: parseLiteAnalyticsReport(method as LiteAnalyticsMethod, json) };",
-        "  },",
-        "});",
-        "",
-        "export const litePluginCuration: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.curation",',
-        "  invoke: (method, config, input) => {",
-        "    const batches = toBatches(input as readonly (readonly LiteRecord[] | LiteColumns)[]);",
-        '    if (method === "align" || method === "estimate_offset") {',
-        "      const [aligned, json] = liteMbt.js_lite_align_batches_records(",
-        "        batches,",
-        "        (config as LiteAlignOptions | undefined) ?? null,",
-        "      ) as [LiteRecord[][], string];",
-        "      return { batches: aligned, report: json.length > 0 ? parseLiteAlignEstimates(json) : [] };",
-        "    }",
-        '    if (method === "align_and_merge") {',
-        "      return {",
-        "        records: liteMbt.js_lite_align_merge_records(",
-        "          batches,",
-        "          (config as LiteAlignOptions | undefined) ?? null,",
-        "        ) as LiteRecord[],",
-        "      };",
-        "    }",
-        '    if (method === "curate") {',
-        "      const opts = config as LiteCurateOptions | undefined;",
-        "      const tol = Math.max(0, Math.min(0xffffffff, Math.trunc(opts?.timeToleranceMs ?? 0))) >>> 0;",
-        "      const [resBatches, json] = liteMbt.js_lite_curate_batches_records(",
-        "        batches,",
-        "        opts ?? null,",
-        "        tol,",
-        "        opts?.applyAlignment === true,",
-        "      ) as [LiteRecord[][], string];",
-        "      return { batches: resBatches, report: parseLiteCurateReport(json) };",
-        "    }",
-        "    throw new Error(`dan-any lite: unknown curation method '${method}'`);",
-        "  },",
-        "});",
-        "",
-        "export const litePluginDetaolu: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.detaolu",',
-        "  invoke: (method, config, input) => {",
-        '    if (method !== "apply") {',
-        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.detaolu`);",
-        "    }",
-        "    const [records, reportJson] = liteMbt.js_lite_detaolu_records(",
-        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
-        "      (config as LiteProcessOptions | undefined) ?? null,",
-        "    ) as [LiteRecord[], string];",
-        "    return { records, report: parseLiteProcessReport(reportJson) };",
-        "  },",
-        "});",
-        "",
-        "export const litePluginTimeline: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.timeline",',
-        "  invoke: (method, config, input) => {",
-        '    if (method !== "apply") {',
-        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.timeline`);",
-        "    }",
-        "    const [records, reportJson] = liteMbt.js_lite_timeline_records(",
-        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
-        "      (config as LiteProcessOptions | undefined) ?? null,",
-        "    ) as [LiteRecord[], string];",
-        "    return { records, report: parseLiteProcessReport(reportJson) };",
-        "  },",
-        "});",
-        "",
-        "export const litePluginTransform: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.transform",',
-        "  invoke: (method, config, input) => {",
-        '    if (method !== "apply") {',
-        "      throw new Error(`dan-any lite: unknown method '${method}' for dan_any.plugin.transform`);",
-        "    }",
-        "    const [records, reportJson] = liteMbt.js_lite_transform_records(",
-        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
-        "      (config as LiteProcessOptions | undefined) ?? null,",
-        "    ) as [LiteRecord[], string];",
-        "    return { records, report: parseLiteProcessReport(reportJson) };",
-        "  },",
-        "});",
-        "",
-        "export const litePluginScriptConvert: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.script-convert",',
-        "  invoke: (method, config, input) => {",
-        '    const opts = (config ?? { direction: "simplified" }) as unknown as LiteScriptConvertOptions;',
-        '    if (method === "convert_text" || typeof input === "string") {',
-        "      return {",
-        "        text: liteMbt.js_lite_convert_script_text(",
-        "          String(input),",
-        "          opts.direction,",
-        "          encodeLiteScriptConvertCustom(opts.customEntries ?? []),",
-        "          opts.regional === true,",
-        "        ),",
-        "      };",
-        "    }",
-        '    if (method !== "apply") {',
-        "      throw new Error(`dan-any lite: unknown script-convert method '${method}'`);",
-        "    }",
-        "    const [records, reportJson] = liteMbt.js_lite_script_convert_stage_records(",
-        "      toRecs(input as readonly LiteRecord[] | LiteColumns),",
-        "      {",
-        "        scriptConvert: opts.direction,",
-        "        scriptConvertCustom: opts.customEntries,",
-        "        scriptConvertRegional: opts.regional,",
-        "      },",
-        "    ) as [LiteRecord[], string];",
-        "    return { records, report: parseLiteProcessReport(reportJson) };",
-        "  },",
-        "});",
-        "",
-        "export const litePluginWatermark: LitePluginModule = /*@__PURE__*/ Object.freeze({",
-        '  kind: "plugin",',
-        '  id: "dan_any.plugin.watermark",',
-        "  invoke: (method, config, input) => {",
-        "    const recs = toRecs(input as readonly LiteRecord[] | LiteColumns);",
-        '    if (method === "inject" || method === "apply") {',
-        "      const [records, reportJson] = liteMbt.js_lite_inject_watermark_records(",
-        "        recs,",
-        "        normalizeWatermarkInjectConfig(config),",
-        "      ) as [LiteRecord[], string];",
-        "      return { records, report: parseLiteProcessReport(reportJson) };",
-        "    }",
-        '    if (method === "verify") {',
-        "      const vc = (config ?? {}) as unknown as LiteWatermarkVerifyOptions;",
-        "      return {",
-        "        report: parseLiteWatermarkReport(",
-        '          liteMbt.js_lite_verify_watermark_records(recs, vc.secret ?? "", vc.expectedResourceKey ?? ""),',
-        "        ),",
-        "      };",
-        "    }",
-        '    if (method === "strip") {',
-        "      return { records: liteMbt.js_lite_strip_watermark_records(recs) as LiteRecord[] };",
-        "    }",
-        "    throw new Error(`dan-any lite: unknown watermark method '${method}'`);",
-        "  },",
-        "});",
-        "",
-        "/** Composed stage bundle (no monolithic kernel): timeline + script-convert + detaolu + transform + watermark. */",
-        "export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  litePluginTimeline,",
-        "  litePluginScriptConvert,",
-        "  litePluginDetaolu,",
-        "  litePluginTransform,",
-        "  litePluginWatermark,",
-        "]);",
-        "",
-        "export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  liteDetector,",
-        *[f"  {n}," for n in adapter_names],
-        "]);",
-        "",
-        "export const liteAllExporters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        *[f"  {n}," for n in exporter_names],
-        "]);",
-        "",
-        "export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  litePluginAnalytics,",
-        "  litePluginCuration,",
-        "  litePluginDetaolu,",
-        "  litePluginScriptConvert,",
-        "  litePluginTimeline,",
-        "  litePluginTransform,",
-        "  litePluginWatermark,",
-        "]);",
-        "",
-        "export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  liteAllAdapters,",
-        "  liteAllExporters,",
-        "  liteAllPlugins,",
-        "]);",
-        "",
-    ]
+    # lite/adapters/all (JS & WASM)
+    up_all = pkg_up("lite/adapters/all")
+    adapter_ids = [e["id"] for e in adapters_data]
+    export_ids = [e["id"] for e in adapters_data if e.get("canExport")]
+    js_adapters_all = f"""// Auto-generated JS Lite adapters/all subpath (all 38 adapters + 35 exporters + detector).
+import * as liteMbt from "{up_all}moonbit-dist/lite/api.js";
+import {{
+  decodeLiteSoa,
+  encodeLiteExportOptions,
+  encodeLiteTranscodeOptions,
+  isLiteColumns,
+  toLiteBytes,
+  type LiteAdapterModule,
+  type LiteChunkedOptions,
+  type LiteColumns,
+  type LiteDetectorModule,
+  type LiteExportOptions,
+  type LiteExporterModule,
+  type LiteImportOptions,
+  type LiteInput,
+  type LiteRecord,
+  type LiteTranscodeOptions,
+  type LiteUseModule,
+}} from "{up_all}../npm-shared/src/lite.js";
 
-    wasm_lines += [
-        'export const liteDetector: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.lite.detector");',
-        'export const litePluginAnalytics: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.analytics");',
-        'export const litePluginCuration: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.curation");',
-        'export const litePluginDetaolu: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.detaolu");',
-        'export const litePluginScriptConvert: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.script-convert");',
-        'export const litePluginTimeline: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.timeline");',
-        'export const litePluginTransform: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.transform");',
-        'export const litePluginWatermark: LiteNoopModule = /*@__PURE__*/ mkNoop("dan_any.plugin.watermark");',
-        "export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  litePluginTimeline,",
-        "  litePluginScriptConvert,",
-        "  litePluginDetaolu,",
-        "  litePluginTransform,",
-        "  litePluginWatermark,",
-        "]);",
-        "export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  liteDetector,",
-        *[f"  {n}," for n in adapter_names],
-        "]);",
-        "export const liteAllExporters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        *[f"  {n}," for n in exporter_names],
-        "]);",
-        "export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  litePluginAnalytics,",
-        "  litePluginCuration,",
-        "  litePluginDetaolu,",
-        "  litePluginScriptConvert,",
-        "  litePluginTimeline,",
-        "  litePluginTransform,",
-        "  litePluginWatermark,",
-        "]);",
-        "export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([",
-        "  liteAllAdapters,",
-        "  liteAllExporters,",
-        "  liteAllPlugins,",
-        "]);",
-        "",
-    ]
+const textDecoder = /*@__PURE__*/ new TextDecoder();
+const ADAPTER_IDS = {json.dumps(adapter_ids)} as const;
+const EXPORT_IDS = {json.dumps(export_ids)} as const;
+const JSON_IDS = new Set(ADAPTER_IDS.filter((id) => id.endsWith("-json") || id.endsWith("bili-json-up")));
 
-    (ROOT / "bindings" / "js" / "src" / "ts" / "lite-modules.ts").write_text(
-        "\n".join(js_lines), encoding="utf-8"
-    )
-    (ROOT / "bindings" / "wasm" / "src" / "ts" / "lite-modules.ts").write_text(
-        "\n".join(wasm_lines), encoding="utf-8"
-    )
+function allowLossy(options?: LiteImportOptions): boolean {{
+  return options?.allowLossyReimport === true;
+}}
+
+export function readyLite(): Promise<void> {{ return Promise.resolve(); }}
+
+export function detectLiteSync(input: LiteInput, options?: LiteImportOptions): string | null {{
+  const id = liteMbt.js_lite_detect(toLiteBytes(input), options?.filename ?? "", options?.contentType ?? "");
+  return id.length > 0 ? id : null;
+}}
+export async function detectLite(input: LiteInput, options?: LiteImportOptions): Promise<string | null> {{
+  return detectLiteSync(input, options);
+}}
+
+export function importLiteColumnsSync(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteColumns {{
+  return decodeLiteSoa(liteMbt.js_lite_import_soa(toLiteBytes(input), adapterId, allowLossy(options)));
+}}
+export async function importLiteColumns(input: LiteInput, adapterId: string, options?: LiteImportOptions): Promise<LiteColumns> {{
+  return importLiteColumnsSync(input, adapterId, options);
+}}
+
+export function importLiteSync(input: LiteInput, adapterId: string, options?: LiteImportOptions): LiteRecord[] {{
+  return liteMbt.js_lite_import_bytes(toLiteBytes(input), adapterId, allowLossy(options)) as LiteRecord[];
+}}
+export async function importLite(input: LiteInput, adapterId: string, options?: LiteImportOptions): Promise<LiteRecord[]> {{
+  return importLiteSync(input, adapterId, options);
+}}
+
+export function importLiteObjectSync(parsed: unknown, adapterId: string, options?: LiteImportOptions): LiteRecord[] {{
+  if (parsed === null || parsed === undefined) return [];
+  if (typeof parsed === "string") return importLiteSync(parsed, adapterId, options);
+  return liteMbt.js_lite_import_object(parsed, adapterId, allowLossy(options)) as LiteRecord[];
+}}
+export async function importLiteObject(parsed: unknown, adapterId: string, options?: LiteImportOptions): Promise<LiteRecord[]> {{
+  return importLiteObjectSync(parsed, adapterId, options);
+}}
+
+export async function importLiteChunked(
+  input: LiteInput | Record<string, unknown> | unknown[],
+  adapterId: string,
+  options: LiteChunkedOptions,
+): Promise<number> {{
+  const chunkSize = Math.max(1, Math.trunc(options.chunkSize ?? 1000));
+  if (typeof input === "object" && input !== null && !(input instanceof Uint8Array)) {{
+    const obj = input as Record<string, unknown>;
+    const topArrKey = Array.isArray(input)
+      ? null
+      : Array.isArray(obj.barrage_list)
+        ? "barrage_list"
+        : Array.isArray(obj.comments)
+          ? "comments"
+          : Array.isArray(obj.danmus)
+            ? "danmus"
+            : Array.isArray(obj.danmuku) && !("danum" in obj) && !adapterId.includes("vod")
+              ? "danmuku"
+              : Array.isArray(obj.danmakuList)
+                ? "danmakuList"
+                : null;
+    if (Array.isArray(input)) {{
+      const total = input.length;
+      let emitted = 0;
+      for (let off = 0; off < total; off += chunkSize) {{
+        const recs = importLiteObjectSync(input.slice(off, off + chunkSize), adapterId, options);
+        emitted += recs.length;
+        await options.onChunk(recs, {{ processed: Math.min(off + chunkSize, total), total }});
+      }}
+      return emitted;
+    }}
+    if (topArrKey) {{
+      const list = obj[topArrKey] as unknown[];
+      const total = list.length;
+      let emitted = 0;
+      for (let off = 0; off < total; off += chunkSize) {{
+        const recs = importLiteObjectSync({{ ...obj, [topArrKey]: list.slice(off, off + chunkSize) }}, adapterId, options);
+        emitted += recs.length;
+        await options.onChunk(recs, {{ processed: Math.min(off + chunkSize, total), total }});
+      }}
+      return emitted;
+    }}
+    const all = importLiteObjectSync(input, adapterId, options);
+    const total = all.length;
+    for (let off = 0; off < total; off += chunkSize) {{
+      const slice = all.slice(off, off + chunkSize);
+      await options.onChunk(slice, {{ processed: Math.min(off + chunkSize, total), total }});
+    }}
+    return total;
+  }}
+  const cols = importLiteColumnsSync(input as LiteInput, adapterId, options);
+  const total = cols.count;
+  for (let off = 0; off < total; off += chunkSize) {{
+    const end = Math.min(off + chunkSize, total);
+    await options.onChunk(cols.sliceRecords(off, end), {{ processed: end, total }});
+  }}
+  return total;
+}}
+
+export function exportLiteSync(input: readonly LiteRecord[] | LiteColumns, targetAdapterId: string, options?: LiteExportOptions): Uint8Array {{
+  const optsBytes = encodeLiteExportOptions(options);
+  if (isLiteColumns(input)) return liteMbt.js_lite_export_soa(input.raw, targetAdapterId, optsBytes);
+  return liteMbt.js_lite_export_records(input, targetAdapterId, optsBytes);
+}}
+export async function exportLite(input: readonly LiteRecord[] | LiteColumns, targetAdapterId: string, options?: LiteExportOptions): Promise<Uint8Array> {{
+  return exportLiteSync(input, targetAdapterId, options);
+}}
+
+export function exportLiteTextSync(input: readonly LiteRecord[] | LiteColumns, targetAdapterId: string, options?: LiteExportOptions): string {{
+  return textDecoder.decode(exportLiteSync(input, targetAdapterId, options));
+}}
+export async function exportLiteText(input: readonly LiteRecord[] | LiteColumns, targetAdapterId: string, options?: LiteExportOptions): Promise<string> {{
+  return exportLiteTextSync(input, targetAdapterId, options);
+}}
+
+export function transcodeLiteSync(input: LiteInput, srcAdapterId: string, dstAdapterId: string, options?: LiteTranscodeOptions): Uint8Array {{
+  return liteMbt.js_lite_transcode(toLiteBytes(input), srcAdapterId, dstAdapterId, encodeLiteTranscodeOptions(options));
+}}
+export async function transcodeLite(input: LiteInput, srcAdapterId: string, dstAdapterId: string, options?: LiteTranscodeOptions): Promise<Uint8Array> {{
+  return transcodeLiteSync(input, srcAdapterId, dstAdapterId, options);
+}}
+
+export function transcodeLiteTextSync(input: LiteInput, srcAdapterId: string, dstAdapterId: string, options?: LiteTranscodeOptions): string {{
+  return textDecoder.decode(transcodeLiteSync(input, srcAdapterId, dstAdapterId, options));
+}}
+export async function transcodeLiteText(input: LiteInput, srcAdapterId: string, dstAdapterId: string, options?: LiteTranscodeOptions): Promise<string> {{
+  return transcodeLiteTextSync(input, srcAdapterId, dstAdapterId, options);
+}}
+
+export const liteDetector: LiteDetectorModule = /*@__PURE__*/ Object.freeze({{
+  kind: "detector",
+  detect: (bytes, filename, contentType) => {{
+    const id = liteMbt.js_lite_detect(bytes, filename, contentType);
+    return id.length > 0 ? id : null;
+  }},
+}});
+
+export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([
+  liteDetector,
+  ...ADAPTER_IDS.map((id): LiteAdapterModule => ({{
+    kind: "adapter",
+    id,
+    importBytes: (bytes, allow) => liteMbt.js_lite_import_bytes(bytes, id, allow) as LiteRecord[],
+    importColumns: (bytes, allow) => decodeLiteSoa(liteMbt.js_lite_import_soa(bytes, id, allow)),
+    ...(JSON_IDS.has(id)
+      ? {{ importObject: (parsed: unknown, allow: boolean) => liteMbt.js_lite_import_object(parsed, id, allow) as LiteRecord[] }}
+      : {{}}),
+  }})),
+]);
+
+export const liteAllExporters: readonly LiteExporterModule[] = /*@__PURE__*/ Object.freeze(
+  EXPORT_IDS.map((id): LiteExporterModule => ({{
+    kind: "exporter",
+    id,
+    exportRecords: (records, optsBytes) => liteMbt.js_lite_export_records(records, id, optsBytes) as Uint8Array,
+  }})),
+);
+
+export const component: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([liteAllAdapters, liteAllExporters]);
+"""
+    tup_all = ts_up("lite/adapters/all")
+    wasm_adapters_all = f"""// Auto-generated WASM Lite adapters/all subpath.
+import type {{ LiteNoopModule, LiteUseModule }} from "{up_all}../npm-shared/src/lite.js";
+export {{
+  detectLite,
+  importLite,
+  importLiteObject,
+  importLiteColumns,
+  importLiteChunked,
+  exportLite,
+  exportLiteText,
+  transcodeLite,
+  transcodeLiteText,
+  readyLite,
+}} from "{tup_all}lite.js";
+
+export const liteDetector: LiteNoopModule = /*@__PURE__*/ Object.freeze({{ kind: "noop", id: "dan_any.lite.detector" }});
+export const liteAllAdapters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([liteDetector]);
+export const liteAllExporters: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
+export const component: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([liteAllAdapters, liteAllExporters]);
+"""
+    write("js", "lite/adapters/all", js_adapters_all)
+    write("wasm", "lite/adapters/all", wasm_adapters_all)
+
+    # lite/plugins/all (JS & WASM)
+    up_pa = pkg_up("lite/plugins/all")
+    js_plugins_all = f"""// Auto-generated JS Lite plugins/all subpath (all 7 Lite plugins + processLite helpers).
+import * as liteMbt from "{up_pa}moonbit-dist/lite/api.js";
+import {{
+  decodeLiteSoa,
+  encodeLiteAlignOptions,
+  encodeLiteProcessOptions,
+  encodeLiteScriptConvertOptions,
+  encodeLiteSoa,
+  isLiteColumns,
+  packLiteBatches,
+  parseLiteProcessReport,
+  unpackLiteAlignBatches,
+  unpackLiteCurateBatches,
+  unpackLiteProcessWithReport,
+  type LiteAlignBatchesResult,
+  type LiteAlignOptions,
+  type LiteColumns,
+  type LiteCurateOptions,
+  type LiteCurateResult,
+  type LiteProcessOptions,
+  type LiteProcessReport,
+  type LiteProcessResult,
+  type LiteRecord,
+  type LiteScriptConvertOptions,
+  type LiteUseModule,
+}} from "{up_pa}../npm-shared/src/lite.js";
+import {{ plugin as analyticsPlugin }} from "../analytics/index.js";
+import {{ plugin as curationPlugin }} from "../curation/index.js";
+import {{ plugin as detaoluPlugin }} from "../detaolu/index.js";
+import {{ plugin as scriptConvertPlugin }} from "../script-convert/index.js";
+import {{ plugin as timelinePlugin }} from "../timeline/index.js";
+import {{ plugin as transformPlugin }} from "../transform/index.js";
+import {{ plugin as watermarkPlugin }} from "../watermark/index.js";
+
+export * from "../analytics/index.js";
+export {{ alignBatchesLite, alignBatchesLiteSync, alignAndMergeLite, alignAndMergeLiteSync, curateLite, curateLiteSync }} from "../curation/index.js";
+export {{ detaoluLite, detaoluLiteSync }} from "../detaolu/index.js";
+export {{ convertScriptLite, convertScriptLiteSync, convertScriptLiteWithReportSync, convertScriptTextLite, convertScriptTextLiteSync }} from "../script-convert/index.js";
+export {{ timelineLite, timelineLiteSync }} from "../timeline/index.js";
+export {{ transformLite, transformLiteSync }} from "../transform/index.js";
+export {{ injectWatermarkLite, injectWatermarkLiteSync, verifyWatermarkLite, verifyWatermarkLiteSync, stripWatermarkLite, stripWatermarkLiteSync }} from "../watermark/index.js";
+
+function toRecs(input: readonly LiteRecord[] | LiteColumns): readonly LiteRecord[] {{
+  return isLiteColumns(input) ? input.toRecords() : input;
+}}
+function toSoa(input: readonly LiteRecord[] | LiteColumns): Uint8Array {{
+  return isLiteColumns(input) ? input.raw : encodeLiteSoa(input);
+}}
+
+export function processLiteSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteRecord[] {{
+  return liteMbt.js_lite_process_records(toRecs(input), options ?? null) as LiteRecord[];
+}}
+export async function processLite(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteRecord[]> {{
+  return processLiteSync(input, options);
+}}
+export function processLiteColumnsSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteColumns {{
+  return decodeLiteSoa(liteMbt.js_lite_process_soa(toSoa(input), encodeLiteProcessOptions(options)));
+}}
+export async function processLiteColumns(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteColumns> {{
+  return processLiteColumnsSync(input, options);
+}}
+export function processLiteColumnsWithReportSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): {{ columns: LiteColumns; report: LiteProcessReport }} {{
+  return unpackLiteProcessWithReport(liteMbt.js_lite_process_soa_with_report(toSoa(input), encodeLiteProcessOptions(options)));
+}}
+export async function processLiteColumnsWithReport(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<{{ columns: LiteColumns; report: LiteProcessReport }}> {{
+  return processLiteColumnsWithReportSync(input, options);
+}}
+export function processLiteWithReportSync(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): LiteProcessResult<LiteRecord[]> {{
+  const [records, reportJson] = liteMbt.js_lite_process_records_with_report(toRecs(input), options ?? null) as [LiteRecord[], string];
+  return {{ records, report: parseLiteProcessReport(reportJson) }};
+}}
+export async function processLiteWithReport(input: readonly LiteRecord[] | LiteColumns, options?: LiteProcessOptions): Promise<LiteProcessResult<LiteRecord[]>> {{
+  return processLiteWithReportSync(input, options);
+}}
+export function convertScriptLiteColumnsSync(input: readonly LiteRecord[] | LiteColumns, options: LiteScriptConvertOptions): LiteColumns {{
+  return decodeLiteSoa(liteMbt.js_lite_convert_script_soa(toSoa(input), encodeLiteScriptConvertOptions(options)));
+}}
+export async function convertScriptLiteColumns(input: readonly LiteRecord[] | LiteColumns, options: LiteScriptConvertOptions): Promise<LiteColumns> {{
+  return convertScriptLiteColumnsSync(input, options);
+}}
+export function alignAndMergeLiteColumnsSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): LiteColumns {{
+  return decodeLiteSoa(liteMbt.js_lite_align_merge_soa(packLiteBatches(batches), encodeLiteAlignOptions(options)));
+}}
+export async function alignAndMergeLiteColumns(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): Promise<LiteColumns> {{
+  return alignAndMergeLiteColumnsSync(batches, options);
+}}
+export function alignBatchesLiteColumnsSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): LiteAlignBatchesResult {{
+  return unpackLiteAlignBatches(liteMbt.js_lite_align_batches_soa(packLiteBatches(batches), encodeLiteAlignOptions(options)));
+}}
+export async function alignBatchesLiteColumns(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteAlignOptions): Promise<LiteAlignBatchesResult> {{
+  return alignBatchesLiteColumnsSync(batches, options);
+}}
+export function curateLiteColumnsSync(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteCurateOptions): LiteCurateResult<LiteColumns[]> {{
+  const tol = Math.max(0, Math.min(0xffffffff, Math.trunc(options?.timeToleranceMs ?? 0))) >>> 0;
+  return unpackLiteCurateBatches(liteMbt.js_lite_curate_batches_soa(packLiteBatches(batches), encodeLiteAlignOptions(options), tol, options?.applyAlignment === true));
+}}
+export async function curateLiteColumns(batches: readonly (readonly LiteRecord[] | LiteColumns)[], options?: LiteCurateOptions): Promise<LiteCurateResult<LiteColumns[]>> {{
+  return curateLiteColumnsSync(batches, options);
+}}
+
+export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([
+  timelinePlugin,
+  scriptConvertPlugin,
+  detaoluPlugin,
+  transformPlugin,
+  watermarkPlugin,
+]);
+
+export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([
+  analyticsPlugin,
+  curationPlugin,
+  detaoluPlugin,
+  scriptConvertPlugin,
+  timelinePlugin,
+  transformPlugin,
+  watermarkPlugin,
+]);
+
+export const component: readonly LiteUseModule[] = liteAllPlugins;
+"""
+    tup_pa = ts_up("lite/plugins/all")
+    wasm_plugins_all = f"""// Auto-generated WASM Lite plugins/all subpath.
+import type {{ LiteUseModule }} from "{up_pa}../npm-shared/src/lite.js";
+export {{
+  processLite,
+  processLiteColumns,
+  processLiteWithReport,
+  processLiteColumnsWithReport,
+  timelineLite,
+  detaoluLite,
+  transformLite,
+  injectWatermarkLite,
+  verifyWatermarkLite,
+  stripWatermarkLite,
+  analyticsLite,
+  heatmapLite,
+  findPeakLite,
+  contentStatsLite,
+  fieldStatsLite,
+  dailyHeatmapLite,
+  convertScriptLite,
+  convertScriptLiteColumns,
+  convertScriptTextLite,
+  alignBatchesLite,
+  alignBatchesLiteColumns,
+  alignAndMergeLite,
+  alignAndMergeLiteColumns,
+  curateLite,
+  curateLiteColumns,
+  readyLite,
+}} from "{tup_pa}lite.js";
+
+export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
+export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
+export const component: readonly LiteUseModule[] = liteAllPlugins;
+"""
+    write("js", "lite/plugins/all", js_plugins_all)
+    write("wasm", "lite/plugins/all", wasm_plugins_all)
+
+    # lite/all (JS & WASM)
+    up_la = pkg_up("lite/all")
+    tup_la = ts_up("lite/all")
+    js_lite_all = f"""// Auto-generated JS Lite all-in-one subpath (core + all 38 adapters + all 7 plugins).
+import type {{ LiteUseModule }} from "{up_la}../npm-shared/src/lite.js";
+import {{ liteAllAdapters, liteAllExporters }} from "../adapters/all/index.js";
+import {{ liteAllPlugins }} from "../plugins/all/index.js";
+
+export * from "{tup_la}lite.js";
+export {{
+  detectLite,
+  detectLiteSync,
+  importLite,
+  importLiteSync,
+  importLiteObject,
+  importLiteObjectSync,
+  importLiteColumns,
+  importLiteColumnsSync,
+  importLiteChunked,
+  exportLite,
+  exportLiteSync,
+  exportLiteText,
+  exportLiteTextSync,
+  transcodeLite,
+  transcodeLiteSync,
+  transcodeLiteText,
+  transcodeLiteTextSync,
+  liteDetector,
+  liteAllAdapters,
+  liteAllExporters,
+}} from "../adapters/all/index.js";
+export {{
+  processLite,
+  processLiteSync,
+  processLiteColumns,
+  processLiteColumnsSync,
+  processLiteWithReport,
+  processLiteWithReportSync,
+  processLiteColumnsWithReport,
+  processLiteColumnsWithReportSync,
+  timelineLite,
+  timelineLiteSync,
+  detaoluLite,
+  detaoluLiteSync,
+  transformLite,
+  transformLiteSync,
+  injectWatermarkLite,
+  injectWatermarkLiteSync,
+  verifyWatermarkLite,
+  verifyWatermarkLiteSync,
+  stripWatermarkLite,
+  stripWatermarkLiteSync,
+  analyticsLite,
+  analyticsLiteSync,
+  heatmapLite,
+  heatmapLiteSync,
+  findPeakLite,
+  findPeakLiteSync,
+  contentStatsLite,
+  contentStatsLiteSync,
+  fieldStatsLite,
+  fieldStatsLiteSync,
+  dailyHeatmapLite,
+  dailyHeatmapLiteSync,
+  convertScriptLite,
+  convertScriptLiteSync,
+  convertScriptLiteColumns,
+  convertScriptLiteColumnsSync,
+  convertScriptLiteWithReportSync,
+  convertScriptTextLite,
+  convertScriptTextLiteSync,
+  alignBatchesLite,
+  alignBatchesLiteSync,
+  alignBatchesLiteColumns,
+  alignBatchesLiteColumnsSync,
+  alignAndMergeLite,
+  alignAndMergeLiteSync,
+  alignAndMergeLiteColumns,
+  alignAndMergeLiteColumnsSync,
+  curateLite,
+  curateLiteSync,
+  curateLiteColumns,
+  curateLiteColumnsSync,
+  litePluginProcess,
+  liteAllPlugins,
+}} from "../plugins/all/index.js";
+
+export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([
+  liteAllAdapters,
+  liteAllExporters,
+  liteAllPlugins,
+]);
+export const component: readonly LiteUseModule[] = liteAll;
+"""
+    wasm_lite_all = f"""// Auto-generated WASM Lite all-in-one subpath.
+import type {{ LiteUseModule }} from "{up_la}../npm-shared/src/lite.js";
+export * from "{tup_la}lite.js";
+export {{ liteDetector, liteAllAdapters, liteAllExporters }} from "../adapters/all/index.js";
+export {{ litePluginProcess, liteAllPlugins }} from "../plugins/all/index.js";
+
+export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
+export const component: readonly LiteUseModule[] = liteAll;
+"""
+    write("js", "lite/all", js_lite_all)
+    write("wasm", "lite/all", wasm_lite_all)
 
 
 def main():
@@ -1954,9 +2533,9 @@ def main():
     write("wasm", "adapters/catalog", catalog_ts(data["adapters"], plugin_paths, True))
     write("js", "lazy", lazy_ts(data["adapters"], plugin_paths, False))
     write("wasm", "lazy", lazy_ts(data["adapters"], plugin_paths, True))
-    write_lite_modules_ts(data["adapters"])
+    write_lite_subpaths_ts(data["adapters"])
     sync_package_exports(core, plugins, adapters, all_entry)
-    print(f"generated TS subpath entries for {len(paths)} paths + plugins/all + adapters/catalog + lazy + lite-modules; synced package exports")
+    print(f"generated TS subpath entries for {len(paths)} paths + lite subpaths ({len(adapters)} adapters + {len(LITE_PLUGIN_NAMES)} plugins + all); synced package exports")
 
 
 if __name__ == "__main__":

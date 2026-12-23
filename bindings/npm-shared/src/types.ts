@@ -6,6 +6,12 @@ import type { DetectResult } from "./gen/dan_any/parser/v1/parser_pb.js";
 import type { ProgressState } from "./gen/dan_any/v3/progress_pb.js";
 
 /** 可作为输入的原生二进制来源；普通对象不接受，避免静默 JSON.stringify。 */
+import type {
+  BundleRecordInput,
+  CreateBundleFromRecordsOptions,
+} from "./bundle-records.js";
+export type { BundleRecordInput, CreateBundleFromRecordsOptions };
+
 export type BinaryInput =
   | string
   | Uint8Array
@@ -246,6 +252,16 @@ export interface DanAnyClient {
   detect(input: BinaryInput, options?: DetectOptionsInit): Promise<DetectResult>;
   import(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<DanmakuBundle>;
   importBytes(input: BinaryInput, adapterId: string, options?: ImportOptionsInit): Promise<Uint8Array>;
+  /** 直接从普通记录数组构造带规范 OriginMeta 与 SHA-256 content_digest 的 DanmakuBundle。 */
+  importRecords(
+    records: readonly BundleRecordInput[],
+    options?: CreateBundleFromRecordsOptions,
+  ): DanmakuBundle;
+  /** 直接从普通记录数组构造序列化 DanmakuBundle 字节（零 JSON 往返）。 */
+  importRecordsBytes(
+    records: readonly BundleRecordInput[],
+    options?: CreateBundleFromRecordsOptions,
+  ): Uint8Array;
   batchSummary(bundle: DanmakuBundle | Uint8Array, options?: { include?: BatchSummaryInclude[] }): BatchSummary;
   projectBatch(bundle: DanmakuBundle | Uint8Array, projection: BatchProjectionInit): Uint8Array;
   merge(bundles: (DanmakuBundle | Uint8Array)[], options?: MergeOptions): DanmakuBundle;

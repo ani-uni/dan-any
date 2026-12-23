@@ -1205,8 +1205,12 @@ def verify_discovery(data, target_pkgs):
     )
 
 
-def write_lite_modular_mbt(data):
-    """Generate per-adapter and per-exporter JS foreign_library exports for tree-shakeable Lite."""
+LITE_STANDALONE_PLUGINS = ("script-convert", "watermark")
+
+
+def write_lite_subpath_wrappers(data):
+    """Generate per-adapter/exporter modular exports in bindings/lite/src/api/api_js_modular.mbt
+    plus standalone MoonBit JS wrappers for Node cold-start-sensitive watermark & script-convert."""
     lite_api_dir = ROOT / "bindings" / "lite" / "src" / "api"
     lines = [
         "// Auto-generated per-adapter & per-exporter Lite JS exports (tree-shakeable).",
@@ -1218,7 +1222,7 @@ def write_lite_modular_mbt(data):
         "",
         "fn throw_empty_bytes(msg : String) -> Bytes {",
         "  @scan.js_throw_error(msg)",
-        "  Bytes::make(0, b'\\x00')",
+        "  Bytes::make(0, b'\x00')",
         "}",
         "",
     ]
@@ -1262,10 +1266,11 @@ def write_lite_modular_mbt(data):
             ]
         if entry.get("canExport"):
             exp_snake = "bili_pb" if slug == "bili-pb-bstar" else snake
-            if slug in opts_exporters:
-                fmt_fn = f"@exporters.export_{exp_snake}"
-            else:
-                fmt_fn = f"fn(recs, _opts) {{ @exporters.export_{exp_snake}(recs) }}"
+            fmt_fn = (
+                f"@exporters.export_{exp_snake}"
+                if slug in opts_exporters
+                else f"fn(recs, _opts) {{ @exporters.export_{exp_snake}(recs) }}"
+            )
             lines += [
                 f'#export_name("js_lite_exporter_{snake}")',
                 f"pub fn js_lite_exporter_{snake}(records_js : @scan.JsVal, opts_bytes : Bytes) -> Bytes {{",
@@ -1278,6 +1283,74 @@ def write_lite_modular_mbt(data):
                 "",
             ]
     (lite_api_dir / "api_js_modular.mbt").write_text("\n".join(lines), encoding="utf-8")
+
+    # Standalone lightweight MoonBit JS packages for watermark & script-convert (zero full-lite preload on Node).
+    standalone_specs = {
+        "script-convert": (
+            [
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/abi" @liteabi,',
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/process",',
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",',
+            ],
+            [
+                '#export_name("convert_script_text")',
+                "pub fn convert_script_text(text : String, direction : String, custom_raw : String, regional : Bool) -> String {",
+                "  @liteabi.convert_script_text(text, direction, custom_raw, regional~)",
+                "}",
+                "",
+                '#export_name("convert_script_records")',
+                "pub fn convert_script_records(records_js : @scan.JsVal, opts_js : @scan.JsVal) -> @scan.JsVal {",
+                "  let records = @liteabi.js_to_records(records_js)",
+                "  let opts = @liteabi.js_to_script_convert_options(opts_js)",
+                "  let (out, report) = @process.run_script_convert_lite(records, opts)",
+                "  @scan.js_pair_int(@liteabi.records_to_js(out), report.script_converted)",
+                "}",
+            ],
+        ),
+        "watermark": (
+            [
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/abi" @liteabi,',
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/process",',
+                '  "ani-uni/dan-any/v3/core/dan-any-lite/src/scan",',
+            ],
+            [
+                '#export_name("inject_watermark_records")',
+                "pub fn inject_watermark_records(records_js : @scan.JsVal, opts_js : @scan.JsVal) -> @scan.JsVal {",
+                "  let records = @liteabi.js_to_records(records_js)",
+                "  let opts = @liteabi.js_to_watermark_options(opts_js)",
+                "  let (out, report) = @process.run_watermark_inject_lite(records, opts)",
+                "  @scan.js_pair_int(@liteabi.records_to_js(out), report.watermarks_injected)",
+                "}",
+                "",
+                '#export_name("verify_watermark_records")',
+                "pub fn verify_watermark_records(records_js : @scan.JsVal, secret : String, expected_resource_key : String) -> String {",
+                "  let records = @liteabi.js_to_records(records_js)",
+                "  let expected = if expected_resource_key.length() > 0 { Some(expected_resource_key) } else { None }",
+                "  @process.verify_watermark_lite(records, secret, expected)",
+                "}",
+                "",
+                '#export_name("strip_watermark_records")',
+                "pub fn strip_watermark_records(records_js : @scan.JsVal) -> @scan.JsVal {",
+                "  let records = @liteabi.js_to_records(records_js)",
+                "  @liteabi.records_to_js(@process.strip_watermark_lite(records))",
+                "}",
+            ],
+        ),
+    }
+    for name in LITE_STANDALONE_PLUGINS:
+        imports, body = standalone_specs[name]
+        d = WRAPPERS / "lite" / "plugins" / name / "src" / "api"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "moon.pkg").write_text(
+            'pkgtype(kind: "foreign_library")\n\nimport {\n'
+            + "\n".join(imports)
+            + '\n}\noptions(\n  targets: {\n    "api.mbt": [ "js" ],\n  },\n)\nwarnings = "-deprecated_syntax-unused_package"\n',
+            encoding="utf-8",
+        )
+        (d / "api.mbt").write_text(
+            "\n".join([f"// Auto-generated standalone Lite plugin JS wrapper: dan_any.plugin.{name}", ""] + body + [""]),
+            encoding="utf-8",
+        )
 
 
 def main():
@@ -1293,10 +1366,8 @@ def main():
         target_pkgs.append((npm_path, pkg_path, a, t))
     verify_discovery(data, target_pkgs)
     na, np = write_full(data, target_pkgs)
-    write_lite_modular_mbt(data)
-    print(f"generated {len(target_pkgs)} wrappers + full bundle ({na} adapters, {np} plugins) + lite modular JS exports")
-    for npm_path, _, a, t in target_pkgs:
-        print(f"  {npm_path}: adapter={a} transformer={t}")
+    write_lite_subpath_wrappers(data)
+    print(f"generated {len(target_pkgs)} wrappers + full bundle ({na} adapters, {np} plugins) + lite modular & standalone wrappers")
 
 
 if __name__ == "__main__":

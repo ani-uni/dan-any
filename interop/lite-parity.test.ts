@@ -17,8 +17,18 @@ import {
   DmSegMobileReplySchema,
   DmWebViewReplySchema,
 } from "./gen/compat/bilibili/dm/v1/dm_pb.js";
-import * as jsLite from "../bindings/js/dist/lite.js";
-import * as wasmLite from "../bindings/wasm/dist/lite.js";
+import * as jsLite from "../bindings/js/dist/exports/lite/all/index.js";
+import * as wasmLite from "../bindings/wasm/dist/exports/lite/all/index.js";
+import { createLiteClient as createJsLiteCore } from "../bindings/js/dist/lite.js";
+import * as jsLiteTencent from "../bindings/js/dist/exports/lite/adapters/tencent/json/index.js";
+import * as jsLiteDdplay from "../bindings/js/dist/exports/lite/adapters/ddplay/json/index.js";
+import * as jsLiteDetaolu from "../bindings/js/dist/exports/lite/plugins/detaolu/index.js";
+import * as jsLiteTransform from "../bindings/js/dist/exports/lite/plugins/transform/index.js";
+import * as jsLiteScriptConvert from "../bindings/js/dist/exports/lite/plugins/script-convert/index.js";
+import * as jsLiteCuration from "../bindings/js/dist/exports/lite/plugins/curation/index.js";
+import * as jsLiteWatermark from "../bindings/js/dist/exports/lite/plugins/watermark/index.js";
+import * as wasmLiteWatermark from "../bindings/wasm/dist/exports/lite/plugins/watermark/index.js";
+import * as wasmLiteTencent from "../bindings/wasm/dist/exports/lite/adapters/tencent/json/index.js";
 import {
   decodeLiteSoa,
   encodeLiteSoa,
@@ -1221,19 +1231,19 @@ test("Lite 插件全覆盖：analyticsLite / convertScriptLite / alignBatchesLit
   expect(cuJs.report.matches.length).toBe(3);
 });
 
-test("createLiteClient：JS 按需 use() / liteAll 与 WASM 共用 Full 适配器/插件 ID 的统一调用接口与 runPipeline", async () => {
-  const jsEmpty = jsLite.createLiteClient();
+test("createLiteClient：JS 独立子路径按需 use() / liteAll 与 WASM 共用 Full 适配器/插件 ID 的统一调用接口与 runPipeline", async () => {
+  const jsEmpty = createJsLiteCore();
   expect(() => jsEmpty.import("{}", "tencent-json")).toThrow(/not registered/i);
   expect(() => jsEmpty.export([], "ddplay-json")).toThrow(/not registered/i);
   expect(() => jsEmpty.plugin("detaolu", "apply", {}, [])).toThrow(/not registered/i);
 
-  const jsModular = jsLite.createLiteClient().use([
-    jsLite.liteAdapterTencentJson,
-    jsLite.liteExporterDdplayJson,
-    jsLite.litePluginDetaolu,
-    jsLite.litePluginTransform,
-    jsLite.litePluginScriptConvert,
-    jsLite.litePluginCuration,
+  const jsModular = createJsLiteCore().use([
+    jsLiteTencent.component,
+    jsLiteDdplay.component,
+    jsLiteDetaolu.component,
+    jsLiteTransform.component,
+    jsLiteScriptConvert.component,
+    jsLiteCuration.component,
   ]);
   const modularRaw = JSON.stringify({
     barrage_list: [
@@ -1241,6 +1251,19 @@ test("createLiteClient：JS 按需 use() / liteAll 与 WASM 共用 Full 适配�
       { id: "2", content: "刷屏广告", time_offset: "2000", up_count: "1" },
     ],
   });
+  // 子路径直调（JS + WASM 同构）
+  expect(jsLiteTencent.importLiteObjectSync(JSON.parse(modularRaw)).length).toBe(2);
+  expect((await wasmLiteTencent.importLiteObject(JSON.parse(modularRaw), { target: "wasm-gc" })).length).toBe(2);
+  const wmDirect = jsLiteWatermark.injectWatermarkLiteSync(
+    [mkLite({ id: "m1", positionMs: 6000, text: "正片" })],
+    { watermarkText: "wm", watermarkSecret: "secret-1234567890", watermarkFirstSec: 5 },
+  );
+  expect(wmDirect.report.watermarksInjected).toBe(1);
+  expect(
+    (await wasmLiteWatermark.verifyWatermarkLite(wmDirect.records, "secret-1234567890", undefined, { target: "wasm-gc" }))
+      .validCount,
+  ).toBe(1);
+
   const modRecs = jsModular.importObject(JSON.parse(modularRaw), "tencent-json");
   expect(modRecs.length).toBe(2);
   expect(() => jsModular.import("<i></i>", "bili-xml")).toThrow(/not registered/i);
@@ -1279,7 +1302,7 @@ test("createLiteClient：JS 按需 use() / liteAll 与 WASM 共用 Full 适配�
     jsModular.exportText(modPipe.records, "ddplay-json", { embedMode: "embed" }),
   ).toThrow(/Full DanmakuBundle/i);
 
-  const jsClient = jsLite.createLiteClient().use(jsLite.liteAll);
+  const jsClient = createJsLiteCore().use(jsLite.liteAll);
   const wasmGcClient = (await wasmLite.createLiteClient({ target: "wasm-gc" })).use(wasmLite.liteAll);
   const wasmLinClient = await wasmLite.createLiteClient({ target: "wasm" });
 

@@ -119,21 +119,19 @@ const result = await client.convert(file, { from: "bili-xml", to: "ddplay-json" 
 当业务只需实时规范化与格式互转（不依赖无损 `OriginRecord` / 附件 / 插件链）时，可直接导入双包对称的 `./lite` 子入口：
 
 ```js
-// JS 包（Workers / Node / 浏览器；参照 Full client.use() 按需注册实现深度 tree-shaking）
-import {
-  createLiteClient,
-  liteAdapterTencentJson,
-  liteExporterBiliXml,
-  litePluginScriptConvert,
-  litePluginDetaolu,
-} from "@dan-uni/dan-any/lite";
+// JS 包（Workers / Node / 浏览器；与 Full 完全对称的独立子路径按需加载）
+import { createLiteClient } from "@dan-uni/dan-any/lite";
+import * as tencent from "@dan-uni/dan-any/lite/adapters/tencent/json";
+import * as biliXml from "@dan-uni/dan-any/lite/adapters/bili/xml";
+import * as scriptConvert from "@dan-uni/dan-any/lite/plugins/script-convert";
+import * as detaolu from "@dan-uni/dan-any/lite/plugins/detaolu";
 
 const lite = createLiteClient().use([
-  liteAdapterTencentJson,
-  liteExporterBiliXml,
-  litePluginScriptConvert,
-  litePluginDetaolu,
-]); // 或 createLiteClient().use(liteAll) 一次性加载全 38 适配器 + 35 导出器 + 7 插件
+  tencent.component,
+  biliXml.component,
+  scriptConvert.component,
+  detaolu.component,
+]); // 或从 "@dan-uni/dan-any/lite/all" 导入 liteAll 一次性加载全量
 const records = lite.importObject(parsedTencentJson, "tencent-json");
 const { records: cleaned } = lite.runPipeline(records, [
   { pluginId: "script-convert", method: "apply", config: { direction: "simplified" } },
@@ -141,7 +139,7 @@ const { records: cleaned } = lite.runPipeline(records, [
 ]);
 const xmlText = lite.exportText(cleaned, "bili-xml", { biliXmlLegacyP8: true, embedMode: "lossy" });
 
-// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，异步初始化后内置全量，.use() 链式空操作保持源码同构）
+// WASM 包（独立轻量 dan-any-lite.{gc.,}wasm，异步初始化后内置全量，亦提供对称 ./lite/* 子路径）
 import { createLiteClient as createWasmLiteClient } from "@ani-uni/dan-any/lite";
 
 const wasmLite = await createWasmLiteClient();
@@ -150,7 +148,7 @@ const outXml = wasmLite.convertText(rawBytes, { to: "bili-xml" }); // 省略 fro
 ```
 
 - 统一 13 字段 `LiteRecord`：`id`、`positionMs`、`placement`（与 Full 对齐的 `Placement` 枚举：`1=SCROLL_RTL / 2=SCROLL_LTR / 3=TOP / 4=BOTTOM`）、`colorRgb`、`gradEndRgb`、`likeCount`（内置 13 平台点赞直出，免 `weight-formula` 二次解码）、`fontSize`、`opacity`、`sendTime`、`author`、`text`、`sourceTag`、`flags`。
-- 列式协议为 `DLT2`（`LITE_ABI_VERSION = 2`），提供对称 `createLiteClient()` + `client.use(...)`（按单适配器 `liteAdapter*`、单导出器 `liteExporter*`、单插件 `litePlugin*` 或 `liteAll` 注册，与 Full 共用 `dan_any.adapter.*` / `dan_any.plugin.*` ID），支持 `embedMode: "lossy" | "none" | "embed"`（`"embed"` 在 Lite 显式抛错）与 OpenCC 标准繁简字表（默认正字消歧，可选 `regional: true` 地区词）。
+- 子路径与 Full 完全对称：`./lite`（轻量核心空容器，零 MoonBit/Protobuf）、`./lite/adapters/<platform>/<format>`（38 个独立适配器/导出器）、`./lite/adapters/all`、`./lite/plugins/<name>`（7 个独立插件：`analytics`、`curation`、`detaolu`、`script-convert`、`timeline`、`transform`、`watermark`）、`./lite/plugins/all`、`./lite/all`；另提供零依赖 `./runtime` 子路径（`detectRuntimeProfile` / `isMemoryUnderPressure` / `selectRecommendedBackend`，`memoryLimitMB` 与 `heapLimitMB` 独立判定）。
 - 覆盖全部 38 个适配器与 35 个可导出格式，并与 Full 管道保持语义同步门禁（`./scripts/check-lite-sync.sh` + `interop/lite-parity.test.ts`）。
 - 严格隔离 Full 依赖：打包产物不含 `@bufbuild/protobuf`、`DanmakuBundleSchema` 与 `dan-any-full`，并附带完整 `@__PURE__` 注解支持下游 bundler 按需 tree-shaking。
 

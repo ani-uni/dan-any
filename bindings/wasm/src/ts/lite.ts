@@ -181,7 +181,6 @@ export type {
   LiteWatermarkVerifyReport,
   LiteWasmTargetOption,
 };
-export * from "./lite-modules.js";
 export {
   supportsWasmGc,
   detectWasmCapability,

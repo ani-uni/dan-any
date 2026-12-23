@@ -227,17 +227,19 @@ test("根入口与 ./core/digest 暴露语义 SHA-256 computeContentDigest / fil
   }
 });
 
-test("detectRuntimeProfile 纳入 V8 heap_size_limit 取 min，并支持 ./runtime 零 Full 依赖导入与 heapLimitMB 显式覆盖", async () => {
+test("detectRuntimeProfile 保持 memoryLimitMB(OS/cgroup) 与 heapLimitMB(V8) 解耦，isMemoryUnderPressure 分别比对 rss 与 heapUsed", async () => {
   const jsRuntime = await import("../bindings/js/dist/runtime.js");
   const wasmRuntime = await import("../bindings/wasm/dist/runtime.js");
   for (const mod of [jsPkg, jsRuntime, wasmRuntime]) {
     const base = mod.detectRuntimeProfile();
     expect(base.runtime).toBe("node");
     expect(base.heapLimitMB).toBeDefined();
-    expect(base.memoryLimitMB).toBeLessThanOrEqual(base.heapLimitMB!);
+    expect(base.memoryLimitMB).toBeGreaterThan(0);
 
+    // 传入较小的 heapLimitMB 仅收紧 heapLimitMB 与 tier，不污染 OS/cgroup memoryLimitMB
     const constrained = mod.detectRuntimeProfile({ heapLimitMB: 256 });
-    expect(constrained.memoryLimitMB).toBeLessThanOrEqual(256);
+    expect(constrained.memoryLimitMB).toBe(base.memoryLimitMB);
+    expect(constrained.heapLimitMB).toBeLessThanOrEqual(256);
     expect(constrained.tier).toBe("constrained");
     expect(
       mod.selectRecommendedBackend({
@@ -245,5 +247,109 @@ test("detectRuntimeProfile 纳入 V8 heap_size_limit 取 min，并支持 ./runti
         heapLimitMB: 256,
       }),
     ).toBe("js");
+
+    // 模拟 2 GB 容器（RSS 远未达 1.4 GB）且 V8 heapLimit 宽松时不应误报压力
+    expect(
+      mod.isMemoryUnderPressure(
+        {
+          tier: "balanced",
+          memoryLimitMB: 8192,
+          heapLimitMB: 4096,
+          cpuCount: 4,
+          runtime: "node",
+          wasmCapability: "wasm-gc",
+        },
+        0.7,
+      ),
+    ).toBe(false);
+
+    // 极小 heapLimitMB 触发 heapUsed 压力（即便 OS memoryLimitMB 很大）
+    expect(
+      mod.isMemoryUnderPressure(
+        {
+          tier: "high",
+          memoryLimitMB: 65536,
+          heapLimitMB: 1,
+          cpuCount: 4,
+          runtime: "node",
+          wasmCapability: "wasm-gc",
+        },
+        0.7,
+      ),
+    ).toBe(true);
   }
+});
+
+test("createBundleFromRecords 与 client.importRecords：直接构造带 OriginMeta/渐变色标/SHA-256 contentDigest 的规范 DanmakuBundle（JS/WASM 一致）", async () => {
+  await wasmPkg.ready;
+  const jsClient = jsPkg.createClient();
+  const wasmClient = await wasmPkg.createClient({ target: "wasm-gc" });
+  const jsBiliXml = await import("../bindings/js/dist/exports/adapters/bili/xml/index.js");
+  const jsAss = await import("../bindings/js/dist/exports/adapters/generic/ass/index.js");
+  jsClient.use([jsBiliXml.component, jsAss.component]);
+
+  const inputRecords = [
+    {
+      id: "9001",
+      positionMs: 10500,
+      placement: 1,
+      colorRgb: 0xff0000,
+      gradEndRgb: 0x00ff00,
+      fontSize: 25,
+      author: "user1",
+      text: "渐变弹幕",
+      sourceTag: "bili",
+      weight: 0.85,
+    },
+    {
+      id: "9002",
+      positionMs: 12000,
+      placement: 3,
+      colorRgb: 0xffffff,
+      gradEndRgb: -1,
+      fontSize: 28,
+      sendTime: 1700000000,
+      author: "user2",
+      text: "顶部弹幕",
+      sourceTag: "tencent",
+    },
+  ];
+
+  const jsBundle = jsPkg.createBundleFromRecords(inputRecords, { mediaId: "ep42" });
+  const wasmBundle = wasmPkg.createBundleFromRecords(inputRecords, { mediaId: "ep42" });
+  const jsClientBundle = jsClient.importRecords(inputRecords, { mediaId: "ep42" });
+  const wasmClientBundle = wasmClient.importRecords(inputRecords, { mediaId: "ep42" });
+
+  expect(wasmBundle).toEqual(jsBundle);
+  expect(jsClientBundle).toEqual(jsBundle);
+  expect(wasmClientBundle).toEqual(jsBundle);
+
+  expect(jsBundle.records.length).toBe(2);
+  expect(jsBundle.originMetas.length).toBe(2);
+  expect(jsBundle.origins.length).toBe(2);
+  expect(jsBundle.originLinks.length).toBe(2);
+  expect(jsBundle.weightSignals.length).toBe(1);
+  expect(jsBundle.weightSignals[0]!.value).toBeCloseTo(0.85, 5);
+
+  // 渐变色标 positionPermille 为 undefined（与 ddplay-json 适配器完全一致），且 contentDigest 与 computeContentDigest 逐字节一致
+  const r0 = jsBundle.records[0]!;
+  const stops = r0.data?.appearance?.font?.gradient?.stops ?? [];
+  expect(stops.length).toBe(2);
+  expect(stops[0]!.colorArgb).toBe(0xffff0000);
+  expect(stops[0]!.positionPermille).toBeUndefined();
+  expect(stops[1]!.colorArgb).toBe(0xff00ff00);
+  expect(stops[1]!.positionPermille).toBeUndefined();
+  expect(r0.data?.author?.id?.domain).toBe("bili");
+  expect(r0.contentDigest?.value).toEqual(jsPkg.computeContentDigest(r0.data!).value);
+
+  // 直接导出为 ASS / bili-xml，无需 ddplay-json JSON.stringify 往返
+  const jsBytes = jsClient.importRecordsBytes(inputRecords, { mediaId: "ep42" });
+  const xmlJs = new TextDecoder().decode(jsClient.export(jsBytes, "bili-xml"));
+  const xmlWasm = new TextDecoder().decode(wasmClient.export(jsBytes, "bili-xml"));
+  expect(xmlWasm).toBe(xmlJs);
+  expect(xmlJs).toContain("渐变弹幕");
+  expect(xmlJs).toContain("顶部弹幕");
+
+  const assOut = new TextDecoder().decode(jsClient.export(jsBytes, "generic-ass"));
+  expect(assOut).toContain("渐变弹幕");
 });

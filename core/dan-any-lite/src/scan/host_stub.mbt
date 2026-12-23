@@ -120,6 +120,10 @@ pub fn js_pair(_a : JsVal, _b : String) -> JsVal {
   { _dummy: 0 }
 }
 
+pub fn js_pair_int(_a : JsVal, _b : Int) -> JsVal {
+  { _dummy: 0 }
+}
+
 pub fn js_obj_keys(_v : JsVal) -> JsVal {
   { _dummy: 0 }
 }

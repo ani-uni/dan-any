@@ -1599,6 +1599,7 @@ export interface LiteAdapterModule {
   readonly id: string;
   readonly importBytes: (bytes: Uint8Array, allowLossy: boolean) => LiteRecord[];
   readonly importObject?: (parsed: unknown, allowLossy: boolean) => LiteRecord[];
+  readonly importColumns?: (bytes: Uint8Array, allowLossy: boolean) => LiteColumns;
 }
 
 export interface LiteExporterModule {
@@ -2245,8 +2246,15 @@ export function createEmptyLiteClient(): LiteClient {
     detect,
     import: importRecords,
     importObject: importObj,
-    importColumns: (input, adapterId, options) =>
-      decodeLiteSoa(encodeLiteSoa(importRecords(input, adapterId, options))),
+    importColumns: (input, adapterId, options) => {
+      const mod = getAdapter(adapterId);
+      if (mod.importColumns) {
+        return mod.importColumns(toLiteBytes(input), options?.allowLossyReimport === true);
+      }
+      throw new Error(
+        `dan-any lite: adapter '${canonicalLiteAdapterId(adapterId)}' does not expose DLT2 columns; use import() or register via ./lite/adapters/all`,
+      );
+    },
     importChunked: async (input, adapterId, options) => {
       const chunkSize = Math.max(1, Math.trunc(options.chunkSize ?? 1000));
       const all =

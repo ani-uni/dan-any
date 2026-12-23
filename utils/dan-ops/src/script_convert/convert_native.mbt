@@ -1,10 +1,3 @@
-///| 纯文本简繁转换：无 protobuf 依赖，供 Full 插件与 Lite 共用。
-pub(all) enum Direction {
-  Unspecified
-  ToSimplified
-  ToTraditional
-}
-
 ///|
 fn insert_pairs(map : Map[Char, Char], left : String, right : String) -> Unit {
   let lefts = left.to_array()

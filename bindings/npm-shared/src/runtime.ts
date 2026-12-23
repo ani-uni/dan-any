@@ -41,7 +41,7 @@ const BALANCED_MEMORY_MB = 2048;
 interface NodeProcessLike {
   versions?: { node?: string };
   getBuiltinModule?: (name: string) => unknown;
-  memoryUsage?: () => { rss?: number };
+  memoryUsage?: () => { rss?: number; heapUsed?: number };
 }
 
 interface NodeFsLike {
@@ -120,22 +120,21 @@ function computeTier(memoryLimitMB: number, cpuCount: number): HostTier {
       : "high";
 }
 
-function clampProfileHeap(profile: RuntimeProfile, heapLimitMB?: number): RuntimeProfile {
+function applyHeapLimit(profile: RuntimeProfile, heapLimitMB?: number): RuntimeProfile {
   if (typeof heapLimitMB !== "number" || !Number.isFinite(heapLimitMB) || heapLimitMB <= 0) {
     return profile;
   }
   const roundedHeap = Math.round(heapLimitMB);
-  const memoryLimitMB = Math.min(profile.memoryLimitMB, roundedHeap);
   const mergedHeap =
     profile.heapLimitMB !== undefined ? Math.min(profile.heapLimitMB, roundedHeap) : roundedHeap;
+  const effectiveForTier = Math.min(profile.memoryLimitMB, mergedHeap);
   return {
     ...profile,
-    memoryLimitMB,
     heapLimitMB: mergedHeap,
     tier:
       profile.runtime === "workers" || profile.runtime === "edge"
         ? "constrained"
-        : computeTier(memoryLimitMB, profile.cpuCount),
+        : computeTier(effectiveForTier, profile.cpuCount),
   };
 }
 
@@ -144,7 +143,7 @@ export function detectRuntimeProfile(options?: RuntimeProfileOptions): RuntimePr
   const wasmCapability = detectWasmCapability();
   const explicitHeapMB = options?.heapLimitMB;
   if (isCloudflareWorkers()) {
-    return clampProfileHeap(
+    return applyHeapLimit(
       { tier: "constrained", memoryLimitMB: 128, cpuCount: 1, runtime: "workers", wasmCapability },
       explicitHeapMB,
     );
@@ -156,12 +155,12 @@ export function detectRuntimeProfile(options?: RuntimeProfileOptions): RuntimePr
     const cpuCount = Math.max(1, Math.trunc(g.navigator?.hardwareConcurrency ?? 1));
     if (isBrowser) {
       const tier: HostTier = cpuCount <= 2 ? "balanced" : "high";
-      return clampProfileHeap(
+      return applyHeapLimit(
         { tier, memoryLimitMB: 2048, cpuCount, runtime: "browser", wasmCapability },
         explicitHeapMB,
       );
     }
-    return clampProfileHeap(
+    return applyHeapLimit(
       { tier: "constrained", memoryLimitMB: 256, cpuCount: 1, runtime: "edge", wasmCapability },
       explicitHeapMB,
     );
@@ -187,9 +186,9 @@ export function detectRuntimeProfile(options?: RuntimeProfileOptions): RuntimePr
   }
 
   const cgroupBytes = readCgroupMemoryLimitBytes(proc);
-  let effectiveBytes = totalMemBytes;
+  let physicalBytes = totalMemBytes;
   if (cgroupBytes !== null) {
-    effectiveBytes = effectiveBytes !== null ? Math.min(effectiveBytes, cgroupBytes) : cgroupBytes;
+    physicalBytes = physicalBytes !== null ? Math.min(physicalBytes, cgroupBytes) : cgroupBytes;
   }
 
   let detectedHeapBytes: number | null = null;
@@ -199,38 +198,57 @@ export function detectRuntimeProfile(options?: RuntimeProfileOptions): RuntimePr
       const heapLimit = v8?.getHeapStatistics?.()?.heap_size_limit;
       if (typeof heapLimit === "number" && Number.isFinite(heapLimit) && heapLimit > 0) {
         detectedHeapBytes = heapLimit;
-        effectiveBytes = effectiveBytes !== null ? Math.min(effectiveBytes, heapLimit) : heapLimit;
       }
     } catch {
       // Ignore unavailable v8 module.
     }
   }
 
-  const memoryLimitMB = effectiveBytes !== null ? Math.round(effectiveBytes / MIB) : 512;
+  const fallbackBytes = physicalBytes ?? detectedHeapBytes;
+  const memoryLimitMB = fallbackBytes !== null ? Math.round(fallbackBytes / MIB) : 512;
   const heapLimitMB = detectedHeapBytes !== null ? Math.round(detectedHeapBytes / MIB) : undefined;
+  const tierBudgetMB =
+    heapLimitMB !== undefined ? Math.min(memoryLimitMB, heapLimitMB) : memoryLimitMB;
   const baseProfile: RuntimeProfile = {
-    tier: computeTier(memoryLimitMB, cpuCount),
+    tier: computeTier(tierBudgetMB, cpuCount),
     memoryLimitMB,
     ...(heapLimitMB !== undefined ? { heapLimitMB } : {}),
     cpuCount,
     runtime: "node",
     wasmCapability,
   };
-  return clampProfileHeap(baseProfile, explicitHeapMB);
+  return applyHeapLimit(baseProfile, explicitHeapMB);
 }
 
-/** Check whether Node RSS memory usage exceeds the given fraction of the host limit. */
+/**
+ * Check whether Node memory usage exceeds the given fraction of host limits.
+ * Evaluates RSS against OS/cgroup `memoryLimitMB` and V8 `heapUsed` against `heapLimitMB` independently.
+ */
 export function isMemoryUnderPressure(
   profile: RuntimeProfile = detectRuntimeProfile(),
   thresholdRatio = 0.7,
   heapLimitMB?: number,
 ): boolean {
-  const effective = clampProfileHeap(profile, heapLimitMB);
+  const effective = applyHeapLimit(profile, heapLimitMB);
   const proc = getNodeProcess();
-  if (typeof proc?.memoryUsage !== "function" || !effective.memoryLimitMB) return false;
+  if (typeof proc?.memoryUsage !== "function") return false;
   try {
-    const rssMB = (proc.memoryUsage().rss ?? 0) / MIB;
-    return rssMB >= effective.memoryLimitMB * thresholdRatio;
+    const usage = proc.memoryUsage();
+    const rssMB = (usage.rss ?? 0) / MIB;
+    if (effective.memoryLimitMB > 0 && rssMB >= effective.memoryLimitMB * thresholdRatio) {
+      return true;
+    }
+    if (
+      effective.heapLimitMB !== undefined &&
+      effective.heapLimitMB > 0 &&
+      typeof usage.heapUsed === "number"
+    ) {
+      const heapUsedMB = usage.heapUsed / MIB;
+      if (heapUsedMB >= effective.heapLimitMB * thresholdRatio) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -242,7 +260,7 @@ export function selectRecommendedBackend(input: BackendSelectionInput = {}): "js
   if (preferred === "wasm" || preferred === "js") return preferred;
 
   const profile = input.profile
-    ? clampProfileHeap(input.profile, input.heapLimitMB)
+    ? applyHeapLimit(input.profile, input.heapLimitMB)
     : detectRuntimeProfile(
         input.heapLimitMB !== undefined ? { heapLimitMB: input.heapLimitMB } : undefined,
       );

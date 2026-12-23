@@ -3,6 +3,12 @@
 
 import { toBinary, fromBinary } from "@bufbuild/protobuf";
 import { createDanAnyClient } from "../../../npm-shared/src/client.js";
+import {
+  buildBundleBytesFromRecords,
+  buildBundleFromRecords,
+  type BundleRecordInput,
+  type CreateBundleFromRecordsOptions,
+} from "../../../npm-shared/src/bundle-records.js";
 import { DanmakuBundleSchema, type DanmakuBundle } from "./gen/dan_any/v3/bundle_pb.js";
 import { DanmakuSchema, type Danmaku } from "./gen/dan_any/v3/danmaku_pb.js";
 import { DigestSchema, type Digest } from "./gen/dan_any/v3/common_pb.js";
@@ -55,6 +61,24 @@ export function fillBundleDigestsBytes(bundle: DanmakuBundle | Uint8Array): Uint
 export function fillBundleDigests(bundle: DanmakuBundle | Uint8Array): DanmakuBundle {
   return fromBinary(DanmakuBundleSchema, fillBundleDigestsBytes(bundle)) as DanmakuBundle;
 }
+
+/** 从普通记录（兼容 LiteRecord）直接构建带规范 OriginMeta 与 SHA-256 content_digest 的序列化 DanmakuBundle。须先 await ready。 */
+export function createBundleBytesFromRecords(
+  records: readonly BundleRecordInput[],
+  options?: CreateBundleFromRecordsOptions,
+): Uint8Array {
+  return buildBundleBytesFromRecords(records, fillBundleDigestsBytes, options);
+}
+
+/** 从普通记录（兼容 LiteRecord）直接构建带规范 OriginMeta 与 SHA-256 content_digest 的 DanmakuBundle。须先 await ready。 */
+export function createBundleFromRecords(
+  records: readonly BundleRecordInput[],
+  options?: CreateBundleFromRecordsOptions,
+): DanmakuBundle {
+  return buildBundleFromRecords(records, fillBundleDigestsBytes, options);
+}
+
+export type { BundleRecordInput, CreateBundleFromRecordsOptions };
 
 export {
   createDanAnyClient,
