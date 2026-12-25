@@ -527,6 +527,8 @@ fn ass_export_fields() -> Array[String] {
     "override_opacity",
     "override_bold",
     "scroll_area",
+    "top_area",
+    "bottom_ignore_reserve",
     "reference_height",
   ]
 }

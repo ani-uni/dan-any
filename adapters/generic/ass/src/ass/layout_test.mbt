@@ -181,7 +181,7 @@ test "layout：scroll_area 仅限制滚动区域，底部弹幕仍贴底" {
   assert_eq(bottom_items.length(), 1)
   assert_true(!bottom_items[0].comment)
   assert_eq(bottom_items[0].left, 960)
-  assert_eq(bottom_items[0].top + bottom_items[0].height, 1018)
+  assert_eq(bottom_items[0].top + bottom_items[0].height, 1020)
 }
 
 ///|
@@ -294,4 +294,132 @@ test "layout：逆向滚动（LTR）与正向滚动（RTL）独立避让，顶�
   assert_eq(t1.top, 0)
   assert_eq(b1.top, 25)
   assert_true(b2.comment)
+}
+
+///|
+fn fixed_item(text : String, placement : @v3.Placement, order : Int) -> AssItem {
+  {
+    text,
+    placement,
+    size_px: 40U,
+    color_argb: 0xFFFFFFFFU,
+    opacity: 100U,
+    bold: false,
+    position_ms: 1000U,
+    order,
+  }
+}
+
+///|
+test "layout：top_area 默认沿用 scroll_area，顶部弹幕受同一比例限制" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_y: 1080,
+    bottom_reserve_px: 60,
+    outline: 2.0,
+    line_gap: 2.0,
+    scroll_area: 0.4,
+    max_delay_ms: 0U,
+    drop_overflow: false,
+  }
+  let items : Array[AssItem] = []
+  for i in 0..<20 {
+    items.push(fixed_item("top-\{i}", @v3.Placement::PLACEMENT_TOP, i))
+  }
+  items.push(fixed_item("bot", @v3.Placement::PLACEMENT_BOTTOM, 20))
+  let result = layout_items(items, options, None)
+  let visible_top = result.filter(fn(x) {
+    !x.comment && x.item.placement == @v3.Placement::PLACEMENT_TOP
+  })
+  let overflow_top = result.filter(fn(x) {
+    x.comment && x.item.placement == @v3.Placement::PLACEMENT_TOP
+  })
+  assert_true(visible_top.length() > 0)
+  assert_eq(visible_top.length() + overflow_top.length(), 20)
+  for x in visible_top {
+    assert_true(x.top + x.height <= 432)
+  }
+  let bottom = result.filter(fn(x) {
+    x.item.placement == @v3.Placement::PLACEMENT_BOTTOM
+  })[0]
+  assert_true(!bottom.comment)
+  assert_eq(bottom.top + bottom.height, 1020)
+}
+
+///|
+test "layout：top_area 可独立于 scroll_area 指定顶部比例" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_y: 1080,
+    bottom_reserve_px: 60,
+    outline: 2.0,
+    line_gap: 2.0,
+    scroll_area: 0.4,
+    top_area: Some(0.6),
+    max_delay_ms: 0U,
+    drop_overflow: false,
+  }
+  let items : Array[AssItem] = []
+  for i in 0..<20 {
+    items.push(fixed_item("top-\{i}", @v3.Placement::PLACEMENT_TOP, i))
+  }
+  let result = layout_items(items, options, None)
+  let visible_top = result.filter(fn(x) { !x.comment })
+  assert_true(visible_top.length() > 9)
+  for x in visible_top {
+    assert_true(x.top + x.height <= 648)
+  }
+}
+
+///|
+test "layout：bottom_ignore_reserve 控制底部弹幕是否忽略字幕保护区" {
+  let base : AssOptions = {
+    ..AssOptions::default(),
+    play_res_y: 1080,
+    bottom_reserve_px: 60,
+    outline: 2.0,
+    line_gap: 2.0,
+    max_delay_ms: 0U,
+  }
+  let items = [fixed_item("bot", @v3.Placement::PLACEMENT_BOTTOM, 0)]
+  let reserved = layout_items(items, { ..base, bottom_ignore_reserve: false }, None)
+  assert_eq(reserved[0].top + reserved[0].height, 1020)
+  let ignored = layout_items(items, { ..base, bottom_ignore_reserve: true }, None)
+  assert_eq(ignored[0].top + ignored[0].height, 1080)
+}
+
+///|
+test "layout：底部弹幕向上堆叠不超过最低的顶部弹幕" {
+  let options : AssOptions = {
+    ..AssOptions::default(),
+    play_res_y: 1080,
+    bottom_reserve_px: 60,
+    outline: 2.0,
+    line_gap: 2.0,
+    scroll_area: 0.4,
+    max_delay_ms: 0U,
+    drop_overflow: false,
+  }
+  let items : Array[AssItem] = []
+  for i in 0..<8 {
+    items.push(fixed_item("top-\{i}", @v3.Placement::PLACEMENT_TOP, i))
+  }
+  for i in 0..<20 {
+    items.push(fixed_item("bot-\{i}", @v3.Placement::PLACEMENT_BOTTOM, 8 + i))
+  }
+  let result = layout_items(items, options, None)
+  let visible_top = result.filter(fn(x) {
+    !x.comment && x.item.placement == @v3.Placement::PLACEMENT_TOP
+  })
+  let visible_bottom = result.filter(fn(x) {
+    !x.comment && x.item.placement == @v3.Placement::PLACEMENT_BOTTOM
+  })
+  assert_true(visible_bottom.length() > 0)
+  assert_true(visible_bottom.length() < 20)
+  for x in visible_bottom {
+    assert_true(x.top + x.height <= 1020)
+    for t in visible_top {
+      assert_true(!(x.top < t.top + t.height + 2 && x.top + x.height + 2 > t.top))
+    }
+  }
 }

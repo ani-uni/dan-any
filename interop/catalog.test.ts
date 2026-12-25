@@ -78,8 +78,10 @@ test("adapters/catalog：JS/WASM 一致且含全部 38 个 adapter 及配置能�
   expect(ass.exportOptions.fields).toContain("font_size_mode");
   expect(ass.exportOptions.fields).toContain("override_opacity");
   expect(ass.exportOptions.fields).toContain("scroll_area");
+  expect(ass.exportOptions.fields).toContain("top_area");
+  expect(ass.exportOptions.fields).toContain("bottom_ignore_reserve");
   expect(ass.exportOptions.fields).toContain("reference_height");
-  expect(ass.exportOptions.fields.length).toBe(22);
+  expect(ass.exportOptions.fields.length).toBe(24);
 
   const delimited: any = byId.get("dan_any.adapter.generic-delimited");
   expect(delimited.canExport).toBe(true);

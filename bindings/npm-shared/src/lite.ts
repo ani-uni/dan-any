@@ -113,6 +113,8 @@ export interface LiteExportOptions {
   assOpacity?: number;
   assBottomReservePx?: number;
   assScrollArea?: number;
+  assTopArea?: number;
+  assBottomIgnoreReserve?: boolean;
   assScrollTimeMs?: number;
   assFixTimeMs?: number;
   assLineGap?: number;
@@ -637,6 +639,10 @@ export function encodeLiteExportOptions(options?: LiteExportOptions): Uint8Array
   if (options.assOpacity != null) pairs.push(`ass_opacity=${Math.trunc(options.assOpacity)}`);
   if (options.assBottomReservePx != null) pairs.push(`ass_bottom_reserve_px=${Math.trunc(options.assBottomReservePx)}`);
   if (options.assScrollArea != null) pairs.push(`ass_scroll_area=${options.assScrollArea}`);
+  if (options.assTopArea != null) pairs.push(`ass_top_area=${options.assTopArea}`);
+  if (options.assBottomIgnoreReserve != null) {
+    pairs.push(`ass_bottom_ignore_reserve=${options.assBottomIgnoreReserve ? 1 : 0}`);
+  }
   if (options.assScrollTimeMs != null) pairs.push(`ass_scroll_time_ms=${Math.trunc(options.assScrollTimeMs)}`);
   if (options.assFixTimeMs != null) pairs.push(`ass_fix_time_ms=${Math.trunc(options.assFixTimeMs)}`);
   if (options.assLineGap != null) pairs.push(`ass_line_gap=${options.assLineGap}`);

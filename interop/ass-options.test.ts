@@ -235,9 +235,48 @@ test("scrollArea 限制滚动区域同时保持底部弹幕贴底（JS/WASM 逐�
   expect(outWasm).toEqual(outJs);
   const text = dec.decode(outJs);
   expect(text).toContain("\\an8\\pos(960,2)");
-  expect(text).toContain("\\an2\\pos(960,1018)");
+  expect(text).toContain("\\an2\\pos(960,1020)");
   const scrollYs = [...text.matchAll(/\\move\([^,]+,(\d+),/g)].map((m) => Number(m[1]));
   expect(scrollYs.length).toBeGreaterThan(0);
   expect(scrollYs.length).toBeLessThan(12);
   expect(scrollYs.every((y) => y >= 2 && y + 44 <= 432)).toBe(true);
+});
+
+test("topArea 与 bottomIgnoreReserve 限制顶部比例并允许底部贴画布底（JS/WASM 逐字节一致）", async () => {
+  await wasmAss.ready;
+  const jsClient = makeJsClient();
+  const wasmClient = await wasmPkg.createClient();
+  const comments = Array.from({ length: 20 }, (_, i) => ({
+    cid: i + 1,
+    p: "1.00,5,16711680,u",
+    m: `top-${i}`,
+  }));
+  comments.push({ cid: 100, p: "1.00,4,65280,u", m: "bottom-fixed" });
+  const input = JSON.stringify({ count: comments.length, comments });
+  const bundleJs = await jsClient.importBytes(input, "ddplay-json");
+  const bundleWasm = await wasmClient.importBytes(input, "ddplay-json");
+  const config = jsAss.encodeAssOptions({
+    playResX: 1920,
+    playResY: 1080,
+    baseFontSize: 40,
+    fontSizeMode: jsAss.AssFontSizeMode.OVERRIDE,
+    outline: 2,
+    lineGap: 2,
+    bottomReservePx: 60,
+    scrollArea: 0.4,
+    topArea: 0.6,
+    bottomIgnoreReserve: true,
+    maxDelayMs: 0,
+    dropOverflow: true,
+    includeRaw: false,
+  });
+  const outJs = jsClient.export(bundleJs, "generic-ass", undefined, { config });
+  const outWasm = wasmClient.export(bundleWasm, "generic-ass", undefined, { config });
+  expect(outWasm).toEqual(outJs);
+  const text = dec.decode(outJs);
+  expect(text).toContain("\\an2\\pos(960,1080)");
+  const topYs = [...text.matchAll(/\\an8\\pos\(960,(\d+)\)/g)].map((m) => Number(m[1]));
+  expect(topYs.length).toBeGreaterThan(0);
+  expect(topYs.length).toBeLessThan(20);
+  expect(topYs.every((y) => y + 44 <= 648)).toBe(true);
 });

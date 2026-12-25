@@ -384,7 +384,9 @@ pub fn export_generic_ass(
   let margin = side_margin.round().to_int()
   let top_bound = gap
   let usable_h = screen_h - bottom_reserve_px - gap
-  let scroll_area = if opts.ass_scroll_area <= 0.0 || opts.ass_scroll_area > 1.0 {
+  let scroll_area = if opts.ass_scroll_area.is_nan() ||
+    opts.ass_scroll_area <= 0.0 ||
+    opts.ass_scroll_area > 1.0 {
     1.0
   } else {
     opts.ass_scroll_area
@@ -396,6 +398,28 @@ pub fn export_generic_ass(
     } else {
       usable_h
     }
+  }
+  let top_area = if opts.ass_top_area.is_nan() ||
+    opts.ass_top_area.is_inf() ||
+    opts.ass_top_area <= 0.0 {
+    scroll_area
+  } else if opts.ass_top_area > 1.0 {
+    1.0
+  } else {
+    opts.ass_top_area
+  }
+  let top_usable_h = {
+    let area_b = (screen_h.to_double() * top_area).round().to_int()
+    if area_b < usable_h {
+      area_b
+    } else {
+      usable_h
+    }
+  }
+  let bottom_limit = if opts.ass_bottom_ignore_reserve {
+    screen_h
+  } else {
+    screen_h - bottom_reserve_px
   }
   let scroll_dur = (if opts.ass_scroll_time_ms > 0 {
     opts.ass_scroll_time_ms
@@ -469,7 +493,13 @@ pub fn export_generic_ass(
       prune_ass_in_place(fix_occ, desired)
       fix_occ
     }
-    let limit_b = if scroll { scroll_usable_h } else { usable_h }
+    let limit_b = if scroll {
+      scroll_usable_h
+    } else if is_bottom {
+      bottom_limit
+    } else {
+      top_usable_h
+    }
     cands.clear()
     if is_bottom {
       let c0 = limit_b - height

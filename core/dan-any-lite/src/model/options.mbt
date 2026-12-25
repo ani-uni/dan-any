@@ -17,6 +17,8 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
   let mut ass_opacity = base.ass_opacity
   let mut ass_bottom_reserve_px = base.ass_bottom_reserve_px
   let mut ass_scroll_area = base.ass_scroll_area
+  let mut ass_top_area = base.ass_top_area
+  let mut ass_bottom_ignore_reserve = base.ass_bottom_ignore_reserve
   let mut ass_scroll_time_ms = base.ass_scroll_time_ms
   let mut ass_fix_time_ms = base.ass_fix_time_ms
   let mut ass_line_gap = base.ass_line_gap
@@ -67,6 +69,10 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
               ass_bottom_reserve_px = parse_i64_bytes(bytes, val_s, le).to_int()
             "ass_scroll_area" =>
               ass_scroll_area = parse_f64_bytes(bytes, val_s, le)
+            "ass_top_area" =>
+              ass_top_area = parse_f64_bytes(bytes, val_s, le)
+            "ass_bottom_ignore_reserve" =>
+              ass_bottom_ignore_reserve = val == "1" || val == "true"
             "ass_scroll_time_ms" =>
               ass_scroll_time_ms = parse_i64_bytes(bytes, val_s, le).to_int()
             "ass_fix_time_ms" =>
@@ -115,6 +121,8 @@ pub fn parse_export_options(bytes : Bytes) -> LiteExportOptions {
     ass_opacity,
     ass_bottom_reserve_px,
     ass_scroll_area,
+    ass_top_area,
+    ass_bottom_ignore_reserve,
     ass_scroll_time_ms,
     ass_fix_time_ms,
     ass_line_gap,

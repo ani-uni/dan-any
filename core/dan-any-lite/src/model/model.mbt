@@ -124,6 +124,8 @@ pub(all) struct LiteExportOptions {
   ass_opacity : Int32
   ass_bottom_reserve_px : Int32
   ass_scroll_area : Double
+  ass_top_area : Double
+  ass_bottom_ignore_reserve : Bool
   ass_scroll_time_ms : Int32
   ass_fix_time_ms : Int32
   ass_line_gap : Double
@@ -148,6 +150,8 @@ pub fn LiteExportOptions::default() -> LiteExportOptions {
     ass_opacity: 100,
     ass_bottom_reserve_px: 0,
     ass_scroll_area: 1.0,
+    ass_top_area: 0.0,
+    ass_bottom_ignore_reserve: false,
     ass_scroll_time_ms: 8000,
     ass_fix_time_ms: 4000,
     ass_line_gap: 0.0,

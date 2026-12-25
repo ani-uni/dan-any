@@ -31,6 +31,7 @@ import * as wasmLiteWatermark from "../bindings/wasm/dist/exports/lite/plugins/w
 import * as wasmLiteTencent from "../bindings/wasm/dist/exports/lite/adapters/tencent/json/index.js";
 import {
   decodeLiteSoa,
+  encodeLiteExportOptions,
   encodeLiteSoa,
   LITE_FLAG_FROM_LIVE,
   LITE_FLAG_HAS_GRADIENT,
@@ -1409,4 +1410,175 @@ test("createLiteClient：JS 独立子路径按需 use() / liteAll 与 WASM 共�
     expect(pipe.stepReports.length, label).toBe(5);
     expect(pipe.stepReports[4]!.pluginId, label).toBe("dan_any.plugin.analytics");
   }
+});
+
+test("Lite generic-ass：topArea / bottomIgnoreReserve 与 Full 逐字节一致", async () => {
+  const records: LiteRecord[] = Array.from({ length: 14 }, (_, i) => ({
+    id: `t${i}`,
+    positionMs: 1000,
+    placement: LITE_PLACEMENT_TOP,
+    colorRgb: 0xffffff,
+    gradEndRgb: -1,
+    likeCount: -1,
+    fontSize: 40,
+    opacity: -1,
+    sendTime: 0,
+    author: "u",
+    text: `top-${i}`,
+  }));
+  records.push({
+    id: "b0",
+    positionMs: 1000,
+    placement: LITE_PLACEMENT_BOTTOM,
+    colorRgb: 0xffffff,
+    gradEndRgb: -1,
+    likeCount: -1,
+    fontSize: 40,
+    opacity: -1,
+    sendTime: 0,
+    author: "u",
+    text: "bottom",
+  });
+  const options = {
+    assPlayResX: 1920,
+    assPlayResY: 1080,
+    assBaseFontSize: 40,
+    assOutline: 2,
+    assLineGap: 2,
+    assBottomReservePx: 60,
+    assScrollArea: 0.4,
+    assTopArea: 0.6,
+    assBottomIgnoreReserve: true,
+    assDropOverflow: true,
+    lossyMarker: false,
+  };
+  const js = jsLite.exportLiteTextSync(records, "generic-ass", options);
+  const gc = await wasmLite.exportLiteText(records, "generic-ass", { ...options, target: "wasm-gc" });
+  const lin = await wasmLite.exportLiteText(records, "generic-ass", { ...options, target: "wasm" });
+  expect(gc).toBe(js);
+  expect(lin).toBe(js);
+  expect(js).toContain("\\an2\\pos(960,1080)");
+
+  const comments = records.map((r, i) => ({
+    cid: i + 1,
+    p: `1.00,${r.placement === LITE_PLACEMENT_TOP ? 5 : 4},16777215,u`,
+    m: r.text,
+  }));
+  const bundle = await fullClient.importBytes(
+    JSON.stringify({ count: comments.length, comments }),
+    "ddplay-json",
+    { seed: 1n },
+  );
+  const full = new TextDecoder().decode(
+    await fullClient.export(
+      bundle,
+      "generic-ass",
+      undefined,
+      {
+        config: toBinary(
+          AssOptionsSchema,
+          create(AssOptionsSchema, {
+            playResX: 1920,
+            playResY: 1080,
+            baseFontSize: 40,
+            fontSizeMode: 1,
+            outline: 2,
+            lineGap: 2,
+            bottomReservePx: 60,
+            scrollArea: 0.4,
+            topArea: 0.6,
+            bottomIgnoreReserve: true,
+            maxDelayMs: 0,
+            dropOverflow: true,
+            includeRaw: false,
+          }),
+        ),
+      },
+    ),
+  );
+  expect(full).toBe(js);
+});
+
+test("Lite generic-ass：assTopArea 继承 assScrollArea 且非有限值回退一致", async () => {
+  const records: LiteRecord[] = Array.from({ length: 14 }, (_, i) => ({
+    id: `t${i}`,
+    positionMs: 1000,
+    placement: LITE_PLACEMENT_TOP,
+    colorRgb: 0xffffff,
+    gradEndRgb: -1,
+    likeCount: -1,
+    fontSize: 40,
+    opacity: -1,
+    sendTime: 0,
+    author: "u",
+    text: `top-${i}`,
+  }));
+  const base = {
+    assPlayResX: 1920,
+    assPlayResY: 1080,
+    assBaseFontSize: 40,
+    assOutline: 2,
+    assLineGap: 2,
+    assBottomReservePx: 60,
+    assScrollArea: 0.4,
+    assDropOverflow: true,
+    lossyMarker: false,
+  };
+  const inherited = jsLite.exportLiteTextSync(records, "generic-ass", base);
+  const topYs = [...inherited.matchAll(/\\an8\\pos\(960,(\d+)\)/g)].map((m) => Number(m[1]));
+  expect(topYs.length).toBeGreaterThan(0);
+  expect(topYs.length).toBeLessThan(14);
+  expect(topYs.every((y) => y + 44 <= 432)).toBe(true);
+
+  // 序列化 "Infinity"/"NaN" 会被引擎解析为 0.0，同样落到继承分支
+  expect(jsLite.exportLiteTextSync(records, "generic-ass", { ...base, assTopArea: Number("1e400") })).toBe(inherited);
+  expect(jsLite.exportLiteTextSync(records, "generic-ass", { ...base, assTopArea: Number.NaN })).toBe(inherited);
+
+  // 原始选项字节中 400 位 9 会让 parse_f64_bytes 累加溢出为 +Inf，须与 Full 回退一致
+  const assExporter = jsLite.liteAllExporters.find((e) => e.id === "dan_any.adapter.generic-ass")!;
+  const rawOpts = (key: string, value: string) =>
+    enc.encode(`${new TextDecoder().decode(encodeLiteExportOptions(base))}\n${key}=${value}`);
+  const infTop = new TextDecoder().decode(
+    assExporter.exportRecords(records, rawOpts("ass_top_area", "9".repeat(400))),
+  );
+  expect(infTop).toBe(inherited);
+  const gc = await wasmLite.exportLiteText(records, "generic-ass", {
+    ...base,
+    assTopArea: Number("1e400"),
+    target: "wasm-gc",
+  });
+  expect(gc).toBe(inherited);
+
+  const comments = records.map((r, i) => ({
+    cid: i + 1,
+    p: "1.00,5,16777215,u",
+    m: r.text,
+  }));
+  const fullBundle = await fullClient.importBytes(
+    JSON.stringify({ count: comments.length, comments }),
+    "ddplay-json",
+    { seed: 1n },
+  );
+  const full = new TextDecoder().decode(
+    await fullClient.export(fullBundle, "generic-ass", undefined, {
+      config: toBinary(
+        AssOptionsSchema,
+        create(AssOptionsSchema, {
+          playResX: 1920,
+          playResY: 1080,
+          baseFontSize: 40,
+          fontSizeMode: 1,
+          outline: 2,
+          lineGap: 2,
+          bottomReservePx: 60,
+          scrollArea: 0.4,
+          topArea: Number.POSITIVE_INFINITY,
+          maxDelayMs: 0,
+          dropOverflow: true,
+          includeRaw: false,
+        }),
+      ),
+    }),
+  );
+  expect(full).toBe(infTop);
 });

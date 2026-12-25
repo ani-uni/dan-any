@@ -1135,6 +1135,8 @@
           "override_opacity",
           "override_bold",
           "scroll_area",
+          "top_area",
+          "bottom_ignore_reserve",
           "reference_height"
         ]
       }

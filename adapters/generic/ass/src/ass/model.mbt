@@ -26,6 +26,8 @@ pub(all) struct AssOptions {
   override_opacity : Bool
   override_bold : Bool
   scroll_area : Double
+  top_area : Double?
+  bottom_ignore_reserve : Bool
   reference_height : UInt?
   reference_height_applied : Bool
 }
@@ -54,6 +56,8 @@ pub fn AssOptions::default() -> Self {
     override_opacity: false,
     override_bold: false,
     scroll_area: 1.0,
+    top_area: None,
+    bottom_ignore_reserve: false,
     reference_height: None,
     reference_height_applied: false,
   }
@@ -263,6 +267,14 @@ pub fn AssOptions::merge_proto(
     Some(v) => clamp_scroll_area(v, base.scroll_area)
     None => base.scroll_area
   }
+  let top_area = match proto.top_area {
+    Some(v) => Some(clamp_scroll_area(v, scroll_area))
+    None => base.top_area
+  }
+  let bottom_ignore_reserve = match proto.bottom_ignore_reserve {
+    Some(v) => v
+    None => base.bottom_ignore_reserve
+  }
   let reference_height = match proto.reference_height {
     Some(v) => Some(v)
     None => base.reference_height
@@ -293,6 +305,8 @@ pub fn AssOptions::merge_proto(
     override_opacity,
     override_bold,
     scroll_area,
+    top_area,
+    bottom_ignore_reserve,
     reference_height,
     reference_height_applied,
   })
@@ -403,6 +417,9 @@ pub fn encode_ass_params(
       "override_opacity" => proto.override_opacity = Some(parse_param_bool(key, value))
       "override_bold" => proto.override_bold = Some(parse_param_bool(key, value))
       "scroll_area" => proto.scroll_area = Some(parse_param_double(key, value))
+      "top_area" => proto.top_area = Some(parse_param_double(key, value))
+      "bottom_ignore_reserve" =>
+        proto.bottom_ignore_reserve = Some(parse_param_bool(key, value))
       "reference_height" => proto.reference_height = Some(parse_param_uint(key, value))
       _ => raise @adapter_api.AdapterError::MalformedInput("未知 ASS 参数: \{key}")
     }

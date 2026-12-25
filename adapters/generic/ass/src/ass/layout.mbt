@@ -126,6 +126,25 @@ pub fn layout_items(
       usable_height
     }
   }
+  let top_area = match options.top_area {
+    Some(v) => clamp_scroll_area(v, scroll_area)
+    None => scroll_area
+  }
+  let top_usable_height = if top_area >= 1.0 {
+    usable_height
+  } else {
+    let area_bottom = (screen_height.to_double() * top_area).round().to_int()
+    if area_bottom < usable_height {
+      area_bottom
+    } else {
+      usable_height
+    }
+  }
+  let bottom_limit = if options.bottom_ignore_reserve {
+    screen_height
+  } else {
+    screen_height - options.bottom_reserve_px
+  }
   let max_delay = options.max_delay_ms.to_int64()
   for item in sorted {
     let width =
@@ -168,7 +187,13 @@ pub fn layout_items(
       @v3.Placement::PLACEMENT_BOTTOM => true
       _ => false
     }
-    let limit_bottom = if scroll { scroll_usable_height } else { usable_height }
+    let limit_bottom = if scroll {
+      scroll_usable_height
+    } else if bottom_priority {
+      bottom_limit
+    } else {
+      top_usable_height
+    }
     candidates.clear()
     if bottom_priority {
       let c0 = limit_bottom - height

@@ -218,8 +218,8 @@ test "layout：line_gap、side_margin 与 drop_overflow" {
   assert_eq(laid[0].top, 10)
   // 第二条与第一条间隔 line_gap=10（10 + 25 + 10 = 45）
   assert_eq(laid[1].top, 45)
-  // 底部弹幕距底边留 line_gap=10（120 - 10 - 25 = 85）
-  assert_eq(laid[2].top, 85)
+  // 底部弹幕位于字幕保护区上沿（120 - 0 - 25 = 95）
+  assert_eq(laid[2].top, 95)
 
   // drop_overflow=true 时超出轨道的弹幕被跳过而非写 Comment
   let tight : AssOptions = {
@@ -365,7 +365,7 @@ test "AssOptions：scroll_area 编解码、边界归一化与固定弹幕居中�
   let t : &@adapter_api.DanmakuTransformer = AssTransformer::new()
   let text = @utf8.decode(t.export_bytes_with_config(make_bundle(records), cfg)[:])
   assert_true(text.contains("\\an8\\pos(960,2)"))
-  assert_true(text.contains("\\an2\\pos(960,1018)"))
+  assert_true(text.contains("\\an2\\pos(960,1020)"))
   // 无 raw 往返后顶部与底部弹幕位置语义仍保持准确
   let adapter : &@adapter_api.DanmakuAdapter = AssAdapter::new()
   let back = adapter.import_bytes(@utf8.encode(text), @identity.DeterministicRecordIdProvider::new(9L))
@@ -576,4 +576,53 @@ test "exporter：控制字符与字体名清理" {
   })
   let fallback_text = @utf8.decode(t.export_bytes_with_config(bundle, empty_font_cfg)[:])
   assert_true(fallback_text.contains("Style: Default,SimHei,25,"))
+}
+
+///|
+test "AssOptions：top_area 与 bottom_ignore_reserve 编解码、边界归一化与 CLI 参数" {
+  let inherited = AssOptions::from_proto({
+    ..@v3.AssOptions::default(),
+    scroll_area: Some(0.4),
+  })
+  assert_eq(inherited.top_area, None)
+  let clamped = AssOptions::from_bytes(
+    encode_ass_options({ ..@v3.AssOptions::default(), top_area: Some(1.5) }),
+  )
+  assert_eq(clamped.top_area, Some(1.0))
+  let fallback = AssOptions::from_bytes(
+    encode_ass_options({
+      ..@v3.AssOptions::default(),
+      scroll_area: Some(0.4),
+      top_area: Some(0.0),
+    }),
+  )
+  assert_eq(fallback.top_area, Some(0.4))
+  assert_true(!AssOptions::default().bottom_ignore_reserve)
+  let ignored = AssOptions::from_bytes(
+    encode_ass_options({ ..@v3.AssOptions::default(), bottom_ignore_reserve: Some(true) }),
+  )
+  assert_true(ignored.bottom_ignore_reserve)
+
+  let cfg = encode_ass_params(Bytes::make(0, b'\x00'), [
+    ("play_res_y", "1080"),
+    ("base_font_size", "40"),
+    ("bottom_reserve_px", "60"),
+    ("scroll_area", "0.4"),
+    ("top_area", "0.6"),
+    ("bottom_ignore_reserve", "true"),
+    ("max_delay_ms", "0"),
+    ("drop_overflow", "true"),
+    ("include_raw", "false"),
+  ])
+  let from_params = AssOptions::from_bytes(cfg)
+  assert_eq(from_params.top_area, Some(0.6))
+  assert_true(from_params.bottom_ignore_reserve)
+  let records = [
+    make_styled_record("t0", "top-one", @v3.Placement::PLACEMENT_TOP, 1000U, None, None, None),
+    make_styled_record("b0", "bot-one", @v3.Placement::PLACEMENT_BOTTOM, 1000U, None, None, None),
+  ]
+  let t : &@adapter_api.DanmakuTransformer = AssTransformer::new()
+  let text = @utf8.decode(t.export_bytes_with_config(make_bundle(records), cfg)[:])
+  assert_true(text.contains("\\an8\\pos(960,0)"))
+  assert_true(text.contains("\\an2\\pos(960,1080)"))
 }
