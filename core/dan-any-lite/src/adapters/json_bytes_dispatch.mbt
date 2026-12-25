@@ -26,8 +26,8 @@ pub fn parse_json_bytes_native(
     "dan_any.adapter.vod-json" => Some(parse_vod_json_bytes(bytes))
     "dan_any.adapter.5dm-json" => Some(parse_5dm_json_bytes(bytes))
     "dan_any.adapter.lanerc-json" => Some(parse_lanerc_json_bytes(bytes))
-    "dan_any.adapter.jiongciyuan-json" =>
-      Some(parse_jiongciyuan_json_bytes(bytes))
+    "dan_any.adapter.jcy-json" =>
+      Some(parse_jcy_json_bytes(bytes))
     "dan_any.adapter.dongmanguo-json" =>
       Some(parse_dongmanguo_json_bytes(bytes))
     "dan_any.adapter.bili-json-up" => Some(parse_bili_json_up_bytes(bytes))

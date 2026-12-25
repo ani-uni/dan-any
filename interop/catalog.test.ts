@@ -92,7 +92,7 @@ test("adapters/catalog：JS/WASM 一致且含全部 38 个 adapter 及配置能�
   for (const id of [
     "dan_any.adapter.lanerc-json",
     "dan_any.adapter.5dm-json",
-    "dan_any.adapter.jiongciyuan-json",
+    "dan_any.adapter.jcy-json",
     "dan_any.adapter.dongmanguo-json",
   ]) {
     const entry: any = byId.get(id);

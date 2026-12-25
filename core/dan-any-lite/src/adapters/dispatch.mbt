@@ -32,7 +32,7 @@ pub fn is_json_adapter(adapter_id : String) -> Bool {
     | "dan_any.adapter.vod-json"
     | "dan_any.adapter.5dm-json"
     | "dan_any.adapter.lanerc-json"
-    | "dan_any.adapter.jiongciyuan-json"
+    | "dan_any.adapter.jcy-json"
     | "dan_any.adapter.dongmanguo-json"
     | "dan_any.adapter.bili-json-up"
     | "dan_any.adapter.danuni-v2-json" => true

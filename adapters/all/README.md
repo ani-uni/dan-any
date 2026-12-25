@@ -29,7 +29,7 @@
 | hongguo-json | ✓ | ✓ |
 | iqiyi-pb | ✓ | ✓ |
 | iqiyi-xml | ✓ | ✓ |
-| jiongciyuan-json | ✓ | ✓ |
+| jcy-json | ✓ | ✓ |
 | lanerc-json | ✓ | ✓ |
 | leshi-json | ✓ | ✓ |
 | maiduidui-json | ✓ | ✓ |

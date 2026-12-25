@@ -1128,67 +1128,71 @@ pub fn export_lanerc_json(records : Array[@model.LiteRecord]) -> Bytes {
 }
 
 ///|
-pub fn export_jiongciyuan_json(records : Array[@model.LiteRecord]) -> Bytes {
+fn hex2_lite(v : Int32) -> String {
+  let digits = "0123456789abcdef"
+  let hi = (v >> 4) & 15
+  let lo = v & 15
+  digits[hi:hi + 1].to_owned() + digits[lo:lo + 1].to_owned()
+}
+
+///|
+fn jcy_color_hex(r : @model.LiteRecord) -> String {
+  let digits = "0123456789abcdef"
+  let mut out = "#"
+  if r.opacity >= 0 && r.opacity < 100 {
+    out = out + hex2_lite((r.opacity * 255 + 50) / 100)
+  }
+  for shift in [20, 16, 12, 8, 4, 0] {
+    let nib = ((r.color_rgb >> shift) & 15U).reinterpret_as_int()
+    out = out + digits[nib:nib + 1].to_owned()
+  }
+  out
+}
+
+///|
+pub fn export_jcy_json(records : Array[@model.LiteRecord]) -> Bytes {
   let n = records.length()
-  let buf = Buffer(capacity=96 + n * 140)
-  buf.write_string_utf8(
-    "{\"code\":200,\"message\":\"success\",\"data\":{\"total\":",
-  )
-  buf.write_string_utf8(n.to_string())
-  buf.write_string_utf8(",\"items\":[")
-  for i in 0..<n {
-    if i > 0 {
+  let buf = Buffer(capacity=96 + n * 96)
+  buf.write_string_utf8("{\"code\":200,\"message\":\"操作成功\",\"data\":[")
+  let times : Array[Int64] = []
+  let buckets : Array[Array[@model.LiteRecord]] = []
+  for r in records {
+    let sec = r.position_ms.to_int64() / 1000L
+    let mut placed = false
+    for gi in 0..<times.length() {
+      if times[gi] == sec {
+        buckets[gi].push(r)
+        placed = true
+        break
+      }
+    }
+    if !placed {
+      times.push(sec)
+      buckets.push([r])
+    }
+  }
+  for gi in 0..<times.length() {
+    if gi > 0 {
       buf.write_byte(b',')
     }
-    let r = records[i]
-    let tp = match r.placement {
-      @model.PLACEMENT_TOP => 2
-      @model.PLACEMENT_BOTTOM => 4
-      _ => 0
+    buf.write_string_utf8("{\"time\":")
+    buf.write_string_utf8(times[gi].to_string())
+    buf.write_string_utf8(",\"list\":[")
+    let list = buckets[gi]
+    for i in 0..<list.length() {
+      if i > 0 {
+        buf.write_byte(b',')
+      }
+      let r = list[i]
+      buf.write_string_utf8("{\"my\":false,\"content\":")
+      @model.write_json_escaped(buf, r.text)
+      buf.write_string_utf8(",\"color\":\"")
+      buf.write_string_utf8(jcy_color_hex(r))
+      buf.write_string_utf8("\"}")
     }
-    let alpha = if r.opacity >= 0 && r.opacity < 100 {
-      (r.opacity * 255 + 50) / 100
-    } else {
-      255
-    }
-    let argb_i32 = (alpha << 24) | (r.color_rgb.reinterpret_as_int() & 0xFFFFFF)
-    let inner_buf = Buffer(capacity=64)
-    inner_buf.write_string_utf8("{\"content\":")
-    @model.write_json_escaped(inner_buf, r.text)
-    inner_buf.write_string_utf8(",\"color\":")
-    inner_buf.write_string_utf8(argb_i32.to_string())
-    inner_buf.write_string_utf8(",\"type\":")
-    inner_buf.write_string_utf8(tp.to_string())
-    inner_buf.write_byte(b'}')
-    let inner_bytes = inner_buf.to_bytes()
-    let inner_str = @model.decode_utf8_lossy(
-      inner_bytes,
-      0,
-      inner_bytes.length(),
-    )
-    buf.write_string_utf8("{\"id\":")
-    if is_ascii_digits(r.id) {
-      buf.write_string_utf8(r.id)
-    } else if r.id.length() > 0 {
-      @model.write_json_escaped(buf, r.id)
-    } else {
-      buf.write_string_utf8((i + 1).to_string())
-    }
-    buf.write_string_utf8(",\"uid\":")
-    if is_ascii_digits(r.author) {
-      buf.write_string_utf8(r.author)
-    } else if r.author.length() > 0 {
-      @model.write_json_escaped(buf, r.author)
-    } else {
-      buf.write_string_utf8("0")
-    }
-    buf.write_string_utf8(",\"time_point\":")
-    buf.write_string_utf8(r.position_ms.to_string())
-    buf.write_string_utf8(",\"content\":")
-    @model.write_json_escaped(buf, inner_str)
-    buf.write_byte(b'}')
+    buf.write_string_utf8("]}")
   }
-  buf.write_string_utf8("]}}")
+  buf.write_string_utf8("]}")
   buf.to_bytes()
 }
 

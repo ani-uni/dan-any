@@ -25,7 +25,7 @@
 | | 优酷 `youku-json`、芒果TV `mgtv-json`、搜狐视频 `sohu-json`、乐视视频 `leshi-json` | JSON | 双向 |
 | | 西瓜视频 `xigua-json` / `xigua-pb` | JSON / PB | 双向 |
 | | 咪咕视频 `migu-json`、人人视频 `renren-json`、红果短剧 `hongguo-json` | JSON | 双向 |
-| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json`、5dm `5dm-json`、囧次元 `jiongciyuan-json`、动漫共和国 `dongmanguo-json` | JSON | 双向 |
+| | 埋堆堆 `maiduidui-json`、韩剧TV/韩小圈 `hanjutv-json`、爱壹帆/酷播 `aiyifan-json`、Lanerc `lanerc-json`、5dm `5dm-json`、囧次元 `jcy-json`、动漫共和国 `dongmanguo-json` | JSON | 双向 |
 | | 巴哈姆特動畫瘋 `baha-json`、吐槽弹幕网 `tucao-xml` | JSON / XML | 双向 |
 | **弹幕库 / 客户端** | 弹弹Play `ddplay-json`、Animeko `animeko-json` | JSON | 双向 |
 | | Animeko 本地数据库 `animeko-sqlite` | SQLite | 仅导入 |

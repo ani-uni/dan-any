@@ -286,15 +286,6 @@ pub fn is_nonzero_digits(s : String) -> Bool {
 }
 
 ///|
-pub fn parse_argb_i64(v : Int64) -> (UInt32, Int32) {
-  let u = v.reinterpret_as_uint64()
-  let rgb = (u & 0xFFFFFFUL).to_uint()
-  let a = ((u >> 24) & 0xFFUL).to_int()
-  let op = if a > 0 && a < 255 { (a * 100 + 127) / 255 } else { -1 }
-  (rgb, op)
-}
-
-///|
 pub fn parse_danuni_id_part(s : String) -> String {
   let b = @utf8.encode(s)
   for i in 0..<b.length() {
@@ -313,47 +304,6 @@ pub fn parse_5dm_placement_str(s : String) -> Int32 {
     "2" | "bottom" => @model.PLACEMENT_BOTTOM
     _ => @model.PLACEMENT_SCROLL_RTL
   }
-}
-
-///|
-pub fn parse_jiongciyuan_inner_full(
-  s : String,
-) -> (String, UInt32, Int32, Int32) {
-  let b = @utf8.encode(s)
-  let n = b.length()
-  let i0 = @scan.skip_ws(b, 0, n)
-  if i0 >= n || b[i0] != b'{' {
-    return (s, @model.COLOR_WHITE, @model.PLACEMENT_SCROLL_RTL, -1)
-  }
-  let mut text = ""
-  let mut color = @model.COLOR_WHITE
-  let mut opacity = -1
-  let mut tp = 0
-  let _ = @scan.for_each_obj_field(b, i0, fn(ks, ke, vp) {
-    if @scan.key_eq(b, ks, ke, "content") {
-      let (v, next) = @scan.read_json_str_or_num(b, vp, n)
-      text = v
-      next
-    } else if @scan.key_eq(b, ks, ke, "color") {
-      let (v, next) = @scan.read_json_i64(b, vp, n)
-      let (rgb, op) = parse_argb_i64(v)
-      color = rgb
-      opacity = op
-      next
-    } else if @scan.key_eq(b, ks, ke, "type") {
-      let (v, next) = @scan.read_json_i64(b, vp, n)
-      tp = v.to_int()
-      next
-    } else {
-      @scan.skip_json_val(b, vp, n)
-    }
-  })
-  let mode = match tp {
-    2 => @model.PLACEMENT_TOP
-    4 => @model.PLACEMENT_BOTTOM
-    _ => @model.PLACEMENT_SCROLL_RTL
-  }
-  (text, color, mode, opacity)
 }
 
 ///|
@@ -535,43 +485,6 @@ pub fn parse_renren_p(
     }
   }
   (pos_ms, color, ctime_sec, author, id, like)
-}
-
-///|
-/// Parse Jiongciyuan legacy inner JSON `content`: `{"content":"...","color":...,"type":...}`
-pub fn parse_jiongciyuan_inner(s : String) -> (String, UInt32, Int32) {
-  let b = @utf8.encode(s)
-  let n = b.length()
-  let i0 = @scan.skip_ws(b, 0, n)
-  if i0 >= n || b[i0] != b'{' {
-    return (s, @model.COLOR_WHITE, @model.PLACEMENT_SCROLL_RTL)
-  }
-  let mut text = ""
-  let mut color = @model.COLOR_WHITE
-  let mut tp = 0
-  let _ = @scan.for_each_obj_field(b, i0, fn(ks, ke, vp) {
-    if @scan.key_eq(b, ks, ke, "content") {
-      let (v, next) = @scan.read_json_str_or_num(b, vp, n)
-      text = v
-      next
-    } else if @scan.key_eq(b, ks, ke, "color") {
-      let (v, next) = @scan.read_json_i64(b, vp, n)
-      color = v.to_int().reinterpret_as_uint() & 0xFFFFFFU
-      next
-    } else if @scan.key_eq(b, ks, ke, "type") {
-      let (v, next) = @scan.read_json_i64(b, vp, n)
-      tp = v.to_int()
-      next
-    } else {
-      @scan.skip_json_val(b, vp, n)
-    }
-  })
-  let mode = match tp {
-    2 => @model.PLACEMENT_TOP
-    4 => @model.PLACEMENT_BOTTOM
-    _ => @model.PLACEMENT_SCROLL_RTL
-  }
-  (text, color, mode)
 }
 
 ///|

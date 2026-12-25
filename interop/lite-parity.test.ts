@@ -434,6 +434,7 @@ function projectedPlacement(id: string, mode: number): number {
     case "dan_any.adapter.xigua-json":
     case "dan_any.adapter.xigua-pb":
     case "dan_any.adapter.generic-delimited":
+    case "dan_any.adapter.jcy-json":
       return 1;
     case "dan_any.adapter.hanjutv-json":
     case "dan_any.adapter.tencent-json":
@@ -450,6 +451,7 @@ function projectedPosition(id: string, ms: number): number {
     case "dan_any.adapter.iqiyi-pb":
     case "dan_any.adapter.maiduidui-json":
     case "dan_any.adapter.migu-json":
+    case "dan_any.adapter.jcy-json":
       return Math.floor(ms / 1000) * 1000;
     case "dan_any.adapter.sohu-json":
       return Math.round(ms / 1000) * 1000;

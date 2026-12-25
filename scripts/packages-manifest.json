@@ -1227,9 +1227,9 @@
       }
     },
     {
-      "npmPath": "adapters/jiongciyuan/json",
-      "moonbitPkg": "ani-uni/dan-any/v3/adapters/jiongciyuan/json/src/json",
-      "id": "dan_any.adapter.jiongciyuan-json",
+      "npmPath": "adapters/jcy/json",
+      "moonbitPkg": "ani-uni/dan-any/v3/adapters/jcy/json/src/json",
+      "id": "dan_any.adapter.jcy-json",
       "displayName": "囧次元",
       "extensions": [
         ".json"

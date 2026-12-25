@@ -1,5 +1,5 @@
 // Zero-DOM UTF-8 JSON Lite parsers (Group B: remaining 12 JSON platforms).
-// Platforms: xigua, baha, dplayer, artplayer, animeko, vod, 5dm, lanerc, jiongciyuan, dongmanguo, bili-json-up, danuni-v2-json.
+// Platforms: xigua, baha, dplayer, artplayer, animeko, vod, 5dm, lanerc, jcy, dongmanguo, bili-json-up, danuni-v2-json.
 
 ///|
 fn unwrap_data_obj_pos(
@@ -768,127 +768,65 @@ pub fn parse_lanerc_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
 }
 
 ///|
-pub fn parse_jiongciyuan_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
+pub fn parse_jcy_json_bytes(b : Bytes) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
   let n = b.length()
-  // Bullet envelope: { data: [ { time, list: [{my, content, color}] } ] }
-  let data_pos = @scan.find_obj_field(b, 0, n, "data")
-  if data_pos >= 0 && data_pos < n && b[data_pos] == b'[' {
-    // Check if elements look like bullet groups (`list`) or legacy items (`time_point`)
-    if @model.bytes_contains_ascii(b, "\"list\"") {
-      @scan.for_each_array_elem(b, data_pos + 1, fn(pos) {
-        let mut group_ms = 0U
-        let mut list_pos = -1
-        let next = @scan.for_each_obj_field(b, pos, fn(ks, ke, vp) {
-          if @scan.key_eq(b, ks, ke, "time") {
-            let (v, nx) = @scan.read_json_sec_ms(b, vp, n)
-            group_ms = v
-            nx
-          } else if @scan.key_eq(b, ks, ke, "list") {
-            list_pos = @scan.skip_ws(b, vp, n)
-            @scan.skip_json_val(b, vp, n)
-          } else {
-            @scan.skip_json_val(b, vp, n)
-          }
-        })
-        if list_pos >= 0 && list_pos < n && b[list_pos] == b'[' {
-          @scan.for_each_array_elem(b, list_pos + 1, fn(ep) {
-            let mut text = ""
-            let mut color_rgb = @model.COLOR_WHITE
-            let mut opacity = -1
-            let enx = @scan.for_each_obj_field(b, ep, fn(iks, ike, ivp) {
-              if @scan.key_eq(b, iks, ike, "content") {
-                let (v, r) = @scan.read_json_str_or_num(b, ivp, n)
-                text = v
-                r
-              } else if @scan.key_eq(b, iks, ike, "color") {
-                let (v, r) = @scan.read_json_str_or_num(b, ivp, n)
-                let (c, op) = parse_color_with_alpha_flex(v)
-                color_rgb = c
-                opacity = op
-                r
-              } else {
-                @scan.skip_json_val(b, ivp, n)
-              }
-            })
-            if text.trim().length() > 0 {
-              out.push(
-                @model.LiteRecord::new(
-                  position_ms=group_ms,
-                  color_rgb~,
-                  opacity~,
-                  text~,
-                ),
-              )
-            }
-            enx
-          })
-        }
-        next
-      })
-      return out
-    }
-  }
-  // Legacy envelope: unwrap .data up to 4 layers -> items[] or bare array
   let root = unwrap_data_obj_pos(b, 0, n, 4)
-  let mut arr = -1
-  let items_p = @scan.find_obj_field(b, root, n, "items")
-  if items_p >= 0 && items_p < n && b[items_p] == b'[' {
-    arr = items_p + 1
-  } else if data_pos >= 0 && data_pos < n && b[data_pos] == b'[' {
-    arr = data_pos + 1
+  let data_pos = @scan.find_obj_field(b, root, n, "data")
+  let arr = if data_pos >= 0 && data_pos < n && b[data_pos] == b'[' {
+    data_pos + 1
+  } else if root < n && b[root] == b'[' {
+    root + 1
   } else {
-    arr = @scan.locate_array_path(b, [])
-  }
-  if arr < 0 {
     return out
   }
   @scan.for_each_array_elem(b, arr, fn(pos) {
-    let mut id = ""
-    let mut author = ""
-    let mut pos_ms = 0U
-    let mut content_raw = ""
+    let mut group_ms = 0U
+    let mut list_pos = -1
     let next = @scan.for_each_obj_field(b, pos, fn(ks, ke, vp) {
-      let klen = ke - ks
-      if klen == 7 && @scan.key_eq(b, ks, ke, "content") {
-        let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
-        content_raw = v
+      if @scan.key_eq(b, ks, ke, "time") {
+        let (v, nx) = @scan.read_json_sec_ms(b, vp, n)
+        group_ms = v
         nx
-      } else if klen == 2 && @scan.key_eq(b, ks, ke, "id") {
-        let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
-        id = v
-        nx
-      } else if klen == 3 && @scan.key_eq(b, ks, ke, "uid") {
-        let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
-        if v != "0" {
-          author = v
-        }
-        nx
-      } else if klen == 10 && @scan.key_eq(b, ks, ke, "time_point") {
-        let (v, nx) = @scan.read_json_i64(b, vp, n)
-        if v >= 0L {
-          pos_ms = v.to_int().reinterpret_as_uint()
-        }
-        nx
+      } else if @scan.key_eq(b, ks, ke, "list") {
+        list_pos = @scan.skip_ws(b, vp, n)
+        @scan.skip_json_val(b, vp, n)
       } else {
         @scan.skip_json_val(b, vp, n)
       }
     })
-    let (text, color_rgb, placement, opacity) = parse_jiongciyuan_inner_full(
-      content_raw,
-    )
-    if text.trim().length() > 0 {
-      out.push(
-        @model.LiteRecord::new(
-          id~,
-          position_ms=pos_ms,
-          placement~,
-          color_rgb~,
-          opacity~,
-          author~,
-          text~,
-        ),
-      )
+    if list_pos >= 0 && list_pos < n && b[list_pos] == b'[' {
+      @scan.for_each_array_elem(b, list_pos + 1, fn(ep) {
+        let mut text = ""
+        let mut color_rgb = @model.COLOR_WHITE
+        let mut opacity = -1
+        let enx = @scan.for_each_obj_field(b, ep, fn(iks, ike, ivp) {
+          if @scan.key_eq(b, iks, ike, "content") {
+            let (v, r) = @scan.read_json_str_or_num(b, ivp, n)
+            text = v
+            r
+          } else if @scan.key_eq(b, iks, ike, "color") {
+            let (v, r) = @scan.read_json_str_or_num(b, ivp, n)
+            let (c, op) = parse_color_with_alpha_flex(v)
+            color_rgb = c
+            opacity = op
+            r
+          } else {
+            @scan.skip_json_val(b, ivp, n)
+          }
+        })
+        if text.trim().length() > 0 {
+          out.push(
+            @model.LiteRecord::new(
+              position_ms=group_ms,
+              color_rgb~,
+              opacity~,
+              text~,
+            ),
+          )
+        }
+        enx
+      })
     }
     next
   })

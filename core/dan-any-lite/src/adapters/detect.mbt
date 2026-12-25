@@ -181,12 +181,11 @@ pub fn detect_lite(
       ) {
       return "dan_any.adapter.dongmanguo-json"
     }
-    if @model.bytes_contains_ascii(head, "\"time_point\"") ||
-      (
-        @model.bytes_contains_ascii(head, "\"list\"") &&
-        @model.bytes_contains_ascii(head, "\"my\"")
-      ) {
-      return "dan_any.adapter.jiongciyuan-json"
+    if @model.bytes_contains_ascii(head, "\"time\"") &&
+      @model.bytes_contains_ascii(head, "\"list\"") &&
+      @model.bytes_contains_ascii(head, "\"content\"") &&
+      @model.bytes_contains_ascii(head, "\"color\"") {
+      return "dan_any.adapter.jcy-json"
     }
     if @model.bytes_contains_ascii(head, "\"id_str\"") &&
       @model.bytes_contains_ascii(head, "\"msg\"") &&

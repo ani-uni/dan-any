@@ -171,7 +171,7 @@ pub fn export_lite(
     "dan_any.adapter.vod-json" => Ok(export_vod_json(records))
     "dan_any.adapter.5dm-json" => Ok(export_5dm_json(records))
     "dan_any.adapter.lanerc-json" => Ok(export_lanerc_json(records))
-    "dan_any.adapter.jiongciyuan-json" => Ok(export_jiongciyuan_json(records))
+    "dan_any.adapter.jcy-json" => Ok(export_jcy_json(records))
     "dan_any.adapter.dongmanguo-json" => Ok(export_dongmanguo_json(records))
     "dan_any.adapter.danuni-v2-json" => Ok(export_danuni_v2_json(records))
     _ => Err("unsupported lite export adapter: \{target_adapter_id}")

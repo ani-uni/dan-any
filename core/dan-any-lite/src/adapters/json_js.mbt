@@ -504,84 +504,45 @@ pub fn parse_lanerc_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
 }
 
 ///|
-pub fn parse_jiongciyuan_json_js(
-  root : @scan.JsVal,
-) -> Array[@model.LiteRecord] {
+pub fn parse_jcy_json_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
   let out : Array[@model.LiteRecord] = []
-  let data = @scan.js_get(root, "data")
-  if @scan.js_is_array(data) && @scan.js_arr_len(data) > 0 {
-    let first = @scan.js_arr_get(data, 0)
-    if @scan.js_is_object(first) &&
-      @scan.js_is_array(@scan.js_get(first, "list")) {
-      let n = @scan.js_arr_len(data)
-      for i in 0..<n {
-        let g = @scan.js_arr_get(data, i)
-        let group_ms = js_sec_prop_to_ms(g, "time")
-        let list = @scan.js_get(g, "list")
-        if @scan.js_is_array(list) {
-          let m = @scan.js_arr_len(list)
-          for j in 0..<m {
-            let it = @scan.js_arr_get(list, j)
-            let text = @scan.js_str_prop(it, "content")
-            if text.trim().length() == 0 {
-              continue
-            }
-            let (color_rgb, opacity) = parse_color_with_alpha_flex(
-              @scan.js_str_prop(it, "color"),
-            )
-            out.push(
-              @model.LiteRecord::new(
-                position_ms=group_ms,
-                color_rgb~,
-                opacity~,
-                text~,
-              ),
-            )
-          }
-        }
-      }
-      return out
-    }
-  }
   let unwrapped = js_unwrap_data(root, 4)
-  let mut arr = @scan.js_get(unwrapped, "items")
-  if !@scan.js_is_array(arr) && @scan.js_is_array(data) {
-    arr = data
-  }
-  if !@scan.js_is_array(arr) && @scan.js_is_array(root) {
-    arr = root
-  }
-  if !@scan.js_is_array(arr) {
+  let data = @scan.js_get(unwrapped, "data")
+  let arr = if @scan.js_is_array(data) {
+    data
+  } else if @scan.js_is_array(root) {
+    root
+  } else {
     return out
   }
   let n = @scan.js_arr_len(arr)
   for i in 0..<n {
-    let it = @scan.js_arr_get(arr, i)
-    let id = @scan.js_str_prop(it, "id")
-    let uid = @scan.js_str_prop(it, "uid")
-    let author = if uid != "0" { uid } else { "" }
-    let raw_pos = js_i64_prop(it, "time_point")
-    let pos_ms = if raw_pos >= 0L {
-      raw_pos.to_int().reinterpret_as_uint()
-    } else {
-      0U
+    let g = @scan.js_arr_get(arr, i)
+    if !@scan.js_is_object(g) {
+      continue
     }
-    let content_raw = @scan.js_str_prop(it, "content")
-    let (text, color_rgb, placement, opacity) = parse_jiongciyuan_inner_full(
-      content_raw,
-    )
-    if text.trim().length() > 0 {
-      out.push(
-        @model.LiteRecord::new(
-          id~,
-          position_ms=pos_ms,
-          placement~,
-          color_rgb~,
-          opacity~,
-          author~,
-          text~,
-        ),
-      )
+    let group_ms = js_sec_prop_to_ms(g, "time")
+    let list = @scan.js_get(g, "list")
+    if @scan.js_is_array(list) {
+      let m = @scan.js_arr_len(list)
+      for j in 0..<m {
+        let it = @scan.js_arr_get(list, j)
+        let text = @scan.js_str_prop(it, "content")
+        if text.trim().length() == 0 {
+          continue
+        }
+        let (color_rgb, opacity) = parse_color_with_alpha_flex(
+          @scan.js_str_prop(it, "color"),
+        )
+        out.push(
+          @model.LiteRecord::new(
+            position_ms=group_ms,
+            color_rgb~,
+            opacity~,
+            text~,
+          ),
+        )
+      }
     }
   }
   out
@@ -819,8 +780,7 @@ pub fn parse_json_object_js(
     "dan_any.adapter.5dm-json" | "5dm-json" => Some(parse_5dm_json_js(root))
     "dan_any.adapter.lanerc-json" | "lanerc-json" =>
       Some(parse_lanerc_json_js(root))
-    "dan_any.adapter.jiongciyuan-json" | "jiongciyuan-json" =>
-      Some(parse_jiongciyuan_json_js(root))
+    "dan_any.adapter.jcy-json" | "jcy-json" => Some(parse_jcy_json_js(root))
     "dan_any.adapter.dongmanguo-json" | "dongmanguo-json" =>
       Some(parse_dongmanguo_json_js(root))
     "dan_any.adapter.bili-json-up" | "bili-json-up" =>
