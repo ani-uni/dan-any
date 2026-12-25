@@ -17,9 +17,9 @@ import {
   "moonbitlang/protobuf@0.2.0",
   "moonbitlang/x@0.5.10",
   "prowk/moonsqlitefile@0.8.1",
-  "moonbitstack/moonbase@0.6.0",
+  "moonbitstack/moonbase@0.7.0",
   "Milky2018/xml@0.6.1",
   "TheWaWaR/clap@0.3.0",
-  "moonbitstack/moonzip@0.6.0",
+  "moonbitstack/moonzip@0.7.0",
   "moonbit-community/html@0.2.5",
 }
