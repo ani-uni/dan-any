@@ -10,7 +10,7 @@ fn canonical_export_id(id : String) -> String {
 }
 
 ///|
-pub const LITE_CLIENT_VERSION : String = "3.6.7"
+pub const LITE_CLIENT_VERSION : String = "3.6.8"
 
 ///|
 const LOSSY_MARKER_RECORD_ID : String = "dan_any:marker:lossy_export"
