@@ -56,6 +56,26 @@ pub const FLAG_FROM_LIVE : UInt32 = 8U
 pub const FLAG_LOSSY_REIMPORT : UInt32 = 16U
 
 ///|
+pub const FLAG_BILI_NATIVE_MODE7 : UInt32 = 32U
+
+///|
+pub const FLAG_BILI_NATIVE_MODE8 : UInt32 = 64U
+
+///|
+pub const FLAG_BILI_NATIVE_MODE9 : UInt32 = 128U
+
+///|
+/// Preserve source native mode independently of projected placement.
+pub fn bili_native_flags(mode : Int32) -> UInt32 {
+  match mode {
+    7 => FLAG_BILI_NATIVE_MODE7
+    8 => FLAG_BILI_NATIVE_MODE8
+    9 => FLAG_BILI_NATIVE_MODE9
+    _ => 0U
+  }
+}
+
+///|
 pub(all) struct LiteRecord {
   id : String
   position_ms : UInt32

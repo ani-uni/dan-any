@@ -66,3 +66,15 @@ test("双包 ./runtime 子路径零 Full/protobuf/MoonBit/WASM 依赖且体积 �
     expect(Buffer.byteLength(code, "utf8"), rel).toBeLessThanOrEqual(8 * 1024);
   }
 });
+
+test("Lite native-downgrade 子路径不加载 Full 或 MoonBit WASM", async () => {
+  for (const target of ["js", "wasm"]) {
+    const path = new URL(`../bindings/${target}/dist/exports/lite/plugins/native-downgrade/index.js`, import.meta.url);
+    const code = await readFile(path, "utf8");
+    expect(code, target).not.toContain("@bufbuild/protobuf");
+    expect(code, target).not.toContain("dan-any-full");
+    expect(code, target).not.toContain("full-loader");
+    expect(code, target).not.toContain("lite-loader");
+    expect(code, target).not.toContain("moonbit-dist");
+  }
+});

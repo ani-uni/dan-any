@@ -631,9 +631,9 @@ pub fn parse_bili_json_up_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
     } else {
       0U
     }
-    let placement = @model.bili_mode_to_lite_mode(
-      @scan.js_int_prop(it, "mode", 1),
-    )
+    let mode = @scan.js_int_prop(it, "mode", 1)
+    let placement = @model.bili_mode_to_lite_mode(mode)
+    let flags = @model.bili_native_flags(mode)
     let h = @model.parse_hex_rgb_str(@scan.js_str_prop(it, "color"))
     let color_rgb = if h >= 0 {
       h.reinterpret_as_uint()
@@ -657,6 +657,7 @@ pub fn parse_bili_json_up_js(root : @scan.JsVal) -> Array[@model.LiteRecord] {
         position_ms=pos_ms,
         placement~,
         color_rgb~,
+        flags~,
         like_count~,
         font_size~,
         send_time~,

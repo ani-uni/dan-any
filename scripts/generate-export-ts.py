@@ -1545,15 +1545,7 @@ export const allPluginComponents: Record<string, ComponentModule> = {{
 '''
 
 
-LITE_PLUGIN_NAMES = [
-    "analytics",
-    "curation",
-    "detaolu",
-    "script-convert",
-    "timeline",
-    "transform",
-    "watermark",
-]
+LITE_PLUGIN_NAMES = load_manifest()[0]["litePlugins"]
 
 
 def sync_package_exports(core, plugins, adapters, all_entry):
@@ -1743,7 +1735,20 @@ def lite_adapter_wasm_ts(entry):
     return "\n".join(lines)
 
 
+def lite_native_downgrade_ts():
+    up = pkg_up("lite/plugins/native-downgrade")
+    return f"""// Auto-generated Lite native-downgrade plugin: shared, zero Full/MoonBit dependencies.
+import {{ liteNativeDowngradePlugin }} from "{up}../npm-shared/src/lite.js";
+export {{ nativeDowngradeLite, nativeDowngradeLiteSync, type LiteNativeDowngradeOptions, type LiteNativeDowngradeReport }} from "{up}../npm-shared/src/lite.js";
+export const PLUGIN_ID = "dan_any.plugin.native-downgrade";
+export const plugin = liteNativeDowngradePlugin;
+export const component = plugin;
+"""
+
+
 def lite_plugin_js_ts(name):
+    if name == "native-downgrade":
+        return lite_native_downgrade_ts()
     npm_path = f"lite/plugins/{name}"
     pid = f"dan_any.plugin.{name}"
     up = pkg_up(npm_path)
@@ -1991,6 +1996,8 @@ def lite_plugin_js_ts(name):
 
 
 def lite_plugin_wasm_ts(name):
+    if name == "native-downgrade":
+        return lite_native_downgrade_ts()
     npm_path = f"lite/plugins/{name}"
     pid = f"dan_any.plugin.{name}"
     up = pkg_up(npm_path)
@@ -2266,6 +2273,7 @@ import {{
 import {{ plugin as analyticsPlugin }} from "../analytics/index.js";
 import {{ plugin as curationPlugin }} from "../curation/index.js";
 import {{ plugin as detaoluPlugin }} from "../detaolu/index.js";
+import {{ plugin as nativeDowngradePlugin }} from "../native-downgrade/index.js";
 import {{ plugin as scriptConvertPlugin }} from "../script-convert/index.js";
 import {{ plugin as timelinePlugin }} from "../timeline/index.js";
 import {{ plugin as transformPlugin }} from "../transform/index.js";
@@ -2274,6 +2282,7 @@ import {{ plugin as watermarkPlugin }} from "../watermark/index.js";
 export * from "../analytics/index.js";
 export {{ alignBatchesLite, alignBatchesLiteSync, alignAndMergeLite, alignAndMergeLiteSync, curateLite, curateLiteSync }} from "../curation/index.js";
 export {{ detaoluLite, detaoluLiteSync }} from "../detaolu/index.js";
+export {{ nativeDowngradeLite, nativeDowngradeLiteSync, type LiteNativeDowngradeOptions, type LiteNativeDowngradeReport }} from "../native-downgrade/index.js";
 export {{ convertScriptLite, convertScriptLiteSync, convertScriptLiteWithReportSync, convertScriptTextLite, convertScriptTextLiteSync }} from "../script-convert/index.js";
 export {{ timelineLite, timelineLiteSync }} from "../timeline/index.js";
 export {{ transformLite, transformLiteSync }} from "../transform/index.js";
@@ -2349,6 +2358,7 @@ export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.fre
   analyticsPlugin,
   curationPlugin,
   detaoluPlugin,
+  nativeDowngradePlugin,
   scriptConvertPlugin,
   timelinePlugin,
   transformPlugin,
@@ -2389,8 +2399,11 @@ export {{
   readyLite,
 }} from "{tup_pa}lite.js";
 
+export {{ nativeDowngradeLite, nativeDowngradeLiteSync, type LiteNativeDowngradeOptions, type LiteNativeDowngradeReport }} from "../native-downgrade/index.js";
+
 export const litePluginProcess: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
-export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
+import {{ plugin as nativeDowngradePlugin }} from "../native-downgrade/index.js";
+export const liteAllPlugins: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([nativeDowngradePlugin]);
 export const component: readonly LiteUseModule[] = liteAllPlugins;
 """
     write("js", "lite/plugins/all", js_plugins_all)
@@ -2428,6 +2441,10 @@ export {{
   liteAllExporters,
 }} from "../adapters/all/index.js";
 export {{
+  nativeDowngradeLite,
+  nativeDowngradeLiteSync,
+  type LiteNativeDowngradeOptions,
+  type LiteNativeDowngradeReport,
   processLite,
   processLiteSync,
   processLiteColumns,
@@ -2494,7 +2511,7 @@ export const component: readonly LiteUseModule[] = liteAll;
 import type {{ LiteUseModule }} from "{up_la}../npm-shared/src/lite.js";
 export * from "{tup_la}lite.js";
 export {{ liteDetector, liteAllAdapters, liteAllExporters }} from "../adapters/all/index.js";
-export {{ litePluginProcess, liteAllPlugins }} from "../plugins/all/index.js";
+export {{ litePluginProcess, liteAllPlugins, nativeDowngradeLite, nativeDowngradeLiteSync, type LiteNativeDowngradeOptions, type LiteNativeDowngradeReport }} from "../plugins/all/index.js";
 
 export const liteAll: readonly LiteUseModule[] = /*@__PURE__*/ Object.freeze([]);
 export const component: readonly LiteUseModule[] = liteAll;

@@ -39,3 +39,9 @@
 | `bili` | mode 7 JSON 数组取 `[4]`；mode 9 BAS 提取全部 `def text` 的 `content`；`bili.command` 取卡片文案；mode 8 JS 代码返回无可展示文字 | mode 7 `[2]` 起始透明度→`opacity`；BAS 绝对像素 `fontSize`→`size_px`、`color`→`color_argb`、`alpha`→`opacity`、`bold`→`bold` |
 | `artplayer` | 高级样式弹幕正文原文 | `artplayer.style` 扩展里的 CSS `fontSize` / `color` / `fontWeight` / `opacity` |
 | `iqiyi` / `mgtv` / `youku` / `dongmanguo` / `danuni` / `tucao` / `ddplay` | 载荷即用户文字原文（按 UTF-8 解码，非空） | 沿用记录已有 `appearance.font` |
+
+## Lite 降级
+
+JS/WASM 的 `./lite/plugins/native-downgrade` 子路径共享同一纯文本降级实现，不加载 Full。JS 可使用 `client.use(component)` 注册，随后调用 `client.plugin("native-downgrade", "apply", {}, records)`，或直接调用子路径的 `nativeDowngradeLiteSync(records, options)`。Bili PB、BStar PB、XML 和 UP JSON 在读取时保留 mode 7/8/9 标志；插件仅处理这些标志，不猜测普通弹幕的内容。mode 7 取数组第 5 项，mode 9 提取 BAS 文本块并按换行拼接，mode 8 及无法提取的载荷默认丢弃。支持 `policy: "off"` 明确保留原始载荷，或 `policy: "raw_text"` 仅保留安全的非结构化 mode 7 文本；不会输出未知高级 JSON 或脚本。Lite 不支持富文本目标。
+
+Lite 的 `applyPlatforms` 按 Bili/BStar 家族过滤：空数组或包含 `bili` / `bstar` 任意一个即选择整个家族，不支持区分两个平台；其他平台过滤条件保留记录不变。未带原生 mode 标志的记录不参与统计；多个原生 mode 标志同时设置视为畸形载荷，默认计入 `droppedCount` 并丢弃；`unsupportedCount` 预留给未来支持的平台，目前为零。

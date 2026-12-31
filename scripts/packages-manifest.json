@@ -1,4 +1,14 @@
 {
+  "litePlugins": [
+    "analytics",
+    "curation",
+    "detaolu",
+    "native-downgrade",
+    "script-convert",
+    "timeline",
+    "transform",
+    "watermark"
+  ],
   "core": [
     {
       "npmPath": "core/adapter_api",

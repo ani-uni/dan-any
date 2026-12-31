@@ -25,3 +25,5 @@
 - 新增 adapter：复制 `templates/adapter-package/`，补最小样本测试（导入映射/原始字节恢复/保真/验证全绿）。
 - 产出 `content.native` 的 adapter 可导出 `DOWNGRADE_PLATFORM` 与 `downgrade_native(NativeDowngradeInput) -> NativeDowngradeResult?`，并在 `adapters/all` 注册到总打包降级表供 `native-downgrade` 插件按需依赖注入；导出侧遇到 `TAG_DOWNGRADED` 时不得从扩展还原高级池/高级样式，颜色统一用 `0xAARRGGBB`。
 - 含默认权重公式或点赞计数信号的 adapter 可导出 `WEIGHT_FORMULA_PLATFORM` 与 `weight_formula_profile() -> WeightFormulaProfile`，并在 `adapters/all` 注册到总打包权重表供 `weight-formula` 插件按需依赖注入（插件内不再硬编码全量平台表）。
+
+- Lite Bili PB/BStar 的省略 color 字段必须用 proto3 默认 0（黑）；PB/XML/UP JSON 的 mode 7/8/9 转普通 placement 时仍应保留 Lite 原生 mode flag，避免 native-downgrade 误判普通 JSON/脚本正文。Lite 降级不依赖 Full，成功清除 mode flag 并设置 DOWNGRADED。

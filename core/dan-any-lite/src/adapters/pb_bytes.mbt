@@ -14,6 +14,7 @@ fn parse_bili_elem_pb(
   let mut font_size = @model.DEFAULT_FONT_SIZE
   // Proto3 omits the zero value (black); match Full DmElem.color.
   let mut color_rgb = 0U
+  let mut flags = 0U
   let mut author = ""
   let mut text = ""
   let mut send_time = 0L
@@ -37,6 +38,7 @@ fn parse_bili_elem_pb(
     } else if field == 3 && wt == 0 {
       let (v, nx) = @scan.pb_read_varint(b, p1, end)
       placement = @model.bili_mode_to_lite_mode(v.to_int())
+      flags = @model.bili_native_flags(v.to_int())
       i = nx
     } else if field == 4 && wt == 0 {
       let (v, nx) = @scan.pb_read_varint(b, p1, end)
@@ -104,6 +106,7 @@ fn parse_bili_elem_pb(
       position_ms=pos_ms,
       placement~,
       color_rgb~,
+      flags~,
       like_count~,
       font_size~,
       send_time~,

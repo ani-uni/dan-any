@@ -312,3 +312,14 @@ test "Bili PB proto3 omitted and explicit black match Full" {
   assert_eq(records[1].color_rgb, 0U)
   assert_eq(records[2].color_rgb, @model.COLOR_WHITE)
 }
+
+///|
+test "Bili PB native mode flags" {
+  let records = parse_bili_pb_bytes(
+    b"\x0a\x05\x18\x07\x3a\x01A\x0a\x07\x18\x08\x28\x00\x3a\x01B\x0a\x07\x18\x09\x28\x01\x3a\x01C",
+  )
+  assert_eq(records.length(), 3)
+  assert_eq(records[0].flags, @model.FLAG_BILI_NATIVE_MODE7)
+  assert_eq(records[1].flags, @model.FLAG_BILI_NATIVE_MODE8)
+  assert_eq(records[2].flags, @model.FLAG_BILI_NATIVE_MODE9)
+}

@@ -938,6 +938,7 @@ pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
     let mut id_num = ""
     let mut pos_ms = 0U
     let mut placement = @model.PLACEMENT_SCROLL_RTL
+    let mut flags = 0U
     let mut color_rgb = @model.COLOR_WHITE
     let mut font_size = @model.DEFAULT_FONT_SIZE
     let mut send_time = 0L
@@ -967,6 +968,7 @@ pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       } else if klen == 4 && @scan.key_eq(b, ks, ke, "mode") {
         let (v, nx) = @scan.read_json_i64(b, vp, n)
         placement = @model.bili_mode_to_lite_mode(v.to_int())
+        flags = @model.bili_native_flags(v.to_int())
         nx
       } else if klen == 5 && @scan.key_eq(b, ks, ke, "color") {
         let (v, nx) = @scan.read_json_str_or_num(b, vp, n)
@@ -1014,6 +1016,7 @@ pub fn parse_bili_json_up_bytes(b : Bytes) -> Array[@model.LiteRecord] {
         position_ms=pos_ms,
         placement~,
         color_rgb~,
+        flags~,
         like_count~,
         font_size~,
         send_time~,

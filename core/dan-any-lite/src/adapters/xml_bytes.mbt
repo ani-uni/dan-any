@@ -32,6 +32,7 @@ pub fn parse_bili_xml_bytes(b : Bytes) -> Array[@model.LiteRecord] {
       if ps >= 0 && pe > ps {
         let mut pos_ms = 0U
         let mut placement = @model.PLACEMENT_SCROLL_RTL
+        let mut flags = 0U
         let mut font_size = @model.DEFAULT_FONT_SIZE
         let mut color_rgb = @model.COLOR_WHITE
         let mut send_time = 0L
@@ -44,9 +45,9 @@ pub fn parse_bili_xml_bytes(b : Bytes) -> Array[@model.LiteRecord] {
             if idx == 0 {
               pos_ms = @model.parse_sec_bytes_to_ms(b, fs, k)
             } else if idx == 1 {
-              placement = @model.bili_mode_to_lite_mode(
-                @model.parse_i64_bytes(b, fs, k).to_int(),
-              )
+              let mode = @model.parse_i64_bytes(b, fs, k).to_int()
+              placement = @model.bili_mode_to_lite_mode(mode)
+              flags = @model.bili_native_flags(mode)
             } else if idx == 2 {
               let v = @model.parse_i64_bytes(b, fs, k).to_int()
               if v > 0 {
@@ -81,6 +82,7 @@ pub fn parse_bili_xml_bytes(b : Bytes) -> Array[@model.LiteRecord] {
             position_ms=pos_ms,
             placement~,
             color_rgb~,
+            flags~,
             font_size~,
             send_time~,
             author~,

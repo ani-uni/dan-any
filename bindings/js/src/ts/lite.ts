@@ -3,6 +3,10 @@
 // `@dan-uni/dan-any/lite/plugins/*` via `createLiteClient().use(...)`, or use `@dan-uni/dan-any/lite/all`.
 
 export {
+  LITE_FLAG_BILI_NATIVE_MODE7,
+  LITE_FLAG_BILI_NATIVE_MODE8,
+  LITE_FLAG_BILI_NATIVE_MODE9,
+  LITE_FLAG_BILI_NATIVE_MASK,
   LITE_FLAG_DOWNGRADED,
   LITE_FLAG_FROM_LIVE,
   LITE_FLAG_HAS_GRADIENT,

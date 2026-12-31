@@ -135,6 +135,7 @@
     "./lite/plugins/analytics": "./dist/exports/lite/plugins/analytics/index.js",
     "./lite/plugins/curation": "./dist/exports/lite/plugins/curation/index.js",
     "./lite/plugins/detaolu": "./dist/exports/lite/plugins/detaolu/index.js",
+    "./lite/plugins/native-downgrade": "./dist/exports/lite/plugins/native-downgrade/index.js",
     "./lite/plugins/script-convert": "./dist/exports/lite/plugins/script-convert/index.js",
     "./lite/plugins/timeline": "./dist/exports/lite/plugins/timeline/index.js",
     "./lite/plugins/transform": "./dist/exports/lite/plugins/transform/index.js",

@@ -47,7 +47,7 @@ for target in ("js", "wasm"):
     for e in data["adapters"]:
         lp = "lite/" + e["npmPath"]
         exports["./" + lp] = "./dist/exports/" + lp + "/index.js"
-    for name in ("analytics", "curation", "detaolu", "script-convert", "timeline", "transform", "watermark"):
+    for name in data["litePlugins"]:
         lp = "lite/plugins/" + name
         exports["./" + lp] = "./dist/exports/" + lp + "/index.js"
     check(pkg["exports"] == exports, f"bindings/{target}/package.json exports 与 manifest 不一致")
@@ -55,7 +55,7 @@ for target in ("js", "wasm"):
 lite_standalone_wrappers = {"lite/plugins/script-convert", "lite/plugins/watermark"}
 lite_ts_paths = (
     ["lite/" + e["npmPath"] for e in data["adapters"]]
-    + ["lite/plugins/" + name for name in ("analytics", "curation", "detaolu", "script-convert", "timeline", "transform", "watermark")]
+    + ["lite/plugins/" + name for name in data["litePlugins"]]
     + ["lite/all", "lite/adapters/all", "lite/plugins/all"]
 )
 ts_only_paths = {"plugins/all", "adapters/catalog", "lazy"} | (set(lite_ts_paths) - lite_standalone_wrappers)

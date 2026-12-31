@@ -1,6 +1,10 @@
 // `@ani-uni/dan-any/lite` — Zero-protobuf, zero-DOM lightweight WASM entry point.
 
 import {
+  LITE_FLAG_BILI_NATIVE_MODE7,
+  LITE_FLAG_BILI_NATIVE_MODE8,
+  LITE_FLAG_BILI_NATIVE_MODE9,
+  LITE_FLAG_BILI_NATIVE_MASK,
   LITE_FLAG_DOWNGRADED,
   LITE_FLAG_FROM_LIVE,
   LITE_FLAG_HAS_GRADIENT,
@@ -195,6 +199,10 @@ export {
   type BackendSelectionInput,
 } from "../../../npm-shared/src/runtime.js";
 export {
+  LITE_FLAG_BILI_NATIVE_MODE7,
+  LITE_FLAG_BILI_NATIVE_MODE8,
+  LITE_FLAG_BILI_NATIVE_MODE9,
+  LITE_FLAG_BILI_NATIVE_MASK,
   LITE_FLAG_DOWNGRADED,
   LITE_FLAG_FROM_LIVE,
   LITE_FLAG_HAS_GRADIENT,

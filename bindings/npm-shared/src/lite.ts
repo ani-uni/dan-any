@@ -12,6 +12,11 @@ export const LITE_FLAG_DOWNGRADED = 2;
 export const LITE_FLAG_PROTECTED = 4;
 export const LITE_FLAG_FROM_LIVE = 8;
 export const LITE_FLAG_LOSSY_REIMPORT = 16;
+/** Raw Bilibili native mode, not inferred from the text content. */
+export const LITE_FLAG_BILI_NATIVE_MODE7 = 32;
+export const LITE_FLAG_BILI_NATIVE_MODE8 = 64;
+export const LITE_FLAG_BILI_NATIVE_MODE9 = 128;
+export const LITE_FLAG_BILI_NATIVE_MASK = 224;
 
 export interface LiteRecord {
   id: string;
@@ -1508,6 +1513,7 @@ export const LITE_PLUGIN_IDS = [
   "dan_any.plugin.analytics",
   "dan_any.plugin.curation",
   "dan_any.plugin.detaolu",
+  "dan_any.plugin.native-downgrade",
   "dan_any.plugin.script-convert",
   "dan_any.plugin.timeline",
   "dan_any.plugin.transform",
@@ -1623,6 +1629,144 @@ export interface LitePluginModule {
     input: LitePluginInput,
   ) => LitePluginCallResult;
 }
+
+/** Lite cannot represent rich-text style blocks; it projects native text only. */
+export interface LiteNativeDowngradeOptions {
+  /** Default: drop. raw_text only retains printable non-structured mode 7 text. */
+  onUnparseable?: "drop" | "raw_text" | 0 | 1 | 2;
+  /** Explicitly keep native records intact (including raw payload). */
+  policy?: "drop" | "raw_text" | "off";
+  target?: "text" | 0 | 1;
+  /** Lite retains Bili/BStar native modes as a shared family: either "bili" or "bstar" selects both. */
+  applyPlatforms?: readonly string[];
+}
+export interface LiteNativeDowngradeReport {
+  nativeCount: number;
+  downgradedCount: number;
+  droppedCount: number;
+  rawTextCount: number;
+  keptCount: number;
+  /** Reserved for future native families. Ambiguous Bili mode flags count as dropped (not unsupported). */
+  unsupportedCount: number;
+}
+
+function basText(text: string): string {
+  const tokens = text.matchAll(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|[A-Za-z_][\w]*|[^\s]/g);
+  const texts: string[] = [];
+  let state = 0, depth = 0, prop = 0;
+  for (const [token] of tokens) {
+    if (token.startsWith('//') || token.startsWith('/*')) continue;
+    if (depth === 0) {
+      if (state === 0) state = token === 'def' ? 1 : 0;
+      else if (state === 1) state = token === 'text' ? 2 : token === 'def' ? 1 : 0;
+      else if (state === 2) state = /^[A-Za-z_]\w*$/.test(token) ? 3 : 0;
+      else {
+        depth = token === '{' ? 1 : 0;
+        state = 0;
+        prop = 0;
+      }
+      continue;
+    }
+    if (token === '{') { depth++; prop = 0; continue; }
+    if (token === '}') { depth--; prop = 0; continue; }
+    if (depth !== 1) continue;
+    if (prop === 0) prop = token === 'content' ? 1 : 0;
+    else if (prop === 1) prop = token === '=' ? 2 : token === 'content' ? 1 : 0;
+    else {
+      if (token.startsWith('"')) {
+        try {
+          const body = JSON.parse(token);
+          if (typeof body === 'string' && body.trim()) texts.push(body);
+        } catch { /* 不可安全提取的字符串不展示脚本原文 */ }
+      }
+      prop = 0;
+    }
+  }
+  return texts.join('\n');
+}
+
+/** No native payload is evaluated; ordinary user text is never parsed. */
+export function nativeDowngradeLiteSync(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteNativeDowngradeOptions,
+): { records: LiteRecord[]; report: LiteNativeDowngradeReport } {
+  const recs = isLiteColumns(input) ? input.toRecords() : input;
+  const requested = options?.policy ?? options?.onUnparseable ?? "drop";
+  const policy = requested === 2 ? "raw_text" : requested === 0 || requested === 1 ? "drop" : requested;
+  if (policy !== "drop" && policy !== "raw_text" && policy !== "off") {
+    throw new Error("dan-any lite: unknown native-downgrade policy");
+  }
+  if (options?.target !== undefined && options.target !== "text" && options.target !== 0 && options.target !== 1) {
+    throw new Error("dan-any lite: native-downgrade supports only text target");
+  }
+  const report: LiteNativeDowngradeReport = {
+    nativeCount: 0, downgradedCount: 0, droppedCount: 0, rawTextCount: 0, keptCount: 0, unsupportedCount: 0,
+  };
+  const records: LiteRecord[] = [];
+  const platforms = options?.applyPlatforms;
+  const selected = !platforms?.length || platforms.includes("bili") || platforms.includes("bstar");
+  for (const record of recs) {
+    const flags = record.flags ?? 0;
+    const mode = flags & LITE_FLAG_BILI_NATIVE_MASK;
+    if (mode === 0) {
+      records.push(record);
+      continue;
+    }
+    report.nativeCount++;
+    if (policy === "off" || !selected) {
+      report.keptCount++;
+      records.push(record);
+      continue;
+    }
+    let body: string | null = null;
+    let raw = false;
+    if (mode === LITE_FLAG_BILI_NATIVE_MODE7) {
+      try {
+        const value: unknown = JSON.parse(record.text);
+        if (Array.isArray(value) && typeof value[4] === "string" && value[4].trim()) body = value[4];
+      } catch {
+        if (policy === "raw_text" && record.text.trim() && !/^\s*[\[{"']/.test(record.text)
+          && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(record.text)) {
+          body = record.text;
+          raw = true;
+        }
+      }
+    } else if (mode === LITE_FLAG_BILI_NATIVE_MODE9) {
+      const text = basText(record.text);
+      if (text.trim()) body = text;
+    }
+    if (body === null) {
+      report.droppedCount++;
+      continue;
+    }
+    if (raw) report.rawTextCount++;
+    else report.downgradedCount++;
+    records.push({
+      ...record, text: body, placement: LITE_PLACEMENT_SCROLL_RTL,
+      flags: ((flags & ~LITE_FLAG_BILI_NATIVE_MASK) | LITE_FLAG_DOWNGRADED) >>> 0,
+    });
+  }
+  return { records, report };
+}
+
+export async function nativeDowngradeLite(
+  input: readonly LiteRecord[] | LiteColumns,
+  options?: LiteNativeDowngradeOptions,
+): Promise<{ records: LiteRecord[]; report: LiteNativeDowngradeReport }> {
+  return nativeDowngradeLiteSync(input, options);
+}
+
+export const liteNativeDowngradePlugin: LitePluginModule = /*@__PURE__*/ Object.freeze({
+  kind: "plugin",
+  id: "dan_any.plugin.native-downgrade",
+  invoke(method, config, input) {
+    if (method !== "apply") throw new Error(`dan-any lite: unknown native-downgrade method '${method}'`);
+    if (typeof input === "string" || (!isLiteColumns(input) && input.some((r) => Array.isArray(r) || isLiteColumns(r)))) {
+      throw new Error("dan-any lite: native-downgrade expects Lite records or columns");
+    }
+    return nativeDowngradeLiteSync(input as readonly LiteRecord[] | LiteColumns, config as LiteNativeDowngradeOptions);
+  },
+});
 
 export interface LiteDetectorModule {
   readonly kind: "detector";
@@ -1867,8 +2011,9 @@ export function buildLiteClient(rt: LiteClientRuntime): LiteClient {
         }
         throw new Error(`dan-any lite: unknown watermark method '${method}'`);
       }
-      case "dan_any.plugin.federation-dedupe":
       case "dan_any.plugin.native-downgrade":
+        return liteNativeDowngradePlugin.invoke(m, config, input);
+      case "dan_any.plugin.federation-dedupe":
       case "dan_any.plugin.weight-formula":
         throw new Error(`dan-any lite: plugin '${id}' requires Full DanmakuBundle runtime`);
       default:
@@ -2211,7 +2356,6 @@ export function createEmptyLiteClient(): LiteClient {
     const id = canonicalLitePluginId(pluginId);
     if (
       id === "dan_any.plugin.federation-dedupe" ||
-      id === "dan_any.plugin.native-downgrade" ||
       id === "dan_any.plugin.weight-formula"
     ) {
       throw new Error(`dan-any lite: plugin '${id}' requires Full DanmakuBundle runtime`);

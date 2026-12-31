@@ -22,6 +22,8 @@ import * as wasmLite from "../bindings/wasm/dist/exports/lite/all/index.js";
 import { createLiteClient as createJsLiteCore } from "../bindings/js/dist/lite.js";
 import * as jsLiteTencent from "../bindings/js/dist/exports/lite/adapters/tencent/json/index.js";
 import * as jsLiteDdplay from "../bindings/js/dist/exports/lite/adapters/ddplay/json/index.js";
+import * as jsLiteNativeDowngrade from "../bindings/js/dist/exports/lite/plugins/native-downgrade/index.js";
+import * as wasmLiteNativeDowngrade from "../bindings/wasm/dist/exports/lite/plugins/native-downgrade/index.js";
 import * as jsLiteDetaolu from "../bindings/js/dist/exports/lite/plugins/detaolu/index.js";
 import * as jsLiteTransform from "../bindings/js/dist/exports/lite/plugins/transform/index.js";
 import * as jsLiteScriptConvert from "../bindings/js/dist/exports/lite/plugins/script-convert/index.js";
@@ -34,6 +36,11 @@ import {
   encodeLiteExportOptions,
   encodeLiteSoa,
   LITE_FLAG_FROM_LIVE,
+  LITE_FLAG_BILI_NATIVE_MASK,
+  LITE_FLAG_BILI_NATIVE_MODE7,
+  LITE_FLAG_BILI_NATIVE_MODE8,
+  LITE_FLAG_BILI_NATIVE_MODE9,
+  LITE_FLAG_DOWNGRADED,
   LITE_FLAG_HAS_GRADIENT,
   LITE_PLACEMENT_BOTTOM,
   LITE_PLACEMENT_SCROLL_LTR,
@@ -1393,9 +1400,56 @@ test("createLiteClient：JS 独立子路径按需 use() / liteAll 与 WASM 共�
 
     // Full-only 插件清晰报错
     expect(() => client.plugin("weight-formula", "apply", {}, recsSlug)).toThrow(/Full DanmakuBundle/i);
-    expect(() => client.plugin("dan_any.plugin.native-downgrade", "apply", {}, recsSlug)).toThrow(
-      /Full DanmakuBundle/i,
-    );
+    expect(client.plugin("dan_any.plugin.native-downgrade", "apply", {}, recsSlug).records, label).toEqual(recsSlug);
+    const advancedXml = '<i>'
+      + '<d p="1,1,25,0,0,0,a,1">[0,0,0,0,"ordinary"]</d>'
+      + '<d p="2,7,25,0,0,0,a,2">[0,0,0,0,"advanced"]</d>'
+      + '<d p="3,8,25,0,0,0,a,3">script()</d>'
+      + '<d p="4,9,25,0,0,0,a,4">def text a { content = "BAS" } def text b { content = "line" }</d>'
+      + '<d p="5,7,25,0,0,0,a,5">{"unknown":1}</d></i>';
+    const advanced = client.import(advancedXml, "bili-xml");
+    expect(advanced.map(r => (r.flags ?? 0) & LITE_FLAG_BILI_NATIVE_MASK), label)
+      .toEqual([0, LITE_FLAG_BILI_NATIVE_MODE7, LITE_FLAG_BILI_NATIVE_MODE8, LITE_FLAG_BILI_NATIVE_MODE9, LITE_FLAG_BILI_NATIVE_MODE7]);
+    const downgrade = client.plugin("native-downgrade", "apply", {}, advanced);
+    expect(downgrade.records!.map(r => r.text), label).toEqual(['[0,0,0,0,"ordinary"]', "advanced", "BAS\nline"]);
+    expect(downgrade.records!.map(r => r.colorRgb), label).toEqual([0, 0, 0]);
+    expect(downgrade.records!.map(r => (r.flags ?? 0) & (LITE_FLAG_BILI_NATIVE_MASK | LITE_FLAG_DOWNGRADED)), label)
+      .toEqual([0, LITE_FLAG_DOWNGRADED, LITE_FLAG_DOWNGRADED]);
+    expect(client.plugin("native-downgrade", "apply", { policy: "off" }, advanced).records, label).toEqual(advanced);
+    // Proto3 omitted black RGB (0), explicitly encoded zero, and white.
+    const pb = Uint8Array.from([
+      10, 5, 24, 7, 58, 1, 65,
+      10, 7, 24, 1, 40, 0, 58, 1, 66,
+      10, 10, 24, 1, 40, 255, 255, 255, 7, 58, 1, 67,
+    ]);
+    for (const adapter of ["bili-pb", "bili-pb-bstar"]) {
+      const pbRecords = client.import(pb, adapter);
+      const full = await fullClient.importBytes(pb, adapter, { seed: 1n });
+      expect(pbRecords.map(r => r.colorRgb), label).toEqual([0, 0, 0xffffff]);
+      expect(pbRecords.map(r => r.colorRgb), label).toEqual(extractFullProjection(full).items.map(r => r.colorRgb));
+      expect(pbRecords.map(r => (r.flags ?? 0) & LITE_FLAG_BILI_NATIVE_MASK), label).toEqual([LITE_FLAG_BILI_NATIVE_MODE7, 0, 0]);
+    }
+    const cols = decodeLiteSoa(encodeLiteSoa(advanced));
+    expect(cols.toRecords().map(r => r.flags), label).toEqual(advanced.map(r => r.flags));
+    expect(client.runPipeline(cols, [{ pluginId: "native-downgrade" }]).records, label).toEqual(downgrade.records);
+    const plainNative = { ...advanced[1]!, text: "readable native text" };
+    expect(client.plugin("native-downgrade", "apply", { policy: "raw_text" }, [plainNative, advanced[4]!]).records!.map(r => r.text), label)
+      .toEqual(["readable native text"]);
+    expect(client.plugin("native-downgrade", "apply", {}, [plainNative]).records, label).toEqual([]);
+    for (const platform of ["bili", "bstar"]) {
+      expect(client.plugin("native-downgrade", "apply", { applyPlatforms: [platform] }, advanced).records, label)
+        .toEqual(downgrade.records);
+    }
+    expect(client.plugin("native-downgrade", "apply", { applyPlatforms: ["tencent"] }, advanced).records, label)
+      .toEqual(advanced);
+    const malformed = { ...advanced[1]!, flags: LITE_FLAG_BILI_NATIVE_MODE7 | LITE_FLAG_BILI_NATIVE_MODE9 };
+    const malformedResult = client.plugin("native-downgrade", "apply", {}, [malformed]);
+    expect(malformedResult.records, label).toEqual([]);
+    expect(malformedResult.report, label).toMatchObject({ nativeCount: 1, droppedCount: 1, unsupportedCount: 0 });
+    expect(jsLiteNativeDowngrade.nativeDowngradeLiteSync(advanced).records, label).toEqual(downgrade.records);
+    expect(wasmLiteNativeDowngrade.nativeDowngradeLiteSync(advanced).records, label).toEqual(downgrade.records);
+    expect(createJsLiteCore().use(jsLiteNativeDowngrade.component).plugin("native-downgrade", "apply", {}, advanced).records, label)
+      .toEqual(downgrade.records);
 
     // runPipeline 串联多插件步骤
     const pipe = client.runPipeline(recsSlug, [
