@@ -302,3 +302,13 @@ test "XML parsers tolerate control chars such as U+0008 on input" {
   assert_eq(tucao_recs[0].text, "甲\u{08}乙")
 }
 
+///|
+test "Bili PB proto3 omitted and explicit black match Full" {
+  let records = parse_bili_pb_bytes(
+    b"\x0a\x05\x18\x01\x3a\x01A\x0a\x07\x18\x01\x28\x00\x3a\x01B\x0a\x0a\x18\x01\x28\xff\xff\xff\x07\x3a\x01C",
+  )
+  assert_eq(records.length(), 3)
+  assert_eq(records[0].color_rgb, 0U)
+  assert_eq(records[1].color_rgb, 0U)
+  assert_eq(records[2].color_rgb, @model.COLOR_WHITE)
+}

@@ -12,7 +12,8 @@ fn parse_bili_elem_pb(
   let mut pos_ms = 0U
   let mut placement = @model.PLACEMENT_SCROLL_RTL
   let mut font_size = @model.DEFAULT_FONT_SIZE
-  let mut color_rgb = @model.COLOR_WHITE
+  // Proto3 omits the zero value (black); match Full DmElem.color.
+  let mut color_rgb = 0U
   let mut author = ""
   let mut text = ""
   let mut send_time = 0L
